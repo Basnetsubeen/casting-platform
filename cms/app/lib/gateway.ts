@@ -330,20 +330,57 @@ export function freeVpnAddress(vpn: Vpn) {
 }
 export const bytes = (n: number) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB");
 
-/** Which policy decides about a connection. `maybe` are earlier ones that only cover some addresses. */
+function ipv4(value: string) {
+  const octets = value.split(".");
+  if (octets.length !== 4 || octets.some(v => !/^(0|[1-9][0-9]{0,2})$/.test(v) || Number(v) > 255)) return null;
+  return octets.reduce((n,v) => n * 256 + Number(v), 0);
+}
+
+// Unknown addresses and incomplete drafts must never produce a definite match.
+function containsAddress(entry: string, address: string): boolean | undefined {
+  const [base, bits = "32", ...extra] = entry.split("/");
+  const network = ipv4(base), ip = ipv4(address);
+  if (network === null || ip === null || extra.length || !/^(0|[1-9][0-9]?)$/.test(bits) || +bits > 32) return;
+  const size = 2 ** (32 - Number(bits));
+  return Math.floor(network / size) === Math.floor(ip / size);
+}
+
+export function flowProblem(d: Plan, from: string, to: string, source: string, destination: string, service: Service) {
+  const nets = networksOf(d), a = nets.find(n => n.id === from), b = nets.find(n => n.id === to);
+  if (!a || (to && !b) || from === to) return "Choose two different networks.";
+  if (source && !containsAddress(a.subnet, source)) return "Enter a source IPv4 address in " + a.subnet + ".";
+  if (destination && ipv4(destination) === null) return "Enter a valid destination IPv4 address.";
+  if (destination && b && !containsAddress(b.subnet, destination)) return "Choose an address in " + b.subnet + ".";
+  if (destination && !to && nets.some(n => containsAddress(n.subnet, destination))) return "Choose the local destination network instead of Internet.";
+  if (service.protocol === "any" || !service.port || !Number.isInteger(service.port) || service.port < 1 || service.port > 65535 ||
+    (service.portEnd !== undefined && service.portEnd !== service.port)) return "Choose one service and a single port from 1 to 65535 to test a connection.";
+  return "";
+}
+
+function inList(d: Plan, name?: string, address?: string) {
+  if (!name) return true;
+  if (!address) return;
+  const lists = d.addressLists?.filter(l => l.name === name);
+  if (lists?.length !== 1 || !lists[0].entries.length) return;
+  const matches = lists[0].entries.map(entry => containsAddress(entry, address));
+  if (!matches.includes(undefined)) return matches.includes(true);
+}
+
 export function scheduled(rule: Rule, at: Date) {
   if (!rule.window) return true;
   const {days, start, end} = rule.window, minute = at.getUTCHours()*60 + at.getUTCMinutes(), day = at.getUTCDay();
   if (start < end) return days.includes(day) && start <= minute && minute < end;
   return start > end && ((days.includes(day) && start <= minute) || (days.includes((day+6)%7) && minute < end));
 }
-export function decide(d: Plan, from: string, to: string, s: Service, at=new Date()): { allow: boolean; rule: number | null; why: string; maybe: number[] } {
+export function decide(d: Plan, from: string, to: string, s: Service, at=new Date(), flow?: { source: string; destination: string }): { allow: boolean; rule: number | null; why: string; maybe: number[] } {
   const wans = lines(d).map((p) => p.portId), maybe: number[] = [], net = networksOf(d).find((n) => n.id === from);
   if ((net?.role === "HOTSPOT" && to) || networksOf(d).some(n=>n.id===to&&n.role==="HOTSPOT")) return { allow: false, rule: null, why: "because guest networks never reach other networks.", maybe };
   for (const [i, r] of d.rules.entries()) {
     const service = r.protocol === "any" || (r.protocol === s.protocol && (!r.port || (!!s.port && s.port >= r.port && (s.portEnd ?? s.port) <= (r.portEnd ?? r.port))));
     if (r.off || !scheduled(r,at) || r.from !== from || (to ? r.to !== to : !wans.includes(r.to)) || !service) continue;
-    if (r.sourceList || r.destinationList) { maybe.push(i); continue; }
+    const src = inList(d, r.sourceList, flow?.source), dst = inList(d, r.destinationList, flow?.destination);
+    if (src === false || dst === false) continue;
+    if (src === undefined || dst === undefined) { maybe.push(i); continue; }
     return { allow: r.action === "accept", rule: i, why: "", maybe };
   }
   return to ? { allow: false, rule: null, why: "because no policy allows it.", maybe } : { allow: !!net?.internet, rule: null, why: net?.internet ? "because this network may use the internet." : "because this network may not use the internet.", maybe };

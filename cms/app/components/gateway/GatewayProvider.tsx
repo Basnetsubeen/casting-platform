@@ -12,6 +12,7 @@ type Action = "saveDraft" | "deleteDraft" | "preview" | "apply" | "confirm" | "r
 type Gateway = {
   state?: State; plan?: Plan; error: string; busy: boolean; locked: boolean; dirty: boolean;
   /** Changes a copy of the plan. Nothing reaches the network until it is reviewed and applied. */
+  unsaved: boolean; saveDraft: () => Promise<boolean>; failed: string;
   update: (change: (d: Plan) => void) => void;
   replace: (plan: Plan) => void; load: () => Promise<void>; importFile: (file: File) => Promise<void>; openVersion: (id: string, name: string) => Promise<void>;
 };
@@ -40,7 +41,8 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
     } catch (e) { if (mineTurn === turn.current) setError((e as Error).message); }
     finally { setBusy(false); }
   }, [token]);
-  useEffect(() => { if (mine) void load(); }, [mine, load]);
+  // A refreshed access token must not reset local edits to the running configuration.
+  useEffect(() => { if (mine && !state) void load(); }, [mine, load, state]);
 
   const pending = state?.pending ?? null;
   useEffect(() => {
@@ -70,10 +72,10 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
     setPreview(undefined); setFailed("");
   }, []);
 
-  async function send(action: Action) {
-    if (!token || !state) return;
-    if (action === "saveDraft" && draft && !confirm("Replace the draft saved by " + draft.actor + "?")) return;
-    if (action === "deleteDraft" && !confirm("Delete this saved draft? The network stays as it is.")) return;
+  async function send(action: Action): Promise<boolean> {
+    if (!token || !state || busy) return false;
+    if (action === "saveDraft" && draft && !confirm("Replace the draft saved by " + draft.actor + "?")) return false;
+    if (action === "deleteDraft" && !confirm("Delete this saved draft? The network stays as it is.")) return false;
     turn.current++;
     setBusy(true); setFailed("");
     try {
@@ -89,7 +91,8 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
         else if (action !== "deleteDraft" || same) setPlan(next.config);
         setPreview(undefined); setNow(Date.now());
       }
-    } catch (e) { setFailed((e as Error).message); }
+      return true;
+    } catch (e) { setFailed((e as Error).message); return false; }
     finally { setBusy(false); }
   }
   // The gateway checks a file before it reaches the screen. It opens as edits, and nothing is applied.
@@ -108,8 +111,8 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
   const importFile = useCallback((file: File) => open(file.name, () => file.text().then(JSON.parse).catch(() => null)), [open]);
   const openVersion = useCallback((id: string, name: string) => open(name, async () => (await api<{ plan: Plan }>(token!, GATEWAY + "/version", { method: "POST", body: { id } })).plan), [open, token]);
 
-  const value = useMemo<Gateway>(() => ({ state, plan, error, busy, locked: busy || !!pending, dirty, update, replace, load, importFile, openVersion }),
-    [state, plan, error, busy, pending, dirty, update, replace, load, importFile, openVersion]);
+  const value: Gateway = { state, plan, error, busy, locked: busy || !!pending, dirty, update, replace, load,
+    importFile, openVersion, unsaved, saveDraft: () => send("saveDraft"), failed };
   const left = pending ? Math.max(0, Math.ceil((pending.deadline - now) / 1000)) : 0;
   const ready = !!plan && plan.ports.length >= 3;
 
@@ -118,13 +121,13 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
     {pending ? <div className="cx-bar cx-bar-warn" role="alert">
       <ShieldAlert size={20} aria-hidden />
       <div><strong>{left ? `Keep these network changes? They undo in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : "Undoing the change…"}</strong>
-        <span>Started by {pending.actor}. Check that staff and guests are online first.</span>{failed && <span className="cx-bar-error">{failed}</span>}</div>
+        <span>Started by {pending.actor}. Check that staff and guests are online first.</span><span>Keep changes to save permanently. An interrupted trial rolls back on startup.</span>{failed && <span className="cx-bar-error">{failed}</span>}</div>
       <button type="button" className="btn" disabled={busy} onClick={() => send("revert")}>Undo now</button>
       <button type="button" className="btn btn-primary" disabled={busy || !left} onClick={() => send("confirm")}>Keep changes</button>
     </div> : (dirty || failed || draft) && state ? <div className="cx-bar" role="status">
-      <div><strong>{same ? "Editing the saved draft" : dirty ? "Network changes not applied" : draft ? (draft.stale ? "A saved draft is out of date" : "A saved draft is waiting") : "Nothing was changed"}</strong>
+      <div><strong>{same ? "Draft saved on gateway" : dirty ? "Unsaved network changes" : draft ? (draft.stale ? "A saved draft is out of date" : "A saved draft is waiting") : "Nothing was changed"}</strong>
         {failed ? <span className="cx-bar-error" role="alert">{failed}</span>
-          : <span>{draft && !dirty ? `Saved by ${draft.actor}, ${new Date(draft.time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "The network keeps its current settings until you apply."}</span>}</div>
+          : <span>{draft && (!dirty || same) ? `Saved by ${draft.actor}, ${new Date(draft.time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "The network keeps its current settings until you apply."}</span>}</div>
       {!dirty && draft && !draft.stale && <button type="button" className="btn" disabled={busy} onClick={() => replace(draft.plan)}>Open draft</button>}
       {draft && (!dirty || same) && <button type="button" className="btn" disabled={busy} onClick={() => send("deleteDraft")}>Delete draft</button>}
       {!dirty && failed && !draft && <button type="button" className="btn" onClick={() => setFailed("")}>Dismiss</button>}

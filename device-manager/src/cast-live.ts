@@ -46,7 +46,7 @@ const pendingStop = z.object({
   id: z.string(), room: z.string(), ip: z.string(), key: z.string().regex(/^[0-9a-f]{64}$/), at: z.number(),
   checkout: z.object({ until: z.number(), tries: z.number().int().min(0).max(3), next: z.number(), expired: z.boolean().optional() }),
 });
-const saved = z.object({ pending: z.array(pendingStop).optional(), rules: castRules.catch(DEFAULT_RULES), days: z.record(z.string(), z.object({ apps: z.record(z.string(), z.tuple([z.number(), z.number()])), peak: z.number() })).catch({}) });
+const saved = z.object({ pending: z.array(pendingStop).optional(), rules: castRules, days: z.record(z.string(), z.object({ apps: z.record(z.string(), z.tuple([z.number(), z.number()])), peak: z.number() })).catch({}) });
 
 const MIRROR = new Set(["0F5096E8", "85CDB22F", "674A0243"]);
 /** What the receiver calls the app, as staff know it. */
@@ -193,13 +193,22 @@ export class CastLive {
     void this.save().catch(() => console.error("Could not persist casting cleanup. Scheduled another save."));
   }
   /** One at a time, because each goes through the same new file. */
-  save() {
+  save() { return this.persist(); }
+  private persist(next?: CastRules) {
     this.dirty = false;
     const job = this.writing.then(async () => {
-      const pending = this.data.rules.checkout.stop
+      // Resolve ordinary checkpoints at their turn in the queue. An administrator's
+      // rules become visible only after *that* write reaches durable storage.
+      const rules = next ?? this.data.rules;
+      const pending = rules.checkout.stop
         ? Array.from(this.sessions, ([id, entry]) => ({ id, ...entry })).filter(e => e.checkout)
         : [];
-      await keep(this.file, JSON.stringify({ ...this.data, ...(pending.length && { pending }) }));
+      await keep(this.file, JSON.stringify({ ...this.data, rules, ...(pending.length && { pending }) }));
+      if (next) {
+        this.data.rules = next;
+        if (!next.checkout.stop) for (const entry of this.sessions.values()) delete entry.checkout;
+        this.tick();
+      }
     });
     this.writing = job.catch(() => { this.dirty = true; });
     return job;
@@ -412,12 +421,8 @@ export class CastLive {
 
   get rules() { return this.data.rules; }
   async setRules(next: CastRules, actor: string) {
-    const before = this.data.rules;
-    this.data.rules = next;
-    try { await this.save(); } catch (e) { this.data.rules = before; throw e; }
+    await this.persist(next);
     await this.store.mutate((data) => this.store.log(data, { type: "action", message: `Casting rules changed by ${actor}.` }));
-    if (!next.checkout.stop) for (const entry of this.sessions.values()) delete entry.checkout;
-    this.tick();
     return next;
   }
   view() {

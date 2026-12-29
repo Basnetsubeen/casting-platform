@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { guardLeaving } from "../../lib/leave";
+import { channelWarnings, feedRisk } from "../../lib/media-review";
+import { useMemo, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Tv, Radio, ShieldOff, Activity, ArrowLeftRight, CircleHelp } from "lucide-react";
 import { useFocusBar } from "../console/FocusBar";
 import { GuideSync } from "./GuideSync";
@@ -59,9 +61,18 @@ export default function IptvPanel() {
   const [missed, setMissed] = useState(false);
   const [playback, setPlayback] = useState<PlaybackRow[] | null>(null);
   const [editing, setEditing] = useState<Channel | null>(null);
-  const editingRef = useRef(editing); // the latest value, for run()'s finally after an await
-  editingRef.current = editing;
+
   const [fields, setFields] = useState<Fields>(empty);
+  const dirty = (Object.keys(empty) as (keyof Fields)[]).some(key => fields[key] !== (editing?.[key] ?? empty[key]));
+  const currentChannel = editing && lineup?.channels.find(c => c.id === editing.id);
+  const conflict = editing && currentChannel?.version !== editing.version;
+  useEffect(() => {
+    if (!dirty) return;
+    guardLeaving("Leave without saving the channel?");
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => { guardLeaving(null); window.removeEventListener("beforeunload", warn); };
+  }, [dirty]);
   const [remove, setRemove] = useState<Channel | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -127,7 +138,15 @@ export default function IptvPanel() {
     const r = plays.get(id);
     return r ? r.unavailable + r.fallbackSwitches + r.backupStarts : 0;
   };
-  const { bar, visible } = useFocusBar("channels", lineup?.channels ?? [], "Channel, number, group or guide ID", c =>
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const coverage = useMemo(() => {
+    const rows = lineup?.channels ?? [];
+    const risks = new Map(rows.map(c => [c.id, feedRisk(c)]));
+    const live = rows.filter(c => c.isActive);
+    const flagged = live.filter(c => risks.get(c.id));
+    return { risks, live, flagged, warnings: channelWarnings(rows) };
+  }, [lineup?.channels]);
+  const { bar, visible, clear } = useFocusBar("channels", reviewOnly ? coverage.flagged : lineup?.channels ?? [], "Channel, number, group or guide ID", c =>
     [c.number, c.name, c.category, c.guideId, c.isActive ? "visible" : "hidden"].join(" "), [
       ["TV", Tv, c => c.kind === "TV"],
       ["Radio", Radio, c => c.kind === "RADIO"],
@@ -146,31 +165,27 @@ export default function IptvPanel() {
     setBusy(true); setError(""); setNotice("");
     try {
       setNotice((await action()) || done);
-      if (reset) { setEditing(null); setRemove(null); setFields(empty); editingRef.current = null; }
+      if (reset) { setEditing(null); setRemove(null); setFields(empty); }
     } catch (e) { setError((e as Error).message); }
     finally {
-      const fresh = await load();
-      // Keep typed fields but use the reloaded version; if the channel is gone, close the form or confirm.
-      if (fresh) {
-        const again = (c: Channel | null) => (c ? fresh.channels.find((x) => x.id === c.id) ?? null : null);
-        const c = editingRef.current;
-        const n = again(c);
-        setEditing(n);
-        if (c && !n) setFields(empty);
-        setRemove(again);
-      }
+      // Never advance an editor or removal confirmation to a version the operator has not reviewed.
+      await load();
+      setRemove(null);
       setBusy(false);
     }
   }
 
   function edit(c: Channel | null) {
+    if (dirty && !confirm("Discard the unsaved channel edits?")) return false;
     setEditing(c);
     setFields(c ? { ...c, backupSource: c.backupSource ?? "", guideId: c.guideId ?? "", category: c.category ?? "" } : empty);
     setRemove(null); setError(""); setNotice("");
+    return true;
   }
 
   function save(event: FormEvent) {
     event.preventDefault();
+    if (conflict || busy) return;
     const { number, name, kind, source, backupSource, guideId, category, isActive, convert } = fields;
     const body = { number, name, kind, source, backupSource: backupSource.trim() || null, guideId: guideId.trim() || null, category: category.trim() || null, isActive, ...(kind === "TV" ? { convert } : {}) };
     void run(async () => {
@@ -212,10 +227,6 @@ export default function IptvPanel() {
 
   const channels = lineup?.channels;
   const groups = [...new Set((channels ?? []).flatMap((c) => c.category ?? []))].sort();
-  // Two channels may share a name or address on purpose, so this only points it out.
-  const twins = (c: Channel) => (channels ?? []).flatMap((o) => o.id === c.id ? [] : [
-    ...(o.name.trim().toLowerCase() === c.name.trim().toLowerCase() ? [`Same name as channel ${o.number}`] : []),
-    ...([o.source, o.backupSource].includes(c.source) || (c.backupSource && [o.source, o.backupSource].includes(c.backupSource)) ? [`Same address as channel ${o.number}`] : [])]);
   const current = lineup?.interfaceName ?? "";
   // The probe can only join on an interface with an IPv4 address: WAN, CORPORATE, IPTV and the TV VLANs. Never guest ones.
   const options = [
@@ -251,6 +262,19 @@ export default function IptvPanel() {
         </label>
         <button type="button" className="btn btn-sm" disabled={busy} onClick={async () => { setError(""); setBusy(true); await load(); setBusy(false); }}>Reload lineup</button>
       </div>
+      {lineup && <details className="op-review" open={reviewOnly || undefined}>
+        <summary><ShieldOff size={19} aria-hidden /> Backup diversity
+          <span>{coverage.flagged.length} to review · {coverage.live.length} visible channels</span>
+        </summary>
+        <p>{coverage.flagged.filter(c => !c.backupSource).length} missing backups · {coverage.flagged.filter(c => c.backupSource).length} shared or unverified endpoints.
+          Different addresses can still share a headend or uplink. Verify the physical paths and check standby health separately.</p>
+        <div className="cx-buttons">
+          <button type="button" className="btn" aria-pressed={reviewOnly} onClick={() => { clear(); setReviewOnly(!reviewOnly); }} disabled={!reviewOnly && !coverage.flagged.length}>
+            {reviewOnly ? "Show full lineup" : "Review backup gaps"}
+          </button>
+        </div>
+      </details>}
+      {reviewOnly && <button type="button" className="btn btn-sm" onClick={() => setReviewOnly(false)}>Clear backup filter ×</button>}
       {lineup && bar}
       {lineup && <div className="wf-reading">
         <span>Events in the past hour include unavailable channels, backup starts and switches.</span>
@@ -267,7 +291,7 @@ export default function IptvPanel() {
               {visible.map(({row: c}) => (
                 <tr key={c.id}>
                   <td><b className="wf-number">{c.number}</b></td>
-                  <td><strong>{c.name}</strong>{incidents(c.id) > 0 && <small className="wf-event">Last hour · {plays.get(c.id)?.unavailable} unavailable · {plays.get(c.id)?.fallbackSwitches} switches · {plays.get(c.id)?.backupStarts} backup starts</small>}<div className="muted">{c.source}{c.backupSource && `, backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{twins(c).map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
+                  <td><strong>{c.name}</strong>{incidents(c.id) > 0 && <small className="wf-event">Last hour · {plays.get(c.id)?.unavailable} unavailable · {plays.get(c.id)?.fallbackSwitches} switches · {plays.get(c.id)?.backupStarts} backup starts</small>}<div className="muted">{c.source}{c.backupSource && `, backup ${c.backupSource}`}</div>{c.category && <div className="muted">Group: {c.category}</div>}{c.guideId && <div className="muted">Guide ID: {c.guideId}</div>}{c.isActive && coverage.risks.get(c.id) && <div className="status status-degraded">{coverage.risks.get(c.id)}</div>}{coverage.warnings.get(c.id)?.map((t) => <div key={t} className="status status-degraded">{t}</div>)}</td>
                   <td>{c.kind === "TV" ? "TV" : "Radio"}</td>
                   <td>{c.isActive ? "Visible" : "Hidden"}</td>
                   <td title={c.playsOn === "all-converted" && lineup?.streaming?.encoder ? `Converted on the appliance (${lineup.streaming.encoder})` : undefined}>{PLAYS_ON[c.playsOn] ?? PLAYS_ON.unchecked}{c.sounds && <div className="muted">Sound: {c.sounds.join("; ")}</div>}</td>
@@ -284,8 +308,8 @@ export default function IptvPanel() {
                     {!c.protection && !lineup?.probeStale && c.health.preferred === "backup" && <span role="status">Serving backup to new viewers</span>}
                   </td>
                   <td>
-                    <button type="button" className="btn btn-sm" disabled={busy} aria-label={`Edit ${c.name}`} onClick={() => { edit(c); requestAnimationFrame(() => { form.current?.querySelector("input")?.focus(); form.current?.scrollIntoView({block: "center"}); }); }}>Edit</button>{" "}
-                    <button type="button" className="btn btn-sm btn-danger" disabled={busy} aria-label={`Remove ${c.name}`} onClick={() => setRemove(c)}>Remove</button>
+                    <button type="button" className="btn btn-sm" disabled={busy} aria-label={`Edit ${c.name}`} onClick={() => { if (!edit(c)) return; requestAnimationFrame(() => { form.current?.querySelector("input")?.focus(); form.current?.scrollIntoView({block: "center"}); }); }}>Edit</button>{" "}
+                    <button type="button" className="btn btn-sm btn-danger" disabled={busy || dirty} aria-label={`Remove ${c.name}`} onClick={() => setRemove(c)}>Remove</button>
                   </td>
                 </tr>
               ))}
@@ -296,7 +320,7 @@ export default function IptvPanel() {
       {remove && (
         <div role="group" aria-label="Confirm channel removal" className="notice notice-error">
           <p>Remove {remove.name} from the lineup?</p>
-          <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => void run(() => api(token, `/api/admin/iptv/channels/${remove.id}?version=${remove.version}`, { method: "DELETE" }), "Channel removed.", true)}>Remove channel</button>{" "}
+          <button type="button" className="btn btn-sm btn-danger" disabled={dirty || busy} onClick={() => void run(() => api(token, `/api/admin/iptv/channels/${remove.id}?version=${remove.version}`, { method: "DELETE" }), "Channel removed.", true)}>Remove channel</button>{" "}
           <button type="button" className="btn btn-sm" onClick={() => setRemove(null)}>Keep channel</button>
         </div>
       )}
@@ -314,8 +338,13 @@ export default function IptvPanel() {
           {fields.kind === "TV" && <label className="toggle"><input type="checkbox" checked={fields.convert} onChange={(e) => setFields({ ...fields, convert: e.target.checked })} /><span>Convert for Samsung, Android TV and phones</span></label>}
           <label className="toggle"><input type="checkbox" checked={fields.isActive} onChange={(e) => setFields({ ...fields, isActive: e.target.checked })} /><span>Show in the guest lineup</span></label>
           <div>
-            <button className="btn btn-primary" type="submit">{editing ? "Save channel" : "Add channel"}</button>{" "}
-            {editing && <button className="btn" type="button" onClick={() => edit(null)}>Cancel edit</button>}
+            {conflict && <p role="alert" className="notice notice-error">
+              {currentChannel ? "This channel changed. Review the latest version before saving." : "This channel was removed. Your edits are still shown."}
+              {currentChannel && <button type="button" className="btn" onClick={() => edit(currentChannel)}>Load latest version</button>}
+            </p>}
+            {dirty && <span className="cx-hint">Unsaved channel changes</span>}
+            <button className="btn btn-primary" type="submit" disabled={!!conflict}>{editing ? "Save channel" : "Add channel"}</button>{" "}
+            {(editing || dirty) && <button className="btn" type="button" onClick={() => edit(null)}>Cancel edit</button>}
           </div>
         </fieldset>
       </form>

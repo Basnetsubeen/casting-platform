@@ -75,14 +75,18 @@ export function useEditing<K>() {
 }
 /** Edits one thing in a side panel. The table behind shows it straight away. Cancel puts back what was there before. */
 export function Editor({ title, edit, onRemove, blocked, children }: { title: string; edit: { before?: Plan; close: () => void }; onRemove?: () => void; blocked?: string[]; children: React.ReactNode }) {
-  const { replace, locked } = useGateway();
-  return <Drawer title={title} onClose={edit.close}>
+  const { replace, locked, saveDraft, unsaved, failed } = useGateway();
+  return <Drawer title={title} onClose={() => { if (!locked) edit.close(); }}>
     <fieldset className="cx-plain" disabled={locked}><div className="form-grid">{children}</div></fieldset>
+    {unsaved && <p className="cx-hint">Save all network edits together on the gateway. The running rules stay unchanged until you review, apply and confirm.</p>}
+    {failed && <p role="alert" className="notice notice-error">{failed}</p>}
     <div className="cx-actions">
       {onRemove && <button type="button" className="btn btn-danger" disabled={locked || !!blocked?.length} onClick={() => { edit.close(); onRemove(); }}>Remove</button>}
       <span className="cx-grow" />
-      <button type="button" className="btn" onClick={() => { if (edit.before) replace(edit.before); edit.close(); }}>Cancel</button>
-      <button type="button" className="btn btn-primary" onClick={edit.close}>Done</button>
+      <button type="button" className="btn" disabled={locked} onClick={() => { if (edit.before) replace(edit.before); edit.close(); }}>Cancel</button>
+      <button type="button" className="btn" disabled={locked} onClick={edit.close}>{unsaved ? "Continue editing" : "Done"}</button>
+      {unsaved && <button type="button" className="btn btn-primary" disabled={locked}
+        onClick={async () => { if (await saveDraft()) edit.close(); }}>Save draft</button>}
     </div>
     {!!blocked?.length && onRemove && <p className="cx-hint">To remove this, first change: {blocked.join(", ")}.</p>}
   </Drawer>;

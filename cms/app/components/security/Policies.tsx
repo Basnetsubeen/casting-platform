@@ -8,7 +8,7 @@ import { usePoll } from "../console/bits";
 import { useRating } from "./Rating";
 import { useFocusBar } from "../console/FocusBar";
 import { ShieldCheck, ShieldBan, CirclePause, FilePenLine, ArrowDown, ArrowUp, Plus } from "lucide-react";
-import { bytes, decide, limitRule, lines, lineName, nameOf, networksOf, serviceText, type Plan, type Rule, type Service, type TunnelState } from "../../lib/gateway";
+import { bytes, decide, flowProblem, limitRule, lines, lineName, nameOf, networksOf, serviceText, type Plan, type Rule, type Service, type TunnelState } from "../../lib/gateway";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, List, lineOptions, listOptions, netOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, WithPlan } from "../gateway/kit";
 
@@ -142,12 +142,24 @@ function AddressLists() {
 
 /** Answers "why can or can’t this get through" without sending anything. */
 function Finder({ plan }: { plan: Plan }) {
-  const [at,pick]=useState("");
+  const [at,pick]=useState(""), [source, setSource] = useState(""), [destination, setDestination] = useState("");
   const nets = netOptions(plan), [from, setFrom] = useState(nets[0]?.[0] ?? ""), [to, setTo] = useState(""), [service, setService] = useState<Service>({ protocol: "tcp", port: 443 });
   if (!nets.length) return null;
-  const answer = decide(plan, from, to, service, at?new Date(at+"Z"):new Date()), rule = answer.rule === null ? null : plan.rules[answer.rule];
-  return <Panel title="Which policy decides?" note="For the settings on this page, saved or not."><div className="cx-pad"><div className="form-grid cx-finder">
-    <Pick label="From" value={from} options={nets} onChange={setFrom} /><Pick label="To" none="Internet" value={to} options={nets.filter(([id]) => id !== from)} onChange={setTo} /><ServicePick value={service} onChange={setService} /></div>
-    <label className="field"><span>Simulate at (UTC) · leave blank for now</span><input className="input" type="datetime-local" value={at} onChange={e=>pick(e.target.value)}/></label>
-    <p role="status" className="cx-answer"><span className={"status " + (answer.allow ? "status-online" : "status-offline")}>{answer.allow ? "Allowed" : "Blocked"}</span> {rule ? <>by {rule.name || "policy " + (answer.rule! + 1)}.</> : answer.why}{!!answer.maybe.length && <small className="cx-hint">Some addresses are decided earlier, by {answer.maybe.map((i) => plan.rules[i].name || "policy " + (i + 1)).join(", ")}.</small>}</p></div></Panel>;
+  const flow = { source: source.trim(), destination: destination.trim() };
+  const problem = flowProblem(plan, from, to, flow.source, flow.destination, service);
+  const answer = decide(plan, from, to, service, at ? new Date(at+"Z") : new Date(), flow);
+  const label = (i: number) => "Policy " + (i+1) + (plan.rules[i].name ? " · " + plan.rules[i].name : "");
+  return <Panel title="Which policy decides?" note="Preview the draft forwarding policies. This does not send traffic or test routing, NAT or sign-in."><div className="cx-pad flow-preview"><div className="form-grid cx-finder">
+    <Pick label="From" value={from} options={nets} onChange={v => { setFrom(v); setSource(""); if (to === v) { setTo(""); setDestination(""); } }} /><Pick label="To" none="Internet" value={to} options={nets.filter(([id]) => id !== from)} onChange={v => { setTo(v); setDestination(""); }} /><ServicePick value={service} onChange={setService} /></div>
+    <div className="form-grid cx-finder">
+      <Text label="Source IPv4" value={source} onChange={setSource} placeholder="Optional" mono />
+      <Text label="Destination IPv4" value={destination} onChange={setDestination} placeholder="Optional" mono />
+    <label className="field"><span>Simulate at (UTC) · leave blank for now</span><input className="input" type="datetime-local" value={at} onChange={e=>pick(e.target.value)}/></label></div>
+    <div className="cx-answer" role="status">
+      <ShieldCheck size={20} aria-hidden />
+      {problem ? <span>{problem}</span> : answer.maybe.length ?
+        <span><strong>Conditional</strong> · Check the addresses and lists for {answer.maybe.map(label).join(", ")}. If none match, the result is {answer.allow ? "allow" : "block"} {answer.rule === null ? answer.why : "by " + label(answer.rule)}.</span>
+        : <span><strong className={"status " + (answer.allow ? "status-online" : "status-offline")}>{answer.allow ? "Allowed" : "Blocked"}</strong> {answer.rule === null ? answer.why : label(answer.rule)}</span>}
+      <button type="button" className="btn btn-sm" disabled={!source && !destination && !at} onClick={() => { setSource(""); setDestination(""); pick(""); }}>Clear IPs and time</button>
+    </div></div></Panel>;
 }

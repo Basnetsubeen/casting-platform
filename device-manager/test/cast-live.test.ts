@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,6 +189,30 @@ describe("live casting", () => {
 });
 
 describe("casting rules", () => {
+  it("keeps the last good restrictions if a valid JSON file contains damaged rules", async () => {
+    const {store, live, file} = await hotel([]);
+    const restricted = {...DEFAULT_RULES, everyone:{...free, maxVolume:40}};
+    await live.setRules(restricted, "test");
+    await live.save();
+    writeFileSync(file, JSON.stringify({rules:{everyone:{}}, days:{}}));
+    const back = new CastLive(store,file);
+    await back.load();
+    expect(back.rules).toEqual(restricted);
+  });
+  it("keeps active rules unchanged if a queued write fails", async () => {
+    const {file, live} = await hotel([]);
+    mkdirSync(file+".new");
+    await expect(live.setRules({...DEFAULT_RULES, everyone:{...free,maxVolume:55}}, "test")).rejects.toThrow();
+    expect(live.rules).toEqual(DEFAULT_RULES);
+  });
+  it("serializes rule changes and checkpoints before restart", async () => {
+    const {file, live, store} = await hotel([]);
+    const save = (maxVolume:number) => live.setRules({...DEFAULT_RULES, everyone:{...free,maxVolume}}, "test");
+    await Promise.all([save(50),live.save(),save(35)]);
+    const back = new CastLive(store,file);
+    await back.load();
+    expect(back.rules.everyone.maxVolume).toBe(35);
+  });
   const at = (h: number) => new Date(2026, 11, 24, h);
   it("matches app names the way people write them", () => {
     const only: CastRule = { ...free, apps: { mode: "only", names: ["Disney Plus"] } };

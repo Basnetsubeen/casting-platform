@@ -1,5 +1,7 @@
 "use client";
 
+import { compareDrops } from "../../lib/media-review";
+import { TrendingUp, ArrowUpRight } from "lucide-react";
 import { useState } from "react";
 import { useAct } from "../../hooks/useAct";
 import { grade, REASON, worstFirst, type CastTest, type RoomQuality } from "../../lib/cast-quality";
@@ -58,6 +60,14 @@ export default function Quality() {
   const data = usePoll<{ at: number; devices: RoomQuality[] }>("/api/dm/casting/quality?v=" + version, 15_000), plan = usePoll<Plan>("/api/ops/cast-tests?v=" + version, 30_000);
   const [show, setShow] = useState<string>("all"), [open, setOpen] = useState<string | null>(null), [draft, setDraft] = useState<Plan | null>(null), [testing, setTesting] = useState("");
   const all = [...(data?.devices ?? [])].sort(worstFirst), shown = all.filter((d) => show === "all" || grade(d.score)[1] === show), one = all.find((d) => d.id === open);
+  const trends = all.flatMap(device => {
+    const trend = compareDrops(device.days);
+    return trend ? [{device, ...trend}] : [];
+  }).sort((a,b) => b.change - a.change);
+  const rising = trends.filter(t => t.rising);
+  const [includeStable, include] = useState(false);
+  const [limit, more] = useState(10);
+  const display = includeStable ? trends : rising;
   const hold = !plan?.holds ? "Waiting for current room and receiver status." : plan.holds.find(h=>h.id===one?.id)?.reason;
   const known = all.filter((d) => d.score !== null), good = known.filter((d) => d.score! >= 85).length, week = all.reduce((n, d) => ({ h: n.h + d.hours, c: n.c + d.cuts }), { h: 0, c: 0 });
   const test = async (d: RoomQuality) => { setTesting(d.id); await act<CastTest>("POST", `/api/dm/casting/test/${encodeURIComponent(d.id)}`, {}, (r) => `${d.room ? "Room " + d.room : d.name}: ${r.message}`); setTesting(""); };
@@ -69,6 +79,22 @@ export default function Quality() {
       <div className="kpi"><div className="kpi-label">Hours cast this week</div><div className="kpi-value">{data ? Math.round(week.h).toLocaleString() : "Not known"}</div></div>
       <div className="kpi"><div className="kpi-label">Drops while casting</div><div className="kpi-value">{data ? week.c.toLocaleString() : "Not known"}</div></div>
     </section>
+    <details className="op-review">
+      <summary><TrendingUp size={19} aria-hidden /> Casting drop trends
+        <span>{!data ? "Awaiting data" : !trends.length ? "Building baseline" : rising.length + " rising · " + trends.length + " compared"}</span>
+      </summary>
+      <p>Compare the last six complete hotel days with the six before. Each period needs three hours across at least two days. {all.length - trends.length} receivers need more history.</p>
+      <p>Flag at least three drops when the hourly rate doubles and increases by at least 0.25. Check Wi-Fi and receiver tests before taking action.</p>
+      {!!trends.length && <button className="btn btn-sm" type="button" aria-pressed={includeStable} onClick={() => { include(!includeStable); more(10); }}>{includeStable ? "Rising rates only" : "Compare all receivers"}</button>}
+      {display.slice(0,limit).map(({ device, recent, previous, rising }) =>
+        <div className="op-review-row" key={device.id}>
+          <strong>{device.room ? "Room " + device.room : device.name}</strong>
+          <span>{previous.rate.toFixed(2)} → {recent.rate.toFixed(2)} drops/h · {recent.cuts} in {hours(recent.hours)}</span>
+          {rising && <span className="status status-degraded">Rising</span>}
+          <button className="btn btn-sm" type="button" onClick={() => setOpen(device.id)}>Inspect receiver <ArrowUpRight size={15} aria-hidden /></button>
+        </div>)}
+      {display.length > limit && <button className="btn btn-sm" type="button" onClick={() => more(limit + 20)}>Show more</button>}
+    </details>
     <Panel title="Shared casting failures" note="Three or more rooms with the same failed test stage in the last 30 minutes. A match pauses further automatic restarts for that stage.">
       <div className="cx-pad">
       {!plan?.incidents ? <p role="status">Waiting for current diagnostics.</p> :

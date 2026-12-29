@@ -92,10 +92,10 @@ export function ZoneBuilder() {
                 x.securityZones = editing ? list.map((z) => (z.name === editing ? item : z)) : [...list, item];
               });
               clear();
-              notify("Zone saved to draft.");
+              notify("Zone added to edits. Save the draft to keep it on the gateway.");
             }}
           >
-            Save zone to draft
+            Stage zone
           </button>
           {current && (
             <button

@@ -1,27 +1,29 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Icon } from "./icons";
 
-/** Right-hand panel for details and forms; Escape or the backdrop closes it. */
+/** A modal side panel. The browser handles nested focus, Escape and focus return. */
 export default function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
   return (
-    <>
-      <div className="drawer-backdrop" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-label={title}>
-        <div className="drawer-head">
-          <div style={{ fontSize: 18, fontWeight: 500 }}>{title}</div>
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
-            <Icon name="close" />
-          </button>
-        </div>
-        <div className="drawer-body">{children}</div>
-      </aside>
-    </>
+    <dialog ref={ref} className="drawer" aria-label={title}
+      onCancel={e => { e.preventDefault(); onClose(); }}
+      onClick={e => {
+        if (e.target === e.currentTarget && e.clientX < e.currentTarget.getBoundingClientRect().left) onClose();
+      }}>
+      <div className="drawer-head">
+        <strong>{title}</strong>
+        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </div>
+      <div className="drawer-body">{children}</div>
+    </dialog>
   );
 }

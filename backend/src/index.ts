@@ -1,3 +1,4 @@
+import { registerCapacityPlan } from "./capacity-plan.js";
 import { guardCastTests, safeToTest, currentReceivers, sharedTestFailures } from "./cast-safety.js";
 import { registerAnnouncements } from "./announcements.js";
 import { registerGuideSync, manualGuide } from "./iptv/guide-sync.js";
@@ -417,6 +418,7 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 });
 
 registerNetworkRoutes(app, networkConfigSocketPath);
+registerCapacityPlan(app, prisma);
 registerKnownDevices(app, prisma);
 const rawDevices = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 const deviceManagerCall = guardCastTests(prisma, rawDevices);
