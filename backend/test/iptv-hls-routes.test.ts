@@ -468,6 +468,18 @@ it("shares only the outstanding playlist request across authorised rooms", async
   expect(hls.fetchFile).toHaveBeenCalledTimes(2);
 });
 
+it("withholds a ready playlist if the ticket expired while waiting for startup", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  t += 6 * 3600_000 - 100;
+  hls.fetchFile.mockImplementationOnce(async () => {
+    t += 500;
+    return { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" }, body: Readable.from(["#EXTM3U\nseg1.ts\n"]) };
+  });
+  const res = await live(url, TV_IP);
+  expect(res.statusCode).toBe(403);
+  expect(res.body).not.toContain("seg1.ts");
+});
+
 it("drops oversized playlist responses without poisoning the next request", async () => {
   const { url } = (await watch(TV_IP)).json();
   hls.fetchFile.mockResolvedValueOnce({ status: 200, headers: {}, body: Readable.from([Buffer.alloc(65536), "x"]) });

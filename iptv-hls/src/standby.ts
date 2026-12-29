@@ -64,6 +64,7 @@ export class Standby {
   // Viewers all read the same small playlist. Swap the snapshot only
   // after the atomic rename succeeds, including the discontinuity tag.
   get playlist() { return this.published; }
+  get warming() { return !this.ready && this.feeds.some(f => !f.ended && !f.retiring && f.latest); }
 
   private sequence = 0;
   private discontinuities = 0;
@@ -189,7 +190,12 @@ export class Standby {
       // apart. Allow that skew until the primary cadence is established.
       const behind = a ? now - a.at >= (primary.segments.length < 3 ? Math.max(3200, margin) : margin)
         : b && (now - backup.segments[0].at >= 2200 ||
-          (this.arrival?.silent() && now - b.at < 500));
+          (this.arrival?.silent() && now - b.at < 500) ||
+          // On hosts without an observer, a long GOP can already have
+          // consumed the entire warm-up budget by the second segment.
+          // Require two distinct arrival times and a fresh second segment.
+          (!this.arrival && now - primary.started >= 4000 &&
+            b.at - backup.segments[0].at >= 1500 && now - b.at < 500));
       if (b && backup.segments.length >= 2 && !backup.ended && now - b.at < Math.max(2600, b.duration * 1300) &&
           (!a || b.at > a.at + 400) && (primary.ended || behind)) {
         this.onBackup = true;
@@ -237,7 +243,16 @@ export class Standby {
   private stallLimit(feed: Feed) {
     // Respect sparse keyframes and recent GOP variation, including after
     // a single short segment. One-second feeds get a shorter grace period.
-    return Math.max(1800, ...feed.segments.slice(-3).map(s => s.duration * 1600));
+    const recent = feed.segments.slice(-4);
+    const longest = Math.max(0, ...recent.map(s => s.duration * 1000));
+    // Only tighten the margin on a sustained, regular cadence. Batched
+    // writes, sparse keyframes and jitter keep the conservative limit.
+    if (recent.length === 4 && longest <= 2100 && recent.every((s, i) =>
+      Math.abs(s.duration * 1000 - longest) <= 100 &&
+      (!i || Math.abs(s.at - recent[i - 1].at - longest) <= 200))) {
+      return longest + 600;
+    }
+    return Math.max(1800, longest * 1.6);
   }
 
   private publish() {

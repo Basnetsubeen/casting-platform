@@ -202,6 +202,12 @@ node iptv-probe/test/quality-load.mjs --realtime
 
 The default workload runs two 98-feed sweeps, pacing the live TV and radio pairs and bursting background samples. The real-time workload paces all 28 feeds across two sweeps. Both inject RTP sequence gaps and timing variation, check generated media faults, and decode the two resulting playlists. The reported handoff starts at the switch request and ends when both HLS workers report the alternate. It excludes detection time and player buffering.
 
+### Paired IPTV startup and interruption
+
+The copy-mode HLS pair keeps a single public timeline. After media begins arriving, pending first-playlist requests share a wait of up to 2.4 seconds for complete media. Completely silent starts keep returning a retry response. A worker without a packet observer can promote a fresh backup at four seconds when two segments have appeared at least 1.5 seconds apart. The normal primary grace still applies when the observer sees traffic.
+
+For four recent segments of consistent length up to 2.1 seconds and steady arrival, the stall detector allows the longest recent duration plus 600 ms. Irregular feeds retain a wider margin. The alternate must also have fresh, advancing media. For commissioning, log time from watch request to first playable playlist separately from mid-stream worker failover and the interruption measured at the display. These measurements cover different stages of playback.
+
 ### Aurora VM fault timing
 
 Use a disposable, network-isolated four-port Aurora QA clone with a confirmed boot, four vCPUs, no alert webhook and the QA MAC addresses in `os-image/tests/iptv-load.py`. The scripts generate multicast on loopback with TTL zero. Stage the compiled services separately so appliance services can continue running.

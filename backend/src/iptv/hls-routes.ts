@@ -227,28 +227,39 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     // Covers delayed ticket issuance during checkout, direct room updates
     // and other API workers. Only select the binding, never guest details.
     const viewer = tickets.viewer(ticket);
-    if (viewer?.tvId && !await db.roomTv.findFirst({
-      where: { id: viewer.tvId, resetId: null, tokenHash: { not: null }, room: { isActive: true, roomNumber: viewer.room, stayId: viewer.stayId } },
-      select: { id: true },
-    })) {
-      tickets.drop(ticket);
-      return reply.forbidden("This stay has ended.");
-    }
+    const authorised = async () => {
+      if (viewer?.tvId && !await db.roomTv.findFirst({
+        where: { id: viewer.tvId, resetId: null, tokenHash: { not: null }, room: { isActive: true, roomNumber: viewer.room, stayId: viewer.stayId } },
+        select: { id: true },
+      })) {
+        tickets.drop(ticket);
+        reply.forbidden("This stay has ended.");
+        return false;
+      }
+      if (held.phone) {
+        const access = await guestAccess(app, db, req.ip).catch(() => ({ ok: false as const, message: SIGN_IN }));
+        if (!access.ok || !access.phone || access.wifiSessionId !== viewer?.wifiSessionId || (access.codeId ?? undefined) !== viewer?.codeId || (access.roomNumber ?? "") !== viewer?.room) {
+          tickets.drop(ticket);
+          if (access.ok) await app.isolation?.record("playback", viewer?.room ?? "");
+          reply.code(403).send({ message: access.ok ? SIGN_IN : access.message });
+          return false;
+        }
+        tickets.verified(ticket);
+      }
+      return true;
+    };
+    if (!await authorised()) return;
     const { past } = held;
     if (past ? !(file === "index.m3u8" || (piece && Number(piece[1]) < past.to && Number(piece[1]) + Number(piece[2]) > past.from)) : !!piece) return reply.notFound();
-    if (held.phone) {
-      const access = await guestAccess(app, db, req.ip).catch(() => ({ ok: false as const, message: SIGN_IN }));
-      if (!access.ok || !access.phone || access.wifiSessionId !== viewer?.wifiSessionId || (access.codeId ?? undefined) !== viewer?.codeId || (access.roomNumber ?? "") !== viewer?.room) {
-        tickets.drop(ticket);
-        if (access.ok) await app.isolation?.record("playback", viewer?.room ?? "");
-        return reply.code(403).send({ message: access.ok ? SIGN_IN : access.message });
-      }
-      tickets.verified(ticket);
-    }
     if (file === "index.m3u8" && !past) {
+      const started = now();
       let result;
       try { result = await playlist(held.channelId); }
       catch { return reply.code(503).send({ message: UNAVAILABLE }); }
+      // A cold tune may wait for a second segment. A checkout or ticket
+      // expiry during that wait must not release the buffered playlist.
+      if (!tickets.check(ticket, req.ip)) return reply.forbidden();
+      if (now() - started >= 200 && !await authorised()) return;
       if (!result) {
         tickets.drop(ticket);
         return reply.notFound();

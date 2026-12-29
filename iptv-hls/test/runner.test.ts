@@ -115,6 +115,56 @@ describe("Runner", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it("shares one bounded wait and unblocks all viewers on the second long GOP", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    expect(r.waitForPlaylist("tv")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2500);
+    procs[1].segment(0, 2);
+    await vi.advanceTimersByTimeAsync(125);
+    const done = r.waitForPlaylist("tv");
+    expect(done).toBeInstanceOf(Promise);
+    expect(r.waitForPlaylist("tv")).toBe(done);
+    await vi.advanceTimersByTimeAsync(1875);
+    expect(r.state("tv")).toBe("starting");
+    procs[1].segment(1, 2);
+    await vi.advanceTimersByTimeAsync(125);
+    await done;
+    expect(r.status().channels[0]).toMatchObject({ state: "ready", source: B });
+    await r.stopAll();
+  });
+
+  it("releases the shared wait on timeout or stop without publishing a stalled backup", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    procs[1].segment(0, 2);
+    await vi.advanceTimersByTimeAsync(125);
+    const done = r.waitForPlaylist("tv");
+    await vi.advanceTimersByTimeAsync(2400);
+    await done;
+    const another = r.waitForPlaylist("tv");
+    expect(another).not.toBe(done);
+    expect(r.playlist("tv")).toBeUndefined();
+    await r.stopAll();
+    await another;
+    expect(r.state("tv")).toBe("stopped");
+  });
+
+  it.each([1000, 2000])("shortens a stable %i ms feed stall only with advancing backup", async step => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    for (let i = 0; i < 4; i++) {
+      for (const p of procs) p.segment(i, step / 1000);
+      await vi.advanceTimersByTimeAsync(step);
+    }
+    procs[1].segment(4, step / 1000);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(r.status().channels[0].source).toBe(A);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(r.status().channels[0].source).toBe(B);
+    await r.stopAll();
+  });
+
   it("keeps primary startup grace on traffic and closes the observer on primary output", async () => {
     const close = vi.fn();
     const runner = make({ arrival: () => ({ silent: () => false, close }), maxStandbys: 1 });
