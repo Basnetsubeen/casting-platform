@@ -31,6 +31,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://fleet:${FLEET_DB_PASSWORD}@fleet-db:5432/fleet
+      FLEET_REDIS_URL: ${FLEET_REDIS_URL:-}
       FLEET_SMTP_HOST: ${FLEET_SMTP_HOST:-}
       FLEET_SMTP_PORT: ${FLEET_SMTP_PORT:-587}
       FLEET_SMTP_FROM: ${FLEET_SMTP_FROM:-}

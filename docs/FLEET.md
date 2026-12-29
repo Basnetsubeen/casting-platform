@@ -6,6 +6,22 @@ Start with [gateway enrolment and remote support](GATEWAY_ENROLLMENT.md) and [As
 
 See [Guest service quality and OS release comparisons](SERVICE_QUALITY.md) for workflow measurements, trigger criteria and limits.
 
+## Device review and firmware coverage
+
+Open **Hotels → Devices**. Pick a location or type and search by hotel, room, device ID, model or version. The coverage bar counts all devices matching those filters. The numerator includes only devices with a reported version matching their configured target. Missing details, models without targets and unverified devices remain visible in the denominator. A revoked or silent hotel, an unavailable device manager or an unknown status prevents a match from being credited.
+
+Choose a coverage group to filter the list and its state counts. Select a row for the check time, hotel heartbeat, firmware details and suggested next steps. **Open room** takes you to the existing scoped controls. A device without a room links to its hotel. **Refresh** reads directly from PostgreSQL. The page polls every minute.
+
+Administrators can choose or clear a version under **Models and versions**. Review the scope before confirming. The target applies across the fleet for that model, including properties outside the current filters. This records a reporting expectation and writes the administrator, model, version or removal and outcome to the audit trail. It installs no firmware.
+
+### Optional shared inventory cache
+
+Leave `FLEET_REDIS_URL` empty for a PostgreSQL-only Fleet. For a shared hub, supply an authenticated `rediss://` URL from the deployment secret store to each Fleet API replica. Use a private endpoint with a trusted certificate, a dedicated account and a bounded, evictable database. The client uses GET and SET with expiration plus connection setup. Only loopback development endpoints accept `redis://`. Inside Compose, localhost refers to the API container. Do not expose a public Redis port. The controller runtime omits this dependency.
+
+Only the read-only device listing uses this cache. Every request authenticates and resolves current hotel membership and reporting eligibility in PostgreSQL. A change in the visible hotel set, access revision, revocation, report freshness, manager status, summary counters or firmware target changes the lookup key. Device details can lag up to ten seconds at the API. An API replica shares simultaneous identical queries. Each encrypted entry is bound to its scope and expires even if an older value is returned. A missing, unavailable or slow Redis service falls back to PostgreSQL. Sessions, approvals, guest access, controls and live media stay outside the cache. Clearing the URL and restarting the API disables it without a migration.
+
+For integration tests use a dedicated loopback PostgreSQL database named `fleet_scope_test` and an isolated Redis instance. Supply their URLs as `FLEET_SCOPE_TEST_URL` and `FLEET_TEST_REDIS` in the backend test environment. Run `npx vitest run test/fleet-devices.test.ts test/inventory-cache.test.ts test/fleet-sessions.test.ts` after migrating the disposable database.
+
 ## Health scores and early warnings
 
 Open **Hotels → Fleet health**. The score averages reporting hotels with usable evidence, giving each property equal weight. A brand selection or viewer grant limits the summary, service counts, filters and detail. Text search and status filters narrow the table only. Select **Below 80**, **Early warnings**, or **No score** to inspect a group. Select the same filter again to clear it.

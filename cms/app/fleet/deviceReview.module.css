@@ -1,0 +1,46 @@
+.review {
+  margin: 0 0 18px;
+  padding: clamp(14px, 2vw, 24px);
+  border-radius: 16px;
+  background: #122b3e;
+  color: #f8fcff;
+  container-type: inline-size;
+}
+.summary, .drawer header { display: flex; align-items: center; gap: 14px }
+.review .summary h2 { margin: 0; color: inherit; font-size: 18px }
+.summary strong { margin-left: auto; font: 500 clamp(24px, 4vw, 42px)/1 Georgia, serif }
+.review p { color: #c0d5e2; margin: 8px 0 0; font-size: 13px }
+.track { display: flex; border-radius: 5px; height: 7px; overflow: hidden; background: #345267; margin: 20px 0 14px }
+.review [data-policy=aligned] { --tone:#57dbbc }
+.review [data-policy=drift] { --tone:#ffae83 }
+.review [data-policy=unassigned] { --tone:#a6c6ff }
+.review [data-policy=missing] { --tone:#f7d378 }
+.review [data-policy=unverified] { --tone:#c1bdd7 }
+.track span { background: var(--tone) }
+.picks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px }
+.picks button {
+  display: grid; align-items: center; grid-template-columns: 1fr auto;
+  background: #1d3a4e; border: 1px solid #385a71; color: white; padding: 12px;
+  border-radius: 10px; text-align: left; cursor: pointer; font: inherit;
+}
+.picks span { grid-column: 1 / -1; color: var(--tone); font-size: 13px }
+.picks b { font-size: 21px; font-weight: 550; font-variant-numeric: tabular-nums }
+.picks button:hover, .picks button[aria-pressed=true], .picks button:focus-visible { border-color: var(--tone); background: #284d64 }
+.picks button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--tone) }
+.drawer { color: #172e43; border: 0; width: min(470px, 100vw); max-width: 100%; max-height: 100dvh; height: 100dvh; padding: 0; margin: 0 0 0 auto; overflow-y: auto }
+.drawer::backdrop { background: rgb(8 24 43 / 48%) }
+.drawer > div { padding: clamp(20px, 3vw, 32px); min-height: 100%; overflow-wrap: anywhere }
+.drawer header { color: #11645d; font-weight: 600; justify-content: space-between }
+.drawer h2 { margin: 22px 0 6px; font-size: 28px }
+.drawer dl { font-size: 14px }
+.drawer dl div { display: grid; grid-template-columns: 36% 1fr; gap: 8px; padding: 11px 0; border-bottom: 1px solid #dde6ec }
+.drawer dd { margin: 0; text-align: right; font-weight: 550 }
+.drawer p, .drawer dt { color: #51697b }
+.drawer ol { padding-left: 21px; margin-bottom: 24px }
+.drawer li { line-height: 1.5; margin-bottom: 9px }
+@container (max-width: 740px) {
+  .picks { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .picks button:last-child { grid-column: span 2 }
+  .picks button { padding: 8px 10px }
+  .summary > svg { display: none }
+}

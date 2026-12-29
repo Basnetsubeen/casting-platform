@@ -16,6 +16,7 @@ import { record,registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
 import { registerAlertRules } from "./alert-rules.js";
+import type { InventoryCache } from "./inventory-cache.js";
 import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
@@ -123,7 +124,7 @@ function guard(write: boolean) {
   };
 }
 
-export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: DeviceTrust) {
+export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: DeviceTrust, cache?: InventoryCache) {
   app.decorate("fleetDb", db);
   const read = { preHandler: guard(false) },
     manage = { preHandler: guard(true) };
@@ -134,7 +135,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
   registerBrief(app,db,true,guard(false));
   registerImprovements(app,db,guard(false),guard(true));
   registerDirectory(app,db,guard(false));
-  registerDevices(app, db, guard(false), guard(true));
+  registerDevices(app, db, guard(false), guard(true), cache);
   registerUnits(app, db, guard(true));
   registerRelease(app, db, guard(true));
   registerAuditExport(app, db, guard(true));
