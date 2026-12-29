@@ -915,6 +915,40 @@ model FleetRelease {
   changedAt DateTime
 }
 
+/// Central defaults for hotel iPads. A retired rule keeps its revision.
+model FleetDevicePolicy {
+  scope String @id
+  revision Int
+  enabled Boolean
+  tv Boolean
+  radio Boolean
+  cast Boolean
+  maxOverdue Int
+  updatedAt DateTime
+  updatedBy String
+}
+
+model FleetReview {
+  id String @id
+  kind String
+  target String
+  openKey String? @unique
+  plan Json
+  reason String
+  requesterId String
+  requester String
+  requesterStamp String
+  reviewer String?
+  note String?
+  state String
+  created DateTime @default(now())
+  expires DateTime
+  decided DateTime?
+  taskId String? @unique
+  @@index([state, created])
+  @@index([created])
+}
+
 model FleetFirmware {
   model     String   @id
   version   String

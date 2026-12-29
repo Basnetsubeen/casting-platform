@@ -15,7 +15,7 @@ import { providersFromEnv, publicOrigin } from "../oidc.js";
 import {registerSignInProtection,turnstileConfig} from "./sign-in-protection.js";
 import { registerSsoRoutes } from "../sso-routes.js";
 import { registerAudit } from "../audit.js";
-import { inventoryCache } from "./inventory-cache.js";
+import { inventoryCache, localInventoryCache } from "./inventory-cache.js";
 import { registerFleet } from "./routes.js";
 import { registerSite } from "./site.js";
 import { registerShield } from "../shield.js";
@@ -43,7 +43,10 @@ registerSessions(app,prisma,origin);
 registerUserRoutes(app, { fleet: true, mfaKey: key, sso: providers.length > 0 });
 registerSsoRoutes(app, { providers, mfaKey: key, publicUrl:origin,siteKey:challenge?.siteKey });
 const trust = loadDeviceTrust(process.env);
-registerFleet(app, prisma, trust, await inventoryCache(app, process.env.FLEET_REDIS_URL, secret));
+const cache = process.env.FLEET_LOCAL_SOCKET_CACHE === "1"
+  ? await localInventoryCache(app, secret)
+  : await inventoryCache(app, process.env.FLEET_REDIS_URL, secret);
+registerFleet(app, prisma, trust, cache);
 registerSite(app, prisma);
 app.get("/health", async () => ({ ok: true }));
 app.setErrorHandler((cause, req, reply) => {

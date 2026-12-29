@@ -17,6 +17,7 @@ import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
 import { registerAlertRules } from "./alert-rules.js";
 import type { InventoryCache } from "./inventory-cache.js";
+import { registerAdminCentre } from "./admin-centre.js";
 import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
@@ -136,6 +137,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
   registerImprovements(app,db,guard(false),guard(true));
   registerDirectory(app,db,guard(false));
   registerDevices(app, db, guard(false), guard(true), cache);
+  registerAdminCentre(app, db, guard(true), cache);
   registerUnits(app, db, guard(true));
   registerRelease(app, db, guard(true));
   registerAuditExport(app, db, guard(true));
@@ -286,8 +288,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
     // Serialize only reports for this property, including key changes. Never
     // read the full room inventory unless the device manager has gone quiet.
     const updated = await db.$transaction(async tx => {
-      const [last] = await tx.$queryRaw<{ supportHeldAt: Date | null; supportEvidenceAt: Date | null; healthWindow: unknown; prior: unknown; previous: typeof parsed.data.devices }[]>`
-        SELECT "supportHeldAt", "supportEvidenceAt", "healthWindow", "healthReport"->'journeys' AS prior, CASE WHEN ${parsed.data.devices === null}
+      const [last] = await tx.$queryRaw<{ supportHeldAt: Date | null; supportEvidenceAt: Date | null; healthSimulated: boolean; healthWindow: unknown; prior: unknown; previous: typeof parsed.data.devices }[]>`
+        SELECT "supportHeldAt", "supportEvidenceAt", "healthSimulated", "healthWindow", "healthReport"->'journeys' AS prior, CASE WHEN ${parsed.data.devices === null}
           THEN inventory->'devices' END AS previous
         FROM "FleetHotel" WHERE id=${id} AND "keyHash"=${keyHash}
           AND (captured IS NULL OR captured < ${captured}) FOR UPDATE`;
@@ -295,31 +297,35 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
       const counts = inventory(parsed.data, last.previous);
       const scores = assess(parsed.data.signals, counts, last.healthWindow, received.getTime());
       const sample=parsed.data.quality;
+      // A restarted reporter first negotiates extensions with a minimal inventory.
+      // Keep simulated sites out of live scores and containment until a fresh sample.
+      const simulated = !!(parsed.data.signals?.simulated || sample?.simulated || parsed.data.journeys?.simulated ||
+        (scores.healthScore == null && last.healthSimulated));
+      scores.healthSimulated = simulated;
       const recent=sample && sample.at<=+received+10000 && +received-sample.at<=90000;
       const sec = parsed.data.security;
       const current = sec && +received-sec.at <= 90000 && sec.at <= +received+10000;
       const scored = parsed.data.casting ? { ...scores.healthReport, casting: { ...parsed.data.casting,
-        ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scores.healthReport;
-      const known = parsed.data.uptime ? { ...scored, uptime: { ...parsed.data.uptime, ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scored;
+        ...(simulated ? { simulated: true } : {}) } } : scores.healthReport;
+      const known = parsed.data.uptime ? { ...scored, uptime: { ...parsed.data.uptime, ...(simulated ? { simulated: true } : {}) } } : scored;
       const gate = parsed.data.gateway;
       const wrong = parsed.data.causes;
       const withGateway = gate && +received-gate.at <= 90000 && gate.at <= +received+10000 ? { ...known, gateway: gate } : known;
       const withCauses = wrong && wrong.at <= +received + 10000 ? { ...withGateway, causes: wrong } : withGateway;
       const reportBase = current ? { ...withCauses, security: sec } : withCauses;
       const baseHealth=recent ? {...reportBase,quality:{...sample,
-        ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:reportBase;
+        ...(simulated?{simulated:true}:{})}}:reportBase;
       // Replace the whole window. Polling twice cannot increment totals.
       // Keep room details out of the fleet-wide comparison query.
       const j=parsed.data.journeys;
       const fresh=j && j.at<=+received+10000 && +received-j.at<=90000;
       const reading=fresh?{at:j.at,paths:j.paths,retryEnabled:j.retryEnabled,...(j.profile && {profile:j.profile}),
-        ...(parsed.data.signals?.simulated || parsed.data.quality?.simulated || j.simulated?{simulated:true as const}:{})}:undefined;
-      const response = current && !parsed.data.signals?.simulated && !sample?.simulated && !j?.simulated
+        ...(simulated?{simulated:true as const}:{})}:undefined;
+      const response = current && !simulated
         ? await contain(tx, id, sec, received, last) : {};
       const healthReport = { ...baseHealth, ...(reading && { journeys: reading }),
         ...(last.supportHeldAt && response.supportEvidenceAt && sec?.suspicious === 0 && sec.changed === 0 && sec.firewall === "drop" && { supportVerified: true }) };
       if(reading){
-        const simulated=!!reading.simulated;
         if(parsed.data.history) await saveHours(tx,id,simulated,parsed.data.history);
         await guestDrops(tx,id,last.prior,reading,received);
       }
@@ -340,7 +346,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
       });
       const newest = parsed.data.usage;
       if (newest && newest.at <= +received + 10000 && +received - newest.at <= 600000)
-        await saveUsage(tx, id, newest, { score: scores.healthScore ?? null, delay: "gateway" in withGateway ? gate!.latencyMs : null }, !!parsed.data.signals?.simulated);
+        await saveUsage(tx, id, newest, { score: scores.healthScore ?? null, delay: "gateway" in withGateway ? gate!.latencyMs : null }, simulated);
       const place = await tx.fleetHotel.findUnique({ where: { id }, select: { units: true } });
       return { count: result.count, license, standards: fingerprint(await standardFor(tx, place?.units ?? [])), updates: await chosenRelease(tx, { id, units: place?.units ?? [] }) };
     });

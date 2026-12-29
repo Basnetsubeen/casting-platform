@@ -21,6 +21,13 @@ it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and all s
  const rows=Array.from({length:2000},(_,i)=>({id:brand+i,name:"Test "+i,rooms:200,region:"Test",brand,keyHash:"fixture",received:new Date(),flagged:["feeds"],forecastKeys:["feeds"],healthScore:92,serviceChecks:report.services.map(s=>s.id+":"+s.state),healthReport:report}));
  try {
   for(let i=0;i<2000;i+=100)await db.fleetHotel.createMany({data:rows.slice(i,i+100)});
+  const admin=bearer((await tokenFor("ADMINISTRATOR")).token);
+  const startAdmin=performance.now();
+  const overview=await app.inject({url:"/api/fleet/admin-centre?q="+brand,headers:admin});
+  expect(overview.json()).toMatchObject({total:2000,size:25});
+  expect(overview.json().rows).toHaveLength(25);
+  expect(overview.body.length).toBeLessThan(35000);
+  console.log("Admin centre across 2000 hotels in ms",Math.round(performance.now()-startAdmin));
   const began=performance.now();
   const comparison=await app.inject({url:"/api/fleet/journeys?service=wifi&q="+brand,headers});
   expect(comparison.json()).toMatchObject({total:2000,reporting:2000,failed:2000,confirmed:18000,recovered:4000});

@@ -7,6 +7,7 @@ import { Icon, type IconName } from "../components/icons";
 /** The hub's products and their pages, in the same order as the hotel console. */
 export const MENU: [product: string, icon: IconName, pages: string[]][] = [
   ["Hotels", "home", ["Hotels", "Monthly report", "Devices", "Organisation", "Standards"]],
+  ["Admin centre", "layers", ["Admin centre"]],
   ["Casting", "cast", ["Casting"]],
   ["Guest gateway", "discover", ["Guest Wi-Fi", "Guest experience"]],
   ["Security", "shield", ["Security", "Sign-in & SSO", "Active sessions", "Gateways"]],
@@ -14,7 +15,7 @@ export const MENU: [product: string, icon: IconName, pages: string[]][] = [
   ["Management", "users", ["Site access", "My VPN", "Users", "Audit log"]],
 ];
 export const HASH: Record<string, string> = {
-  Hotels: "#hotels", "Monthly report": "#report", Devices: "#devices", Organisation: "#organisation", Standards: "#standards", Casting: "#casting", "Guest Wi-Fi": "#wifi", "Guest experience": "#journeys", "Guest history": "#history",
+  "Admin centre": "#admin-centre", Hotels: "#hotels", "Monthly report": "#report", Devices: "#devices", Organisation: "#organisation", Standards: "#standards", Casting: "#casting", "Guest Wi-Fi": "#wifi", "Guest experience": "#journeys", "Guest history": "#history",
   Security: "#security", "Sign-in & SSO": "#sign-in", "Active sessions":"#sessions", Gateways: "#gateways", "Service quality": "#quality", Availability: "#availability", "Alert rules": "#alerts", Automation: "#automation", "Improvement lab": "#improvements", "Bulk publish": "#publish", "System updates": "#updates",
   "Site access": "#access", "My VPN": "#vpn", Users: "#users", "Audit log": "#audit",
 };

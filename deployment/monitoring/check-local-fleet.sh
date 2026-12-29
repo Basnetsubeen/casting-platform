@@ -20,23 +20,40 @@ done
 http() { curl --noproxy '*' --connect-timeout 3 --max-time 10 -sS "$@"; }
 http -f "$base/fleet" -o /dev/null
 http -f "$base/casting-api/health" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'
-[[ $(http -o /dev/null -w '%{http_code}' "$base/casting-api/api/fleet/sessions") == 401 ]] || {
-  echo 'Expected a sign-in requirement on the session dashboard API' >&2
-  exit 1
-}
+for endpoint in sessions admin-centre devices; do
+  [[ $(http -o /dev/null -w '%{http_code}' "$base/casting-api/api/fleet/$endpoint") == 401 ]] || {
+    echo "Expected anonymous access to $endpoint to be denied" >&2
+    exit 1
+  }
+done
+if docker exec "$api" sh -c 'test "$FLEET_LOCAL_SOCKET_CACHE" = 1'; then
+  [[ $(docker inspect -f '{{.HostConfig.NetworkMode}}' "$project-fleet-cache-1") == none ]]
+  docker exec -i "$api" node --input-type=module <<'JS'
+import { readFileSync } from "node:fs";
+import { Redis } from "ioredis";
+const cache = new Redis({ path: "/run/fleet-cache/redis.sock", lazyConnect: true,
+  password: readFileSync("/run/secrets/fleet-cache", "utf8").trim(),
+  connectTimeout: 1000, commandTimeout: 1000, retryStrategy: () => null });
+try {
+  await cache.connect();
+  if (await cache.ping() !== "PONG") throw Error("Redis did not respond");
+  console.log("Authenticated Redis socket ready. No cache network.");
+} finally { cache.disconnect(); }
+JS
+fi
 # Check every expected source, including one outside the simulator network.
 readiness=$(docker exec -i "$db" psql -X -U fleet -d fleet -v ON_ERROR_STOP=1 -Atq <<'SQL'
 BEGIN READ ONLY;
 SELECT count(*) FROM "_prisma_migrations"
-WHERE migration_name='20270108100000_fleet_sessions' AND finished_at IS NOT NULL AND rolled_back_at IS NULL;
+WHERE migration_name IN ('20270108100000_fleet_sessions','20270109100000_fleet_admin_centre') AND finished_at IS NOT NULL AND rolled_back_at IS NULL;
 SELECT count(*) FROM "FleetHotel"
 WHERE id IN ('test-sydney','test-perth','localhost-controller')
   AND received BETWEEN (now() AT TIME ZONE 'UTC') - interval '2 minutes' AND (now() AT TIME ZONE 'UTC');
 COMMIT;
 SQL
 )
-if [[ "$readiness" != $'1\n3' ]]; then
-  echo "Expected the session migration and three recent heartbeats. Check local reporters and retry after two minutes." >&2
+if [[ "$readiness" != $'2\n3' ]]; then
+  echo "Expected both Fleet migrations and three recent heartbeats. Check local reporters and retry after two minutes." >&2
   exit 1
 fi
-echo 'Fleet ready. Console, API, session protection, migration and all three local heartbeats passed.'
+echo 'Fleet ready. Console, API, protected APIs, migrations and all three local heartbeats passed.'

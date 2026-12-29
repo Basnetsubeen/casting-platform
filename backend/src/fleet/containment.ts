@@ -16,6 +16,17 @@ export async function contain(
   const reason = sample.suspicious ? "Suspicious process" :
     sample.firewall === "changed" ? "Default firewall protection missing" : null;
   if (!reason || previous.supportHeldAt) return { supportEvidenceAt };
+  await revokeSupport(tx,id,received,reason,"system",sample.at);
+  return { supportEvidenceAt, supportHeldAt: received, supportHoldReason: reason,
+    accessRevision: { increment: 1 } };
+}
+
+export async function holdSupport(tx: Prisma.TransactionClient,id:string,received:Date,reason:string,actor:string) {
+  await revokeSupport(tx,id,received,reason,actor);
+  await tx.fleetHotel.update({where:{id},data:{supportHeldAt:received,supportHoldReason:reason,accessRevision:{increment:1}}});
+}
+
+async function revokeSupport(tx:Prisma.TransactionClient,id:string,received:Date,reason:string,actor:string,observed=+received) {
   const cancelled = await tx.fleetTask.updateMany({
     where: { hotelId: id, slot: id, state: "queued" },
     data: { slot: null, state: "cancelled", outcome: "Remote support suspended by security policy.", finished: received },
@@ -23,11 +34,9 @@ export async function contain(
   const ended = await tx.supportPeer.updateMany({
     where: { hotelId: id, engineer: { not: null }, revoked: false }, data: { revoked: true },
   });
-  await tx.auditEvent.create({ data: { username: "system", method: "CONTAIN",
+  await tx.auditEvent.create({ data: { username: actor, method: "CONTAIN",
     route: "/fleet/security/hold", status: 200,
-    target: JSON.stringify({ site: id, reason, cancelled: cancelled.count, ended: ended.count, observed: sample.at }) } });
-  return { supportEvidenceAt, supportHeldAt: received, supportHoldReason: reason,
-    accessRevision: { increment: 1 } };
+    target: JSON.stringify({ site: id, reason, cancelled: cancelled.count, ended: ended.count, observed }) } });
 }
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;

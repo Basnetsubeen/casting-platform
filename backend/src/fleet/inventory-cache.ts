@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
-import type { Redis } from "ioredis";
+import { readFileSync } from "node:fs";
+import type { Redis, RedisOptions } from "ioredis";
 import type { FastifyInstance } from "fastify";
 
 const TTL = 10_000;
@@ -75,11 +76,24 @@ export async function inventoryCache(app: FastifyInstance, raw: string | undefin
       !url.password || url.search || url.hash || !/^\/(?:\d+)?$/.test(url.pathname || "/")) {
     throw Error("Use an authenticated rediss endpoint or a local Redis test socket.");
   }
-  const { Redis } = await import("ioredis");
-  const store = new Redis({
+  return connect(app, secret, {
     host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 6379),
     username: decodeURIComponent(url.username) || undefined, password: decodeURIComponent(url.password),
     db: Number(url.pathname.slice(1)), tls: url.protocol === "rediss:" ? { rejectUnauthorized: true } : undefined,
+  });
+}
+
+export function localInventoryCache(app: FastifyInstance, secret: string) {
+  return connect(app, secret, {
+    path: "/run/fleet-cache/redis.sock",
+    password: readFileSync("/run/secrets/fleet-cache", "utf8").trim(),
+  });
+}
+
+async function connect(app: FastifyInstance, secret: string, endpoint: RedisOptions) {
+  const { Redis } = await import("ioredis");
+  const store = new Redis({
+    ...endpoint,
     connectTimeout: 500, commandTimeout: 80, maxRetriesPerRequest: 0,
     enableOfflineQueue: false, autoResendUnfulfilledCommands: false,
     retryStrategy: attempt => Math.min(30_000, 500 * 2 ** Math.min(6, attempt - 1)),

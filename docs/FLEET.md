@@ -6,6 +6,18 @@ Start with [gateway enrolment and remote support](GATEWAY_ENROLLMENT.md) and [As
 
 See [Guest service quality and OS release comparisons](SERVICE_QUALITY.md) for workflow measurements, trigger criteria and limits.
 
+## Fleet admin centre
+
+Open **Admin centre** at `/fleet#admin-centre` with a Fleet administrator account. It refreshes every minute. It uses Fleet reports and local identity records. It does not require a Microsoft tenant.
+
+* **Overview** scores active admin MFA enrolment (20), availability of at least two unlocked MFA administrators (10), measured sign-in checks below the incident thresholds (15), a default-deny firewall (20), clean process and file checks with no support hold (20), and verified recovery (15). Each control earns its weight multiplied by the fraction passing. The total rounds down. Site checks include enrolled, non-simulated hotels. Missing readings and heartbeats older than three minutes cannot earn credit. With no live sites there is no score. Use this operational indicator to prioritise checks. It does not certify regulatory compliance.
+* **Compliance** filters reports by hotel, region and status. A missing policy is unassigned. Without a current report, an enrolled iPad and reported defaults, an assigned hotel is unverified. Drift means different TV, radio or casting defaults, or an overdue percentage above the policy limit. Device faults and security observations appear separately. Check a hotel's reported defaults before requesting a correction. A correction cannot fix a tablet that is offline.
+* **Device policies** sets a baseline for all enrolled hotels or a branch of the organisation. The closest enabled ancestor wins. Retiring a policy restores inheritance. A policy approval changes the check only. Individual iPad media changes at a managed hotel require a separate reviewed correction. Published room overrides remain in place. TV and receiver firmware targets and network standards keep their own workflows.
+* **Approvals** records a reason, the proposed settings, the original settings, both identities and decision notes. Another active MFA administrator must decide within 30 minutes. The author can withdraw. The list shows up to 50 open requests followed by 25 recent decisions or expirations. Use Audit log for older actions. A correction waits up to 90 seconds for pickup and 120 seconds for acknowledgement. A changed hotel, policy, licence or administrator can prevent delivery. Check the next report before retrying an unconfirmed result.
+* A reviewed **support hold** cancels queued operations and revokes engineer VPN grants on the selected live site. Already claimed actions may complete. Release under Security requires a new verified clean report and an incident ticket. Simulated sites cannot receive manual holds.
+
+To undo an applied policy, submit the prior settings as another revision, then request corrections only for the hotels to revert. Before rolling back the Fleet software, drain or cancel pending device changes. Keep the additive tables for audit history. Older releases do not enforce these policies, so restrict direct edits while running an older release.
+
 ## Device review and firmware coverage
 
 Open **Hotels → Devices**. Pick a location or type and search by hotel, room, device ID, model or version. The coverage bar counts all devices matching those filters. The numerator includes only devices with a reported version matching their configured target. Missing details, models without targets and unverified devices remain visible in the denominator. A revoked or silent hotel, an unavailable device manager or an unknown status prevents a match from being credited.
@@ -13,6 +25,12 @@ Open **Hotels → Devices**. Pick a location or type and search by hotel, room, 
 Choose a coverage group to filter the list and its state counts. Select a row for the check time, hotel heartbeat, firmware details and suggested next steps. **Open room** takes you to the existing scoped controls. A device without a room links to its hotel. **Refresh** reads directly from PostgreSQL. The page polls every minute.
 
 Administrators can choose or clear a version under **Models and versions**. Review the scope before confirming. The target applies across the fleet for that model, including properties outside the current filters. This records a reporting expectation and writes the administrator, model, version or removal and outcome to the audit trail. It installs no firmware.
+
+### Local socket cache
+
+For a local single-host Fleet, set `LOCAL_FLEET_DIR` to an absolute private directory outside the repository. Run `sh deployment/monitoring/init-local-fleet-cache.sh` once. Keep both generated files private. The script refuses to overwrite existing credentials. Add `-f deployment/monitoring/local-fleet-redis.yml` after the Fleet Compose file when starting or stopping the stack. Start `fleet-cache` first. The installed localhost launcher already includes this configuration.
+
+The local Redis service has no network, no disk persistence, a 64 MiB eviction limit and an authenticated Unix socket. Only the API and cache mount its volume. The API can fall back to PostgreSQL while Redis reconnects. The socket configuration takes precedence over `FLEET_REDIS_URL`. To disable it, remove the socket override and recreate the API and any simulators sharing its network namespace. Keep database volumes in place. The local smoke check is `bash deployment/monitoring/check-local-fleet.sh`. It checks session, device and admin access gates, two migrations, the cache when enabled, simulator network attachment and fresh heartbeats for all three local sources.
 
 ### Optional shared inventory cache
 

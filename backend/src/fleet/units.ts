@@ -104,6 +104,9 @@ export function registerUnits(app: FastifyInstance, db: PrismaClient, manage: Ch
     if ([...units.values()].some((u) => u.parentId === id) || await tx.fleetHotel.count({ where: { unitId: id } })) throw new Refused(409, "Move everything out of it first.");
     const people = (await app.users.list()).filter((u) => u.fleetUnits.includes(id)).length;
     if (people) throw new Refused(409, `${people} ${people === 1 ? "account is" : "accounts are"} limited to it. Change ${people === 1 ? "that account" : "those accounts"} first.`);
+    if (await tx.fleetDevicePolicy.count({ where:{scope:id,enabled:true} }))
+      throw new Refused(409, "Retire the device policy before removing the unit.");
+    await tx.fleetDevicePolicy.deleteMany({where:{scope:id}});
     await tx.fleetStandard.deleteMany({ where: { unitId: id } });
     await tx.fleetAlertRule.deleteMany({ where: { unitId: id } });
     await tx.fleetUnit.delete({ where: { id } });

@@ -22,7 +22,8 @@ it("attributes only verified automatic recoveries to known rooms, omitting secre
   const journeys = meter.fleet(rooms)!;
   expect(journeys.events).toContainEqual({ path: "iptv", room: "201", at: now, result: "recovered" });
   expect(journeys.events).toContainEqual({ path: "cast", room: null, at: now, result: "failed" });
-  expect(JSON.stringify(journeys)).not.toMatch(/private-ticket|404|other/);
+  // Match the room string. Epoch milliseconds can also contain the digits 404.
+  expect(JSON.stringify(journeys)).not.toMatch(/private-ticket|"404"|other/);
   const data = {
     version: 1,
     rooms,

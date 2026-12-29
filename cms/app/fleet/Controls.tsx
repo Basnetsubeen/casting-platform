@@ -39,6 +39,7 @@ type Props = {
 };
 const verbs: Record<string, string> = {
   routing:"NAT and routing",
+  alignment: "Reviewed iPad defaults",
   repair: "Automatic recovery",
   publish: "Publication",
   rollback: "Rollback",

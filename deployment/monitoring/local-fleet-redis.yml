@@ -1,0 +1,22 @@
+# Optional local-only add-on to docker-compose.fleet.yml.
+# Generate both files under a private directory outside the repository first.
+services:
+  fleet-api:
+    environment:
+      FLEET_LOCAL_SOCKET_CACHE: "1"
+    volumes:
+      - "fleet-cache:/run/fleet-cache:ro"
+      - "${LOCAL_FLEET_DIR:?Set LOCAL_FLEET_DIR}/private/fleet-cache/password:/run/secrets/fleet-cache:ro"
+  fleet-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    network_mode: none
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 160m
+    command: ["redis-server", "/run/redis.conf"]
+    volumes:
+      - "${LOCAL_FLEET_DIR:?Set LOCAL_FLEET_DIR}/private/fleet-cache/redis.conf:/run/redis.conf:ro"
+      - "fleet-cache:/data"
+volumes:
+  fleet-cache: {}
