@@ -20,11 +20,17 @@ describe.skipIf(!url)("the headend on PostgreSQL", () => {
   const db = new PrismaClient({ datasourceUrl: url });
   // Stands in for the host service: accepts settings, unless told to refuse, and serves a guide.
   const seen = { config: null as any, refuse: "", guide: {} as object, puts: 0 };
+  let delayStatus: ((release: () => void) => void) | undefined;
   const host = createServer((req, res) => {
     let text = ""; req.on("data", (c) => (text += c)).on("end", () => {
       const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
       if (req.url === "/config") { if (seen.refuse) return send(400, { message: seen.refuse }); seen.puts++; seen.config = JSON.parse(text); return send(200, { config: seen.config }); }
       if (req.url === "/guide") return send(200, seen.guide);
+      if (delayStatus && req.url === "/status") {
+        const hold = delayStatus;
+        delayStatus = undefined;
+        return hold(() => send(200, { revision: "", inputs: [] }));
+      }
       return send(200, { revision: seen.config?.revision ?? "", inputs: [] });
     });
   });
@@ -105,6 +111,22 @@ describe.skipIf(!url)("the headend on PostgreSQL", () => {
     const { revision } = await readHeadend(db), puts = seen.puts;
     await headend.reconcile(); expect(seen.puts).toBe(puts);
     seen.config = null; await headend.reconcile(); expect(seen.config.revision).toBe(revision);
+  });
+
+  it("does not replay an older configuration over an edit while the status request is in flight", async () => {
+    const old = await readHeadend(db);
+    const paused = new Promise<() => void>(resolve => { delayStatus = resolve; });
+    const recovery = headend.reconcile();
+    const release = await paused;
+    try {
+      const edit = await call("PUT", "/api/headend", { version: old.version, output: { ttl: 7 }, inputs: old.inputs });
+      expect(edit.statusCode).toBe(200);
+    } finally {
+      release();
+      await recovery;
+    }
+    expect(seen.config.revision).toBe((await readHeadend(db)).revision);
+    expect(seen.config.output.ttl).toBe(7);
   });
 
   it("takes a channel off the TVs, the lineup and the guide together", async () => {

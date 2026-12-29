@@ -24,6 +24,8 @@ const NAMES: [RegExp, string][] = [
   [/^\/meeting-rooms\/([^/]+)$/, "Changed whether $1 is a meeting room"], [/^\/admin\/films/, "+ a film"], [/^\/ops\/orders\//, "Moved a room order on"], [/^\/ops\/message-templates/, "+ a message template"], [/^\/ops\/guest-groups\/[^/]+\/message/, "Messaged a guest group"], [/^\/ops\/guest-groups/, "+ a guest group"],
   [/^\/screens\/[^/]+\/code/, "Made a code for a lobby screen"], [/^\/screens/, "+ a lobby screen"], [/^\/screen-shows/, "+ a lobby show"], [/^\/screen-alert/, "Changed the urgent message on lobby screens"],
   [/^\/device-tasks/, "+ a waiting TV action"], [/^\/hotel-time/, "Changed the hotel’s time zone"],
+  [/^\/auth\/sso\/[^/]+\/start$/, "Started single sign-on"],
+  [/^\/auth\/refresh$/, "Renewed a session"], [/^\/auth\/logout$/, "Signed out"],
   [/^\/auth\/(login|waiting)$/, "Sign-in"], [/^\/auth\/password$/, "Changed own password"],
   [/^\/auth\/passkeys\/start$/, "Asked to add a passkey"], [/^\/auth\/passkeys\/only$/, "Changed whether codes sign them in"], [/^\/auth\/passkeys(\/[^/]+)?$/, "Added or removed a passkey"],
   [/^\/users\/[^/]+\/mfa\/reset$/, "Reset a user’s authenticator"], [/^\/users\/[^/]+\/password$/, "Set a user’s password"], [/^\/users\/[^/]+\/unlock$/, "Unlocked a user"], [/^\/users/, "+ a user"],

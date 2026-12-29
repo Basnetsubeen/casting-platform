@@ -36,6 +36,7 @@ export function buildApp(host: Host) {
   const app = Fastify({ bodyLimit: 2 * 1024 * 1024 });
   void app.register(sensible);
   const { engine } = host;
+  let saving = false;
   let search: ScanState | null = null;
   const message = (e: z.ZodError) => e.issues[0]?.message ?? "Check the settings";
 
@@ -45,9 +46,16 @@ export function buildApp(host: Host) {
     if (!parsed.success) return reply.badRequest(message(parsed.error));
     const busy = search?.running ? search.tuner : null;
     if (busy && parsed.data.inputs.some((i) => i.enabled && i.source.type === "tuner" && i.source.adapter === busy.adapter && i.source.frontend === busy.frontend)) return reply.conflict("A channel search is using that tuner. Stop it first.");
-    await host.save(parsed.data);
-    await engine.apply(parsed.data);
-    return { config: parsed.data };
+    // The storage helper uses a single staging file. Never overlap two writes.
+    if (saving) return reply.conflict("Another headend change is being saved. Retry shortly.");
+    saving = true;
+    try {
+      await host.save(parsed.data);
+      await engine.apply(parsed.data);
+      return { config: parsed.data };
+    } finally {
+      saving = false;
+    }
   });
   app.get<{ Params: { id: string } }>("/inputs/:id/history", async (req, reply) => engine.history(req.params.id) ?? reply.notFound());
   app.get("/guide", async () => engine.guide());

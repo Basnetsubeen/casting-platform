@@ -9,7 +9,7 @@ import { zodMessage } from "../zod-message.js";
 import { NotFound } from "../tv/store.js";
 import { checkFile } from "./sniff.js";
 import type { MediaStore, Playlist } from "./store.js";
-import { UploadError, type Uploads } from "./uploads.js";
+import { syncDirectory, UploadError, type Uploads } from "./uploads.js";
 import { mediaUsage } from "./usage.js";
 
 declare module "fastify" {
@@ -146,6 +146,8 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; c
       await rename(done.path, path);
       const title = parsed.data.title ?? (done.name.replace(/\.[^.]*$/, "").trim() || done.name).slice(0, 120);
       try {
+        // Do not commit a library row until its final filename is durable.
+        await syncDirectory(dir);
         const item = await app.media.createUploaded({ id: itemId, title, type: check.kind, fileName: done.name, mime: check.mime, bytes: done.size });
         return reply.code(201).send({ item, warnings: check.warnings });
       } catch (error) {

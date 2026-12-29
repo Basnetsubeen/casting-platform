@@ -689,6 +689,10 @@ setInterval(() => {
 
 // Landing Page APIs
 const landingPageUpdateSchema = z.object({
+  // Only editable text and presentation belong here. The page owns step order and identity.
+  instructionEdits: z.array(instructionSchema.pick({ title: true, description: true, iconType: true })
+    .extend({ id: z.string().min(1) })).refine(rows =>
+      new Set(rows.map(row => row.id)).size === rows.length, "Duplicate casting instruction").optional(),
   castProgram:castProgram.optional(),
   hotelName: z.string().optional(),
   subtitle: z.string().optional(),
@@ -782,20 +786,14 @@ app.put(
     const parsed = landingPageUpdateSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    let landingPage = await prisma.hotelLandingPage.findFirst();
-    if (!landingPage) {
-      landingPage = await prisma.hotelLandingPage.create({
-        data: {
-          hotelName: "Welcome to Hotel",
-          subtitle: "Your Stay Awaits",
-          welcomeTitle: "Welcome",
-        },
-      });
-    }
-
-    const {castProgram:program,...fields}=parsed.data;
-    const pageId=landingPage.id;
-    return prisma.$transaction(async tx=>{
+    const { castProgram: program, instructionEdits = [], ...fields } = parsed.data;
+    return prisma.$transaction(async tx => {
+      const page = await tx.hotelLandingPage.findFirst({ select: { id: true } }) ??
+        await tx.hotelLandingPage.create({
+          data: { hotelName: "Welcome to Hotel", subtitle: "Your Stay Awaits", welcomeTitle: "Welcome" },
+          select: { id: true },
+        });
+      const pageId = page.id;
       if(program){
         const local=program.slides.filter(s=>s.url.startsWith("/media/files/"));
         if(local.length){
@@ -804,6 +802,12 @@ app.put(
             throw app.httpErrors.badRequest("Select active uploads with the correct media type.");
         }
         await tx.siteConfig.upsert({where:{id:castProgramKey},create:{id:castProgramKey,payload:program},update:{payload:program}});
+      }
+      // A step may have been removed since the editor loaded. Abort the entire
+      // transaction, including the slide programme and any earlier step edits.
+      for (const { id, ...data } of instructionEdits) {
+        const result = await tx.landingPageInstruction.updateMany({ where: { id, landingPageId: pageId }, data });
+        if (result.count !== 1) throw app.httpErrors.conflict("Casting instructions changed. Reload and review them before saving.");
       }
       const updated = await tx.hotelLandingPage.update({
         where: { id: pageId },

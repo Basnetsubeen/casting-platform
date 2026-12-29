@@ -130,7 +130,7 @@ export default function MenuEditor({
         <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteMenu(menu.id)}>Delete menu</button></div>}>
       <Table head={["Dish", "Description", "Price", "State", ""]} empty="No dishes yet.">
         {(menu.items ?? []).map((it) => { const out = it.isAvailable === false; return <tr key={it.id} className={out ? "cx-off" : undefined} style={{ cursor: "default" }}>
-          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering ? <Price item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}`, body)} /> : it.price || "—"}</td><td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
+          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering ? <Price key={JSON.stringify([it.priceCents, it.price])} item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}`, body)} /> : it.price || "—"}</td><td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
           <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={out ? `Mark ${it.name} available` : `Mark ${it.name} sold out`} onClick={() => void update(`/api/menus/items/${it.id}`, { isAvailable: out })}>{out ? "Available again" : "Sold out"}</button>
             <button type="button" className="btn btn-sm btn-danger" aria-label={`Remove ${it.name}`} onClick={() => deleteItem(it.id)}>Remove</button></div></td></tr>; })}
       </Table>
@@ -151,10 +151,26 @@ const minute = (v: string) => { const [h, m] = v.split(":").map(Number); return 
 /** The price guests pay. What was typed before as text is offered as a start, never used without saving. */
 function Price({ item, currency, onSave }: { item: MenuItem; currency?: string; onSave: (body: object) => Promise<boolean> }) {
   const was = item.priceCents != null ? (item.priceCents / 100).toFixed(2) : "", [value, setValue] = useState(was || (/\d+([.,]\d{1,2})?/.exec(item.price ?? "")?.[0].replace(",", ".") ?? ""));
-  const cents = value.trim() === "" ? null : Math.round(Number(value) * 100), ok = cents === null || (Number.isFinite(cents) && cents >= 0 && cents <= 10_000_000);
-  return <form className="cx-buttons" onSubmit={(e) => { e.preventDefault(); void onSave({ priceCents: cents, ...(cents !== null && currency ? { price: money(cents, currency) } : {}) }); }}>
-    <input className="input" style={{ width: 92 }} inputMode="decimal" aria-label={`Price of ${item.name}` + (currency ? ` in ${currency}` : "")} value={value} onChange={(e) => setValue(e.target.value)} />
-    {value !== was && <button className="btn btn-sm btn-primary" disabled={!ok || !currency}>Save price</button>}</form>;
+  const amount = value.trim().replace(",", ".");
+  const cents = amount ? Math.round(Number(amount) * 100) : null;
+  const ok = cents === null || (/^\d+(\.\d{1,2})?$/.test(amount) && cents <= 10_000_000);
+  const [saving, setSaving] = useState(false);
+  const changed = cents !== (item.priceCents ?? null);
+  return <form className="cx-buttons" onSubmit={async e => {
+    e.preventDefault();
+    if (!currency || !ok || !changed || saving) return;
+    setSaving(true);
+    try {
+      // Clear the display price too, otherwise the next load suggests it again.
+      await onSave({ priceCents: cents, price: cents === null ? "" : money(cents, currency) });
+    } finally { setSaving(false); }
+  }}>
+    <input className="input" style={{ width: 92 }} inputMode="decimal" aria-label={`Price of ${item.name}` + (currency ? ` in ${currency}` : "")}
+      disabled={saving} aria-invalid={!ok} value={value} onChange={e => setValue(e.target.value)} />
+    {!ok && <small role="alert">Enter a price from 0 to 100,000 with up to two decimal places.</small>}
+    {ok && changed && <button className="btn btn-sm btn-primary" disabled={saving || !currency}
+      aria-label={`${cents === null ? "Clear" : "Save"} price for ${item.name}`}>{cents === null ? "Clear price" : "Save price"}</button>}
+  </form>;
 }
 
 function Ordering({ menu, unpriced, onSave }: { menu: HotelMenu; unpriced: number; onSave: (body: object) => Promise<boolean> }) {
