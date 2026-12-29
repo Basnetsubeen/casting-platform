@@ -28,7 +28,7 @@ export type Port = NetSettings & {
   pppoe?: { user: string; key: string; dns: string[]; vlan?: number; service?: string };
 };
 export type Service = { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number };
-export type Rule = Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
+export type Rule = Service & { name?: string; off?: boolean; window?: {days:number[]; start:number; end:number}; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
 export type Forward = { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; off?: boolean; targetNetwork?: string; sources?: string[]; wan?: string; address?: string };
 /** One device with a public address of its own. */
 export type Mapping = { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] };
@@ -201,7 +201,7 @@ export function toGuest(d: Plan, id: string) {
   // Guests always ask this gateway for names, or the sign-in page can't open.
   if (s.pool) delete s.pool.dns;
 }
-const plain = (r: Rule, from: string, to: string) => r.from === from && r.to === to && r.protocol === "any" && !r.sourceList && !r.destinationList;
+const plain = (r: Rule, from: string, to: string) => !r.window && r.from === from && r.to === to && r.protocol === "any" && !r.sourceList && !r.destinationList;
 /** Whether devices on one network may open connections to another: everything, only some services, or nothing. */
 export function reach(d: Plan, from: string, to: string): "yes" | "some" | "no" {
   if (decide(d, from, to, { protocol: "any" }).allow) return "yes";
@@ -331,12 +331,18 @@ export function freeVpnAddress(vpn: Vpn) {
 export const bytes = (n: number) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB");
 
 /** Which policy decides about a connection. `maybe` are earlier ones that only cover some addresses. */
-export function decide(d: Plan, from: string, to: string, s: Service): { allow: boolean; rule: number | null; why: string; maybe: number[] } {
+export function scheduled(rule: Rule, at: Date) {
+  if (!rule.window) return true;
+  const {days, start, end} = rule.window, minute = at.getUTCHours()*60 + at.getUTCMinutes(), day = at.getUTCDay();
+  if (start < end) return days.includes(day) && start <= minute && minute < end;
+  return start > end && ((days.includes(day) && start <= minute) || (days.includes((day+6)%7) && minute < end));
+}
+export function decide(d: Plan, from: string, to: string, s: Service, at=new Date()): { allow: boolean; rule: number | null; why: string; maybe: number[] } {
   const wans = lines(d).map((p) => p.portId), maybe: number[] = [], net = networksOf(d).find((n) => n.id === from);
-  if (net?.role === "HOTSPOT" && to) return { allow: false, rule: null, why: "because guest networks never reach other networks.", maybe };
+  if ((net?.role === "HOTSPOT" && to) || networksOf(d).some(n=>n.id===to&&n.role==="HOTSPOT")) return { allow: false, rule: null, why: "because guest networks never reach other networks.", maybe };
   for (const [i, r] of d.rules.entries()) {
     const service = r.protocol === "any" || (r.protocol === s.protocol && (!r.port || (!!s.port && s.port >= r.port && (s.portEnd ?? s.port) <= (r.portEnd ?? r.port))));
-    if (r.off || r.from !== from || (to ? r.to !== to : !wans.includes(r.to)) || !service) continue;
+    if (r.off || !scheduled(r,at) || r.from !== from || (to ? r.to !== to : !wans.includes(r.to)) || !service) continue;
     if (r.sourceList || r.destinationList) { maybe.push(i); continue; }
     return { allow: r.action === "accept", rule: i, why: "", maybe };
   }

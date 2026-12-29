@@ -1,5 +1,6 @@
 "use client";
 
+import {PolicyWindow,describeWindow} from "./PolicyWindow";
 import {ZoneBuilder} from "./ZoneBuilder";
 import { useState } from "react";
 import { usePoll } from "../console/bits";
@@ -102,7 +103,7 @@ function PolicyList() {
       {filtered && <p className="wf-hint">Original rule positions are shown. Clear filters to reorder. Traffic still follows the full policy list.</p>}
       <Table head={["#", "Name", "From", "To", "Service", "Action", "Matched", ""]} empty={d.rules.length ? "No policies match." : "No policies yet. The rules below still apply."}>
         {visible.map(({row: v, index: k}) => <tr key={k} className={v.off ? "cx-off" : undefined} onClick={() => edit.open(k)}>
-          <td>{k + 1}</td><td className={found(v, k) ? "eq-text" : undefined}><Open onClick={() => edit.open(k)}>{v.name || "Policy " + (k + 1)}</Open>{advice(v, k)}</td>
+          <td>{k + 1}</td><td className={found(v, k) ? "eq-text" : undefined}><Open onClick={() => edit.open(k)}>{v.name || "Policy " + (k + 1)}</Open>{v.window&&<small className="cx-hint">{describeWindow(v.window)}</small>}{advice(v, k)}</td>
           <td>{nameOf(d, v.from)}{v.sourceList && <small className="cx-hint">{v.sourceList}</small>}</td><td>{toInternet(v) ? "Internet" : nameOf(d, v.to)}{v.destinationList && <small className="cx-hint">{v.destinationList}</small>}</td>
           <td>{serviceText(v)}</td><td><span className={"status " + (v.off ? "" : v.action === "accept" ? "status-online" : "status-offline")}>{v.off ? "Off" : v.action === "accept" ? "Allow" : "Block"}</span></td><td>{hits(v, k)}</td>
           <td onClick={(e) => e.stopPropagation()}><div className="cx-buttons" style={{ flexWrap: "nowrap" }}><button type="button" className="icon-btn" disabled={locked || filtered || !k} aria-label={"Move " + (v.name || "policy " + (k + 1)) + " up"} onClick={() => move(k, -1)}><ArrowUp size={16} /></button>
@@ -127,6 +128,7 @@ function PolicyList() {
       <Pick label="Only from these addresses" none="The whole network" value={r.sourceList ?? ""} options={listOptions(d)} onChange={(v) => set((x) => { if (v) x.sourceList = v; else delete x.sourceList; })} />
       <Pick label="Only to these addresses" none="Anywhere on it" value={r.destinationList ?? ""} options={listOptions(d)} onChange={(v) => set((x) => { if (v) x.destinationList = v; else delete x.destinationList; })} />
       <ServicePick key={i} value={r} onChange={(v) => set((x) => { delete x.port; delete x.portEnd; Object.assign(x, v); })} />
+      <PolicyWindow window={r.window} change={v=>set(x=>{if(v)x.window=v;else delete x.window})}/>
       <Tick label="Use this policy" checked={!r.off} onChange={(on) => set((x) => { if (on) delete x.off; else x.off = true; })} />
     </Editor>}
   </>;
@@ -159,10 +161,12 @@ function AddressLists() {
 
 /** Answers "why can or can’t this get through" without sending anything. */
 function Finder({ plan }: { plan: Plan }) {
+  const [at,pick]=useState("");
   const nets = netOptions(plan), [from, setFrom] = useState(nets[0]?.[0] ?? ""), [to, setTo] = useState(""), [service, setService] = useState<Service>({ protocol: "tcp", port: 443 });
   if (!nets.length) return null;
-  const answer = decide(plan, from, to, service), rule = answer.rule === null ? null : plan.rules[answer.rule];
+  const answer = decide(plan, from, to, service, at?new Date(at+"Z"):new Date()), rule = answer.rule === null ? null : plan.rules[answer.rule];
   return <Panel title="Which policy decides?" note="For the settings on this page, saved or not."><div className="cx-pad"><div className="form-grid cx-finder">
     <Pick label="From" value={from} options={nets} onChange={setFrom} /><Pick label="To" none="Internet" value={to} options={nets.filter(([id]) => id !== from)} onChange={setTo} /><ServicePick value={service} onChange={setService} /></div>
+    <label className="field"><span>Simulate at (UTC) · leave blank for now</span><input className="input" type="datetime-local" value={at} onChange={e=>pick(e.target.value)}/></label>
     <p role="status" className="cx-answer"><span className={"status " + (answer.allow ? "status-online" : "status-offline")}>{answer.allow ? "Allowed" : "Blocked"}</span> {rule ? <>by {rule.name || "policy " + (answer.rule! + 1)}.</> : answer.why}{!!answer.maybe.length && <small className="cx-hint">Some addresses are decided earlier, by {answer.maybe.map((i) => plan.rules[i].name || "policy " + (i + 1)).join(", ")}.</small>}</p></div></Panel>;
 }

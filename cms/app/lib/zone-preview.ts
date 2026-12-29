@@ -40,6 +40,10 @@ export function zonePreview(
           (r.protocol !== protocol || (r.port !== undefined && (port < r.port || port > (r.portEnd ?? r.port))))
         )
           continue;
+        if(r.window){
+          warnings.add("Policy "+(index+1)+" takes priority during its scheduled hours.");
+          continue;
+        }
         if (!r.sourceList && !r.destinationList)
           return stop(
             "Policy " + (index + 1) + " already decides " + src + " → " + dest + ". Review its order first.",

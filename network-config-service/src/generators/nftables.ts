@@ -2,6 +2,21 @@ import { paths, programs, uses, linksFor } from "../transit.js";
 import { numberOf, range } from "../plan.js";
 import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 
+// Numeric seconds from midnight UTC. An overnight window belongs to its starting day.
+// Keep both pieces in the same rule position, with the same counter label.
+function when(rule: NonNullable<PortsConfig["rules"]>[number]): string[] {
+  if (!rule.window) return [""];
+  const {days, start, end} = rule.window;
+  const span = (week: number[], from: number, until: number) =>
+    " meta day { " + week.join(", ") + " }" +
+    (from ? " meta hour >= " + from * 60 : "") +
+    (until < 1440 ? " meta hour < " + until * 60 : "");
+  if (start < end) return [span(days, start, end)];
+  const parts = [span(days, start, 1440)];
+  if (end) parts.push(span(days.map(day => (day + 1) % 7), 0, end));
+  return parts;
+}
+
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
   protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
 const oneOf = (ports: { interfaceName: string }[]) => `{ ${ports.map((p) => `"${p.interfaceName}"`).join(", ")} }`;
@@ -210,7 +225,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const [i, rule] of (config.rules ?? []).entries()) {
       if (rule.off || inside.some((n) => n.id === rule.to)) continue;
       const target = list(rule.destinationList);
-      lines.push(`    iifname "${rule.from}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)} counter ${rule.action} comment "policy ${i}";`);
+      for (const during of when(rule)) lines.push(`    iifname "${rule.from}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)}${during} counter ${rule.action} comment "policy ${i}";`);
     }
     for (const n of inside) if (n.internet) lines.push(`    iifname "${n.id}" ip saddr ${n.subnet} accept;`);
     lines.push("    drop;", "  }", "");
@@ -283,11 +298,11 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       // Only an explicit LAN-to-transit policy can reach learned networks.
       if (config.dynamic && (rule.action === "drop" || config.dynamic.forwardFrom?.includes(rule.from)) && rule.to === config.dynamic.link && !rule.destinationList && find(rule.from).role === "LAN")
         for (const row of programs(config.dynamic)) for (const prefix of row.imports)
-          for (const path of linksFor(row)) lines.push(`    iifname "${rule.from}" oifname "${path.link}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet} ip daddr ${prefix}${portMatch(rule)} counter ${rule.action} comment "routed policy ${i}";`);
+          for (const path of linksFor(row)) for (const during of when(rule)) lines.push(`    iifname "${rule.from}" oifname "${path.link}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet} ip daddr ${prefix}${portMatch(rule)}${during} counter ${rule.action} comment "routed policy ${i}";`);
       // An internet policy covers every line.
-      for (const out of to ? [to.id] : wans.map((w) => w.interfaceName))
+      for (const out of to ? [to.id] : wans.map((w) => w.interfaceName)) for (const during of when(rule))
         lines.push(
-          `    iifname "${rule.from}" oifname "${out}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)} counter ${rule.action} comment "policy ${i}";`,
+          `    iifname "${rule.from}" oifname "${out}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)}${during} counter ${rule.action} comment "policy ${i}";`,
         );
     }
     for (const f of (config.forwards ?? []).filter((entry) => !entry.off))

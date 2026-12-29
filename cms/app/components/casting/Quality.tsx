@@ -9,7 +9,10 @@ import Drawer from "../Drawer";
 import { Open, Panel, Pick, Table, Tick } from "../gateway/kit";
 import Said from "../Said";
 
-type Plan = { on: boolean; proactive?: boolean; warnings?: {id:string;room:string;reason:string}[] | null; from: number; to: number; every: 1 | 7 | 30; held: boolean; waiting: number | null };
+type Plan = {
+  holds?: {id:string;reason:string}[] | null;
+  incidents?: {step:string;hint:string;rooms:{room:string;id:string}[]}[] | null;
+  on: boolean; proactive?: boolean; warnings?: {id:string;room:string;reason:string}[] | null; from: number; to: number; every: 1 | 7 | 30; held: boolean; waiting: number | null };
 const SHOW = [["all", "All"], ["Poor", "Poor"], ["Fair", "Fair"], ["Good", "Good"], ["Not known yet", "Not known"]] as const;
 const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`, mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -55,6 +58,7 @@ export default function Quality() {
   const data = usePoll<{ at: number; devices: RoomQuality[] }>("/api/dm/casting/quality?v=" + version, 15_000), plan = usePoll<Plan>("/api/ops/cast-tests?v=" + version, 30_000);
   const [show, setShow] = useState<string>("all"), [open, setOpen] = useState<string | null>(null), [draft, setDraft] = useState<Plan | null>(null), [testing, setTesting] = useState("");
   const all = [...(data?.devices ?? [])].sort(worstFirst), shown = all.filter((d) => show === "all" || grade(d.score)[1] === show), one = all.find((d) => d.id === open);
+  const hold = !plan?.holds ? "Waiting for current room and receiver status." : plan.holds.find(h=>h.id===one?.id)?.reason;
   const known = all.filter((d) => d.score !== null), good = known.filter((d) => d.score! >= 85).length, week = all.reduce((n, d) => ({ h: n.h + d.hours, c: n.c + d.cuts }), { h: 0, c: 0 });
   const test = async (d: RoomQuality) => { setTesting(d.id); await act<CastTest>("POST", `/api/dm/casting/test/${encodeURIComponent(d.id)}`, {}, (r) => `${d.room ? "Room " + d.room : d.name}: ${r.message}`); setTesting(""); };
   const p = draft ?? plan, set = (v: Partial<Plan>) => setDraft({ ...p!, ...v });
@@ -65,6 +69,16 @@ export default function Quality() {
       <div className="kpi"><div className="kpi-label">Hours cast this week</div><div className="kpi-value">{data ? Math.round(week.h).toLocaleString() : "Not known"}</div></div>
       <div className="kpi"><div className="kpi-label">Drops while casting</div><div className="kpi-value">{data ? week.c.toLocaleString() : "Not known"}</div></div>
     </section>
+    <Panel title="Shared casting failures" note="Three or more rooms with the same failed test stage in the last 30 minutes. A match pauses further automatic restarts for that stage.">
+      <div className="cx-pad">
+      {!plan?.incidents ? <p role="status">Waiting for current diagnostics.</p> :
+        !plan.incidents.length ? <span>No matching pattern in the latest tests. Untested rooms have no evidence.</span> :
+        plan.incidents.map(i=><div key={i.step} className="notice">
+          <strong>{i.rooms.length} rooms · {i.step}</strong> {i.hint}
+          <div className="cx-buttons">{i.rooms.map(r=><button type="button" key={r.id} className="btn btn-sm" onClick={()=>{setShow("all");setOpen(r.id)}}>Room {r.room}</button>)}</div>
+        </div>)}
+      </div>
+    </Panel>
     <ResetReceipts />
     {plan?.warnings === null && <p role="status" className="notice">Receiver diagnostics unavailable. Check the device manager.</p>}
     {!!plan?.warnings?.length && <Panel title="Check before arrival" note="Empty rooms with recent drops or a slow, stalled receiver. Open a room to inspect the readings.">
@@ -102,7 +116,7 @@ export default function Quality() {
       </dl>
       <h3>Last 14 days</h3>
       <Table head={["Day", "Cast", "Drops"]} empty="Nothing was cast.">{one.days.filter((d) => d.hours > 0 || d.cuts).reverse().map((d) => <tr key={d.day} style={{ cursor: "default" }}><td>{new Date(d.day + "T12:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</td><td>{hours(d.hours)}</td><td>{d.cuts}</td></tr>)}</Table>
-      {can("devices.control") && <div className="cx-actions"><span className="cx-hint">{one.casting ? "Something is being cast, so it can’t be tested now." : "Takes about 15 seconds. The TV may switch on."}</span><span className="cx-grow" /><button className="btn btn-primary" disabled={busy || one.casting || !one.live} onClick={() => void test(one)}>{testing === one.id ? "Testing…" : "Test casting now"}</button></div>}
+      {can("devices.control") && <div className="cx-actions"><span className="cx-hint">{hold || (one.casting || one.checkoutPending ? "Wait for playback or cleanup to finish." : "Takes about 15 seconds. The TV may switch on.")}</span><span className="cx-grow" /><button className="btn btn-primary" disabled={busy || !!hold || one.checkoutPending || one.casting || !one.live} onClick={() => void test(one)}>{testing === one.id ? "Testing…" : "Test casting now"}</button></div>}
     </Drawer>}
   </>;
 }

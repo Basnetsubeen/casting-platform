@@ -24,6 +24,12 @@ describe("how long nobody has used a policy", () => {
     hits![0].packets = 2; await days(29); expect(await review()).toEqual([]); // a restart, then two more
     hits![0].packets = 0; await days(2); expect((await review())[0]).toMatchObject({ kind: "unused", text: "Nobody has used it for 31 days." });
   });
+  it("does not inherit idle history from a policy on a different schedule", async () => {
+    await days(29);
+    plan.rules=[{...door,window:{days:[1],start:540,end:1020}}];
+    await days(3);
+    expect(await review()).toEqual([]);
+  });
   it("counts only the days it could watch", async () => {
     await days(10); now += 60 * DAY; await days(10); hits = null; await days(30); hits = { 0: { packets: 0 } };
     expect(await review()).toEqual([]);

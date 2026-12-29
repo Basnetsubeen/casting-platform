@@ -12,7 +12,7 @@ const ID = "policy-use", MIN = 60_000, DAY = 86_400_000, EVERY = 5 * MIN;
 /** What decides which traffic a policy matches. Its name and its place in the list don't. */
 function key(plan: Pick<Plan, "addressLists">, r: Policy) {
   const list = (name?: string) => (name ? [...(plan.addressLists?.find((l) => l.name === name)?.entries ?? [])].sort() : null);
-  return createHash("sha256").update(JSON.stringify([r.from, r.to, r.protocol, r.port ?? null, r.portEnd ?? null, r.action, list(r.sourceList), list(r.destinationList)])).digest("hex").slice(0, 16);
+  return createHash("sha256").update(JSON.stringify([r.from, r.to, r.protocol, r.port ?? null, r.portEnd ?? null, r.action, list(r.sourceList), list(r.destinationList), ...(r.window ? [r.window] : [])])).digest("hex").slice(0, 16);
 }
 const both = (a: string[], b: string[] = []) => [...new Set([...a, ...b])].sort().slice(0, 64);
 

@@ -1,3 +1,4 @@
+import { visibleAnnouncements } from "./announcements.js";
 import { pendingScreens } from "./guest-services/turnover.js";
 import {mediaPolicy,roomMedia} from "./fleet/editions.js";
 import { readPolicy } from "./fleet/execute.js";
@@ -66,9 +67,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, currency
           select: { id: true, name: true, price: true, priceCents: true, description: true } } } }),
       db.hotelService.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
         select: { name: true, description: true, phoneNumber: true, hours: true } }),
-      db.announcement.findMany({ where: { isActive: true, AND: [
-        { OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gt: now } }] },
-      ] }, select: { title: true, message: true }, take: 12 }),
+      db.announcement.findMany({ where: visibleAnnouncements(now), select: { title: true, message: true }, take: 12 }),
       db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number: true, name: true, kind: true }, orderBy: { number: "asc" } }),
     ] as const);
   });

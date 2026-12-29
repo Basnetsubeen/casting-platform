@@ -1,3 +1,5 @@
+import { guardCastTests, safeToTest, currentReceivers, sharedTestFailures } from "./cast-safety.js";
+import { registerAnnouncements } from "./announcements.js";
 import { registerGuideSync, manualGuide } from "./iptv/guide-sync.js";
 import { observePages, diagnosePages, diagnoseChannels } from "./alerts/guest-diagnostics.js";
 import { registerControllerRecovery } from "./controller-recovery.js";
@@ -416,8 +418,9 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerKnownDevices(app, prisma);
-registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
-const deviceManagerCall = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+const rawDevices = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+const deviceManagerCall = guardCastTests(prisma, rawDevices);
+registerDeviceRoutes(app, deviceManagerCall);
 // Every casting test passes here, so a failed one is looked after whoever started it.
 const callDevices: typeof deviceManagerCall = async (method, path, ...rest) => {
   const answer = await deviceManagerCall(method, path, ...rest), tested = method === "POST" && answer.status === 200 && /^casting\/test\/([^/?]+)$/.exec(path);
@@ -428,18 +431,16 @@ const casting = async (id: string) => ((await answered(deviceManagerCall("GET", 
 const castCare = registerCastCare(app, prisma, {
   restart: (id) => restartDevice(id),
   test: async (id) => (await answered(deviceManagerCall("POST", `casting/test/${encodeURIComponent(id)}`, {}, "repair"))) as { ok: boolean; step: string | null },
-  networkHold: async () => {
+  networkHold: async (step) => {
+    const {devices,at} = await currentReceivers(rawDevices,Date.now);
+    const issue = sharedTestFailures(devices,at).find(x=>x.step===step);
+    if(issue) return "Automatic restart paused. "+issue.rooms.length+" rooms failed at the same stage. "+issue.hint;
     const reading = gatewayReading.parse(await askGateway());
     const status = gatewayStatus(reading, Date.now());
     return status.state === "down" || status.state === "unknown"
       ? "Automatic restart paused. " + status.detail : null;
   },
-  empty: async (roomNumber, id) => {
-    const receiver = await casting(id);
-    if (!receiver || receiver.casting || receiver.room !== roomNumber) return false;
-    const room = await prisma.room.findUnique({ where: { roomNumber }, include: { castSessions: { where: { status: "ACTIVE", expiresAt: { gt: new Date() } }, select: { id: true }, take: 1 } } });
-    return !!room && !occupied(room) && !room.castSessions.length;
-  },
+  empty: async (roomNumber, id) => (await safeToTest(prisma,rawDevices,id,roomNumber).catch(()=>"unavailable"))===null,
 });
 const castResult = async (id: string, result: { ok: boolean; step: string | null }) => castCare.heard(id, (await casting(id))?.room ?? null, result);
 const deviceTasks = registerDeviceTasks(app, prisma, callDevices);
@@ -979,63 +980,7 @@ app.delete(
   },
 );
 
-// Announcements APIs
-const announcementSchema = z.object({
-  title: z.string(),
-  message: z.string(),
-  priority: z.string().optional(),
-  isActive: z.boolean().optional(),
-  backgroundColor: z.string().optional(),
-  textColor: z.string().optional(),
-});
-
-app.get("/api/announcements", async () => {
-  const announcements = await prisma.announcement.findMany({
-    where: { isActive: true },
-    orderBy: { createdAt: "desc" },
-  });
-  return announcements;
-});
-
-app.post(
-  "/api/announcements",
-  { preHandler: requirePermission("content.manage") },
-  async (req, reply) => {
-    const parsed = announcementSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-
-    const announcement = await prisma.announcement.create({
-      data: parsed.data,
-    });
-    return announcement;
-  },
-);
-
-app.put(
-  "/api/announcements/:id",
-  { preHandler: requirePermission("content.manage") },
-  async (req, reply) => {
-    const id = (req.params as { id: string }).id;
-    const parsed = announcementSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-
-    const announcement = await prisma.announcement.update({
-      where: { id },
-      data: parsed.data,
-    });
-    return announcement;
-  },
-);
-
-app.delete(
-  "/api/announcements/:id",
-  { preHandler: requirePermission("content.manage") },
-  async (req, reply) => {
-    const id = (req.params as { id: string }).id;
-    await prisma.announcement.delete({ where: { id } });
-    return { message: "Announcement deleted" };
-  },
-);
+registerAnnouncements(app, prisma);
 
 // Services APIs
 // A cleared field arrives as null. Category has no empty value, so null means General.

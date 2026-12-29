@@ -1,0 +1,24 @@
+.campaign-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.campaign-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  align-items: center;
+  padding: 16px;
+}
+.campaign-list > li + li { border-top: 1px solid var(--line); }
+.campaign-message {
+  flex: 2 1 290px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.campaign-message strong { display: block; margin-top: 6px; }
+.campaign-time { flex: 1 1 182px; font-variant-numeric: tabular-nums; line-height: 1.55; }
+.campaign-list small { font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+.campaign-list > li > .cx-buttons { flex-shrink: 1; }
+#announcement-form input[type="color"] { width: 90px; height: 38px; cursor: pointer; padding: 3px; border-radius: 8px; }

@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
 import type { DeviceManagerCall } from "./device-routes.js";
-import { occupied } from "./guest-services/occupied.js";
+import { testInventory } from "./cast-safety.js";
 import { zodMessage } from "./zod-message.js";
 
 const ID = "cast-tests", AT_ONCE = 3, SAME = 5, DAY = 86_400_000;
@@ -35,26 +35,21 @@ export function registerCastTests(app: FastifyInstance, db: PrismaClient, call: 
   const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
   /** Rooms nobody is in, and whose Chromecast is idle and due. */
   async function due(s: Settings) {
-    const t = now(), { status, body } = await call("GET", "casting/quality");
-    if (status !== 200) throw Error("Receiver inventory unavailable");
-    const rooms = await db.room.findMany({
-      where: { isActive: true, meeting: false, castSessions: { none: { status: "ACTIVE", expiresAt: { gt: new Date(t) } } } },
-      select: { roomNumber: true, isActive: true, guestDisplayName: true, reservationId: true, guestDeparture: true },
-    });
-    const empty = new Set(rooms.filter(r => !occupied(r)).map(r => r.roomNumber));
-    const since = midnight(t) - (s.every - 1) * DAY;
-    return (body as { devices: Row[] }).devices.flatMap(d => {
-      if (!d.live || d.casting || d.checkoutPending || !d.room || !empty.has(d.room)) return [];
+    const {entries:inventory,incidents} = await testInventory(db, call, now);
+    const t = now(), since = midnight(t) - (s.every - 1) * DAY;
+    const rows = inventory.flatMap(({device:d,hold}) => {
+      if (hold || !d.room) return [];
       const reason = warning(d);
       const last = Math.max(d.test?.at ?? 0, tried.get(d.id) ?? 0);
       if (last >= midnight(t)) return [];
       return [{id:d.id, room:d.room, reason, last, due:last < since || !!(s.proactive && reason)}];
     }).sort((a,b) => Number(!!b.reason) - Number(!!a.reason) || a.last - b.last);
+    return { rows, incidents, holds:inventory.flatMap(({device,hold})=>hold?[{id:device.id,reason:hold}]:[]) };
   }
   async function pass() {
     const s = await read(), at = new Date(now()), m = at.getHours() * 60 + at.getMinutes(), today = String(midnight(now()));
     if (!s.on || m < s.from || m >= s.to || held === today) return;
-    await Promise.all((await due(s)).filter(d => d.due).slice(0, AT_ONCE).map(async (d) => {
+    await Promise.all((await due(s)).rows.filter(d => d.due).slice(0, AT_ONCE).map(async (d) => {
       // Once a day whatever the answer, so a Chromecast that never finishes is not tried all afternoon.
       tried.set(d.id, now());
       const r = await call("POST", `casting/test/${encodeURIComponent(d.id)}`, {}, "schedule").catch(() => null);
@@ -88,8 +83,8 @@ export function registerCastTests(app: FastifyInstance, db: PrismaClient, call: 
   app.get("/api/ops/cast-tests", { preHandler: requirePermission("devices.view") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     const s = await read();
-    const rows = await due(s).catch(() => null);
-    return { ...s, held: held === String(midnight(now())), waiting: s.on && rows ? rows.filter(d => d.due).length : null,
+    const inventory = await due(s).catch(() => null), rows = inventory?.rows;
+    return { ...s, incidents:inventory?.incidents ?? null, holds:inventory?.holds ?? null, held: held === String(midnight(now())), waiting: s.on && rows ? rows.filter(d => d.due).length : null,
       warnings: rows?.filter(d => d.reason).map(({id,room,reason}) => ({id,room,reason})) ?? null };
   });
   app.put("/api/ops/cast-tests", { preHandler: requirePermission("devices.manage") }, async (req, reply) => {

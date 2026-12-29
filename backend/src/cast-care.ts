@@ -18,7 +18,7 @@ export interface CastHands {
   /** Rooms a guest is in or casting to are left alone. */
   empty: (room: string, id: string) => Promise<boolean>;
   /** Hold a repair for a shared network incident or a missing gateway reading. */
-  networkHold?: () => Promise<string | null>;
+  networkHold?: (step:string) => Promise<string | null>;
 }
 
 /** A Chromecast that failed its test is restarted and tested again. Only what that doesn't fix reaches staff. */
@@ -42,7 +42,7 @@ export function registerCastCare(app: FastifyInstance, db: PrismaClient, hands: 
       c.why = "Three restart attempts in ten minutes. Check for a shared network fault.";
       return;
     }
-    const hold = await hands.networkHold?.().catch(() => "Gateway status unavailable. Verify connectivity before restarting.");
+    const hold = await hands.networkHold?.(c.step).catch(() => "Monitoring unavailable. Verify connectivity before restarting.");
     if (hold) { c.why = hold; return; }
     if (!(await hands.empty(c.room, c.id))) {
       c.why = "The room is in use or the receiver assignment changed. Check it before retrying.";

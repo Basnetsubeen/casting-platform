@@ -12,7 +12,7 @@ describe.skipIf(!url)("scheduled casting tests on PostgreSQL", () => {
   const last = new Map<string, number>();
   const devices = ["1", "2", "3", "4", "5", "6", "7", "8"].map((n) => ({ id: "d" + n, room: "CT" + n, live: n !== "3", casting: n === "4" }));
   const call = async (method: string, path: string) => {
-    if (method === "GET") return { status: 200, body: { devices: devices.map((d) => ({ ...d, test: last.has(d.id) ? { at: last.get(d.id)! } : null })) } };
+    if (method === "GET") return { status: 200, body: { at:now, devices: devices.map((d) => ({ ...d, test: last.has(d.id) ? { at: last.get(d.id)! } : null })) } };
     const id = path.split("/").pop()!; ran.push(id); last.set(id, now);
     return { status: 200, body: fails ? { ok: false, step: fails } : { ok: true, step: null } };
   };

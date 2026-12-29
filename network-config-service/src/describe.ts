@@ -70,6 +70,7 @@ function listed<T extends object>(one: string, many: string, was: T[] | undefine
 }
 
 /** One plain line for each change, for the review before applying and for the change history. Never includes keys. */
+const clock = (minute: number) => [Math.floor(minute/60), minute%60].map(n => String(n).padStart(2,"0")).join(":");
 export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   const before = nets(was), after = nets(now), out: string[] = [];
   const place = (n: Net) => " (" + (n.vlan === undefined ? "port " + n.port.slice(4) : "VLAN " + n.vlan) + ", " + n.settings.subnet + ")";
@@ -96,7 +97,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   out.push(
     ...listed("route", "routes", was.routes, now.routes, (r) => r.destination, (r) => " through " + r.gateway),
     ...listed("security zone", "security zones", was.securityZones, now.securityZones, (z) => quoted(z.name), (z) => ": " + list(z.members.map((id) => named(id)))),
-    ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r))),
+    ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r)) + (r.window ? " · " + r.window.days.map(i=>["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][i]).join(", ") + " " + clock(r.window.start) + "–" + clock(r.window.end) + (r.window.start>r.window.end?" next day":"") + " UTC" : "")),
     ...listed("address list", "address lists", was.addressLists, now.addressLists, (l) => quoted(l.name), (l) => ": " + list(l.entries)),
     ...listed("source address", "source addresses", was.nat, now.nat, (n) => quoted(n.name), (n) => ": " + named(n.from) + " leaves as " + n.address),
     ...listed("one-to-one address", "one-to-one addresses", was.mappings, now.mappings, (m) => quoted(m.name), (m) => {

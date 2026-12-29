@@ -201,6 +201,12 @@ const schema = z
           .object({
             name: label.optional(),
             off: z.boolean().optional(),
+            window: z.strictObject({
+              days: z.array(z.number().int().min(0).max(6)).min(1).max(7)
+                .refine(days => new Set(days).size === days.length, "Choose each day once"),
+              start: z.number().int().min(0).max(1439),
+              end: z.number().int().min(0).max(1439),
+            }).refine(t => t.start !== t.end, "Choose different start and end times").optional(),
             from: network,
             sourceList: listName.optional(),
             destinationList: listName.optional(),
@@ -634,7 +640,7 @@ export function checkPlan(c: PortsConfig): string[] {
     if (!listed(rule.destinationList, to?.subnet)) fail("Choose a valid list within the destination network");
     const problem = badPorts(rule);
     if (problem) fail(problem);
-    if (!rule.off) once("policy " + [rule.from, rule.to, rule.protocol, rule.port ?? "", rule.portEnd ?? "", rule.sourceList ?? "*", rule.destinationList ?? "*"].join(" "));
+    if (!rule.off) once("policy " + [rule.from, rule.to, rule.protocol, rule.port ?? "", rule.portEnd ?? "", rule.sourceList ?? "*", rule.destinationList ?? "*", rule.window ? [[...rule.window.days].sort().join(","),rule.window.start,rule.window.end].join("/") : "*"].join(" "));
   }
   /** Other places' networks. No two may share addresses, whichever kind of link they use. */
   const areas: { start: number; end: number; label: string }[] = [...segments];

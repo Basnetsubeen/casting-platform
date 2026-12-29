@@ -5,6 +5,7 @@ import {checkPlan} from "../src/plan.js";
 import {describeChanges} from "../src/describe.js";
 import {generateNftablesRuleset} from "../src/generators/nftables.js";
 import {zonePreview} from "../../cms/app/lib/zone-preview";
+import {decide} from "../../cms/app/lib/gateway";
 import type {Plan} from "../../cms/app/lib/gateway";
 
 function fixture(){
@@ -59,4 +60,23 @@ it("rejects wrong VLAN and ambiguous external service bindings",()=>{
  c.forwards=[{...vip,address:undefined},vip];expect(checkPlan(c).join()).toContain("line-wide");
  c.forwards.pop();c.mappings=[{name:"Camera",wan:"port1",address:vip.address,to:"10.10.40.10",tcp:["8440-8450"]}];
  expect(checkPlan(c).join()).toContain("one-to-one service");
+});
+
+it("enforces a Saturday overnight service exception and resumes the next policy at the UTC boundary",()=>{
+ const c=fixture(),service={protocol:"tcp" as const,port:443};
+ const fallback={from:"vlan30",to:"port5",...service,action:"drop" as const};
+ c.rules=[{...fallback,action:"accept",window:{days:[6],start:1320,end:120}},fallback];
+ expect(checkPlan(c)).toEqual([]);
+ const allowed=(at:string)=>decide(c as Plan,"vlan30","port5",service,new Date(at+"Z")).allow;
+ expect(["2026-12-12T21:59","2026-12-12T22:00","2026-12-13T01:59","2026-12-13T02:00","2026-12-13T22:00"].map(allowed)).toEqual([false,true,true,false,false]);
+ const nft=generateNftablesRuleset(c,zones);
+ expect(nft).toContain("meta day { 6 } meta hour >= 79200");
+ expect(nft).toContain("meta day { 0 } meta hour < 7200");
+ c.rules[0].window={days:[0,1],start:0,end:30};
+ expect(allowed("2026-12-13T00:29")).toBe(true);
+ expect(allowed("2026-12-13T00:30")).toBe(false);
+ for (const invalid of [{days:[]},{days:[-1]},{days:[7]},{days:[1,1]},{start:30},{end:1440},{end:10.5}]){
+   c.rules[0].window={days:[1],start:0,end:30,...invalid};
+   expect(checkPlan(c).length).toBeGreaterThan(0);
+ }
 });

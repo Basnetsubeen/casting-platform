@@ -26,6 +26,24 @@ This review maps the supplied 78-page *Nonius TV+* presentation and the visible 
 3. Under NAT open Virtual IPs and choose the incoming WAN, public address, protocol, outside port, destination network or VLAN, internal address and port. Prefer a specific public IP and a narrow source list. A blank public IP matches local addresses on the chosen ingress. A blank source list allows any source if enabled. New port forwards start blocked. A blocked VIP drops the entire selected inbound service before translation, including packets for existing translations. It retains the address reservation. One-to-one NAT is managed separately.
 4. Review the generated configuration and firewall diff from the gateway draft. Validate management reachability and an independent recovery path. Test changes in the simulator before a maintenance window. Confirm only after testing permitted and denied paths. The existing apply workflow reverts an unconfirmed change after two minutes. Keep the controller and network service versions together. Older validators may reject the new fields.
 
+### Schedule and verify firewall policies
+
+In [Firewall policies](http://localhost:3000/security/policies) add or edit a policy, select **Limit to weekly hours**, and choose the starting days. The day and clock are UTC. A Saturday 22:00–02:00 window starts Saturday night and stops before 02:00 Sunday. Enter a time in **Which policy decides?** to check both sides of the boundary before applying anything.
+
+The first active match decides new connections. Outside the window the next policy or network default applies. Add an explicit fallback block if the network would otherwise allow the service. Established sessions can continue. A schedule on a forwarding policy does not schedule a VIP. Keep the gateway clock synchronised. Schedule changes reset the policy’s usage history, and both halves of an overnight rule share its counter.
+
+### Investigate casting across rooms
+
+[Quality and tests](http://localhost:3000/casting/quality) groups the last failed receiver tests by stage over a rolling 30 minutes. Three distinct rooms at the same stage trigger a shared warning and hold new automatic restarts for that stage. A receiver failing to answer, a player failing to open, a clip failing to load and a stalled clip have different suggested checks. Recheck the rooms after investigating the common path. A warning can age out without a successful test. Busy and interrupted tests do not count.
+
+The controller checks again before sending a test clip. It requires a live, assigned receiver with a recent inventory reading, an active non-meeting room without guest or reservation details, no active casting session, no current playback or pending receiver cleanup in the room, and no enrolled TV awaiting a reset. It cannot detect an unrecorded occupancy or guarantee what happens after dispatch. Automatic testing still requires an enabled schedule. The clip test covers managed Cast receivers. Separate physical checks are required for AirPlay, broker revocation and sign-out inside native apps.
+
+### Plan a TV announcement
+
+In [Announcements](http://localhost:3000/iptv/announcements) use a content editor account to preview the banner, enter UTC times and inspect the repeat dates. One-time messages may start immediately or stay available indefinitely. Daily and weekly series require both endpoints, with two to twelve non-overlapping occurrences. The first start is also shown in the browser’s time zone. Repeats stay on UTC through daylight saving changes.
+
+Each occurrence is an independent record. Search the calendar to pause, resume, edit or remove a single occurrence. Refresh and reopen after a conflicting edit. The controller records the actor, action and outcome in its existing audit trail. Public responses, TV home content and the tablet feed all use the same start-inclusive, end-exclusive window. TV classes can disable announcements. Live means eligible for delivery. Online devices depend on their refresh cycle and offline devices can retain a previously fetched view.
+
 ## Guide comparison
 
 | Pages | Available evidence in this project | Further acceptance work |
@@ -38,11 +56,11 @@ This review maps the supplied 78-page *Nonius TV+* presentation and the visible 
 | 27–30 | Headend import, TV/radio lineup, XMLTV sync, HLS, catch-up, information tiles and pairing | Verify coax tuner control, licensed OTT lineups, all requested languages and QR web-app coverage on target devices |
 | 31–40 | TV home, service messages, stay-aware guest controls, turnover, wake requests | Verify protected OTT sign-out after offline checkout, folio accuracy, express checkout and timed good-night messaging with each PMS |
 | 41–44 | Pairing views, guest access, weather and local information | Verify signed room isolation for every QR destination, live flight data and maps with property providers |
-| 45–49 | Cast and AirPlay receiver workflows, discovery checks, session cleanup, diagnostics and access rules | Require receiver certification evidence and two-room tests on real TVs with an approved broker |
+| 45–49 | Cast and AirPlay workflows, discovery, checkout, room-aware test controls and shared Cast failure detection | Require receiver certification evidence and two-room tests on real TVs with an approved broker |
 | 50–52, 59–63 | Dining, local library, playlists, video, music, pages and galleries | Exercise offline playback, purge/version consistency, cache capacity and accessible directory navigation |
 | 64–66 | Guest orders, staff requests, survey and room messaging interfaces | Verify POS posting, reversals, duplicate prevention and HotSOS delivery with partner test environments |
 | 67 | Films, playback tickets and position tracking | Validate DRM, content rights, purchases, refunds and PMS reconciliation before selling movies |
-| 68–76 | TV announcements, media galleries, property targeting and bulk content releases | Recurring campaigns, audited click-through attribution and private group albums with timed erasure need separate acceptance tests |
+| 68–76 | Scheduled TV announcements, repeating series, media galleries, property targeting and bulk content releases | Screen delivery, audited click-through attribution and private group albums with timed erasure need separate acceptance tests |
 | 77–78 | Vendor contacts and invitation | No product control to implement |
 
 ## Firewall video comparison
@@ -52,7 +70,7 @@ This review maps the supplied 78-page *Nonius TV+* presentation and the visible 
 | 00:57 | Interface, parent port, VLAN ID, service, subnet, DHCP, zone selection | Verify per-interface management protocol restrictions and VRF separation independently |
 | 02:13 | Public address, WAN, source ranges, TCP/UDP translation, destination binding, blocked default and explicit service drop | FQDN-backed VIPs, dynamic VIP groups, hairpin and IPv6 behaviour need separate tests |
 | 03:29 | Signature categories, custom signatures and security events under `cms/app/components/security` | Establish signed feed provenance, false-positive rates, encrypted traffic limits and inspection throughput |
-| 05:23 | Interface and zone selection, concrete allow/block previews, rule order, named address lists, NAT and counters | Live zone references, policy schedules and unified VIP object references remain gaps |
+| 05:23 | Interface and zone selection, concrete allow/block previews, rule order, named address lists, NAT, weekly UTC policies, time simulation and counters | Live zone references and unified VIP object references remain gaps |
 | 06:01 | Security rating, inspection settings, incidents and log export | Validate certificate lifecycle, per-rule inspection profiles, retention, tamper resistance and SIEM delivery |
 | 07:00 | Line selection and traffic controls | Measure fairness, packet loss, CPU and throughput under traffic shaping, inspection and HA together |
 

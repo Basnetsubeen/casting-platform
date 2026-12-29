@@ -1,3 +1,4 @@
+import { visibleAnnouncements } from "../announcements.js";
 import { isOpen } from "../guest-services/orders.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -203,7 +204,7 @@ export class PrismaTvStore implements TvStore {
       this.db.schedule.findMany({ where: { isActive: true }, orderBy: { startTime: "asc" } }),
       this.db.customPage.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, slug: true, backgroundColor: true, textColor: true, isActive: true, sortOrder: true } }),
       this.db.mediaGallery.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, posterId: true } }),
-      this.db.announcement.findMany({ where: { isActive: true, AND: [{ OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gte: now } }] }] }, orderBy: { createdAt: "desc" } }),
+      this.db.announcement.findMany({ where: visibleAnnouncements(now), orderBy: { createdAt: "desc" } }),
       this.db.mediaPlaylist.findMany({ orderBy: { name: "asc" } }),
     ]);
     const byId = new Map(media.map((m) => [m.id, m]));

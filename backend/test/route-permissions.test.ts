@@ -75,6 +75,8 @@ const EXPECTED: Record<string, string> = {
   "POST /api/menus/:menuId/items": "content.manage",
   "PUT /api/menus/items/:itemId": "content.manage",
   "DELETE /api/menus/items/:itemId": "content.manage",
+  "GET /api/admin/announcements": "content.manage",
+  "POST /api/admin/announcement-series": "content.manage",
   "POST /api/announcements": "content.manage",
   "PUT /api/announcements/:id": "content.manage",
   "DELETE /api/announcements/:id": "content.manage",
@@ -134,7 +136,7 @@ const EXPECTED: Record<string, string> = {
 
 describe("console route permissions", () => {
   it("guards every protected route with the permission the spec assigns", () => {
-    const source = ["index.ts", "rating.ts", "traffic-history.ts", "events.ts", "shield.ts", "security-routes.ts", "appliance-routes.ts", "casting-insights.ts", "tablets.ts", "backup-status.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
+    const source = ["index.ts", "announcements.ts", "rating.ts", "traffic-history.ts", "events.ts", "shield.ts", "security-routes.ts", "appliance-routes.ts", "casting-insights.ts", "tablets.ts", "backup-status.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
     expect(guardedRoutes(source)).toEqual(EXPECTED);
   });
 

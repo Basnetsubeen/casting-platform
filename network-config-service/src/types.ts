@@ -97,7 +97,7 @@ export interface PortsConfig {
   mappings?: { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] }[];
   /** First match wins. Networks are named by interface: port4 or vlan120. */
   securityZones?: { name: string; members: string[] }[];
-  rules?: (Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
+  rules?: (Service & { name?: string; off?: boolean; window?: {days:number[]; start:number; end:number}; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
   /** Source NAT: a network that leaves with its own public address. */
   nat?: { name: string; from: string; wan: string; address: string }[];
   /** Which internet line a network or service uses. "best" is the one that suits calls best now. `only` never falls back to another line. */

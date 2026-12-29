@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requirePermission } from "./auth.js";
 import { policyUse, type LiveHits, type Use } from "./policy-use.js";
 
-export type Policy = { name?: string; off?: boolean; from: string; to: string; protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
+export type Policy = { name?: string; off?: boolean; window?: {days:number[]; start:number; end:number}; from: string; to: string; protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
 type Open = { off?: boolean; name: string; sources?: string[]; tcp?: string[]; udp?: string[] };
 export type Plan = { ports: { portId: string; role: string; name?: string; subnet?: string; tags?: { id: number; subnet: string; name?: string; service?: string }[] }[]; rules: Policy[]; forwards?: Open[]; mappings?: Open[]; addressLists?: { name: string; entries: string[] }[] };
 export type Hits = Record<number, { packets: number }>;
@@ -32,7 +32,7 @@ function holds(lists: Plan["addressLists"], a?: string, b?: string) {
 /** Finds policies that do nothing, or open more than anyone needs. */
 export function reviewPolicies(plan: Pick<Plan, "ports" | "rules" | "addressLists">, hits: Hits | null, uses: (Use | null)[] | null = null): Review[] {
   const wans = new Set(plan.ports.filter((p) => p.role === "WAN").map((p) => p.portId)), found: Review[] = [], title = (i: number) => plan.rules[i].name || "policy " + (i + 1);
-  const covers = (a: Policy, b: Policy) => a.from === b.from && (a.to === b.to || (wans.has(a.to) && wans.has(b.to))) && holds(plan.addressLists, a.sourceList, b.sourceList) && holds(plan.addressLists, a.destinationList, b.destinationList)
+  const covers = (a: Policy, b: Policy) => (!a.window || (b.window && a.window.start === b.window.start && a.window.end === b.window.end && b.window.days.every(d => a.window!.days.includes(d)))) && a.from === b.from && (a.to === b.to || (wans.has(a.to) && wans.has(b.to))) && holds(plan.addressLists, a.sourceList, b.sourceList) && holds(plan.addressLists, a.destinationList, b.destinationList)
     && (a.protocol === "any" || (a.protocol === b.protocol && (!a.port || (!!b.port && a.port <= b.port && (a.portEnd ?? a.port) >= (b.portEnd ?? b.port)))));
   plan.rules.forEach((r, index) => {
     if (r.off) return;
