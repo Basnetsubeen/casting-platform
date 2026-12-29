@@ -6,7 +6,8 @@ Last updated: 2026-12-26
 
 ## Current state
 
-- Branch `safe-changes` (on `main` at `281b8e5`) [watches every network change and can undo it](PROPERTY_NETWORK_AND_CASTING.md#watched-changes) (`change-watch.ts`), and lets the pretend guest [try to break in](PROPERTY_NETWORK_AND_CASTING.md#break-in-attempts). No migration.
+- Branch `self-checking` (on `main` at `bc2c14c`) finds and adds [a network missing on a switch](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch) (`path-care.ts`, `device-manager/src/vlans.ts`), and says [what fills up next](CONSOLE.md#what-fills-up-next) (`capacity.ts`). No migration. It needs a new appliance image. Tried on the pretend switches and a real SNMP agent, never on a real switch.
+- PR #43 (`safe-changes`, merged) [watches every network change and can undo it](PROPERTY_NETWORK_AND_CASTING.md#watched-changes) (`change-watch.ts`), and lets the pretend guest [try to break in](PROPERTY_NETWORK_AND_CASTING.md#break-in-attempts). No migration.
 - PR #42 (`proactive-care`, merged) [lowers guest speeds while an internet line is full](CONSOLE.md#speeds-that-tune-themselves) and [counts what was fixed without anyone](CONSOLE.md#fixed-by-itself), at each hotel and across the hub. A repair counts only when its `Past` entry has `fixed`. No migration.
 - PR #41 (`next-automation`, merged) [finds a guest's own router and switches off its socket](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), [gets rooms ready for the next guest](CONSOLE.md#ready-for-guests) and [offers to switch off or limit firewall policies](SECURITY_GATEWAY.md). Everything automatic starts off. No migration. It needs a new appliance image. Not tried with a real switch, router, TV or Chromecast.
 - PR #40 (`self-healing`, merged) adds [a pretend guest that tests every guest network each hour](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), [restart by a switch socket's power](CONSOLE.md#restart-by-the-socket) and TVs off in empty rooms. No migration. It needs a new appliance image. Update the hub before the hotels, because an older hub refuses the new `guest-check` reading. Socket power was tried on a real `snmpd`, never on a real switch.
@@ -64,6 +65,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- A switch's current VLAN list and its saved one are separate SNMP tables. Read the current one, write the saved one, and keep every other socket's bit as it was, because one write replaces the whole list.
 - Saved network versions are not always what was in force: a restored backup, the first start and `PUT /ports` don't make one. To undo a change, use the `config` read just before it (`known` in `change-watch.ts`).
 - The pretend guest may ask for a staff route only once in a visit. The API's shield counts each refusal, and blocks its address after ten.
 - The hub refuses usage readings older than ten minutes. A test that stamps them at the start of the hour fails for most of every hour.
@@ -149,6 +151,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-26: Added networks missing on switches and the capacity forecast.
 - 2026-12-26: Added the search for a guest's own router, rooms ready for guests and firewall advice.
 - 2026-12-26: Added the pretend guest, restart by socket power and TVs off after check-out.
 - 2026-12-26: Linked networks, areas, codes and pages, opened a hotel's controller from the hub, and tested power cuts (`linked-services`).

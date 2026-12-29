@@ -45,6 +45,8 @@ import { registerCastCare } from "./cast-care.js";
 import { registerCastTests } from "./cast-tests.js";
 import { registerRoomReady } from "./room-ready.js";
 import { registerRouterCare, type Servers } from "./router-care.js";
+import { busyLevels, dayOf, lineSpeed, pastLine, registerCapacity, type Reading as Fill } from "./capacity.js";
+import { gatewayVlans, registerPathCare, type Paths } from "./path-care.js";
 import { registerReview, securityReview } from "./review.js";
 import { SignIns } from "./sign-ins.js";
 import { occupied } from "./guest-services/occupied.js";
@@ -97,6 +99,7 @@ import { PrismaPmsStore } from "./pms/store.js";
 import { fromGuestWifi } from "./guest-network.js";
 import { z } from "zod";
 import { mkdirSync } from "node:fs";
+import { statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { PrismaMediaStore } from "./media/store.js";
 import { Uploads } from "./media/uploads.js";
@@ -511,6 +514,12 @@ const routerCare = registerRouterCare(app, prisma, {
   reopen: (mac) => socketOrder("reopen", { mac }),
   closed: async () => (await askDevices<{ closed: { mac: string }[] }>("equipment")).closed,
 });
+const vlans = async () => gatewayVlans(((await askGateway()) as { config: { ports: Parameters<typeof gatewayVlans>[0] } }).config.ports);
+const pathCare = registerPathCare(app, prisma, {
+  read: async () => socketOrder<Paths>("carries", { networks: await vlans() }),
+  add: async (id, careful) => socketOrder("carry", { networks: await vlans(), id, careful }),
+  drop: (id) => socketOrder("uncarry", { id }),
+});
 const autoShare = registerAutoShare(app, prisma, {
   lines: async () => ((await askGateway("/lines")) as { lines: LineDay[] }).lines,
   name: async (id) => ((await askGateway()) as { config: { ports: { portId: string; name?: string }[] } }).config.ports.find((p) => p.portId === id)?.name || "Internet line " + id.replace("port", ""),
@@ -525,12 +534,28 @@ const changeWatch = registerChangeWatch(app, prisma, {
   test: () => gatewayRequest(networkConfigSocketPath, {}, "/guest-check"),
   casts: async () => (await askDevices<Box[]>("devices")).filter((d) => (d.platform === "chromecast" || d.castBuiltIn) && ["online", "degraded"].includes(d.state.status)).length,
 });
+const readLines = async () => ((await askGateway("/lines")) as { lines: LineDay[] }).lines;
+const capacity = registerCapacity(app, prisma, {
+  read: async () => (await Promise.allSettled<Fill[]>([
+    (async () => {
+      const [lines, { config }] = await Promise.all([readLines(), askGateway() as Promise<{ config: { ports: { portId: string; name?: string }[] } }>]);
+      return lines.flatMap((l) => { const name = config.ports.find((p) => p.portId === l.id)?.name || "Internet line " + l.id.replace("port", ""), speed = { down: lineSpeed(l, "down"), up: lineSpeed(l, "up") };
+        return busyLevels(l, dayOf).flatMap((d) => (["down", "up"] as const).map((way): Fill => ({ key: `line/${l.id}/${way}`, kind: "line", name: `${name}, ${way === "down" ? "download" : "upload"}`, unit: "Mbps", value: d[way], limit: speed[way], day: d.day }))); });
+    })(),
+    (async () => (((await askGateway("/guest-check")) as { report: { last: { networks: { id: string; name: string; checks: { id: string; used?: number; total?: number }[] }[] } | null } | null }).report?.last?.networks ?? []).flatMap((n) => { const s = n.checks.find((c) => c.id === "space");
+      return s?.total ? [{ key: "addresses/" + n.id, kind: "addresses", name: `Addresses on ${n.name}`, unit: "addresses", value: s.used ?? 0, limit: s.total } satisfies Fill] : []; }))(),
+    (async () => { const s = await statfs(MEDIA_DIR), gb = (blocks: number) => Math.round((blocks * s.bsize) / 1e8) / 10; return [{ key: "storage", kind: "storage", name: "Storage of this device", unit: "GB", value: gb(s.blocks - s.bfree), limit: gb(s.blocks - s.bfree + s.bavail) } satisfies Fill]; })(),
+    (async () => (await askDevices<{ items: { id: string; name: string; power: { unit: number; budget: number; used: number }[] }[] }>("equipment")).items.flatMap((i) => i.power.map((p): Fill => ({ key: `power/${i.id}/${p.unit}`, kind: "power", name: `Power for devices on ${i.name}`, unit: "W", value: p.used, limit: p.budget }))))(),
+  ])).flatMap((r) => (r.status === "fulfilled" ? r.value : [])),
+  // The hotel's own readings are of all lines together, so they only fit a hotel with one.
+  past: async (key) => { const [what, , way] = key.split("/"); return what === "line" && (await readLines()).length === 1 ? pastLine(prisma, way as "down" | "up", Intl.DateTimeFormat().resolvedOptions().timeZone, Date.now()) : []; },
+});
 const review = registerReview(app, [
   securityReview((path, method, body) => hostSecurity.call(path, method, body), async () => {
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review, routerCare.review, autoShare.review, changeWatch.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
@@ -1326,6 +1351,8 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       castCare.start();
       rating.start();
       routerCare.start();
+      pathCare.start();
+      capacity.start();
   autoShare.start();
   changeWatch.start();
       roomReady.start();

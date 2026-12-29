@@ -559,3 +559,8 @@ legend.cx-hint { margin-bottom: 10px; }
 
 /* Which hotel this tab manages through the hub. */
 .cx-remote { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px; padding: 6px 16px; background: #fff4d6; color: #4a3200; border-bottom: 1px solid #e6c56a; font-size: 14px; }
+
+/* How much of something is in use, on What fills up next. */
+.cap-bar { width: 160px; max-width: 100%; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.cap-bar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.cap-bar[data-tone="bad"] i { background: #b4232a; }

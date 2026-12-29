@@ -157,8 +157,10 @@ const quality = new CastQuality(join(STATE, "cast-quality.json"), dayOf);
 await quality.load();
 const casting = new CastLive(store, join(STATE, "casting.json"), { quality, clip: (server) => `http://${server}:5173/cast-test.mp4` });
 await casting.load();
-const switches = pretendSwitches(units.filter((u) => !u.off).map((u) => u.mac));
-const equipment = new Equipment(join(STATE, "equipment.json"), { open: switches.open, guestNetworks: () => readGuestNetworks(existsSync(GUESTS) ? GUESTS : undefined) });
+// The switches carry the networks this simulator sends out, guests' first.
+const vlans = (existsSync(PORTS) ? JSON.parse(readFileSync(PORTS, "utf8")).ports : []).flatMap((p) => p.tags ?? []).sort((a, b) => Number(b.service === "GUEST") - Number(a.service === "GUEST")).map((t) => t.id);
+const OWN = "02:00:00:00:00:01", switches = pretendSwitches(units.filter((u) => !u.off).map((u) => u.mac), undefined, vlans.length ? vlans : undefined, OWN);
+const equipment = new Equipment(join(STATE, "equipment.json"), { open: switches.open, guestNetworks: () => readGuestNetworks(existsSync(GUESTS) ? GUESTS : undefined), own: () => OWN });
 await equipment.load();
 const places = new Places(join(STATE, "places.json"), store, devices, equipment);
 await places.load();

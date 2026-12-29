@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
-import { KIND, span, tree, worked, type Days, type Item, type Kind, type Node, type Port, type View, type Where } from "../../lib/equipment";
+import { KIND, span, tree, worked, type Days, type Item, type Kind, type Node, type Paths, type Port, type View, type Where } from "../../lib/equipment";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { Spark } from "../charts";
 import { Tile, usePoll } from "../console/bits";
@@ -17,7 +18,7 @@ const share = (n: number | null) => (n === null ? "No checks yet" : n + "%");
 const speed = (p: Port) => (!p.up ? "—" : p.mbps >= 1000 ? p.mbps / 1000 + " Gbps" : p.mbps ? p.mbps + " Mbps" : "Up");
 const kbit = (v: number | null) => (v === null ? "—" : mbps(v * 1000));
 
-/** Network → Switches and access points. Reads them over SNMP. All it can change is a socket's power, where staff allowed that. */
+/** Network → Switches and access points. Reads them over SNMP. It can change a socket's power, link and networks, each where staff allowed that. */
 export default function Equipment() {
   const { token } = useCmsAuth(), [turn, again] = useState(0), q = "?n=" + turn;
   const view = usePoll<View>("/api/dm/equipment" + q, 30_000), days = usePoll<Days>("/api/dm/equipment/days?days=30&n=" + turn, 300_000);
@@ -53,6 +54,7 @@ export default function Equipment() {
           <td><span className={"status " + (i.issues.length ? "status-degraded" : STATUS[i.status][1])}>{i.issues.length ? (i.issues.length === 1 ? "1 fault" : i.issues.length + " faults") : STATUS[i.status][0]}</span></td>
           <td>{i.system?.model || "—"}{i.system?.software && <small className="cx-hint">{i.system.software}</small>}</td><td className="cx-num">{i.ports ? `${i.ports.up} of ${i.ports.total}` : "—"}</td>
           <td><Strip days={days?.[i.id]} /></td><td className="cx-num">{i.system ? span(i.system.uptime) : "—"}</td></tr>)}</Table></Panel>
+    {items.length > 0 && <Carried />}
     {items.length > 0 && <div className="overview-grid"><Panel title="How it is connected" note="Each line is a cable. The names are the sockets at its ends."><Tree nodes={tree(items, view.links)} onOpen={setOpen} /></Panel><Finder onOpen={setOpen} /></div>}
     {chosen && !form && <Details key={chosen.id + turn} item={chosen} days={days?.[chosen.id]} onClose={close} onEdit={() => setForm(chosen)} onGone={(text) => { setOpen(null); say({ text }); again((n) => n + 1); }} />}
     {form && <Form item={form === "new" ? undefined : form} onClose={done} onSaved={(i) => { setForm(null); say(i.status === "online" ? { text: `${i.name} saved and working.` } : { text: `${i.name} saved, but it can’t be read yet. ${i.problem ?? ""}`, bad: true }); again((n) => n + 1); }} />}
@@ -63,6 +65,19 @@ export default function Equipment() {
 function Strip({ days }: { days?: Days[string] }) {
   const by = new Map((days ?? []).map((d) => [d[0], d])), all = Array.from({ length: 30 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - 29 + i); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
   return <div className="eq-days"><span aria-hidden>{all.map((d) => { const v = by.get(d), part = v && v[1] ? v[2] / v[1] : null; return <i key={d} data-state={part === null ? "none" : part >= 0.999 ? "ok" : part >= 0.95 ? "some" : "bad"} title={d + ": " + (part === null ? "not measured" : Math.floor(part * 10_000) / 100 + "%")} />; })}</span><small>{share(worked(days))}</small></div>;
+}
+
+/** Whether each of this device's networks reaches every switch socket that should have it. */
+function Carried() {
+  const data = usePoll<Paths>("/api/ops/path-care", 60_000), gaps = data?.networks.reduce((n, v) => n + v.missing.length, 0) ?? 0;
+  if (!data) return null;
+  return <Panel title={data.at === null ? "Networks across the switches" : !data.read ? "No switch says which networks it carries" : gaps ? `${gaps} ${gaps === 1 ? "socket misses" : "sockets miss"} a network` : "Every network gets through"}
+    note={data.at === null ? "The first comparison runs a minute or two after a start." : "Every five minutes, this device’s networks are compared with what each switch socket carries."} action={<Link className="btn btn-sm" href="/review/automatic">Repair automatically</Link>}>
+    <Table head={["Network", "VLAN", "Switches with it", "Access points with it", "Missing at"]} empty={data.at === null ? "Not compared yet." : "This device sends no network with a VLAN number to the switches."}>{data.networks.map((n) => <tr key={n.vlan} style={{ cursor: "default" }}>
+      <td>{n.name}{n.guest && <small className="cx-hint">Guests</small>}</td><td className="cx-num">{n.vlan}</td><td className="cx-num">{data.read ? `${n.switches} of ${data.read}` : "—"}</td><td className="cx-num">{data.points ? `${n.points} of ${data.points}` : "—"}</td>
+      <td className="eq-text">{n.missing.length ? <><span className="status status-degraded">{n.missing.some((m) => m.kind === "nowhere") ? "Every switch" : n.missing.slice(0, 3).map((m) => m.where).join(", ")}</span>{n.missing.length > 3 && ` and ${n.missing.length - 3} more`}</> : data.read ? <span className="status status-online">Nowhere</span> : "Not known"}</td></tr>)}</Table>
+    {data.unread.length > 0 && <p className="cx-pad cx-hint">{data.unread.slice(0, 4).join(", ")}{data.unread.length > 4 && ` and ${data.unread.length - 4} more`} {data.unread.length === 1 ? "doesn’t" : "don’t"} say which networks {data.unread.length === 1 ? "it carries" : "they carry"}, so gaps there are not found.</p>}
+  </Panel>;
 }
 
 function Tree({ nodes, onOpen }: { nodes: Node[]; onOpen: (id: string) => void }) {
@@ -96,7 +111,7 @@ function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: D
     {d && d.list.length > 0 && <><h3 className="eq-h">Sockets</h3>
       <div className="eq-face" role="group" aria-label="Sockets">{d.list.map((p) => { const bad = now.issues.some((i) => i.id.endsWith(":" + p.index) && !i.id.startsWith("power")); return <button key={p.index} type="button" aria-pressed={picked === p.index} data-state={bad ? "bad" : p.up ? "up" : p.enabled ? "empty" : "off"} aria-label={`${p.name}, ${bad ? "fault" : p.up ? speed(p) : p.enabled ? "nothing plugged in" : "switched off"}`} onClick={() => pick(picked === p.index ? null : p.index)}>{p.name.replace(/^.*?(\d+(?:\/\d+)*)$/, "$1").split("/").pop()!.slice(0, 5)}</button>; })}</div>
       <ul className="eq-key"><li data-state="up">In use</li><li data-state="empty">Empty</li><li data-state="off">Switched off</li><li data-state="bad">Fault</li></ul>
-      {port ? <dl className="facts">{([["Socket", port.name + (port.label ? `, ${port.label}` : "")], ["Speed", speed(port)], ["Connected to", port.neighbour], ["Devices heard", String(port.devices)], ["Into the switch", kbit(port.inMbps)], ["Out of the switch", kbit(port.outMbps)], ["Faulty packets a minute", port.errors === null ? "—" : port.errors.toLocaleString()]] as [string, string | null][]).filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}
+      {port ? <dl className="facts">{([["Socket", port.name + (port.label ? `, ${port.label}` : "")], ["Speed", speed(port)], ["Connected to", port.neighbour], ["Devices heard", String(port.devices)], ["Networks (VLAN)", port.networks ? port.networks.join(", ") || "None" : null], ["Into the switch", kbit(port.inMbps)], ["Out of the switch", kbit(port.outMbps)], ["Faulty packets a minute", port.errors === null ? "—" : port.errors.toLocaleString()]] as [string, string | null][]).filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}
         {port.history.length > 1 && <div style={{ display: "contents" }}><dt>Last hour</dt><dd className="eq-spark"><Spark values={port.history.map((h) => h[1] + h[2])} /></dd></div>}</dl> : <p className="cx-hint">Choose a socket to see what it carries.</p>}</>}
     <div className="cx-actions"><button type="button" className="btn btn-danger" disabled={busy} onClick={() => confirm(`Stop watching ${item.name}? Its history is deleted. The equipment itself is not changed.`) && void run(async () => { await api(token!, at, { method: "DELETE" }); onGone(item.name + " removed."); })}>Remove</button><span className="cx-grow" />
       {now.kind === "ap" && <button type="button" className="btn" disabled={busy} onClick={() => confirm(`Restart ${item.name}? Its socket loses power for 5 seconds. Guests on it are offline for a few minutes.`) && void run(restart)}>Restart</button>}
@@ -105,12 +120,12 @@ function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: D
 }
 
 function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; onSaved: (i: Item) => void }) {
-  const { token } = useCmsAuth(), [v, set] = useState({ name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", restarts: item?.restarts ?? false, closes: item?.closes ?? false, auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
+  const { token } = useCmsAuth(), [v, set] = useState({ name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", restarts: item?.restarts ?? false, closes: item?.closes ?? false, networks: item?.networks ?? false, auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), put = (more: Partial<typeof v>) => set({ ...v, ...more }), keep = item && item.version === v.version && item.address === v.address.trim() ? "Leave empty to keep the one in use." : undefined;
   const save = async () => {
     setBusy(true); setError("");
-    const { name, kind, place, address, port, version, restarts, closes, user, auth, authKey, priv, privKey, community } = v;
-    const body = { name, kind, place, address, port, version, ...(version === "3" ? { restarts: kind === "switch" && restarts, closes: kind === "switch" && closes, user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
+    const { name, kind, place, address, port, version, restarts, closes, networks, user, auth, authKey, priv, privKey, community } = v;
+    const body = { name, kind, place, address, port, version, ...(version === "3" ? { restarts: kind === "switch" && restarts, closes: kind === "switch" && closes, networks: kind === "switch" && networks, user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
     try { onSaved(await api<Item>(token!, "/api/dm/equipment" + (item ? "/" + encodeURIComponent(item.id) : ""), { method: item ? "PATCH" : "POST", body })); } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   const secret = (label: string, key: "authKey" | "privKey" | "community", hint?: string) => <label className="field"><span>{label}</span><input className="input" type="password" autoComplete="new-password" value={v[key]} required={!keep} minLength={key === "community" ? 1 : 8} onChange={(e) => put({ [key]: e.target.value })} />{(keep ?? hint) && <small className="cx-hint">{keep ?? hint}</small>}</label>;
@@ -124,9 +139,10 @@ function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; on
         <Pick label="Encryption" value={v.priv} options={[["aes", "AES-128"], ["aes256r", "AES-256 (Cisco)"], ["aes256b", "AES-256 (others)"]]} onChange={(priv) => put({ priv })} />{secret("Encryption password", "privKey", "At least 8 characters.")}</>
         : secret("Community name", "community", "Anyone on the same network can read it. Use version 3 if the equipment has it.")}
       {v.version === "3" && v.kind === "switch" && <div className="span-2"><Tick label="May restart what its sockets power" checked={v.restarts} onChange={(restarts) => put({ restarts })} hint="Switches one socket’s power off for 5 seconds, to restart an access point or Chromecast that hangs. The SNMP user needs write access to pethPsePortAdminEnable." />
-        <Tick label="May switch off a socket with a stranger’s router" checked={v.closes} onChange={(closes) => put({ closes })} hint="Used when a guest’s own router hands out addresses and takes the internet away from other rooms. Never used on a socket with hotel devices behind it. The SNMP user needs write access to ifAdminStatus." /></div>}
+        <Tick label="May switch off a socket with a stranger’s router" checked={v.closes} onChange={(closes) => put({ closes })} hint="Used when a guest’s own router hands out addresses and takes the internet away from other rooms. Never used on a socket with hotel devices behind it. The SNMP user needs write access to ifAdminStatus." />
+        <Tick label="May add a missing network to a socket" checked={v.networks} onChange={(networks) => put({ networks })} hint="Used when a hotel network stops at this switch or at one access point. It only adds, and can take away only what it added. The SNMP user needs write access to dot1qVlanStaticEgressPorts." /></div>}
     </div>
-    {!(v.version === "3" && v.kind === "switch" && (v.restarts || v.closes)) && <p className="cx-hint" style={{ marginTop: 14 }}>Use a read-only account. This gateway changes no setting on the equipment.</p>}
+    {!(v.version === "3" && v.kind === "switch" && (v.restarts || v.closes || v.networks)) && <p className="cx-hint" style={{ marginTop: 14 }}>Use a read-only account. This gateway changes no setting on the equipment.</p>}
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy}>{busy ? "Reading it…" : item ? "Save" : "Add"}</button></div>
   </form></Drawer>;

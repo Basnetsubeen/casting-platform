@@ -8,7 +8,7 @@ import Said from "../Said";
 import { usePoll } from "../console/bits";
 import { List, Panel, Pick, Table, Tick } from "../gateway/kit";
 import { time, useSecurity } from "../security/useSecurity";
-import type { View } from "../../lib/equipment";
+import type { Paths, View } from "../../lib/equipment";
 
 /** One thing the platform may do by itself: what sets it off, what it does, and where it stops. */
 function Act({ title, on, busy, onToggle, when, does, limit, state, children, off }: { title: string; on: boolean | undefined; busy?: boolean; onToggle: (on: boolean) => void; when: string; does: string; limit: string; state?: React.ReactNode; children?: React.ReactNode; /** Why it can't be turned on. */ off?: React.ReactNode }) {
@@ -60,6 +60,7 @@ function Security() {
         {!!status.waiting?.length && <p className="rv-state"><Link href="/review">{status.waiting.length} waiting now</Link></p>}
       </section>
       <Strangers />
+      <Gaps />
       <Speeds />
       <Changes />
     </Panel>
@@ -76,6 +77,14 @@ function Strangers() {
     state={<>{!data?.searched ? "The last search isn’t known. " : `${data.searched.networks} ${data.searched.networks === 1 ? "network" : "networks"} searched at ${time(data.searched.at)}. `}{off || left ? <Link href="/review">{[off && `${off} switched off`, left && `${left} found`].filter(Boolean).join(", ")}</Link> : "Nothing found."}{allowed === 0 && <> No switch allows it yet. <Link href="/network/equipment">Choose a switch</Link>, then Change.</>}</>}>
     {!!data?.trusted && <p className="cx-hint">{data.trusted} {data.trusted === 1 ? "device is" : "devices are"} known as the hotel’s own. <button type="button" className="btn btn-sm" disabled={busy} onClick={() => confirm("Forget these? They are reported again if they still hand out addresses.") && void act("PUT", "/api/ops/router-care", { on: data.on, forget: true }, "Forgotten.")}>Forget them</button></p>}
   </Act></>;
+}
+
+function Gaps() {
+  const { act, busy, version, said } = useAct(), data = usePoll<Paths>("/api/ops/path-care?v=" + version, 30_000), gear = usePoll<View>("/api/dm/equipment", 60_000), allowed = gear?.items.filter((i) => i.networks).length;
+  return <><Said said={said} /><Act title="Add a guest network that is missing on a switch" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/path-care", { on }, on ? "A missing guest network is now added." : "A missing network is only reported.")}
+    when="A guest network stops at one switch socket, or is missing at one access point that most others have. It must be missing at two readings in a row. Networks are compared every five minutes, also while this is off." does="Adds the network to that one socket and checks that the switch kept it. Then it waits for a person to keep it or take it away."
+    limit="Guest networks only, five sockets on one switch in an hour, and three tries for each. It never removes a network, and never creates one on a switch."
+    state={<>{!data?.at ? "Not compared yet. " : data.waiting || data.added ? <Link href="/review">{[data.waiting && `${data.waiting} missing`, data.added && `${data.added} added`].filter(Boolean).join(", ")}</Link> : data.networks.some((n) => n.missing.length) ? "Found one, and it is read again before anything happens. " : data.read ? "Nothing is missing. " : "No switch says which networks it carries. "} <Link href="/network/equipment">See the networks</Link>{allowed === 0 && <>. No switch allows it yet: choose one, then Change.</>}</>} /></>;
 }
 
 type Tuning = { on: boolean; floorKbps: number; keep: string[]; share: number };

@@ -6,11 +6,13 @@ import { inside, isPrivate } from "./setup.js";
 import { openSnmp, SnmpRefused, type Snmp, type SnmpTarget } from "./snmp.js";
 import { keep, kept } from "./kept.js";
 import { cycle, findPower, PowerError, powerOn, StillOff } from "./socket-power.js";
+import { FORBIDDEN, holds, readVlans, SET, UNTAGGED, withPort, type GatewayNetwork } from "./vlans.js";
 
 /**
  * Switches, access points and other network equipment, read over SNMP.
- * It reads. It can change two things, each only on a switch where staff allowed that: a socket's power, off and on
- * again, and one socket itself, when a stranger's router behind it hands out addresses.
+ * It reads. It can change three things, each only on a switch where staff allowed that: a socket's power, off and on
+ * again, one socket itself, when a stranger's router behind it hands out addresses, and a hotel network that a socket
+ * should carry and doesn't. It adds that network, and never takes away one it didn't add.
  */
 export const EQUIPMENT_KINDS = ["switch", "ap", "controller", "router", "other"] as const;
 export type EquipmentKind = (typeof EQUIPMENT_KINDS)[number];
@@ -18,13 +20,17 @@ export type EquipmentKind = (typeof EQUIPMENT_KINDS)[number];
 const ip = z.string().trim().regex(/^(\d{1,3}\.){3}\d{1,3}$/, "Enter an address like 10.10.10.2").refine((v) => v.split(".").every((n) => Number(n) <= 255), "Enter an address like 10.10.10.2");
 const key = z.string().min(8, "SNMP passwords have at least 8 characters").max(128);
 const about = { name: z.string().trim().min(1, "Give it a name").max(80), kind: z.enum(EQUIPMENT_KINDS), place: z.string().trim().max(80).optional(), address: ip, port: z.number().int().min(1).max(65535).optional() };
-const v3 = { version: z.literal("3"), user: z.string().trim().min(1, "Enter the user name").max(64), auth: z.enum(["sha", "sha256", "sha512"]), authKey: key, priv: z.enum(["aes", "aes256b", "aes256r"]), privKey: key, /** Its sockets may be switched off and on. */ restarts: z.boolean().optional(), /** A socket with a stranger's router may be switched off. */ closes: z.boolean().optional() };
+const v3 = { version: z.literal("3"), user: z.string().trim().min(1, "Enter the user name").max(64), auth: z.enum(["sha", "sha256", "sha512"]), authKey: key, priv: z.enum(["aes", "aes256b", "aes256r"]), privKey: key, /** Its sockets may be switched off and on. */ restarts: z.boolean().optional(), /** A socket with a stranger's router may be switched off. */ closes: z.boolean().optional(), /** A hotel network that is missing on a socket may be added. */ networks: z.boolean().optional() };
 const v2 = { version: z.literal("2c"), community: z.string().min(1, "Enter the community name").max(64) };
 export const equipmentBody = z.discriminatedUnion("version", [z.strictObject({ ...about, ...v3 }), z.strictObject({ ...about, ...v2 })]);
 /** Passwords left out stay as they are. */
-export const equipmentChange = z.strictObject({ ...about, version: z.enum(["2c", "3"]), user: v3.user, auth: v3.auth, authKey: key, priv: v3.priv, privKey: key, community: v2.community, restarts: z.boolean(), closes: z.boolean() }).partial();
+export const equipmentChange = z.strictObject({ ...about, version: z.enum(["2c", "3"]), user: v3.user, auth: v3.auth, authKey: key, priv: v3.priv, privKey: key, community: v2.community, restarts: z.boolean(), closes: z.boolean(), networks: z.boolean() }).partial();
 export const restartBody = z.strictObject({ mac: z.string().regex(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i, "Send a MAC address like AA:BB:CC:DD:EE:FF"), careful: z.boolean() });
 export const reopenBody = restartBody.omit({ careful: true });
+const networksList = z.array(z.strictObject({ vlan: z.number().int().min(1).max(4094), name: z.string().max(80), guest: z.boolean() })).max(200);
+export const carriesBody = z.strictObject({ networks: networksList });
+export const carryBody = z.strictObject({ networks: networksList, id: z.string().max(80), careful: z.boolean() });
+export const uncarryBody = carryBody.pick({ id: true });
 export const whereQuery = z.object({ mac: z.string().transform((v) => v.split(",")).pipe(z.array(z.string().regex(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i, "Send MAC addresses like AA:BB:CC:DD:EE:FF")).min(1).max(500)) });
 
 type Item = z.infer<typeof equipmentBody> & { id: string };
@@ -34,22 +40,25 @@ type Neighbour = { port: number; name: string; address: string | null; kind: Equ
 type Issue = { id: string; level: "warning" | "critical"; text: string };
 type Reading = { at: number; name: string; description: string; location: string; uptime: number; ports: Map<number, Port>; power: { unit: number; budget: number; used: number }[] };
 /** What is only read now and then, because it is large or hardly changes. */
-type Slow = { at: number; macs: Map<string, number>; neighbours: Neighbour[]; model: string; serial: string; software: string };
+type Slow = { at: number; macs: Map<string, number>; /** By interface, the number the switch's own tables use. */ bridge: Map<number, number>; vlans: Map<number, Set<number>> | null; neighbours: Neighbour[]; model: string; serial: string; software: string };
 type Live = { reading?: Reading; /** The last one before it stopped, for what was plugged in where. */ last?: Reading; slow?: Slow; misses: number; status: "online" | "offline" | "unknown"; since: number; lastSeen?: number; problem?: string; uplinks: Map<number, { name: string; at: number }> };
 type Happened = { id: string; at: number; kind: "down" | "up" | "restarted"; equipment: string; name: string; type: EquipmentKind; minutes?: number };
 type Day = [checks: number, answered: number];
 type Socket = { on: string; port: number; at: number };
 type Closed = { mac: string; on: string; port: number; name: string; label: string; at: number };
+type Added = { id: string; on: string; port: number; name: string; vlan: number; at: number };
+export type Missing = { id: string; /** Towards this device, at the far end of that cable, at an access point, or on no switch at all. */ kind: "uplink" | "link" | "point" | "nowhere"; equipment: string; name: string; port: string; label: string; vlan: number; network: string; guest: boolean; /** Sockets behind it that use the network, or access points that have it. */ others: number; point?: string; /** The switch knows the network, so it can be added from here. */ able: boolean; allowed: boolean };
 type Saved = { items: Item[]; days: Record<string, Record<string, Day>>; events: Happened[];
   /** Where each access point (by id) and hotel device (by MAC) was plugged in. A dead one drops off the switch's own list within minutes. */ sockets: Record<string, Socket>;
   /** When each was last restarted, and on which switch. */ restarted: Record<string, { at: number; on: string }>;
   /** Power this service took away and has not put back yet. */ cut: { on: string; power: string; name: string }[];
-  /** Sockets this service switched off, until someone switches them on again. */ closed: Closed[] };
+  /** Sockets this service switched off, until someone switches them on again. */ closed: Closed[];
+  /** Networks this service added to a socket, so only those can be taken away again. */ added: Added[] };
 
 export class EquipmentError extends Error { constructor(message: string, readonly taken = false) { super(message); } }
 /** The order may have arrived. */
 class Unsure extends EquipmentError {}
-export interface EquipmentDeps { open?: (to: SnmpTarget) => Snmp; guestNetworks(): Promise<string[] | null>; /** The hotel's own TVs and Chromecasts. */ macs?: () => string[]; now?: () => number; wait?: (ms: number) => Promise<unknown> }
+export interface EquipmentDeps { open?: (to: SnmpTarget) => Snmp; guestNetworks(): Promise<string[] | null>; /** The hotel's own TVs and Chromecasts. */ macs?: () => string[]; /** This device's own hardware address on a network. */ own?: (vlan: number) => string | null; now?: () => number; wait?: (ms: number) => Promise<unknown> }
 
 const EVERY = 60_000, SLOW = 5 * 60_000, MISSES = 3, LEAST = 10_000, MAX_ITEMS = 500, MAX_EVENTS = 1000, KEEP_DAYS = 400, HISTORY = 60, DAY = 86_400_000, RESTART = 6 * 3_600_000, BUSY = 0.05;
 const num = (v: unknown): number => typeof v === "number" ? v : Buffer.isBuffer(v) && v.length ? Number(BigInt("0x" + v.toString("hex"))) : typeof v === "bigint" ? Number(v) : 0;
@@ -98,7 +107,7 @@ async function readSlow(s: Snmp, now: number, ports: Map<number, Port>): Promise
     return { port: byName.get(text(ids.get(local))) ?? byName.get(text(descr.get(local))) ?? bridge.get(Number(local)) ?? Number(local), name: text(name), address: managed?.slice(at.length + 5) ?? null, kind: kindOf(caps.get(index)) };
   });
   const first = (m: Map<string, unknown>) => [...m.values()].map(text).find(Boolean) ?? "";
-  return { at: now, macs, neighbours, model: first(await s.walk(ENTITY + "13")), serial: first(await s.walk(ENTITY + "11")), software: first(await s.walk(ENTITY + "10")) };
+  return { at: now, macs, bridge: new Map([...bridge].map(([p, i]) => [i, p])), vlans: await readVlans(s, bridge), neighbours, model: first(await s.walk(ENTITY + "13")), serial: first(await s.walk(ENTITY + "11")), software: first(await s.walk(ENTITY + "10")) };
 }
 
 /** What staff should look at, in the words they would use. */
@@ -120,7 +129,7 @@ function issuesOf(live: Live): Issue[] {
 }
 
 export class Equipment {
-  private data: Saved = { items: [], days: {}, events: [], sockets: {}, restarted: {}, cut: [], closed: [] };
+  private data: Saved = { items: [], days: {}, events: [], sockets: {}, restarted: {}, cut: [], closed: [], added: [] };
   private restarting = false;
   private live = new Map<string, Live>();
   private timer?: NodeJS.Timeout;
@@ -132,8 +141,8 @@ export class Equipment {
   constructor(private readonly file: string, private readonly deps: EquipmentDeps) { this.open = deps.open ?? ((to) => openSnmp(to)); this.now = deps.now ?? Date.now; this.wait = deps.wait ?? ((ms) => new Promise((done) => setTimeout(done, ms))); }
 
   async load() {
-    const { items = [], days = {}, events = [], sockets = {}, restarted = {}, cut = [], closed = [] } = (await kept(this.file, (t) => JSON.parse(t) as Partial<Saved>)) ?? {};
-    this.data = { items, days, events, sockets, restarted, cut, closed };
+    const { items = [], days = {}, events = [], sockets = {}, restarted = {}, cut = [], closed = [], added = [] } = (await kept(this.file, (t) => JSON.parse(t) as Partial<Saved>)) ?? {};
+    this.data = { items, days, events, sockets, restarted, cut, closed, added };
   }
   /** It holds passwords, so only the service itself may read it. */
   save(): Promise<unknown> {
@@ -280,10 +289,79 @@ export class Equipment {
     } finally { s?.close(); }
   }
 
+  /** Where one of this device's networks should be on a socket and isn't. Only from switches that were read a moment ago. */
+  carries(networks: GatewayNetwork[]) {
+    const all = this.data.items.filter((i) => i.kind !== "ap").map((item) => { const l = this.of(item.id); return { item, reading: l.status === "online" && !l.misses ? l.reading : undefined, slow: l.slow }; });
+    const read = all.flatMap(({ item, reading, slow }) => (reading && slow?.vlans ? [{ item, ports: reading.ports, slow, vlans: slow.vlans }] : [])), unread = all.filter((a) => a.item.kind === "switch" && !read.some((r) => r.item === a.item)).map((a) => a.item.name);
+    type Read = (typeof read)[number];
+    const has = (r: Read, port: number, vlan: number) => !!r.vlans.get(vlan)?.has(port), next = (r: Read, port: number) => r.slow.neighbours.filter((n) => n.port === port && n.kind).map((n) => ({ n, item: this.match(n) }))[0];
+    const say = (kind: Missing["kind"], r: Read, port: number, n: GatewayNetwork, others: number, point?: string): Missing => { const p = r.ports.get(port); return { id: `${r.item.id}/${port}/${n.vlan}`, kind, equipment: r.item.id, name: r.item.name, port: p?.name ?? String(port), label: p?.label ?? "", vlan: n.vlan, network: n.name, guest: n.guest, others, ...(point && { point }), able: r.vlans.has(n.vlan) && r.slow.bridge.has(port), allowed: r.item.version === "3" && !!r.item.networks }; };
+    const points = read.flatMap((r) => [...r.ports.values()].flatMap((p) => { const at = p.up && r.slow.bridge.has(p.index) ? next(r, p.index) : undefined; return at && (at.item?.kind ?? at.n.kind) === "ap" ? [{ r, p, name: at.item?.name ?? at.n.name }] : []; }));
+    const found = networks.flatMap((n): Missing[] => {
+      const own = this.deps.own?.(n.vlan)?.toUpperCase(), out: Missing[] = [];
+      const way = (r: Read) => { const port = own ? r.slow.macs.get(own) : undefined; return port !== undefined && r.slow.bridge.has(port) ? port : undefined; };
+      for (const r of read) {
+        const up = way(r); if (up === undefined) continue;
+        // A trunk that carries everything proves nothing. Only sockets with a device of their own show that the network is wanted here.
+        const used = [...r.ports.values()].filter((p) => p.up && p.index !== up && has(r, p.index, n.vlan) && !["switch", "router"].includes(next(r, p.index)?.n.kind ?? "")).length;
+        if (!used) continue;
+        if (!has(r, up, n.vlan)) out.push(say("uplink", r, up, n, used));
+        const above = next(r, up)?.item, far = above && read.find((x) => x.item === above), end = far?.slow.neighbours.find((x) => this.match(x) === r.item)?.port;
+        if (far && end !== undefined && far.slow.bridge.has(end) && !has(far, end, n.vlan)) out.push(say("link", far, end, n, used));
+      }
+      const having = points.filter((a) => has(a.r, a.p.index, n.vlan)).length;
+      if (having >= 2 && having * 3 >= points.length * 2) for (const a of points) if (!has(a.r, a.p.index, n.vlan)) out.push(say("point", a.r, a.p.index, n, having, a.name));
+      if (read.length && !unread.length && !read.some((r) => r.vlans.get(n.vlan)?.size)) { const first = read.find((r) => { const up = way(r); return up !== undefined && !next(r, up)?.item; }); if (first) out.push(say("nowhere", first, way(first)!, n, 0)); }
+      return out;
+    });
+    return { found, read: read.length, unread, points: points.length, networks: networks.map((n) => ({ ...n, switches: read.filter((r) => r.vlans.get(n.vlan)?.size).length, points: points.filter((a) => has(a.r, a.p.index, n.vlan)).length })) };
+  }
+  /** Adds a missing network to the one socket that lacks it. `careful` is for automatic use. */
+  async carry({ networks, id, careful }: { networks: GatewayNetwork[]; id: string; careful: boolean }) {
+    const no = (text: string): never => { throw new EquipmentError(text); }, on = this.find(id.split("/")[0]) ?? no("That switch is no longer on the list.");
+    if (on.version !== "3" || !on.networks) no(`${on.name} may not add networks to its sockets. Allow it under Change, on that switch.`);
+    // What was missing five minutes ago may have been put right by hand since.
+    await this.check(on, true);
+    const m = this.carries(networks).found.find((f) => f.id === id) ?? no(this.of(on.id).misses ? `${on.name} doesn’t answer, so nothing was changed.` : "That network is no longer missing there."), port = Number(id.split("/")[1]), now = this.now();
+    if (!m.able) no(`${on.name} doesn’t know VLAN ${m.vlan} yet. Create it on the switch first.`);
+    // A socket that says it is an access point could be anyone's. A guest network is all they could get from it.
+    if (careful && !m.guest) no(`${m.network} is not a guest network, so a person has to decide.`);
+    if (careful && this.data.added.filter((a) => a.on === on.id && now - a.at < 3_600_000).length >= 5) no(`Not added. Five were added on ${on.name} in the last hour, so look at the switch itself.`);
+    const added: Added = { id, on: on.id, port, name: m.port, vlan: m.vlan, at: now };
+    this.data.added = [...this.data.added.filter((a) => a.id !== id), added].slice(-500); await this.save();
+    try { await this.membership(on, port, m.vlan, true); } catch (error) { if (!(error instanceof Unsure)) this.data.added = this.data.added.filter((a) => a !== added); await this.save(); throw error; }
+    await this.check(on, true);
+    return { ok: true, message: `${m.network} (VLAN ${m.vlan}) now reaches socket ${m.port} on ${on.name}.` };
+  }
+  async uncarry({ id }: { id: string }) {
+    const a = this.data.added.find((x) => x.id === id), on = a && this.find(a.on);
+    if (!a || !on) throw new EquipmentError("That network wasn’t added from here.");
+    await this.membership(on, a.port, a.vlan, false);
+    this.data.added = this.data.added.filter((x) => x !== a); await this.save(); await this.check(on, true);
+    return { ok: true, message: `VLAN ${a.vlan} is off socket ${a.name} on ${on.name} again.` };
+  }
+  private async membership(item: Item, port: number, vlan: number, on: boolean) {
+    let s: Snmp | undefined, sent = false;
+    try {
+      await this.safe(item.address); s = this.open(item);
+      const place = this.of(item.id).slow?.bridge.get(port), [set, forbidden, untagged] = await s.get([SET + vlan, FORBIDDEN + vlan, UNTAGGED + vlan]);
+      if (place === undefined || !Buffer.isBuffer(set)) throw new EquipmentError(`${item.name} doesn’t keep VLAN ${vlan} in a list that can be changed from here. Change it on the switch.`);
+      if (on && Buffer.isBuffer(forbidden) && holds(forbidden, place)) throw new EquipmentError(`${item.name} forbids VLAN ${vlan} on that socket. Someone set that on purpose, so nothing was changed.`);
+      if (on && Buffer.isBuffer(untagged) && holds(untagged, place)) throw new EquipmentError(`${item.name} would send VLAN ${vlan} there without its number. Change it on the switch.`);
+      sent = true; await s.set(SET + vlan, withPort(set, place, on));
+      const after = (await s.get([SET + vlan]))[0];
+      if (!Buffer.isBuffer(after) || holds(after, place) !== on) throw new EquipmentError(`${item.name} took the order, but did not keep it.`);
+    } catch (error) {
+      if (error instanceof EquipmentError) throw error;
+      if (error instanceof SnmpRefused) throw new EquipmentError(`${item.name} refused, because its SNMP user may only read. Let that user write dot1qVlanStaticEgressPorts.`);
+      throw sent ? new Unsure(`${item.name} doesn’t answer, so it isn’t known whether the network was changed. Look at the switch.`) : new EquipmentError(`${item.name} doesn’t answer, so nothing was changed.`);
+    } finally { s?.close(); }
+  }
+
   private find(id: string) { return this.data.items.find((i) => i.id === id); }
   private summary(item: Item) {
     const l = this.of(item.id), r = l.reading, ports = r && [...r.ports.values()];
-    return { id: item.id, name: item.name, kind: item.kind, place: item.place ?? "", address: item.address, port: item.port, version: item.version, restarts: item.version === "3" && !!item.restarts, closes: item.version === "3" && !!item.closes, ...(item.version === "3" ? { user: item.user, auth: item.auth, priv: item.priv } : {}),
+    return { id: item.id, name: item.name, kind: item.kind, place: item.place ?? "", address: item.address, port: item.port, version: item.version, restarts: item.version === "3" && !!item.restarts, closes: item.version === "3" && !!item.closes, networks: item.version === "3" && !!item.networks, ...(item.version === "3" ? { user: item.user, auth: item.auth, priv: item.priv } : {}),
       status: l.status, since: l.since, lastSeen: l.lastSeen, problem: l.problem, system: r ? { name: r.name, description: r.description, location: r.location, uptime: r.uptime, model: l.slow?.model ?? "", serial: l.slow?.serial ?? "", software: l.slow?.software ?? "" } : null,
       ports: ports ? { total: ports.length, up: ports.filter((p) => p.up).length } : null, power: r?.power ?? [],
       issues: [...this.data.cut.filter((c) => c.on === item.id && !this.restarting).map((c): Issue => ({ id: "cut:" + c.power, level: "critical", text: `Power is still off at ${c.name}. It is tried again every minute. If that doesn’t help, switch it on at the switch.` })), ...issuesOf(l)] };
@@ -299,8 +377,8 @@ export class Equipment {
       suggested: heard.flatMap(({ from, n, to, port }) => { if (to || !n.kind || !n.address || !isPrivate(n.address + "/32") || seen.has(n.address)) return []; seen.add(n.address); return [{ address: n.address, name: n.name || n.address, kind: n.kind, from: from.id, on: from.name, port }]; }) };
   }
   detail(id: string) {
-    const item = this.find(id);
-    return item && { ...this.summary(item), list: [...(this.of(id).reading?.ports.values() ?? [])].sort((a, b) => a.index - b.index).map(({ count: _count, ...p }) => p) };
+    const item = this.find(id), vlans = this.of(id).slow?.vlans;
+    return item && { ...this.summary(item), list: [...(this.of(id).reading?.ports.values() ?? [])].sort((a, b) => a.index - b.index).map(({ count: _count, ...p }) => ({ ...p, networks: vlans ? [...vlans].filter(([, on]) => on.has(p.index)).map(([v]) => v).sort((a, b) => a - b) : null })) };
   }
   events() { return this.data.events; }
   /** Per piece of equipment: each day, how many checks there were and how many it answered. */
@@ -338,7 +416,7 @@ export class Equipment {
     const s = this.view().suggested.find((v) => v.address === address), from = s && this.find(s.from);
     if (!s || !from) throw new EquipmentError("That one is no longer on the list of equipment found.");
     // Only staff decide which switch may cut power.
-    const { id: _id, place: _place, restarts: _restarts, closes: _closes, ...signIn } = { restarts: false, closes: false, ...from };
+    const { id: _id, place: _place, restarts: _restarts, closes: _closes, networks: _networks, ...signIn } = { restarts: false, closes: false, networks: false, ...from };
     return this.add({ ...signIn, name: s.name.slice(0, 80), kind: s.kind, address } as z.infer<typeof equipmentBody>);
   }
   async change(id: string, body: z.infer<typeof equipmentChange>) {
@@ -349,8 +427,8 @@ export class Equipment {
     if (moved && !(version === "3" ? body.authKey && body.privKey : body.community)) throw new EquipmentError("Enter the SNMP passwords again when the address changes.");
     if (moved && this.data.items.some((i) => i.address === body.address)) throw new EquipmentError("That address is already on the list.", true);
     const all = { ...old, ...body } as Record<string, unknown>;
-    for (const k of version === "3" ? ["community"] : ["user", "auth", "authKey", "priv", "privKey", ...(body.restarts ? [] : ["restarts"]), ...(body.closes ? [] : ["closes"])]) delete all[k];
-    if (moved) for (const k of ["restarts", "closes"] as const) if (!body[k]) delete all[k];
+    for (const k of version === "3" ? ["community"] : ["user", "auth", "authKey", "priv", "privKey", ...(body.restarts ? [] : ["restarts"]), ...(body.closes ? [] : ["closes"]), ...(body.networks ? [] : ["networks"])]) delete all[k];
+    if (moved) for (const k of ["restarts", "closes", "networks"] as const) if (!body[k]) delete all[k];
     const parsed = equipmentBody.safeParse(all);
     if (!parsed.success) throw new EquipmentError(parsed.error.issues[0].message);
     await this.safe(parsed.data.address);
@@ -366,7 +444,7 @@ export class Equipment {
     if (this.data.cut.some((c) => c.on === id)) await this.powerBack();
     // A switch that is gone can't be told any more, and must still come off the list.
     for (const c of this.data.closed.filter((x) => x.on === id)) await this.reopen(c.mac).catch(() => undefined);
-    this.data.closed = this.data.closed.filter((c) => c.on !== id);
+    this.data.closed = this.data.closed.filter((c) => c.on !== id); this.data.added = this.data.added.filter((a) => a.on !== id);
     this.data.items = this.data.items.filter((i) => i.id !== id); delete this.data.days[id]; this.live.delete(id);
     await this.save();
     return true;

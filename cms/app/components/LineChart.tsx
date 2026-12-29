@@ -25,7 +25,8 @@ export default function LineChart({ title, times, series, unit, max, height = 12
   const path = (values: (number | null)[]) => values.map((v, i) => (v === null ? "" : (i && values[i - 1] !== null ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1) + (i === values.length - 1 || values[i + 1] === null ? i && values[i - 1] !== null ? "" : "h1" : ""))).join("");
   // The wash under a single line, one piece for each unbroken stretch.
   const area = (values: (number | null)[]) => { let out = "", from = -1; values.forEach((v, i) => { if (v !== null && from < 0) from = i; if (from >= 0 && (v === null || i === values.length - 1)) { const to = v === null ? i - 1 : i; out += `M${x(from)} ${H}` + values.slice(from, to + 1).map((p, k) => `L${x(from + k).toFixed(1)} ${y(p!).toFixed(1)}`).join("") + `L${x(to)} ${H}Z`; from = -1; } }); return out; };
-  const last = (s: Series) => { for (let k = s.values.length - 1; k >= 0; k--) if (s.values[k] !== null) return k; return s.values.length - 1; };
+  // A forecast runs on past today, and is never the latest reading.
+  const today = Date.now(), last = (s: Series) => { for (let k = s.values.length - 1; k >= 0; k--) if (s.values[k] !== null && times[k] <= today) return k; return s.values.length - 1; };
   const show = (v: number | null) => (v === null ? "No reading" : num(v) + (unit ? " " + unit : "")), i = at ?? Math.max(...series.map(last));
   const near = (clientX: number, box: DOMRect) => { const t = times[0] + ((clientX - box.left) / box.width) * span; return times.reduce((best, v, k) => (Math.abs(v - t) < Math.abs(times[best] - t) ? k : best), 0); };
   const keys = (e: React.KeyboardEvent) => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by) { e.preventDefault(); setAt(Math.min(times.length - 1, Math.max(0, i + by))); } };

@@ -1,13 +1,13 @@
 import snmp from "net-snmp";
 
-/** What one session with a switch or access point can do. Only socket-power.ts changes anything. */
+/** What one session with a switch or access point can do. Only equipment.ts and socket-power.ts change anything. */
 export interface Snmp {
   /** One value each, or null where the device has none. */
   get(oids: string[]): Promise<unknown[]>;
   /** Everything under one OID, by the rest of its number. */
   walk(oid: string, max?: number): Promise<Map<string, unknown>>;
-  /** Changes one number. */
-  set(oid: string, value: number): Promise<void>;
+  /** Changes one number, or one list of sockets. */
+  set(oid: string, value: number | Buffer): Promise<void>;
   close(): void;
 }
 export type SnmpTarget = { address: string; port?: number } & (
@@ -40,7 +40,7 @@ export function openSnmp(to: SnmpTarget, { timeout = 3000, retries = 1 } = {}): 
     }),
     set: (oid, value) => new Promise((resolve, reject) => {
       if (broken) return reject(broken);
-      session.set([{ oid, type: snmp.ObjectType.Integer, value }] as never, (error: Error | null, done?: unknown[]) => {
+      session.set([{ oid, type: typeof value === "number" ? snmp.ObjectType.Integer : snmp.ObjectType.OctetString, value }] as never, (error: Error | null, done?: unknown[]) => {
         const bad = error ?? (done ?? []).filter((v) => snmp.isVarbindError(v as never)).map(() => new Error("refused"))[0];
         return bad ? reject(failed(bad)) : resolve();
       });

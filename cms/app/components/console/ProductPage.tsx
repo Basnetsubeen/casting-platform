@@ -115,6 +115,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "network/connected": page(() => import("../gateway/Connected")),
   "network/equipment": page(() => import("../gateway/Equipment")),
   "network/spare": page(() => import("../gateway/SpareDevice")),
+  "network/capacity": page(() => import("../gateway/Capacity")),
   "network/lines": page(() => import("../gateway/LineUse")),
   "network/networks": page(() => import("../gateway/Networks")),
   "network/dhcp": page(() => import("../gateway/Dhcp")),
