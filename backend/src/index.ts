@@ -74,6 +74,7 @@ import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
 import { registerBill } from "./guest-services/bill.js";
 import { registerOrders } from "./guest-services/orders.js";
+import { registerKitchen } from "./guest-services/kitchen.js";
 import { registerStayMessages } from "./guest-services/stay-messages.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
@@ -489,6 +490,8 @@ registerTvRoom(app, prisma, money, async (room) => ((await roomWifi.settings()).
 registerGuestStaffRoutes(app, prisma);
 registerGuestMessages(app, prisma);
 registerOrders(app, prisma, money);
+const kitchen = registerKitchen(app, prisma);
+kitchen.start();
 registerBill(app, prisma, currency);
 registerStayMessages(app, prisma);
 
@@ -562,7 +565,7 @@ const review = registerReview(app, [
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review, kitchen.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();

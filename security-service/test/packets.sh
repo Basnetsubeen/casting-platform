@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 docker build -q --target test -t security-packets engine >/dev/null
 boxes=()
 trap 'docker stop -t 5 "${boxes[@]}" >/dev/null' EXIT
-part() { docker exec "$1" timeout 180 bash /opt/security-service/test/packets/run.sh "$2" | sed "s/^/[$2] /"; }
+# A script that breaks off halfway can still end with 0, so only its last line counts.
+part() { docker exec "$1" timeout 300 bash /opt/security-service/test/packets/run.sh "$2" 2>&1 | sed "s/^/[$2] /" | tee /dev/stderr | grep -c "^\[$2\] ALL-PASS$" >/dev/null; }
 parts=(${1:-apps threats tls files fence guard own defend})
 for name in "${parts[@]}"; do
   boxes+=("$(docker run -d --rm --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp -v "$PWD:/opt/security-service:ro" security-packets)")

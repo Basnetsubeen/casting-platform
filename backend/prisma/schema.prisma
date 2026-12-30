@@ -1249,6 +1249,8 @@ model RoomOrder {
   @@index([roomId, createdAt])
   minibar       Boolean   @default(false)
   refilledAt    DateTime?
+  /// Kitchen printers that have this order, and "x" with the printer for its cancellation.
+  printed       String[]  @default([])
 }
 
 /// What a lobby screen plays: pictures and videos in order.
