@@ -25,7 +25,7 @@ function Card({ item, busy, onChoose }: { item: Item; busy: boolean; onChoose: (
     <div className="rv-do">
       {item.choices.map((c, i) => <div key={c.id}><button type="button" className={"btn" + (i === 0 && !item.settled ? " btn-primary" : "")} disabled={busy} aria-describedby={`rv-${item.id}-${c.id}`}
         onClick={() => (!c.danger || confirm(`${c.label}? ${c.does}`)) && onChoose(item, c, note)}>{c.label}</button><small id={`rv-${item.id}-${c.id}`}>{c.does}</small></div>)}
-      <label className="field"><span>Note</span><input className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></label>
+      {!!item.choices.length && <label className="field"><span>Note</span><input className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></label>}
     </div>
   </li>;
 }

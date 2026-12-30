@@ -115,7 +115,23 @@ Off until staff choose a network. The hotel gets its own certificate authority, 
 - QUIC is refused on an opened network, so browsers fall back to a connection that can be read.
 - The opened traffic then goes through the same signatures, app rules and download rules.
 
-Limits: IPv4 only. A client that speaks only HTTP/2 is read, but gets no block page and no match by file name. A device could claim the name of a closed site to stay closed. A hotel can't upload its own authority or write its own signatures yet.
+Limits: IPv4 only. A client that speaks only HTTP/2 is read, but gets no block page and no match by file name. A device could claim the name of a closed site to stay closed.
+
+### Your company's own certificate authority
+
+If your computers already trust a certificate authority of yours, such as Active Directory Certificate Services, let it sign this gateway's certificate. Then there is nothing to install on them.
+
+1. Under **Security → SSL inspection → Your company's own certificate authority**, choose **Download request**.
+2. Have your certificate server sign it as a subordinate certificate authority. On Windows Server, choose the Subordinate Certification Authority template and download the result as Base-64.
+3. Choose **Upload signed certificate**. If your authority is itself signed by another, put its certificate in the same file.
+
+- The key is made on this gateway and never leaves it, so there is no key to email or upload. A file that holds a private key is refused.
+- The gateway refuses a certificate that isn't from its own request, may not sign others, isn't allowed for websites, or ends within 30 days. The current one stays in use until a good one arrives.
+- Inspected connections restart once when it changes. Devices that trusted only the previous certificate stop accepting websites.
+- **Review** reminds you 30 days before the certificate ends, while inspection is on. To renew, download a new request.
+- **Replace certificate** goes back to one made here.
+
+Limits: tested with certificates signed by OpenSSL, not with a real Windows certificate server. The gateway signs websites with P-256 keys, which every current device accepts.
 
 Log export over UDP can lose messages, and TCP can lose the last few when the link drops. An alert that reopens is not sent again.
 

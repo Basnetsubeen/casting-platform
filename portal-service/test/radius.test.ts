@@ -200,6 +200,8 @@ describe("signing in with a name", () => {
     expect(a.serial).toMatch(/^4[0-9a-f]{29}$/);
     expect(b.serial).not.toBe(a.serial);
     expect(Buffer.from(a.file, "base64")[0]).toBe(0x30);
+    expect(Buffer.from(a.apple, "base64")[0]).toBe(0x30);
+    expect(a.apple.length).toBeLessThan(a.file.length - 500);
     expect(a.password).toMatch(/^[A-Za-z0-9_-]{16}$/);
     expect(Math.round((a.until - Date.now()) / 86_400_000)).toBe(730);
     const f = files("/run/x", 18120, "s", [{ ...who, cert: b.serial }, { ...who, id: "0a1b2c3d4e60", name: "desk" }], own);

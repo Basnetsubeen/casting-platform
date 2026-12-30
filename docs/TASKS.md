@@ -4,7 +4,8 @@ Updated 2026-12-31. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `usb-backup` (not merged): [backup internet over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb) from an Android phone or a USB modem. It also fixes backups, which failed at every hotel with a PPPoE line, and network changes, which restarted every internet line and could leave one without an address. No migration. Needs a new appliance image. Update the hub first
+- [ ] `own-ca` (not merged): [your company's own certificate authority](SECURITY_GATEWAY.md#your-companys-own-certificate-authority) for SSL inspection, a reminder before that certificate ends, and [one setup file for iPhone, iPad and Mac](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x). No migration. Needs a new appliance image
+- [x] `usb-backup` (PR #51, merged; its image passed the boot test on 2026-12-31): [backup internet over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb) from an Android phone or a USB modem. It also fixes backups, which failed at every hotel with a PPPoE line, and network changes, which restarted every internet line and could leave one without an address. No migration. Needs a new appliance image. Update the hub first
 - [x] `device-certificates` (PR #50, merged; its image passed the boot test on 2026-12-31): [a certificate for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), [learned routes over IPsec](PROPERTY_NETWORK_AND_CASTING.md#over-an-ipsec-link), the room iPad in nine languages, and room status to Oracle Hospitality. No migration. Needs a new appliance image
 - [x] `ipv6-wpa3` (PR #49, merged): [IPv6](PROPERTY_NETWORK_AND_CASTING.md#ipv6) and WPA3 for device passwords
 - [x] `finish-gaps` (PR #48, merged): [TV menus in the guest's language and writing to reception](GUEST_SERVICES.md#the-tv-in-the-guests-language), [orders sent to a till](GUEST_SERVICES.md#a-till), [802.1X](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), and [OSPF and BGP](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Two migrations and a new appliance image
@@ -79,7 +80,7 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [x] Expected TVs and iPads, new device list, address following and the hotel, floor and room tree (`device-setup`). See [DEVICE_SETUP.md](DEVICE_SETUP.md)
 - [ ] Check what each hotel TV model reports, and claim a room with a real iPad through device management
 - [ ] Build the iPad app in Xcode. The new code was only checked for syntax
-- [ ] Add expected devices from the hub
+- [x] Add expected devices from the hub: [open the hotel's controller](FLEET.md#open-a-hotels-controller-from-the-hub) and add them there. `backend/test/fleet-remote.test.ts` keeps it open
 - [x] Show the switch port of each device (`network-equipment`)
 - [x] Warn when a TV is in the wrong room (`steady-rollout`)
 - [x] Firmware targets for each model, with a list of devices that are behind (`any-line`)
@@ -98,7 +99,8 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [x] Send threat reports to a central log system (`console-design`)
 - [ ] Try log export against a real TLS log server
 - [ ] Measure SSL inspection on the test unit, and try it with real staff laptops and phones
-- [ ] Upload the hotel's own certificate authority, and custom signatures
+- [x] The hotel's own certificate authority (`own-ca`). Still to try with Active Directory Certificate Services
+- [x] Custom signatures
 - [ ] Watch traffic between local devices through a mirrored switch port
 - [ ] Adult content list, with a licence that allows commercial use
 

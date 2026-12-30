@@ -289,7 +289,7 @@ For integration tests, use fresh migrated loopback databases named `fleet_recove
 
 ## Open a hotel's controller from the hub
 
-**Hotels → hotel → Open controller** opens that hotel's own console in a new tab, through the hub. Everything works as at the hotel: networks, sign-in pages, casting, TV and security. A yellow bar names the hotel you are in.
+**Hotels → hotel → Open controller** opens that hotel's own console in a new tab, through the hub. Everything works as at the hotel: networks, sign-in pages, casting, TV and security. So does adding [expected TVs and iPads](DEVICE_SETUP.md). A yellow bar names the hotel you are in.
 
 1. Set `FLEET_REMOTE_ENABLED=1` and `FLEET_CONSOLE_ENABLED=1` in the hotel's backend environment. Both are off by default.
 2. Upgrade the hub and the hotel to the same version. The pages come from the hub and the answers from the hotel.

@@ -32,7 +32,8 @@ const settingsBody = z.object({
 }).strict().refine((s) => !s.on || s.ssid, "Enter the name of the Wi-Fi").refine((s) => !s.on || s.planId, "Choose a plan for guests");
 type Client = { id: string; name: string; address: string; unsigned: boolean; secret: string };
 type Account = { id: string; name: string; vlan: number | null; mac?: string; password: string; cert?: { serial: string; until: number; left?: { by: string; at: number; note: string } } };
-export type DeviceCertificate = { serial: string; until: number; file: string; password: string };
+/** `apple` is the same without the hotel's own certificate. It is missing on an older gateway. */
+export type DeviceCertificate = { serial: string; until: number; file: string; apple?: string; password: string };
 export type AccessSettings = Omit<z.infer<typeof settingsBody>, "clients" | "accounts"> & { clients: Client[]; accounts: Account[] };
 export const NO_ACCESS: AccessSettings = { on: false, ssid: "", planId: null, tv: true, vlans: { guests: null, tvs: null, allowed: null, unknown: null }, clients: [], accounts: [] };
 export type AccessSetup = { on: boolean; ssid: string; clients: { name: string; address: string; secret: string; unsigned: boolean }[]; keys: { id: string; key: string; vlan: number | null }[]; devices: { mac: string; vlan: number | null }[]; unknown: number | null; accounts: (Omit<Account, "cert"> & { cert?: string })[] };
@@ -206,7 +207,7 @@ export function registerRoomWifi(app: FastifyInstance, devices: () => Promise<{ 
     await app.wifi.saveAccessSettings(s);
     try { await keys.sync(); } catch (error) { req.log.warn({ error }, "Device access saved, gateway not reached"); }
     reply.header("Cache-Control", "no-store");
-    return { name, until: made.until, file: made.file, password: made.password };
+    return { name, until: made.until, file: made.file, apple: made.apple, password: made.password };
   });
   return keys;
 }

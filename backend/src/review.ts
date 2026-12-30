@@ -85,11 +85,13 @@ const hold = z.looseObject({ mac: z.string(), ip: z.string().nullable(), until: 
   kept: z.object({ at: z.number(), by: z.string(), note: z.string() }).optional() });
 const statusShape = z.looseObject({
   networks: z.array(z.looseObject({ id: z.string(), name: z.string().nullish(), mayOpen: z.boolean() })), isolated: z.array(hold),
+  certificate: z.object({ until: z.number(), signedBy: z.string().nullish() }).nullish(), policy: z.looseObject({ tls: z.looseObject({ networks: z.array(z.string()) }) }).optional().catch(undefined),
   // Missing on an appliance whose security service wasn't upgraded with this console.
   waiting: z.array(z.object({ mac: z.string(), network: z.string(), ip: z.string().nullable(), at: z.number(), last: z.number() })).default([]),
   decided: z.array(z.object({ at: z.number(), by: z.string(), decision: z.string(), mac: z.string(), reason: z.string(), network: z.string().nullable(), note: z.string(), held: z.number() })).default([]),
 });
 const threatsShape = z.object({ threats: z.array(z.looseObject({ title: z.string(), last: z.number(), count: z.number(), device: z.looseObject({ mac: z.string().nullish() }), outgoing: z.boolean() })) });
+const DAY = 86_400_000;
 const SAID: Record<string, string> = { release: "Let back in", trust: "Let back in and trusted", keep: "Kept out", admit: "Allowed on the network", refuse: "Kept off the network" };
 export const span = (ms: number) => { const m = Math.max(1, Math.round(ms / 60_000)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
 
@@ -119,6 +121,14 @@ export function securityReview(call: (path: string, method?: string, body?: unkn
         facts: [...about(w.mac, w.ip, w.network), { label: "Last tried", value: span(now() - w.last) + " ago" }],
         choices: [{ id: "admit", label: "Allow it", does: "It works now and is remembered." }, { id: "refuse", label: "Keep it off", does: "It is cut off on every network.", danger: true }],
         alert: "A new device waits for approval",
+      });
+      const signed = status.policy?.tls.networks.length ? status.certificate : null, days = signed ? Math.ceil((signed.until - now()) / DAY) : Infinity;
+      if (days <= 30) items.push({
+        id: "certificate", product: "security", at: signed!.until - 30 * DAY, level: days <= 7 ? "critical" : "warning", title: `The SSL inspection certificate ${days <= 0 ? "has ended" : `ends in ${days} ${days === 1 ? "day" : "days"}`}`,
+        detail: "After that day every website shows a warning on the networks it opens. " + (signed!.signedBy ? "Get a new request signed" : "Make a new one and install it on the devices") + ", under Security, SSL inspection.",
+        facts: [{ label: "Until", value: new Date(signed!.until).toISOString().slice(0, 10) }, ...(signed!.signedBy ? [{ label: "Signed by", value: signed!.signedBy }] : [])],
+        // Nothing to decide: a new certificate takes this off the list.
+        choices: [], alert: days <= 0 ? "The SSL inspection certificate has ended" : "The SSL inspection certificate ends soon",
       });
       return { items, past: status.decided.map((d) => ({ id: `security/${d.mac}/${d.at}`, at: d.at, by: d.by, product: d.reason === "New device" ? "gateway" as const : "security" as const, title: `${known.get(d.mac.toLowerCase()) ?? d.mac}: ${d.reason}`, decision: SAID[d.decision] ?? d.decision, note: d.note })) };
     },

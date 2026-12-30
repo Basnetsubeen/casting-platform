@@ -40,6 +40,8 @@ const EXPECTED: Record<string, string> = {
   "GET /api/security/signatures": "network.manage",
   "GET /api/security/certificate": "network.manage",
   "POST /api/security/certificate": "network.manage",
+  "POST /api/security/certificate/request": "network.manage",
+  "PUT /api/security/certificate": "network.manage",
   "DELETE /api/security/banned/:ip": "network.manage",
   "POST /api/security/isolate": "network.manage",
   "DELETE /api/security/isolate/:mac": "network.manage",

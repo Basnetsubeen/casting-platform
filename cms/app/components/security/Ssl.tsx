@@ -9,8 +9,8 @@ const still = { cursor: "default" } as const;
 const STATE = { off: ["", "Off"], starting: ["status-degraded", "Starting"], running: ["status-online", "Opening connections"], down: ["status-offline", "Stopped"] } as const;
 const WHY: Record<string, string> = { refused: "The device refused the hotel certificate", bad_certificate: "The website’s own certificate is wrong", unreachable: "The website didn’t answer" };
 
-function saveFile(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "application/x-x509-ca-cert" })), a = document.createElement("a");
+function saveFile(name: string, text: string, type = "application/x-x509-ca-cert") {
+  const url = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
   a.href = url; a.download = name; a.click();
   URL.revokeObjectURL(url);
 }
@@ -24,6 +24,9 @@ export default function Ssl() {
     const may = status.networks.filter((n) => n.mayOpen), closed = status.networks.filter((n) => !n.mayOpen);
     const sum = (action: string) => Object.values(live.counts).reduce((n, c) => n + (c[action] ?? 0), 0);
     const save = () => act(async () => saveFile("hotel-certificate.crt", (await call<{ pem: string }>("/api/security/certificate")).pem));
+    const own = status.certificate?.signedBy;
+    const ask = () => act(async () => saveFile("hotel-request.csr", (await call<{ csr: string }>("/api/security/certificate/request", "POST")).csr, "application/pkcs10"));
+    const upload = async (input: HTMLInputElement) => { const file = input.files?.[0]; if (!file) return; const pem = await file.text(); input.value = ""; await act(() => call("/api/security/certificate", "PUT", { pem })); };
     return <>
       <div className="kpis">
         <div className="kpi"><div className="kpi-label">Opened and read</div><div className="kpi-value">{sum("inspected").toLocaleString()}</div><div className="kpi-note">Connections in 7 days</div></div>
@@ -41,20 +44,29 @@ export default function Ssl() {
           <Choice label="When a website’s certificate is wrong" value={tls.badCertificates} options={[["block", "Block the page"], ["pass", "Leave it closed"]]} onChange={(badCertificates) => change({ badCertificates })} />
         </div>
       </section>
-      <Panel title="Hotel certificate" note="Install it on every device in these networks before you turn inspection on. Without it, those devices show a warning on every website."
-        action={status.certificate && <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void save()}>Download certificate</button>}>
+      <Panel title="Hotel certificate" note={own ? `Devices that already trust ${own} need nothing more. Others show a warning on every website.` : "Install it on every device in these networks before you turn inspection on. Without it, those devices show a warning on every website."}
+        action={status.certificate && !own && <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void save()}>Download certificate</button>}>
         {!status.certificate ? <div className="empty"><p>No certificate yet.</p><button type="button" className="btn" disabled={busy} onClick={() => void act(() => call("/api/security/certificate", "POST"))}>Make the certificate</button></div> : <div className={s.body}>
-          <dl className={s.facts}><div><dt>Name</dt><dd>{status.certificate.name}</dd></div><div><dt>Valid until</dt><dd>{new Date(status.certificate.until).toLocaleDateString([], { dateStyle: "medium" })}</dd></div></dl>
+          <dl className={s.facts}><div><dt>Name</dt><dd>{status.certificate.name}</dd></div><div><dt>Valid until</dt><dd>{new Date(status.certificate.until).toLocaleDateString([], { dateStyle: "medium" })}</dd></div>{own && <div><dt>Signed by</dt><dd>{own}</dd></div>}</dl>
           <div><div className="cx-hint">Fingerprint (SHA-256)</div><code className={s.print}>{status.certificate.fingerprint}</code></div>
-          <details className="cx-details"><summary>How to install it</summary><ul className={s.steps}>
+          {!own && <details className="cx-details"><summary>How to install it</summary><ul className={s.steps}>
             <li><strong>Windows with a domain:</strong> Group Policy, Computer Configuration, Public Key Policies, Trusted Root Certification Authorities.</li>
             <li><strong>Windows:</strong> open the file, choose Install Certificate, Local Machine, then Trusted Root Certification Authorities.</li>
             <li><strong>Mac:</strong> open the file, add it to the System keychain, then set it to Always Trust.</li>
             <li><strong>iPad and iPhone:</strong> send it with device management. By hand, install the profile, then turn it on in General, About, Certificate Trust Settings.</li>
-            <li><strong>Firefox:</strong> turn on security.enterprise_roots.enabled, or import the file in its own settings.</li></ul></details>
-          <div><button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => confirm("Make a new certificate? Every device must install it again, and shows warnings until then.") && void act(() => call("/api/security/certificate", "POST"))}>Replace certificate</button></div>
+            <li><strong>Firefox:</strong> turn on security.enterprise_roots.enabled, or import the file in its own settings.</li></ul></details>}
+          <div><button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => confirm("Make a new certificate here? Every device must install it again, and shows warnings until then.") && void act(() => call("/api/security/certificate", "POST"))}>Replace certificate</button></div>
         </div>}
       </Panel>
+      <Panel title="Your company’s own certificate authority" note="If your computers already trust a certificate authority of yours, let it sign this gateway’s certificate. Then there is nothing to install on them."><div className={s.body}>
+        <ol className={s.steps}>
+          <li>Download the signing request. Its key never leaves this gateway.</li>
+          <li>Have your certificate server sign it as a subordinate certificate authority. On Windows Server, choose the Subordinate Certification Authority template and download the result as Base-64.</li>
+          <li>Upload the signed certificate. It is checked before anything changes, and open connections on these networks restart once.</li></ol>
+        {status.certificateAsked && <p className="cx-hint" role="status">A request waits for its signed certificate. Nothing changes until you upload it.</p>}
+        <div className="cx-actions"><button type="button" className="btn btn-sm" disabled={busy} onClick={() => void ask()}>Download request</button>
+          <label className="btn btn-sm" aria-disabled={busy}>Upload signed certificate<input type="file" accept=".pem,.crt,.cer" className="visually-hidden" disabled={busy} onChange={(e) => void upload(e.target)} /></label></div>
+      </div></Panel>
       <Panel title="Websites that stay closed" note="These are never opened. Only the website’s name is seen."><div className={s.body}>
         <div className={s.wide}>{live.groups.map((g) => <Check key={g.id} label={g.name} hint={g.note + ". " + g.domains.length + " names."} checked={tls.groups.includes(g.id)} onChange={(on) => change({ groups: flip(tls.groups, g.id, on) })} />)}</div>
         <label className="field"><span>Your own list</span><textarea className="input" rows={4} placeholder="example.com" value={sites ?? tls.sites.join("\n")} onChange={(e) => { setSites(e.target.value); change({ sites: siteNames(e.target.value) }); }} />

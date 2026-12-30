@@ -340,6 +340,9 @@ describe("SSL inspection", () => {
     const app = buildApp(inspector);
     for (const url of ["/status", "/certificate"]) expect((await app.inject(url)).body).not.toMatch(/PRIVATE/);
     expect((await app.inject("/certificate")).json().pem).toMatch(/BEGIN CERTIFICATE/);
+    const asked = await app.inject({ method: "POST", url: "/certificate/request" });
+    expect([asked.body.includes("PRIVATE"), asked.json().csr]).toEqual([false, expect.stringMatching(/BEGIN CERTIFICATE REQUEST/)]);
+    expect((await app.inject({ method: "PUT", url: "/certificate", payload: { pem: "hello" } })).json()).toMatchObject({ statusCode: 400, message: expect.stringMatching(/no certificate/) });
   });
   test("a threat in an opened connection names the device and the website, and the connection is closed", async () => {
     await inspector.setPolicy(on()); await inspector.idle();

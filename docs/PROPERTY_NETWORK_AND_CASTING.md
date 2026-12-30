@@ -282,8 +282,9 @@ For the hotel's own tills, office computers and staff phones. Each gets a name a
 - It lasts two years. **Review** reminds you a month before the end.
 - A new certificate replaces the old one, and removing the device ends it, both within the hour.
 - The gateway keeps no copy of the file. It can only be made at the hotel, not from the hub.
+- **iPhone, iPad and Mac** have a setup file of their own on the same screen. It installs the certificate and trust in the hotel's, and joins the Wi-Fi when you enter its name. The password is not in the file, and the device should ask for it. A new file replaces the old one on the device. The device shows the file as unsigned.
 
-Limits: accounts from Microsoft or Google can't be used, and certificates from another authority aren't accepted. The file was not tried on a real phone or computer. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
+Limits: accounts from Microsoft or Google can't be used, and certificates from another authority aren't accepted. The Apple setup file sets up Wi-Fi, not a wired sign-in on a Mac. Apple's own tools on a Mac read it, but it was not installed on a real iPhone, iPad or Mac, and the other file was not tried on a real device either. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
 
 ## Wi-Fi welcome pages
 

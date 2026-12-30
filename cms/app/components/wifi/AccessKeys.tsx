@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import { appleProfile } from "../../lib/apple-profile";
 import { networksOf } from "../../lib/gateway";
 import { useAct } from "../../hooks/useAct";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -15,7 +16,8 @@ import type { Plan } from "./shared";
 
 type Client = { id?: string; name: string; address: string; unsigned: boolean; renew?: boolean };
 type Account = { id?: string; name: string; vlan: number | null; mac?: string | null; cert?: { until: number } | null; renew?: boolean };
-type Certificate = { name: string; until: number; file: string; password: string };
+/** `apple` is missing on an older gateway. */
+type Certificate = { name: string; until: number; file: string; apple?: string; password: string };
 type Vlans = { guests: number | null; tvs: number | null; allowed: number | null; unknown: number | null };
 type Settings = { on: boolean; ssid: string; planId: string | null; tv: boolean; vlans: Vlans; clients: Client[]; accounts: Account[] };
 type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: string; vlan?: number | null; room: string | null; note: string | null; account: string | null };
@@ -48,7 +50,7 @@ export default function AccessKeys() {
   const { token } = useCmsAuth(), { act, busy, version, said } = useAct(), { plan } = useGateway();
   const reply = usePoll<Reply>(`/api/wifi/access?v=${version}`, 5000), [draft, setDraft] = useState<Settings | null>(null), [plans, setPlans] = useState<Plan[]>([]);
   const [one, setOne] = useState<{ at: number; client: Client } | null>(null), [secret, setSecret] = useState<{ name: string; text: string; account?: boolean } | null>(null);
-  const [fresh, setFresh] = useState<Certificate | null>(null);
+  const [fresh, setFresh] = useState<Certificate | null>(null), [network, setNetwork] = useState("");
   const [who, setWho] = useState<{ at: number; account: Account } | null>(null);
   useEffect(() => { if (token) api<Plan[]>(token, "/api/wifi/plans").then(setPlans, () => {}); }, [token]);
   const saved = reply?.settings, s = draft ?? saved;
@@ -171,12 +173,19 @@ export default function AccessKeys() {
         <span className="cx-grow" /><button type="button" className="btn" onClick={() => setWho(null)}>Cancel</button><button className="btn btn-primary" disabled={busy}>Save</button></div>
     </form></Drawer>}
     {fresh && <Drawer title={"Certificate for " + fresh.name} onClose={() => setFresh(null)}>
-      <p>Install this file on the device, then choose TLS for the Wi-Fi or wired sign-in. It asks for this password once. Both are shown only now, and the gateway keeps no copy.</p>
+      <p>Install a file from here on the device, then choose TLS for the Wi-Fi or wired sign-in. It asks for this password once. Both are shown only now, and the gateway keeps no copy.</p>
       <p className="mono" style={{ fontSize: 18, overflowWrap: "anywhere", userSelect: "all" }}>{fresh.password}</p>
       <p className="cx-hint">It works until {day(fresh.until)}. You are reminded a month before. Don’t send the file and its password in the same message.</p>
+      {fresh.apple && signIn?.ca && <>
+        <p><strong>iPhone, iPad or Mac</strong></p>
+        <Text label="Enterprise Wi-Fi name (optional)" value={network} hint="As it is on the access points. The device then joins it by itself." onChange={setNetwork} />
+        <p className="cx-hint">One file installs the device’s certificate and trust in the hotel’s, and asks for the password above. The device shows it as unsigned.</p>
+        <div className="cx-actions"><button type="button" className="btn" onClick={() => download(fresh.name + ".mobileconfig", "application/x-apple-aspen-config", appleProfile({ name: fresh.name, apple: fresh.apple! }, signIn.ca!, signIn.server, network.trim()))}>Download the Apple setup file</button></div>
+        <p><strong>Windows, Android and others</strong></p>
+      </>}
       <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" onClick={() => void navigator.clipboard?.writeText(fresh.password)}>Copy the password</button>
         <button type="button" className="btn" onClick={() => setFresh(null)}>Done</button>
-        <button type="button" className="btn btn-primary" onClick={() => download(fresh.name + ".p12", "application/x-pkcs12", Uint8Array.from(atob(fresh.file), (c) => c.charCodeAt(0)))}>Download the file</button></div>
+        <button type="button" className="btn btn-primary" onClick={() => download(fresh.name + ".p12", "application/x-pkcs12", Uint8Array.from(atob(fresh.file), (c) => c.charCodeAt(0)))}>Download the certificate</button></div>
     </Drawer>}
     {secret && <Drawer title={secret.account ? "Password for this device" : "Secret for this equipment"} onClose={() => setSecret(null)}>
       <p>{secret.account ? <>Sign in as “{secret.name}” with this password. If you entered its MAC address, it is also the device’s own password for “{saved.ssid}”.</> : <>Enter this on “{secret.name}” as the RADIUS shared secret.</>} It is shown only now.</p>

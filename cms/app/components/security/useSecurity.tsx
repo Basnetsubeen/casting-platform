@@ -41,7 +41,8 @@ export type Status = {
   /** Missing on an older security service. */
   waiting?: { mac: string }[]; banned?: { ip: string; until: number; times: number; reason: string }[]; paused?: { at: number; reason: string } | null;
   tls: { state: "off" | "starting" | "running" | "down"; counts: Record<string, Record<string, number>>; problems: { host: string; network: string; action: string; reason: string | null; count: number; last: number }[]; groups: (Named & { domains: string[] })[] };
-  certificate: { name: string; fingerprint: string; from: number; until: number } | null;
+  /** The last is missing on an older security service. */
+  certificate: { name: string; fingerprint: string; from: number; until: number; signedBy?: string | null } | null; certificateAsked?: boolean;
 };
 export type Data = { status: Status; events: { threats: Threat[]; apps: { network: string; app: string; count: number }[] } };
 

@@ -169,6 +169,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 ## Change log
 
 - 2026-12-31: Added backup internet over USB, fixed backups at hotels with a PPPoE line, and stopped network changes from restarting every internet line (`usb-backup`).
+- 2026-12-31: SSL inspection can use a certificate signed by the company's own authority, and Apple devices get one setup file for their certificate (`own-ca`). A company signs a request instead of uploading its key, because a stolen authority key would let anyone imitate any website to its computers. The issuer's name is copied byte for byte: devices compare bytes, not text.
 - 2026-12-30: Added device certificates, routes over IPsec, the iPad's languages and room status to Oracle (`device-certificates`).
 - 2026-12-30: Added IPv6 and WPA3 for device passwords (`ipv6-wpa3`).
 - 2026-12-26: Added networks missing on switches and the capacity forecast.

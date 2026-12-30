@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { securityReview } from "../src/review.js";
 import { registerSecurityRoutes } from "../src/security-routes.js";
 import { buildTestApp as buildBase } from "./helpers.js";
 
@@ -59,5 +60,24 @@ describe("security routes", () => {
     const { app, tokenFor } = await build();
     const res = await app.inject({ url: "/api/security", headers: { authorization: `Bearer ${(await tokenFor("IT_TECHNICIAN")).token}` } });
     expect([res.statusCode, res.json().message]).toEqual([502, "The security service isn't running."]);
+  });
+});
+
+describe("the inspection certificate", () => {
+  const DAY = 86_400_000, now = 1_800_000_000_000;
+  const listed = async (days: number, networks: string[], signedBy: string | null = null) => (await securityReview(async (path) => ({ status: 200, body: path === "/events" ? { threats: [] }
+    : { networks: [], isolated: [], policy: { tls: { networks } }, certificate: { until: now + days * DAY, signedBy } } }), async () => new Map(), () => now).list()).items;
+  it("is on the review list a month before it ends, only while it is used", async () => {
+    expect(await listed(31, ["port5"])).toEqual([]);
+    expect(await listed(20, [])).toEqual([]);
+    expect(await listed(20, ["port5"], "Example Root")).toMatchObject([{ id: "certificate", level: "warning", title: "The SSL inspection certificate ends in 20 days", choices: [], alert: "The SSL inspection certificate ends soon" }]);
+    expect(await listed(-1, ["port5"])).toMatchObject([{ level: "critical", title: "The SSL inspection certificate has ended" }]);
+  });
+  it("comes from the security service alone", async () => {
+    await listen();
+    const { app, tokenFor } = await build(), headers = { authorization: `Bearer ${(await tokenFor("IT_TECHNICIAN")).token}` };
+    expect((await app.inject({ method: "POST", url: "/api/security/certificate/request", headers })).statusCode).toBe(200);
+    expect((await app.inject({ method: "PUT", url: "/api/security/certificate", headers, payload: { pem: "nope" } })).json()).toEqual({ message: "Unknown app" });
+    expect(seen).toEqual(["POST /certificate/request ", 'PUT /certificate {"pem":"nope"}']);
   });
 });

@@ -51,7 +51,7 @@ async function withFolder<T>(work: (at: (f: string) => string, ssl: (...args: st
 const serial = () => randomBytes(15).toString("hex").replace(/^./, "4");
 
 /** A certificate and its key for one device, in the one file every system can open. Nothing of it is kept here. */
-export async function certify(id: Identity, name: string, days = 730): Promise<{ serial: string; until: number; file: string; password: string }> {
+export async function certify(id: Identity, name: string, days = 730): Promise<{ serial: string; until: number; file: string; apple: string; password: string }> {
   return withFolder(async (at, ssl) => {
     const number = serial(), password = randomBytes(12).toString("base64url");
     await fs.writeFile(at("ca.pem"), id.ca); await fs.writeFile(at("ca.key"), id.caKey, { mode: 0o600 }); await fs.writeFile(at("word"), password, { mode: 0o600 });
@@ -59,8 +59,13 @@ export async function certify(id: Identity, name: string, days = 730): Promise<{
     await fs.writeFile(at("ext"), "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n");
     await ssl("x509", "-req", "-in", at("ask.pem"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-set_serial", "0x" + number, "-days", String(days), "-extfile", at("ext"), "-out", at("cert.pem"));
     // Apple's systems and older Windows can't open a file made with OpenSSL's newer defaults.
-    await ssl("pkcs12", "-export", "-inkey", at("key.pem"), "-in", at("cert.pem"), "-certfile", at("ca.pem"), "-name", name, "-keypbe", "PBE-SHA1-3DES", "-certpbe", "PBE-SHA1-3DES", "-macalg", "sha1", "-passout", "file:" + at("word"), "-out", at("all.p12"));
-    return { serial: number, until: Date.parse(new X509Certificate(await fs.readFile(at("cert.pem"))).validTo), file: (await fs.readFile(at("all.p12"))).toString("base64"), password };
+    const pack = async (...more: string[]) => {
+      await ssl("pkcs12", "-export", "-inkey", at("key.pem"), "-in", at("cert.pem"), ...more, "-name", name, "-keypbe", "PBE-SHA1-3DES", "-certpbe", "PBE-SHA1-3DES", "-macalg", "sha1", "-passout", "file:" + at("word"), "-out", at("all.p12"));
+      return (await fs.readFile(at("all.p12"))).toString("base64");
+    };
+    return { serial: number, until: Date.parse(new X509Certificate(await fs.readFile(at("cert.pem"))).validTo), file: await pack("-certfile", at("ca.pem")),
+      // Apple's setup file allows one certificate in here, and carries the hotel's own beside it.
+      apple: await pack(), password };
   });
 }
 

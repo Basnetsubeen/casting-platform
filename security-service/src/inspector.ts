@@ -796,6 +796,8 @@ export class Inspector {
   onOpened(line: string) { this.opener.onReport(line, this.state.tls, (ip) => this.networks.find((n) => n.inner && belongs(ip, n))?.id); }
   /** Replaces the certificate devices trust. */
   newCertificate() { return this.serial(() => this.opener.newCertificate()); }
+  requestCertificate() { return this.serial(() => this.opener.request()); }
+  installCertificate(pem: string) { return this.serial(() => this.opener.install(pem)); }
 
   /** Events arrive one at a time and are saved together. */
   async persist() { await this.save(); await this.saveHabits(); }
