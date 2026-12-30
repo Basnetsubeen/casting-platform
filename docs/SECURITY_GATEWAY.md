@@ -48,6 +48,12 @@ When a policy ends, is removed or is replaced by a block, the connections it had
 
 A port range always goes to the same ports on the device.
 
+### Names, VPNs and protection in a policy
+
+- **Names on the internet** in an address list are looked up every minute. They work only in policies to the internet. A name shared by many websites opens or blocks those too. An address counts for an hour after it was last given, so a name that can't be looked up for longer stops matching.
+- **The staff VPN and links to other hotels** can be either side of a policy, so staff who connect from outside reach only what a policy allows.
+- **Protection** on an allow policy is **Look for threats in it**, also between two hotel networks, or **Don't inspect**. Looking for threats needs threat protection to be on and uses the server's processor. **Don't inspect** doesn't undo SSL inspection for websites that are already opened.
+
 ## Rating, review and stored traffic
 
 - **Security rating** scores 18 checks out of 100 and lists what to fix first, with the points each fix adds. What can't be read is left out and shown as not known. With less than half known there is no score. The hub shows each hotel's newest score and the average over time under **Security**.

@@ -5,7 +5,7 @@ import { usePinPad } from "../views/usePin";
 import { TileFrame, type TileViewProps } from "../components/TileFrame";
 import { Bill } from "./Bill";
 import { Dial } from "./Dial";
-import { enterStaff, Housekeeping, type Inside } from "./Housekeeping";
+import { enterStaff, Housekeeping, leaveStaff, type Inside } from "./Housekeeping";
 import type { RoomCommand, RoomState } from "./roomTv";
 import { SetupTvView } from "./SetupTvView";
 import { useRemoteRows } from "./useRemoteRows";
@@ -82,6 +82,7 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
   const [hour, setHour] = useState(callAt?.getHours() ?? 7);
   const [minute, setMinute] = useState(callAt?.getMinutes() ?? 0);
   const [inside, setInside] = useState<Inside | null>(null);
+  const endStaff = () => { if (inside) leaveStaff(inside.token); setInside(null); };
   const [photo, setPhoto] = useState<number | null>(null);
   const album = state?.album?.pictures ?? [], shown = photo === null ? undefined : album[Math.min(photo, album.length - 1)];
   const staffPin = usePinPad<{ title: string }>(async (_, pin, wanted) => {
@@ -116,7 +117,7 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
   };
 
   useRemoteRows(root, () => {
-    if (inside) setInside(null); else if (confirm) setConfirm(null); else if (bill !== "closed") setBill(bill === "asking" ? "open" : "closed"); else return false;
+    if (inside) endStaff(); else if (confirm) setConfirm(null); else if (bill !== "closed") setBill(bill === "asking" ? "open" : "closed"); else return false;
     return true;
   }, () => setError(null));
 
@@ -133,7 +134,7 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
   } else if (!state) {
     body = <p className="gs-copy" role="status">Loading…</p>;
   } else if (inside) {
-    body = <Housekeeping first={inside} onClose={() => setInside(null)} />;
+    body = <Housekeeping first={inside} onClose={endStaff} />;
   } else if (!state.occupied) {
     body = <p className="gs-copy">Guest services open when you check in.</p>;
   } else if (bill !== "closed") {

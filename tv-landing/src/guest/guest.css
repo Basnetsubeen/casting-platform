@@ -162,3 +162,5 @@
 .gs-photo { position: fixed; inset: 0; z-index: 900; margin: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; background: #000; color: #f4efe6; text-align: center; }
 .gs-photo img { width: 100%; height: 100%; object-fit: contain; }
 .gs-photo figcaption { padding: 16px; font-size: 28px; }
+.gs-button[aria-disabled="true"] { opacity: 0.6; }
+.gs-said { position: sticky; bottom: 24px; margin: 0; padding: 24px 36px; border-radius: 20px; background: #f4efe6; color: #1c1e22; font-size: 36px; }

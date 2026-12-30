@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GuestServicesView } from "../guest/GuestServicesView";
 import { measure } from "../guest/Housekeeping";
@@ -26,7 +27,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 it("lets staff in with their code, in an empty room too, by remote only", async () => {
-  render(<GuestServicesView {...props} />);
+  render(<StrictMode><GuestServicesView {...props} /></StrictMode>);
   (await screen.findByRole("button", { name: "Hotel staff" })).focus();
   await press("Enter");
   expect(screen.getByText("Enter your own staff code. Press Back to cancel.")).toBeTruthy();
@@ -36,11 +37,14 @@ it("lets staff in with their code, in an empty room too, by remote only", async 
   for (const d of "240816") await press(d);
   await press("Enter");
   expect(await screen.findByRole("heading", { name: "Room 204" })).toBeTruthy();
+  expect(posts.at(-1)![0]).toBe("/api/tv/housekeeping/enter"); // still signed in
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Clean" })); });
   expect(posts.at(-1)).toEqual(["/api/tv/housekeeping", { token: "t1", command: { type: "state", state: "CLEAN" } }]);
   screen.getByRole("spinbutton", { name: "Soda" }).focus();
   await press("ArrowRight"); await press("ArrowRight"); await press("ArrowLeft");
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Put on the bill" })); });
+  screen.getByRole("button", { name: "Put on the bill" }).focus();
+  await press("Enter");
+  expect(document.activeElement?.textContent).toBe("Put on the bill"); // the remote keeps its place
   expect(posts.at(-1)![1].command).toEqual({ type: "minibar", lines: [{ id: "i1", qty: 1 }] });
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "It’s refilled" })); });
   expect(screen.queryByText("2 × Water")).toBeNull();
