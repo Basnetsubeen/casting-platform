@@ -2,7 +2,7 @@ import { Agent, fetch } from "undici";
 import type { PmsEventBody } from "./types.js";
 
 // Copied from pms-service (the two packages don't share code).
-export type FiasConfig = { mode: "connect" | "listen"; host: string; port: number; keepAliveSec: number; charset: "utf-8" | "windows-1252" };
+export type FiasConfig = { mode: "connect" | "listen"; host: string; port: number; keepAliveSec: number; charset: "utf-8" | "windows-1252"; guestBill?: boolean };
 export type OhipConfig = { gatewayUrl: string; clientId: string; clientSecret: string; appKey: string; hotelId: string; pollSec: number; transactionCode?: string; cashierId?: string };
 export type PmsConfig = { adapter: "none" } | { adapter: "fias"; fias: FiasConfig } | { adapter: "ohip"; ohip: OhipConfig };
 export type PmsStatus = {
@@ -15,6 +15,11 @@ export type PmsStatus = {
 export type PmsEvent = PmsEventBody & { seq: number; at: string };
 /** `unsent` surely never reached the bill and may be tried again. `unsure` may have. */
 export type ChargeResult = { result: "posted" | "refused" | "unsent" | "unsure"; message?: string };
+export type BillItem = { day: string | null; text: string; amountCents: number };
+export type BillResult = { result: "ok"; items: BillItem[]; balanceCents: number; currency: string | null; more: boolean } | { result: "refused" | "unsent"; message?: string };
+/** `accepted` only means the PMS started it. The guest has left when a check-out event arrives. */
+export type CheckOutResult = { result: "accepted" | "unsent" | "unsure"; message?: string } | { result: "refused"; reason: "balance" | "date" | "unpaid" | "other"; message?: string };
+export type Stay = { room: string; reservationId: string };
 export type ChargeRequest = { number: number; room: string; reservationId: string | null; amountCents: number; currency: string; text: string };
 export type TestResult = { ok: boolean; message: string };
 
@@ -34,6 +39,8 @@ export interface PmsClient {
   test(c: PmsConfig): Promise<TestResult>;
   resync(): Promise<void>;
   charge(c: ChargeRequest): Promise<ChargeResult>;
+  bill(s: Stay): Promise<BillResult>;
+  checkOut(s: Stay & { balanceCents: number }): Promise<CheckOutResult>;
 }
 
 /** Talks to pms-service over its Unix socket, like HttpPortalClient; `url` is for development. */
@@ -90,6 +97,15 @@ export class HttpPmsClient implements PmsClient {
   async charge(c: ChargeRequest) {
     // Longer than the service waits for the PMS, so its own answer arrives first.
     return (await this.call("/charge", { method: "POST", body: c, timeoutMs: 40_000 })) as unknown as ChargeResult;
+  }
+
+  async bill(s: Stay) {
+    return (await this.call("/bill", { method: "POST", body: s, timeoutMs: 40_000 })) as unknown as BillResult;
+  }
+
+  async checkOut(s: Stay & { balanceCents: number }) {
+    // Longer than both answers OHIP needs, so "unsure" comes from the service and not from us giving up.
+    return (await this.call("/check-out", { method: "POST", body: s, timeoutMs: 70_000 })) as unknown as CheckOutResult;
   }
 
   async resync() {

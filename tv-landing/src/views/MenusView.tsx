@@ -33,9 +33,11 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
   const root = useRef<HTMLElement>(null);
   const currency = state?.occupied ? state.currency : null;
   const money = (cents: number, code = currency!) => new Intl.NumberFormat(undefined, { style: "currency", currency: code }).format(cents / 100);
-  const forSale = (m: PublicMenu, i: PublicMenuItem) => Boolean(currency && m.ordering && m.open && i.priceCents != null);
+  const forSale = (m: PublicMenu, i: PublicMenuItem) => Boolean(currency && (m.minibar || (m.ordering && m.open)) && i.priceCents != null);
   const chosen = menus.flatMap((m) => m.items.filter((i) => forSale(m, i) && basket[i.id]).map((i) => ({ ...i, qty: basket[i.id] })));
   const total = chosen.reduce((sum, i) => sum + i.qty * i.priceCents!, 0);
+  const fridge = new Set(menus.filter((m) => m.minibar).flatMap((m) => m.items.map((i) => i.id)));
+  const onlyFridge = chosen.every((i) => fridge.has(i.id));
   const count = chosen.reduce((n, i) => n + i.qty, 0);
   const step = (id: string, by: number) => { setNote(null); setBasket((b) => ({ ...b, [id]: Math.min(20, Math.max(0, (b[id] ?? 0) + by)) })); };
   const reviewing = review && count > 0;
@@ -48,7 +50,7 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
     if ("error" in r) return setNote({ ok: false, text: r.error });
     setBasket({});
     setReview(false);
-    setNote({ ok: true, text: "Your order is with the kitchen. It goes on your room bill when it arrives." });
+    setNote({ ok: true, text: onlyFridge ? "It’s on your room bill. We’ll refill the minibar." : "Your order is with the kitchen. It goes on your room bill when it arrives." });
   }
   async function cancel(id: string) {
     const r = await act({ type: "cancel-order", id });
@@ -84,7 +86,7 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
         {note && <p className={"mv-notice" + (note.ok ? "" : " is-error")} role={note.ok ? "status" : "alert"}>{note.text}</p>}
         {reviewing ? (
           <section className="mv-section" aria-label="Your order">
-            <h2 className="mv-h2">Your order</h2>
+            <h2 className="mv-h2">{onlyFridge ? "From the minibar" : "Your order"}</h2>
             {chosen.map((i) => (
               <div className="mv-line" key={i.id}>
                 <span className="mv-dish">{i.name}</span>
@@ -95,7 +97,7 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
               </div>
             ))}
             <div className="mv-bar">
-              <button type="button" className="mv-action is-main" data-row="send" data-autofocus onClick={() => void order()}>Order for {money(total)} on the room bill</button>
+              <button type="button" className="mv-action is-main" data-row="send" data-autofocus onClick={() => void order()}>{onlyFridge ? `Put ${money(total)} on the room bill` : `Order for ${money(total)} on the room bill`}</button>
               <button type="button" className="mv-action" data-row="send" onClick={() => setReview(false)}>Add more</button>
             </div>
           </section>
@@ -114,7 +116,7 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
                 {orders.slice(0, 3).map((o) => (
                   <div className="mv-line" key={o.id}>
                     <span className="mv-dish">{o.lines.map((l) => (l.qty > 1 ? `${l.qty} × ` : "") + l.name).join(", ")}</span>
-                    <span>{STATE[o.state]}{o.state === "NEW" || o.state === "PREPARING" ? `, ready about ${clock(new Date(o.dueAt))}` : ""}</span>
+                    <span>{o.minibar ? "On your room bill" : STATE[o.state]}{o.state === "NEW" || o.state === "PREPARING" ? `, ready about ${clock(new Date(o.dueAt))}` : ""}</span>
                     {o.state === "NEW" && <button type="button" className="mv-step" data-row={o.id} aria-label={sure === o.id ? undefined : "Cancel order " + o.number} onBlur={() => setSure(null)} onClick={() => (sure === o.id ? void cancel(o.id) : setSure(o.id))}>{sure === o.id ? "Press again to cancel" : "Cancel"}</button>}
                     <span className="mv-price">{money(o.totalCents, o.currency)}</span>
                   </div>
@@ -130,7 +132,8 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
                     <p className="mv-desc">{menu.description}</p>
                   ) : null}
                 </div>
-                {menu.ordering && currency && (
+                {menu.minibar && currency && <p className="mv-desc">Took something? Add it here with OK and it goes on your room bill.</p>}
+                {menu.ordering && !menu.minibar && currency && (
                   <p className="mv-desc">{menu.open ? `Order here with OK. Ready in about ${menu.readyMinutes} minutes.` : `Orders are taken from ${clock(new Date(2000, 0, 1, 0, menu.opensAt ?? 0))} to ${clock(new Date(2000, 0, 1, 0, menu.closesAt ?? 0))}.`}</p>
                 )}
                 <div className="mv-grid">

@@ -18,6 +18,9 @@ class Fake implements Adapter {
   status() { return { state: this.state, message: null, lastEventAt: null, lastResyncAt: null }; }
   resync() { this.resyncs++; }
   charges: unknown[] = [];
+  async bill() { return { result: "ok" as const, items: [], balanceCents: 0, currency: null, more: false }; }
+  left: unknown[] = [];
+  async checkOut(s: unknown) { this.left.push(s); return { result: "accepted" as const }; }
   async charge(c: unknown) { this.charges.push(c); return { result: "posted" as const }; }
 }
 
@@ -31,6 +34,15 @@ beforeEach(async () => {
 });
 
 describe("pms app", () => {
+  it("passes on bills and check-outs, and never guesses without an interface", async () => {
+    const app = make(), stay = { room: "101", reservationId: "R1" }, ask = async (url: string, payload: object) => { const r = await app.inject({ method: "POST", url, payload }); return [r.statusCode, r.json().result]; };
+    expect([await ask("/bill", stay), await ask("/check-out", { ...stay, balanceCents: 0 })]).toEqual([[200, "unsent"], [200, "unsent"]]);
+    await app.inject({ method: "PUT", url: "/config", payload: { adapter: "fias", fias: { mode: "connect", host: "127.0.0.1", port: 5010, keepAliveSec: 60, charset: "utf-8" } } });
+    expect([await ask("/bill", stay), await ask("/check-out", { ...stay, balanceCents: 0 })]).toEqual([[200, "ok"], [200, "accepted"]]);
+    expect(made[0].left).toEqual([{ ...stay, balanceCents: 0 }]);
+    expect((await ask("/check-out", { ...stay, balanceCents: 1.5 }))[0]).toBe(400);
+  });
+
   it("applies config and reports status", async () => {
     const app = make();
     expect((await app.inject({ method: "GET", url: "/status" })).json()).toMatchObject({ adapter: "none", state: "off", message: null });

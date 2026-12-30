@@ -5,7 +5,7 @@ import { requirePermission } from "../auth.js";
 import { zodMessage } from "../zod-message.js";
 import { occupied } from "./occupied.js";
 
-export const message = z.object({ title: z.string().trim().min(1).max(60), body: z.string().trim().min(1).max(500) }).strict();
+export const message = z.object({ title: z.string().trim().min(1).max(60), body: z.string().trim().min(1).max(500), choices: z.array(z.string().trim().min(1).max(24)).max(4).refine((c) => new Set(c).size === c.length, "Two answers are the same.").optional() }).strict();
 const template = message.extend({ name: z.string().trim().min(1, "Enter a name").max(60) });
 const group = z.object({ name: z.string().trim().min(1, "Enter a name").max(60), rooms: z.array(z.string().min(1).max(40)).min(1, "Choose at least one room").max(1000) }).strict();
 
@@ -13,7 +13,7 @@ type Guest = Pick<Room, "id" | "roomNumber" | "guestDisplayName">;
 /** Fills {guest} and {room} for each room. A guest without a name is called "guest". */
 export const messageFor = (r: Guest, m: z.infer<typeof message>, sentBy: string) => {
   const fill = (s: string, max: number) => s.replace(/\{guest\}/gi, () => r.guestDisplayName?.trim() || "guest").replace(/\{room\}/gi, () => r.roomNumber).slice(0, max);
-  return { roomId: r.id, title: fill(m.title, 100), body: fill(m.body, 700), sentBy };
+  return { roomId: r.id, title: fill(m.title, 100), body: fill(m.body, 700), sentBy, ...(m.choices?.length ? { choices: m.choices } : {}) };
 };
 
 export function registerGuestMessages(app: FastifyInstance, db: PrismaClient) {
@@ -78,6 +78,14 @@ export function registerGuestMessages(app: FastifyInstance, db: PrismaClient) {
     if (!rooms.length) return reply.conflict("Everyone in this group has checked out.");
     await db.roomMessage.createMany({ data: rooms.map((r) => messageFor(r, b.data, req.account!.username)) });
     return { sent: rooms.length };
+  });
+
+  /** Questions staff asked, and what the guests picked. */
+  app.get("/api/ops/message-answers", desk, async (_req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const rows = await db.roomMessage.findMany({ where: { NOT: { choices: { isEmpty: true } }, sentAt: { gte: new Date(Date.now() - 7 * 86_400_000) } }, orderBy: { sentAt: "desc" }, take: 1000,
+      select: { id: true, title: true, sentAt: true, readAt: true, reply: true, room: { select: { roomNumber: true } } } });
+    return rows.map(({ room, ...m }) => ({ ...m, room: room.roomNumber }));
   });
 
   /** Every room at a glance. No guest names, so everyone who can see devices may open it. */

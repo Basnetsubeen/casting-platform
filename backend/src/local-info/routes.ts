@@ -19,6 +19,7 @@ const settingsBody = z
     units: z.enum(["celsius", "fahrenheit"]),
     airportIata: z.string().regex(/^[A-Za-z]{3}$/, "Airport code is 3 letters").nullable(),
     flightsVia: z.enum(["rapidapi", "apimarket"]),
+    clocks: z.array(z.string().max(64).refine((v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } }, "Choose cities from the list")).max(6, "Six cities is the most").optional(),
     weatherKey: key,
     flightsKey: key,
   })
@@ -43,6 +44,7 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
     longitude: s.longitude,
     units: s.units,
     airportIata: s.airportIata,
+    clocks: s.clocks,
     airport: svc().airport(s.airportIata),
     flightsVia: s.flightsVia,
     weatherKeySet: Boolean(s.weatherKey),
@@ -69,6 +71,7 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
       units: b.units,
       airportIata: iata,
       flightsVia: b.flightsVia,
+      clocks: b.clocks ? [...new Set(b.clocks)] : prev.clocks,
     };
     const wk = nextKey(b.weatherKey, prev.weatherKey);
     const fk = nextKey(b.flightsKey, prev.flightsKey);

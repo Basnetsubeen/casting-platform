@@ -92,9 +92,16 @@ export const PRODUCTS: Product[] = [
         { id: "setup", label: "Device setup", note: "Add TVs and iPads by serial number before they arrive.", perm: SEE, words: "enrol provisioning import autopilot" },
         { id: "activity", label: "Device activity", note: "Status changes, actions and who ran them.", perm: SEE, words: "log events" },
       ] },
-      { pages: [
+      { label: "Orders and bills", pages: [
         { id: "orders", label: "Room orders", note: "Food and drink ordered from the TV or iPad, from the kitchen to the bill.", perm: GUESTS, words: "room service kitchen dining food f&b" },
-        { id: "messages", label: "Messages", note: "Write to one room, a group or everyone checked in.", perm: GUESTS, words: "template group tour conference announcement send" },
+        { id: "minibar", label: "Minibar", note: "What guests took, what to refill, and what housekeeping found missing.", perm: GUESTS, words: "fridge refill housekeeping consumption drinks snacks" },
+        { id: "check-outs", label: "Check-outs", note: "Guests who checked out on the TV, and those who need a hand.", perm: GUESTS, words: "express checkout check-out bill folio leave departure" },
+      ] },
+      { label: "Messages", pages: [
+        { id: "messages", label: "Send", note: "Write to one room, a group or everyone checked in.", perm: GUESTS, words: "template group tour conference announcement send" },
+        { id: "automatic-messages", label: "Automatic", note: "What every guest is told at the same point of the stay.", perm: GUESTS, words: "good night turndown journey scheduled departure morning welcome" },
+      ] },
+      { pages: [
         { id: "emergency", label: "Emergency message", note: "Take over every TV and iPad, and see which rooms it has not reached.", perm: [GUESTS, "config.manage", "system.view"], words: "fire alarm evacuation evacuate drill safety alert panel takeover" },
         { id: "tablets", label: "Room iPads", note: "Pair iPads and see which rooms are online.", perm: GUESTS, words: "tablet bedside room control" },
         { id: "requests", label: "Guest requests", note: "What guests can ask for from the iPad.", perm: CONTENT, words: "housekeeping towels service" },
@@ -194,6 +201,7 @@ export const PRODUCTS: Product[] = [
       { label: "Reports", pages: [
         { id: "report", label: "Monthly report", note: "How casting, TV, Wi-Fi and security did in one month, to print or save as a PDF.", perm: "system.view", words: "pdf print summary statistics month" },
         { id: "availability", label: "Availability", note: "How much of the time each service, switch and access point worked, against its target.", perm: "system.view", words: "sla slo uptime downtime target service level" },
+        { id: "handover", label: "Handover", note: "How this hotel is built: lines, networks, policies, devices and warranties, to print or save as a PDF.", perm: "config.manage", words: "document documentation as built network diagram handover pdf print" },
         { id: "reports", label: "Scheduled reports", note: "Reports emailed every day, week or month to the people you choose.", perm: "config.manage", words: "email weekly daily manager summary" },
       ] },
       { pages: [
@@ -206,7 +214,10 @@ export const PRODUCTS: Product[] = [
         { id: "server", label: "Server details", note: "Release, memory and load.", perm: "system.view", words: "backend version uptime" },
         { id: "backups", label: "Backups", note: "When the last backup ran, and whether it was checked.", perm: "system.view", words: "restore maintenance" },
       ] },
-      { pages: [{ id: "hardware", label: "Ports, light and console", note: "The front panel, cable checks and the reset button.", perm: NET, words: "status light led serial console reset button cable" }] },
+      { label: "Equipment", pages: [
+        { id: "hardware", label: "Ports, light and console", note: "The front panel, cable checks and the reset button.", perm: NET, words: "status light led serial console reset button cable" },
+        { id: "warranties", label: "Warranties", note: "What the hotel bought, and when its warranty and support end.", perm: "config.manage", words: "asset inventory guarantee supplier contract end of support eol serial" },
+      ] },
       { label: "Hotel settings", pages: [
         { id: "pms", label: "Property system", note: "The link to the hotel’s PMS.", perm: "system.view", words: "pms opera fias ohip integration" },
         { id: "location", label: "Location, time and weather", note: "The hotel’s time zone, and the weather and flights shown to guests.", perm: "config.manage", words: "airport local info" },

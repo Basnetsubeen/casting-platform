@@ -42,6 +42,7 @@
 }
 .room-overlay__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 32px;
   margin-top: 56px;
 }
@@ -146,6 +147,11 @@
 .gs-list__item { display: flex; align-items: center; gap: 32px; }
 .gs-status { font-size: 28px; padding: 6px 20px; border-radius: 999px; background: var(--ec-night-raised, #26292e); }
 .gs-time { font-size: 28px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.gs-bill { list-style: none; margin: 0; padding: 0; }
+.gs-bill li { display: grid; grid-template-columns: 160px 1fr auto; align-items: baseline; gap: 32px; padding: 14px 20px; border-radius: 12px; border-bottom: 1px solid var(--ec-night-line, rgba(244, 239, 230, 0.12)); outline: none; }
+.gs-bill li:focus { background: var(--ec-night-raised, #26292e); box-shadow: inset 0 0 0 3px var(--ec-brass-light, #c8a86b); }
+.gs-amount { font-variant-numeric: tabular-nums; }
+.gs-bill__total { display: flex; justify-content: space-between; margin: 0; padding: 0 20px; font-size: 48px; font-variant-numeric: tabular-nums; }
 .gs-status--done { color: var(--ec-on-night-muted, #b5aea2); }
 .gs-confirm { display: grid; gap: 48px; justify-items: start; }
 .gs-confirm__title { margin: 0; font-family: var(--ec-headline, Georgia, serif); font-size: 64px; line-height: 1.2; }

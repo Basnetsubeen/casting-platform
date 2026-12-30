@@ -140,6 +140,10 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 - Time nobody could check counts as neither good nor bad. **Checked** shows how much of the time was measured.
 - Records start when you upgrade and are kept for 400 days.
 
+**Handover** shows how the hotel is built, read from this server now: internet lines, networks, policies, guest Wi-Fi areas, switches, TV models and warranties. Print it or save it as a PDF. It holds no password, key or guest, but it does show the network, so give it only to people who need it.
+
+**Equipment → Warranties** keeps what the hotel bought, with its supplier and the last day of its warranty and the maker's support. Sixty days before, a reminder appears under **Review** and in alert emails. It stays until someone says it is arranged, and a new date starts it again.
+
 **Scheduled reports** emails a report every day, week or month to up to 20 people each. Choose what it holds: availability, incidents, guests and casting, internet, security, and meetings and events. Figures sit next to the same length of time before. **Look** shows the report without sending it. Reports hold counts and names of equipment, never a guest, room or device address.
 
 They use the mail server under **Alert email**. A failed email is tried every 15 minutes, up to eight times, then waits for the next report. The page shows the reason.

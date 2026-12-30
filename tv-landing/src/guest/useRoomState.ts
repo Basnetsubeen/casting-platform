@@ -109,5 +109,5 @@ async function act(command: RoomCommand): Promise<{ ok: true } | { error: string
 /** The paired room's state, polled every 20 s and shared by every screen that uses it. */
 export function useRoomState() {
   const { generation, token, state, clockOffsetMs } = useSyncExternalStore(subscribe, getSnapshot);
-  return { generation, state, paired: token !== null, clockOffsetMs, act };
+  return { generation, state, paired: token !== null, clockOffsetMs, act, refresh: load };
 }

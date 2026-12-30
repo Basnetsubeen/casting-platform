@@ -90,7 +90,9 @@ export function RoomOverlay() {
 
   const buttons: { label: string; run: () => void }[] = ringing
     ? [{ label: "I'm up", run: () => void run({ type: "answer" }) }, { label: "Snooze 10 min", run: () => void run({ type: "snooze" }) }]
-    : message ? [{ label: "OK", run: () => void run({ type: "read", id: message.id }) }] : [];
+    : !message ? [] : message.choices?.length
+      ? [...message.choices.map((reply) => ({ label: reply, run: () => void run({ type: "read", id: message.id, reply }) })), { label: "Close", run: () => void run({ type: "read", id: message.id }) }]
+      : [{ label: "OK", run: () => void run({ type: "read", id: message.id }) }];
 
   useEffect(() => {
     if (!shownKey) return;
@@ -103,8 +105,8 @@ export function RoomOverlay() {
       } else if (["Enter", "Select", "OK"].includes(e.key)) {
         if (!e.repeat) buttons[focusRef.current]?.run();
       } else if ((isBack(e.key) || e.key === "Back") && message) {
-        // On a message Back means OK; on the alarm the guest must choose.
-        buttons[0].run();
+        // On a message Back means OK, or Close without an answer; on the alarm the guest must choose.
+        buttons[buttons.length - 1].run();
       }
     };
     window.addEventListener("keydown", onKey, true);

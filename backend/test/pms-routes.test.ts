@@ -62,6 +62,7 @@ describe("PMS config", () => {
       nameFormat: "{TITLE} {First} {LAST}",
       welcomeSentence: "Welcome {Name}",
       ignoreZeros: true,
+      guestBill: "off",
     });
   });
 

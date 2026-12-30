@@ -23,6 +23,7 @@ export default function PmsPanel() {
   const [nameFormat, setNameFormat] = useState("");
   const [sentence, setSentence] = useState("");
   const [ignoreZeros, setIgnoreZeros] = useState(true);
+  const [guestBill, setGuestBill] = useState<PmsConfig["guestBill"]>("off");
   const [status, setStatus] = useState<PmsStatus | null>(null);
   const [events, setEvents] = useState<PmsEvent[]>([]);
   const [room, setRoom] = useState("");
@@ -41,6 +42,7 @@ export default function PmsPanel() {
     setNameFormat(c.nameFormat);
     setSentence(c.welcomeSentence);
     setIgnoreZeros(c.ignoreZeros);
+    setGuestBill(c.guestBill ?? "off");
   }, []);
 
   const refresh = useCallback(async () => {
@@ -71,6 +73,7 @@ export default function PmsPanel() {
     nameFormat,
     welcomeSentence: sentence,
     ignoreZeros,
+    guestBill,
   });
 
   async function run(kind: "save" | "test" | "resync" | "token") {
@@ -238,6 +241,16 @@ export default function PmsPanel() {
             <input type="checkbox" checked={ignoreZeros} onChange={(e) => setIgnoreZeros(e.target.checked)} />
             <span>Ignore leading zeros in room numbers (PMS room 0101 matches room 101).</span>
           </label>
+
+          {(adapter === "fias" || adapter === "ohip") && <label className="field">
+            <span>The bill on the room TV</span>
+            <select className="select" value={guestBill} onChange={(e) => setGuestBill(e.target.value as PmsConfig["guestBill"])}>
+              <option value="off">Not shown</option>
+              <option value="view">Guests can see their bill</option>
+              <option value="checkout">Guests can see their bill and check out on their last day</option>
+            </select>
+            <span className="muted" style={{ fontSize: 12 }}>Anyone in the room can open it. Only TVs set up with a room code show it. {adapter === "fias" ? "Your property system’s interface must allow bill view and remote check-out." : "Check-out works only when nothing is left to pay."}</span>
+          </label>}
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, alignItems: "center" }}>
             {busy === "test" && adapter === "fias" && fias.mode === "listen" && <span className="muted" style={{ fontSize: 13 }}>Waiting up to 30 seconds for IFC to connect…</span>}

@@ -13,6 +13,7 @@ const fiasSchema = z.object({
   port: z.number().int().min(1).max(65535),
   keepAliveSec: z.number().int().min(1).max(3600),
   charset: z.enum(["utf-8", "windows-1252"]),
+  guestBill: z.boolean().optional(),
 });
 const ohipSchema = z.object({
   gatewayUrl: z.string().url().max(500),
@@ -38,6 +39,9 @@ const chargeSchema = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/),
   text: z.string().max(40),
 });
+
+const staySchema = z.object({ room: z.string().trim().min(1).max(20), reservationId: z.string().min(1).max(100) });
+const leaveSchema = staySchema.extend({ balanceCents: z.number().int().min(-1_000_000_000_000).max(1_000_000_000_000) });
 
 export type PmsConfig = { adapter: "none" } | { adapter: "fias"; fias: FiasConfig } | { adapter: "ohip"; ohip: OhipConfig };
 type TestResult = { ok: boolean; message: string };
@@ -159,6 +163,18 @@ export function buildApp(opts: {
     if (!parsed.success) return bad(reply, "Invalid charge");
     if (!adapter) return { result: "unsent", message: "No PMS interface is running" };
     return adapter.charge(parsed.data);
+  });
+
+  app.post("/bill", async (req, reply) => {
+    const parsed = staySchema.safeParse(req.body);
+    if (!parsed.success) return bad(reply, "Invalid stay");
+    return adapter ? adapter.bill(parsed.data) : { result: "unsent", message: "No PMS interface is running" };
+  });
+
+  app.post("/check-out", async (req, reply) => {
+    const parsed = leaveSchema.safeParse(req.body);
+    if (!parsed.success) return bad(reply, "Invalid check-out");
+    return adapter ? adapter.checkOut(parsed.data) : { result: "unsent", message: "No PMS interface is running" };
   });
 
   app.post("/resync", async (_req, reply) => {

@@ -17,6 +17,9 @@ const sameName = (a: string | null, b: string | null) => {
   return n(a) === n(b);
 };
 const toDate = (s: string | null) => {
+  // A date without a time is the guest's last day: the stay lasts until they leave or that day ends here, not until midnight UTC.
+  const day = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s ?? "");
+  if (day) return new Date(+day[1], +day[2] - 1, +day[3], 23, 59, 59);
   const d = s ? new Date(s) : null;
   return d && !isNaN(d.getTime()) ? d : null;
 };
@@ -138,9 +141,9 @@ export class PmsApplier {
   private async guestChange(e: Extract<PmsEventBody, { type: "guestChange" }>, s: PmsSettings): Promise<Outcome> {
     const r = await this.find(e.room, s);
     if (!r) return { room: e.room, result: "UNKNOWN_ROOM" };
-    if (r.reservationId === e.reservationId) return this.update(r, e.guest, r.guestDeparture, s);
+    if (r.reservationId === e.reservationId) return this.update(r, e.guest, e.departure === undefined ? r.guestDeparture : toDate(e.departure), s);
     if (hasGuest(r)) return { room: r.roomNumber, result: "IGNORED", note: "reservation not in room" };
-    await this.setGuest(r.roomNumber, e.guest, e.reservationId, null, s);
+    await this.setGuest(r.roomNumber, e.guest, e.reservationId, toDate(e.departure ?? null), s);
     return { room: r.roomNumber, result: "APPLIED", note: "checked in" };
   }
 

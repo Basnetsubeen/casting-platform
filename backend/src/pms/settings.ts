@@ -13,7 +13,11 @@ export type PmsSettingsRecord = {
   nameFormat: string;
   welcomeSentence: string;
   ignoreZeros: boolean;
+  /** What guests may do with their bill on the room TV. Only with a link that can read bills. */
+  guestBill?: "off" | "view" | "checkout";
 };
+
+export const billOnTv = (s: PmsSettingsRecord) => (s.adapter === "fias" || s.adapter === "ohip" ? s.guestBill ?? "off" : "off");
 
 export const DEFAULT_PMS_SETTINGS: PmsSettingsRecord = {
   adapter: "manual",

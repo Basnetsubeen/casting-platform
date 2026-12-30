@@ -149,7 +149,7 @@ describe("local info service", () => {
     await svc.refreshWeather();
     await svc.refreshFlights();
     expect(calls).toEqual([]);
-    expect(await svc.snapshot()).toEqual({ units: "celsius", weather: null, airport: null, flights: null, attribution: [] });
+    expect(await svc.snapshot()).toEqual({ units: "celsius", clocks: [], weather: null, airport: null, flights: null, attribution: [] });
   });
 
   it("keeps the last good reading when the provider fails, and withholds it once too old", async () => {

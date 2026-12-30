@@ -5,11 +5,12 @@ import { useState } from "react";
 import { useAct } from "../../hooks/useAct";
 import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
-import { Open, Panel, Pick, Table, Text } from "../gateway/kit";
+import { Open, Panel, Pick, Table, Text, when } from "../gateway/kit";
 import Said from "../Said";
 import s from "./rooms.module.css";
 
-type Template = { id: string; name: string; title: string; body: string };
+type Template = { id: string; name: string; title: string; body: string; choices: string[] };
+type Answer = { id: string; room: string; title: string; sentAt: string; readAt: string | null; reply: string | null };
 type Group = { id: string; name: string; rooms: string[]; left: number };
 const FILL = "{guest} becomes the guest’s name and {room} the room number.";
 
@@ -17,19 +18,25 @@ function Body({ value, onChange }: { value: string; onChange: (v: string) => voi
   return <label className="field span-2"><span>Message</span><textarea className="input" rows={4} maxLength={500} value={value} onChange={(e) => onChange(e.target.value)} /><small className="cx-hint">{FILL} {500 - value.length} characters left.</small></label>;
 }
 
+/** Up to four answers, one press each on the TV. */
+const Answers = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => <Text label="Answers the guest can pick" wide value={value} onChange={onChange} placeholder="Yes, Later, Please call me" hint="Up to four, with commas between them. Leave empty for a message that needs no answer." />;
+const split = (v: string) => [...new Set(v.split(",").map((x) => x.trim().slice(0, 24)).filter(Boolean))].slice(0, 4);
+
 /** Rooms and devices → Messages: write to one room, a group or everyone, from a saved text if there is one. */
 export default function Messages() {
   const asked = useSearchParams().get("room");
   const { act, busy, version, said } = useAct();
   const templates = usePoll<Template[]>("/api/ops/message-templates?v=" + version, 60_000), house = usePoll<{ groups: Group[]; rooms: string[] }>("/api/ops/guest-groups?v=" + version, 30_000);
-  const [to, setTo] = useState(asked ? "room:" + asked : "all"), [title, setTitle] = useState(""), [body, setBody] = useState("");
+  const [to, setTo] = useState(asked ? "room:" + asked : "all"), [title, setTitle] = useState(""), [body, setBody] = useState(""), [choices, setChoices] = useState(""), [typed, setTyped] = useState("");
+  const answers = usePoll<Answer[]>("/api/ops/message-answers?v=" + version, 15_000);
   const [template, setTemplate] = useState<Partial<Template> | null>(null), [group, setGroup] = useState<Partial<Group> | null>(null);
+  const edit = (t: Partial<Template>) => { setTemplate(t); setTyped((t.choices ?? []).join(", ")); };
   const rooms = house?.rooms ?? [], groups = house?.groups ?? [], kind = to.split(":")[0], id = to.slice(kind.length + 1);
   const reach = kind === "all" ? rooms.length : kind === "group" ? groups.find((g) => g.id === id)?.rooms.length ?? 0 : rooms.includes(id) ? 1 : 0;
   const send = async () => {
     if (kind === "all" && !confirm(`Send this to all ${reach} occupied rooms?`)) return;
     const path = kind === "all" ? "/api/ops/messages/occupied" : kind === "group" ? `/api/ops/guest-groups/${id}/message` : `/api/ops/rooms/${encodeURIComponent(id)}/messages`;
-    if (await act<{ sent?: number }>("POST", path, { title, body }, (r) => `Sent to ${r.sent ?? 1} ${(r.sent ?? 1) === 1 ? "room" : "rooms"}. It shows on the room’s TV until the guest reads it.`)) { setTitle(""); setBody(""); }
+    if (await act<{ sent?: number }>("POST", path, { title, body, choices: split(choices) }, (r) => `Sent to ${r.sent ?? 1} ${(r.sent ?? 1) === 1 ? "room" : "rooms"}. It shows on the room’s TV until the guest reads it.`)) { setTitle(""); setBody(""); setChoices(""); }
   };
   const save = async (what: "message-templates" | "guest-groups", v: { id?: string }, data: object, close: () => void) => { if (await act(v.id ? "PUT" : "POST", `/api/ops/${what}${v.id ? "/" + v.id : ""}`, data, "Saved.")) close(); };
   const remove = async (what: "message-templates" | "guest-groups", v: { id?: string; name?: string }, close: () => void) => { if (confirm(`Delete “${v.name}”?`) && await act("DELETE", `/api/ops/${what}/${v.id}`, undefined, "Deleted.")) close(); };
@@ -39,22 +46,26 @@ export default function Messages() {
     <Panel title="Send a message"><form className="cx-pad" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <div className="form-grid">
         <Pick label="To" value={to} onChange={setTo} options={[["all", `All occupied rooms (${rooms.length})`], ...groups.map((g): [string, string] => ["group:" + g.id, `${g.name} (${g.rooms.length})`]), ...rooms.map((r): [string, string] => ["room:" + r, "Room " + r])]} />
-        <Pick label="Start from" value="" none="Choose a template" options={(templates ?? []).map((t) => [t.id, t.name])} onChange={(v) => { const t = templates?.find((x) => x.id === v); if (t) { setTitle(t.title); setBody(t.body); } }} />
+        <Pick label="Start from" value="" none="Choose a template" options={(templates ?? []).map((t) => [t.id, t.name])} onChange={(v) => { const t = templates?.find((x) => x.id === v); if (t) { setTitle(t.title); setBody(t.body); setChoices((t.choices ?? []).join(", ")); } }} />
         <label className="field span-2"><span>Title</span><input className="input" maxLength={60} value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <Body value={body} onChange={setBody} />
+        <Answers value={choices} onChange={setChoices} />
       </div>
       <div className="cx-actions"><span className="cx-hint">{house && !reach ? "Nobody is checked in there now." : ""}</span><span className="cx-grow" /><button className="btn btn-primary" disabled={busy || !title.trim() || !body.trim() || !reach}>Send to {reach} {reach === 1 ? "room" : "rooms"}</button></div>
     </form></Panel>
+    {!!answers?.length && <Panel title="Answers" note="Questions from the last 7 days, newest first.">
+      <Table head={["Room", "Question", "Answer", "Asked"]} empty="">{answers.map((a) => <tr key={a.id} style={{ cursor: "default" }}><td><strong>{a.room}</strong></td><td style={{ whiteSpace: "normal" }}>{a.title}</td><td>{a.reply ? <strong>{a.reply}</strong> : <span className="cx-hint">{a.readAt ? "Closed without an answer" : "Not read yet"}</span>}</td><td>{when(Date.parse(a.sentAt))}</td></tr>)}</Table></Panel>}
     <Panel title="Guest groups" note="Tours, weddings and conferences. A room leaves its group when its guest checks out." action={<button type="button" className="btn btn-sm" onClick={() => setGroup({ name: "", rooms: [] })}>Add group</button>}>
       <Table head={["Group", "Rooms", "Checked out"]} empty={waiting(house) || "No groups yet."}>{groups.map((g) => <tr key={g.id} onClick={() => setGroup(g)}><td><Open onClick={() => setGroup(g)}>{g.name}</Open></td><td style={{ whiteSpace: "normal" }}>{g.rooms.join(", ") || "None"}</td><td>{g.left || "None"}</td></tr>)}</Table></Panel>
-    <Panel title="Templates" note="Texts staff send often, so everyone says it the same way." action={<button type="button" className="btn btn-sm" onClick={() => setTemplate({ name: "", title: "", body: "" })}>Add template</button>}>
-      <Table head={["Name", "Title", "Message"]} empty={waiting(templates) || "No templates yet."}>{(templates ?? []).map((t) => <tr key={t.id} onClick={() => setTemplate(t)}><td><Open onClick={() => setTemplate(t)}>{t.name}</Open></td><td>{t.title}</td><td style={{ whiteSpace: "normal" }}>{t.body}</td></tr>)}</Table></Panel>
+    <Panel title="Templates" note="Texts staff send often, so everyone says it the same way." action={<button type="button" className="btn btn-sm" onClick={() => edit({ name: "", title: "", body: "" })}>Add template</button>}>
+      <Table head={["Name", "Title", "Message"]} empty={waiting(templates) || "No templates yet."}>{(templates ?? []).map((t) => <tr key={t.id} onClick={() => edit(t)}><td><Open onClick={() => edit(t)}>{t.name}</Open></td><td>{t.title}</td><td style={{ whiteSpace: "normal" }}>{t.body}</td></tr>)}</Table></Panel>
     {template && <Drawer title={template.id ? "Edit template" : "New template"} onClose={() => setTemplate(null)}><Said said={said} /><div className="form-grid">
       <Text label="Name" wide value={template.name ?? ""} onChange={(name) => setTemplate({ ...template, name })} placeholder="Late check-out" />
       <Text label="Title" wide value={template.title ?? ""} onChange={(v) => setTemplate({ ...template, title: v.slice(0, 60) })} />
-      <Body value={template.body ?? ""} onChange={(v) => setTemplate({ ...template, body: v })} /></div>
+      <Body value={template.body ?? ""} onChange={(v) => setTemplate({ ...template, body: v })} />
+      <Answers value={typed} onChange={setTyped} /></div>
       <div className="cx-actions">{template.id && <button type="button" className="btn btn-danger" disabled={busy} onClick={() => remove("message-templates", template, () => setTemplate(null))}>Delete</button>}<span className="cx-grow" />
-        <button type="button" className="btn btn-primary" disabled={busy || !template.name?.trim() || !template.title?.trim() || !template.body?.trim()} onClick={() => save("message-templates", template, { name: template.name, title: template.title, body: template.body }, () => setTemplate(null))}>Save</button></div></Drawer>}
+        <button type="button" className="btn btn-primary" disabled={busy || !template.name?.trim() || !template.title?.trim() || !template.body?.trim()} onClick={() => save("message-templates", template, { name: template.name, title: template.title, body: template.body, choices: split(typed) }, () => setTemplate(null))}>Save</button></div></Drawer>}
     {group && <Drawer title={group.id ? "Edit group" : "New group"} onClose={() => setGroup(null)}><Said said={said} /><div className="form-grid">
       <Text label="Name" wide value={group.name ?? ""} onChange={(name) => setGroup({ ...group, name })} placeholder="Garden wedding" /></div>
       <fieldset className="cx-plain" style={{ marginTop: 16 }}><legend>Rooms ({group.rooms!.length} chosen)</legend>{!rooms.length && <p className="cx-hint">Nobody is checked in.</p>}

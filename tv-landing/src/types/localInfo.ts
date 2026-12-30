@@ -9,6 +9,8 @@ export type LocalInfo = {
   airport: { iata: string; name: string; city: string } | null;
   flights: { departures: Flight[]; arrivals: Flight[]; updatedAt: string } | null;
   attribution: string[];
+  /** Time zones for the world clock. An older server sends none. */
+  clocks?: string[];
 };
 
 export const unitMark = (u: Units) => (u === "fahrenheit" ? "°F" : "°C");
@@ -24,7 +26,7 @@ export function fresh(info: LocalInfo | null, now: number): LocalInfo | null {
   const weather = info.weather && ok(info.weather.updatedAt, WEATHER_MAX_AGE) ? info.weather : null;
   const flights = info.flights && ok(info.flights.updatedAt, FLIGHTS_MAX_AGE) ? info.flights : null;
   // Partial or odd answers (an older backend, a proxy page) count as "no data".
-  if (!Array.isArray(info.attribution)) return { units: info.units === "fahrenheit" ? "fahrenheit" : "celsius", weather, flights, airport: info.airport ?? null, attribution: [] };
+  if (!Array.isArray(info.attribution)) return { units: info.units === "fahrenheit" ? "fahrenheit" : "celsius", weather, flights, airport: info.airport ?? null, attribution: [], clocks: info.clocks };
   if (weather === info.weather && flights === info.flights) return info;
   const attribution = info.attribution.filter((a) => (a.startsWith("Weather") ? weather : a.startsWith("Flight") ? flights : true));
   return { ...info, weather, flights, attribution };

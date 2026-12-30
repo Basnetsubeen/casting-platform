@@ -3,7 +3,7 @@ export type PmsGuest = { title: string | null; firstName: string | null; lastNam
 export type PmsEventBody =
   | { type: "checkIn"; room: string; reservationId: string; guest: PmsGuest; arrival: string | null; departure: string | null }
   | { type: "checkOut"; room: string; reservationId: string }
-  | { type: "guestChange"; room: string; reservationId: string; guest: PmsGuest }
+  | { type: "guestChange"; room: string; reservationId: string; guest: PmsGuest; departure?: string | null }
   | { type: "roomMove"; fromRoom: string; toRoom: string; reservationId: string }
   | { type: "resyncStart" }
   | { type: "resyncEnd"; complete: boolean };

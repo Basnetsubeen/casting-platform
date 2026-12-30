@@ -33,7 +33,7 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     t = await buildTestApp((app) => {
       app.decorate("media", { items: async () => [{ id: "pic", type: "IMAGE", isActive: true, uploaded: true }, { id: "song", type: "AUDIO", isActive: true, uploaded: true }] } as never);
       registerOrders(app, db, async () => ({ currency: "AUD", posts }));
-      registerTvRoom(app, db, async () => "AUD");
+      registerTvRoom(app, db, async () => ({ currency: "AUD", posts }));
       registerGuestMessages(app, db);
       registerScreens(app, db);
       runner = registerDeviceTasks(app, db, call);

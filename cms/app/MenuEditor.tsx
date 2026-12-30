@@ -25,6 +25,7 @@ type HotelMenu = {
   sortOrder: number;
   isActive?: boolean;
   ordering?: boolean;
+  minibar?: boolean;
   opensAt?: number | null;
   closesAt?: number | null;
   readyMinutes?: number;
@@ -130,11 +131,11 @@ export default function MenuEditor({
         <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteMenu(menu.id)}>Delete menu</button></div>}>
       <Table head={["Dish", "Description", "Price", "State", ""]} empty="No dishes yet.">
         {(menu.items ?? []).map((it) => { const out = it.isAvailable === false; return <tr key={it.id} className={out ? "cx-off" : undefined} style={{ cursor: "default" }}>
-          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering ? <Price item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}`, body)} /> : it.price || "—"}</td><td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
+          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering || menu.minibar ? <Price item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}`, body)} /> : it.price || "—"}</td><td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
           <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={out ? `Mark ${it.name} available` : `Mark ${it.name} sold out`} onClick={() => void update(`/api/menus/items/${it.id}`, { isAvailable: out })}>{out ? "Available again" : "Sold out"}</button>
             <button type="button" className="btn btn-sm btn-danger" aria-label={`Remove ${it.name}`} onClick={() => deleteItem(it.id)}>Remove</button></div></td></tr>; })}
       </Table>
-      <Ordering key={[menu.ordering, menu.opensAt, menu.closesAt, menu.readyMinutes].join()} menu={menu} unpriced={menu.items.filter((i) => i.priceCents == null).length} onSave={(body) => update(`/api/menus/${menu.id}`, body)} />
+      <Ordering key={[menu.ordering, menu.minibar, menu.opensAt, menu.closesAt, menu.readyMinutes].join()} menu={menu} unpriced={menu.items.filter((i) => i.priceCents == null).length} onSave={(body) => update(`/api/menus/${menu.id}`, body)} />
       <form className="cx-sub cx-add" onSubmit={(e) => { e.preventDefault(); void addItem(menu.id); }}>
         <Text label="New dish" value={form(menu.id).name} onChange={(name) => type(menu.id, { name })} placeholder="Club sandwich" />
         <Text label="Description" value={form(menu.id).description} onChange={(description) => type(menu.id, { description })} />
@@ -158,12 +159,13 @@ function Price({ item, currency, onSave }: { item: MenuItem; currency?: string; 
 }
 
 function Ordering({ menu, unpriced, onSave }: { menu: HotelMenu; unpriced: number; onSave: (body: object) => Promise<boolean> }) {
-  const [v, setV] = useState({ ordering: !!menu.ordering, hours: menu.opensAt != null && menu.closesAt != null, opensAt: menu.opensAt ?? 420, closesAt: menu.closesAt ?? 1320, readyMinutes: menu.readyMinutes ?? 30 });
-  const next = { ordering: v.ordering, opensAt: v.hours ? v.opensAt : null, closesAt: v.hours ? v.closesAt : null, readyMinutes: v.readyMinutes };
-  const same = next.ordering === !!menu.ordering && next.opensAt === (menu.opensAt ?? null) && next.closesAt === (menu.closesAt ?? null) && next.readyMinutes === (menu.readyMinutes ?? 30);
+  const [v, setV] = useState({ minibar: !!menu.minibar, ordering: !!menu.ordering, hours: menu.opensAt != null && menu.closesAt != null, opensAt: menu.opensAt ?? 420, closesAt: menu.closesAt ?? 1320, readyMinutes: menu.readyMinutes ?? 30 });
+  const next = { minibar: v.minibar, ordering: v.ordering && !v.minibar, opensAt: v.hours ? v.opensAt : null, closesAt: v.hours ? v.closesAt : null, readyMinutes: v.readyMinutes };
+  const same = next.minibar === !!menu.minibar && next.ordering === !!menu.ordering && next.opensAt === (menu.opensAt ?? null) && next.closesAt === (menu.closesAt ?? null) && next.readyMinutes === (menu.readyMinutes ?? 30);
   return <form className="cx-sub cx-pad" onSubmit={(e) => { e.preventDefault(); void onSave(next); }}>
-    <label className="cx-tick"><input type="checkbox" checked={v.ordering} onChange={(e) => setV({ ...v, ordering: e.target.checked })} /><span>Guests can order from this menu<small className="cx-hint">On the room’s TV and iPad. Orders appear under Room orders and go on the room bill when they are delivered.</small></span></label>
-    {v.ordering && <><div className="form-grid">
+    <label className="cx-tick"><input type="checkbox" checked={v.minibar} onChange={(e) => setV({ ...v, minibar: e.target.checked })} /><span>This is the minibar<small className="cx-hint">Guests add what they took on the TV or iPad. It goes on the room bill at once, and housekeeping sees what to refill.</small></span></label>
+    {!v.minibar && <label className="cx-tick"><input type="checkbox" checked={v.ordering} onChange={(e) => setV({ ...v, ordering: e.target.checked })} /><span>Guests can order from this menu<small className="cx-hint">On the room’s TV and iPad. Orders appear under Room orders and go on the room bill when they are delivered.</small></span></label>}
+    {v.ordering && !v.minibar && <><div className="form-grid">
       <label className="field"><span>Ready in (minutes)</span><input className="input" type="number" min={5} max={240} value={v.readyMinutes} onChange={(e) => setV({ ...v, readyMinutes: Number(e.target.value) })} /></label>
       <label className="cx-tick"><input type="checkbox" checked={v.hours} onChange={(e) => setV({ ...v, hours: e.target.checked })} /><span>Only at certain hours</span></label>
       {v.hours && <><label className="field"><span>From</span><input className="input" type="time" value={clock(v.opensAt)} onChange={(e) => setV({ ...v, opensAt: minute(e.target.value) })} /></label><label className="field"><span>To</span><input className="input" type="time" value={clock(v.closesAt)} onChange={(e) => setV({ ...v, closesAt: minute(e.target.value) })} /></label></>}</div>

@@ -4,7 +4,7 @@ import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
 import type { Role } from "../src/permissions.js";
 import { MemoryUserStore, type UserRecord } from "../src/users.js";
-import { PmsServiceError, type PmsClient, type PmsConfig, type PmsEvent, type PmsStatus } from "../src/pms/client.js";
+import { PmsServiceError, type BillResult, type CheckOutResult, type Stay, type PmsClient, type PmsConfig, type PmsEvent, type PmsStatus } from "../src/pms/client.js";
 import { wirePms } from "../src/pms/routes.js";
 import type { MemoryPmsStore } from "../src/pms/store.js";
 
@@ -71,6 +71,18 @@ export class FakePmsClient implements PmsClient {
     this.up();
     this.tested.push(c);
     return { ok: true, message: "Connected" };
+  }
+  bills: BillResult[] = [];
+  leaving: (Stay & { balanceCents: number })[] = [];
+  leave: CheckOutResult | Promise<CheckOutResult> = { result: "accepted" };
+  async bill(_s: Stay): Promise<BillResult> {
+    this.up();
+    return this.bills.shift() ?? { result: "unsent" };
+  }
+  async checkOut(s: Stay & { balanceCents: number }) {
+    this.up();
+    this.leaving.push(s);
+    return this.leave;
   }
   async resync() {
     this.up();

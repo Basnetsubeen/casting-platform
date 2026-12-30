@@ -13,6 +13,7 @@ export type PmsConfig = {
   nameFormat: string;
   welcomeSentence: string;
   ignoreZeros: boolean;
+  guestBill: "off" | "view" | "checkout";
   warning?: string;
 };
 
