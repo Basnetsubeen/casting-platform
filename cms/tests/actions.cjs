@@ -67,6 +67,10 @@ async function main(){
       console.log(fleet?"Fleet MFA session":"Controller session");
       if(restart) await verifyRestart(session,fleet);
       else await (fleet?portfolio:property)(session);
+      if (!fleet) {
+        await roomAndReports(session, restart);
+        await signage({...session,context}, restart);
+      }
       await verifyAudit(session.call,fleet);
       assert.deepEqual(errors,[]);
       await context.close();
@@ -357,7 +361,7 @@ async function television({call,guest,items,menu}){
 }
 
 
-async function portfolio({call}) {
+async function portfolio({call,p,origin}) {
   const root="fleet/hotels/portfolio/", units=root+"units", alerts="fleet/alert-rules";
   const tree=async()=> (await call(root+"tree")).units;
   const region=await call(units,"POST",{name,kind:"REGION",parentId:null});
@@ -370,11 +374,19 @@ async function portfolio({call}) {
   const settings={name,enabled:false,topics:["tv"],urgentOnly:false,unitId:branch.id,channel:"chat"};
   const rule=await call(alerts,"POST",{...settings,target:"https://example.invalid/private-path"});
   assert.equal(rule.target,"example.invalid");
-  await call(alerts+"/"+rule.id,"PUT",{...settings,name:name+" revised",urgentOnly:true});
+  const route = alerts + "/" + rule.id, old = "?revision=" + rule.revision;
+  assert(rule.revision);
+  let edited;
+  await checkStaleEditor(p, origin, "/fleet#alerts", name, route, async () => {
+    edited = await call(route+old,"PUT",{...settings,name:name+" revised",urgentOnly:true});
+  });
+  await call(route+old,"PUT",settings,409);
+  await call(route+"/delete"+old,"POST",{},409);
+  assert.notEqual(rule.revision,edited.revision);
   assert((await rules()).some(r=>r.id===rule.id && r.urgentOnly && r.name===name+" revised"));
   await call(remove(branch.id),"POST",{},409);
   assert((await rules()).some(r=>r.id===rule.id));
-  await call(alerts+"/"+rule.id+"/delete","POST",{});
+  await call(route+"/delete?revision="+edited.revision,"POST",{});
   assert(!(await rules()).some(r=>r.id===rule.id));
   const standards="fleet/standards/"+branch.id;
   const empty={apps:[],sites:[],files:[]};
@@ -392,4 +404,106 @@ async function portfolio({call}) {
   const retained=await call(units,"POST",{name:"Retained "+name,kind:"REGION",parentId:null});
   await call(alerts,"POST",{...settings,unitId:retained.id,name:"Retained "+name,target:"https://example.invalid/private-path"});
   console.log("PASS Fleet hierarchy, dependent alert rules, masked target, edit, blocked and explicit deletion");
+}
+
+// Use synthetic records only. The same suite runs again after a cold start.
+async function roomAndReports({call,p,origin}, afterRestart) {
+  const rooms = await call("rooms");
+  const roomNumber = "L-" + name.slice(3, 9);
+  const room = { roomNumber, chromecastIp: "192.0.2.95" };
+  const reports = "reports";
+  const draft = { name, every: "week", hour: 10, weekday: 1, on: false,
+    sections: ["availability"], recipients: ["reviewer@example.invalid"] };
+  if (afterRestart) {
+    assert.equal(rooms.find(r => r.roomNumber === roomNumber)?.chromecastIp, room.chromecastIp);
+    const plan = (await call(reports)).find(r => r.name === name);
+    assert.equal(plan.hour, 11);
+    const path = reports + "/" + plan.id;
+    const preview = await call(path + "/preview");
+    assert(preview.sections.length);
+    await call(path + "?revision=" + plan.revision, "DELETE", undefined, 204);
+    await call(path + "/preview", "GET", undefined, 404);
+    console.log("PASS room readback and saved report preview and deletion");
+    return;
+  }
+  await call("rooms", "POST", room, 201);
+  await call("rooms", "POST", {...room, roomNumber:" "+roomNumber+" ",chromecastIp:"192.0.2.96"},409);
+  await call("rooms", "POST", {...room,roomNumber:"   "},400);
+  const created = await call(reports, "POST", draft, 201);
+  assert(created.revision);
+  const path = reports + "/" + created.id, old = "?revision=" + created.revision;
+  let updated;
+  await checkStaleEditor(p, origin, "/system/reports", name, path, async () => {
+    updated = await call(path + old, "PUT", {...draft,hour:11});
+  });
+  assert.notEqual(created.revision, updated.revision);
+  await call(path + old, "PUT", draft, 409);
+  await call(path + old, "DELETE", undefined, 409);
+  await call(path + "/send" + old, "POST", {}, 409);
+  console.log("PASS duplicate room and report conflicts including stale recipients");
+}
+
+async function signage({call,context,origin}, afterRestart) {
+  const file = T + "/screen-token";
+  const screenView = async (expected=200) => {
+    const response = await context.request.get(origin + "/casting-api/api/screen", {
+      headers: {"x-screen": fs.readFileSync(file,"utf8")}, maxRedirects: 0,
+    });
+    assert.equal(response.status(), expected);
+    return response.json();
+  };
+  const screens = "screens", shows = "screen-shows";
+  if (afterRestart) {
+    const inventory = await call(screens);
+    const panel = inventory.screens.find(s => s.name === name);
+    const show = inventory.shows.find(s => s.name === name);
+    assert.equal(panel.playing, show.id);
+    assert.equal((await screenView()).ticker, "New message");
+    await call(screens + "/" + panel.id + "?revision=" + panel.revision, "DELETE", undefined, 204);
+    await screenView(401);
+    await call(shows + "/" + show.id + "?revision=" + show.revision,"DELETE",undefined,204);
+    assert(!(await call(screens)).shows.some(s=>s.id===show.id));
+    console.log("PASS screen pairing persisted, screen deletion revoked access and freed the show");
+    return;
+  }
+  const show = {name, items: [], ticker:"Original", clock:true, events:true};
+  const first = await call(shows,"POST",show,201);
+  const showPath = shows + "/" + first.id;
+  const old = showPath + "?revision=" + first.revision;
+  const panel = await call(screens,"POST",{name, showId:null, schedule:[]},201);
+  const path = screens + "/" + panel.id;
+  const original = path + "?revision=" + panel.revision;
+  const schedule = [{days:[0,1,2,3,4,5,6],from:0,to:0,showId:first.id}];
+  await call(original,"PUT",{name,showId:null,schedule});
+  await call(original,"DELETE",undefined,409);
+  await call(old,"DELETE",undefined,409);
+  const {code} = await call(path+"/code","POST",{});
+  const pair = status => call("screen/pair","POST",{code},status,null);
+  const {token} = await pair(200);
+  fs.writeFileSync(file,token,{mode:0o600});
+  await pair(400);
+  assert.equal((await screenView()).ticker,"Original");
+  await call(old,"PUT",{...show,ticker:"New message"});
+  await call(old,"PUT",show,409);
+  assert.equal((await screenView()).ticker,"New message");
+  console.log("PASS scheduled show dependencies, one-time pairing, playback data and stale edits");
+}
+
+async function checkStaleEditor(p, origin, route, title, endpoint, otherWrite) {
+  await p.goto(origin + route);
+  await p.getByText(title,{exact:true}).first().click();
+  const drawer = p.locator("dialog[open], [role=dialog]:visible").last();
+  const nameField = drawer.getByLabel(/^Name/).first();
+  await nameField.fill(title + " pending");
+  await otherWrite();
+  const [response] = await Promise.all([
+    p.waitForResponse(r => r.request().method() === "PUT" &&
+      new URL(r.url()).pathname === "/casting-api/api/" + endpoint),
+    drawer.getByRole("button",{name:"Save",exact:true}).click()
+  ]);
+  assert(new URL(response.url()).searchParams.get("revision"));
+  assert.equal(response.status(),409);
+  await drawer.getByText(/Another operator changed/).waitFor();
+  assert.equal(await nameField.inputValue(), title + " pending");
+  console.log("PASS stale browser draft retained",route);
 }

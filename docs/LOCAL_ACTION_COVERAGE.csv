@@ -1,0 +1,147 @@
+Console,Route,Local check,Observed scope
+Controller,/review,Browser action,Follow automation review to the repair list
+Controller,/review/automatic,Cold restart readback,automatic casting repair
+Controller,/review/browsers,Browser action,Forget a known browser and verify API acknowledgement
+Controller,/review/decisions,Browser action,Open the decision audit trail
+Controller,/casting,Browser action,Change the trends period and expand chart data
+Controller,/casting/live,Browser action,Find the simulated receiver and inspect details
+Controller,/casting/quality,Cold restart readback,casting checks
+Controller,/casting/chromecasts,Cold restart readback,receiver
+Controller,/casting/paired,Browser action,Change the period and inspect paired sessions as a table
+Controller,/casting/meeting-rooms,Cold restart readback,meeting room
+Controller,/casting/discovery,Browser action,Scan simulated network and return to ready state
+Controller,/casting/rules,Cold restart readback,"casting rules, room grouping"
+Controller,/casting/landing,Cold restart readback,landing
+Controller,/casting/troubleshoot,Simulated diagnostic,Run receiver checks and verify the device API response
+Controller,/iptv,Browser action,Refresh IPTV trends and expand the table
+Controller,/iptv/tvs,Cold restart readback,simulated TV
+Controller,/iptv/assignments,Cold restart readback,room class
+Controller,/iptv/clone,Browser action,Copy room 101 to 201 and confirm assignment after reload
+Controller,/iptv/waiting,Browser action,"Schedule a future TV action, reload and remove it before execution"
+Controller,/iptv/models,Cold restart readback,TV model
+Controller,/iptv/channels,Cold restart readback,"stream settings, guide sync, channel, radio channel"
+Controller,/iptv/packages,Cold restart readback,channel PIN status
+Controller,/iptv/earlier,Cold restart readback,catch-up settings
+Controller,/iptv/viewing,Browser action,Compare weekly and annual viewing data
+Controller,/iptv/headend,Cold restart readback,signal
+Controller,/iptv/headend-channels,Download,Check the M3U header from an already configured signal
+Controller,/iptv/headend-cards,Browser action,Verify missing tuner message and navigate to output
+Controller,/iptv/headend-output,Cold restart readback,headend output
+Controller,/iptv/classes,Cold restart readback,TV class
+Controller,/iptv/themes,Cold restart readback,theme
+Controller,/iptv/films,Cold restart readback,film upload
+Controller,/iptv/announcements,Cold restart readback,announcement
+Controller,/iptv/menus,Cold restart readback,"menus, dish, ordering, dish price"
+Controller,/iptv/services,Cold restart readback,services
+Controller,/iptv/pages,Cold restart readback,page
+Controller,/iptv/events,Cold restart readback,event
+Controller,/iptv/media,Cold restart readback,"playlist, picture upload"
+Controller,/iptv/screens,Cold restart readback,"lobby show, screen"
+Controller,/iptv/troubleshoot,Simulated diagnostic,Run TV checks and verify the device API response
+Controller,/rooms,Browser action,Switch room trends period and expand table
+Controller,/rooms/troubleshoot,Browser action,Select a room and refresh its guest diagnostics
+Controller,/rooms/board,Browser action,Filter occupied rooms and open a room
+Controller,/rooms/ready,Browser action,Toggle automatic room preparation and verify after reload
+Controller,/rooms/floors,Browser action,Filter successive floors by room and check device results
+Controller,/rooms/guests,Cold restart readback,guest check-in
+Controller,/rooms/devices,Browser action,Find receiver and open device details
+Controller,/rooms/setup,Cold restart readback,"device networks, expected device"
+Controller,/rooms/activity,Browser action,Read device addition and receiver activity
+Controller,/rooms/orders,Browser action,Start preparing a synthetic order and check persisted next step
+Controller,/rooms/messages,Cold restart readback,"template, message, guest group"
+Controller,/rooms/emergency,Cold restart readback,emergency
+Controller,/rooms/tablets,Browser action,Issue and revoke a simulated setup code with reloads
+Controller,/rooms/requests,Cold restart readback,request
+Controller,/rooms/wake-ups,Cold restart readback,wake-up call
+Controller,/rooms/survey,Cold restart readback,survey
+Controller,/gateway,Browser action,Change gateway trends period and open table
+Controller,/gateway/areas,Cold restart readback,"area, enable access, second service area"
+Controller,/gateway/portals,Cold restart readback,"portal, page edit"
+Controller,/gateway/plans,Cold restart readback,plan
+Controller,/gateway/codes,Cold restart readback,codes
+Controller,/gateway/keys,Cold restart readback,Wi-Fi keys
+Controller,/gateway/events,Cold restart readback,conference
+Controller,/gateway/charges,Browser action,Mark a simulated manual charge billed and verify after reload
+Controller,/gateway/promotions,Cold restart readback,promo
+Controller,/gateway/devices,Browser action,Filter by traffic and search for an absent client
+Controller,/gateway/limits,Cold restart readback,limits
+Controller,/gateway/allowed,Cold restart readback,allowed
+Controller,/gateway/reports,Browser action,Change report selection and confirm area appears
+Controller,/gateway/usage,Browser action,Change usage period and check invalid dates
+Controller,/gateway/activity,Cold restart readback,activity retention
+Controller,/security,Browser action,Refresh trends and navigate to threat details
+Controller,/security/rating,Browser action,Change rating period and inspect administrator guidance
+Controller,/security/policies,Cold restart readback,"capacity plan, policy draft"
+Controller,/security/addresses,Cold restart readback (draft),address
+Controller,/security/incidents,Browser action,Inspect a simulated incident
+Controller,/security/threats,Browser action,Save report-only policy and verify after reload
+Controller,/security/behaviour,Browser action,Enable learning and check its state after reload
+Controller,/security/signatures,Cold restart readback,signature
+Controller,/security/lists,Cold restart readback,threat list
+Controller,/security/files,Cold restart readback,file filtering
+Controller,/security/traffic,Browser action,Disable and re-enable measurement with reloads
+Controller,/security/explore,Browser action,Change period and group by connections
+Controller,/security/ssl,Cold restart readback,TLS exception
+Controller,/security/nat,Cold restart readback (draft),forwarding rule
+Controller,/security/apps,Cold restart readback,categories
+Controller,/security/boundaries,Cold restart readback,security boundaries
+Controller,/security/sd-wan,Cold restart readback (draft),traffic steering
+Controller,/security/vpn,Cold restart readback (draft),VPN configuration
+Controller,/security/attacks,Browser action,Inspect block list and navigate to incidents
+Controller,/security/logs,Cold restart readback,syslog settings
+Controller,/network,Browser action,Open the VLAN port detail
+Controller,/network/connected,Browser action,Change device filters and search
+Controller,/network/equipment,Cold restart readback,equipment
+Controller,/network/interfaces,Cold restart readback (draft),WAN interface
+Controller,/network/lines,Cold restart readback,nightly line schedule
+Controller,/network/spare,Browser action,Verify pairing unavailable without peer and open interfaces
+Controller,/network/networks,Cold restart readback (draft),"VLAN, service area reassignment"
+Controller,/network/dhcp,Cold restart readback (draft),DHCP
+Controller,/network/multicast,Cold restart readback (draft),IGMP
+Controller,/network/routes,Cold restart readback (draft),route
+Controller,/network/dns,Cold restart readback (draft),dns
+Controller,/network/guest-test,Browser action,Verify simulator limits and open interface setup
+Controller,/network/tools,Simulated diagnostic,Read the gateway tables and verify refresh becomes available
+Controller,/network/history,Browser action,Reload and parse an exported settings file
+Controller,/system,Browser action,Refresh server status and follow service monitor link
+Controller,/system/report,Browser action,Verify print action invocation
+Controller,/system/availability,Browser action,Change period and inspect Cast discovery availability
+Controller,/system/reports,Cold restart readback,scheduled report
+Controller,/system/timeline,Browser action,Filter timeline by period and simulator events
+Controller,/system/automations,Cold restart readback,automation
+Controller,/system/monitor,Browser action,Open gateway monitor details
+Controller,/system/services,Browser action,Refresh services and open registration with missing socket
+Controller,/system/server,Browser action,"Check runtime, memory and casting service details"
+Controller,/system/backups,Unavailable state,Retry missing backup service and inspect backup history
+Controller,/system/hardware,Cold restart readback,console PIN status
+Controller,/system/pms,Cold restart readback,PMS configuration
+Controller,/system/location,Cold restart readback,"location, timezone"
+Controller,/system/alerts,Cold restart readback,email settings
+Controller,/system/users,Cold restart readback,user
+Controller,/system/audit,Browser action,Filter by user and test empty search
+Controller,/system/cli,Browser action,Inspect CLI examples and follow audit link
+Fleet,/fleet#admin-centre,Cold restart readback,approval request only
+Fleet,/fleet#hotels,Cold restart readback,hotel registration
+Fleet,/fleet#report,Browser action,Verify print action invocation
+Fleet,/fleet#devices,Browser action,"Search, filter TV devices and clear filters"
+Fleet,/fleet#organisation,Cold restart readback,region creation
+Fleet,/fleet#standards,Cold restart readback,"busy hours, address group"
+Fleet,/fleet#casting,Browser action,Drill into a reporting hotel and room device
+Fleet,/fleet#wifi,Preview,Preview Wi-Fi branding with reporting hotel settings
+Fleet,/fleet#journeys,Browser action,Inspect affected guest journeys for one hotel
+Fleet,/fleet#history,Cold restart readback,report settings
+Fleet,/fleet#security,Browser action,Open security checklist and navigate to hotel
+Fleet,/fleet#sign-in,Download,Verify five provider setup templates have blank credentials
+Fleet,/fleet#sessions,Browser action,Revoke current session and verify sign-in required
+Fleet,/fleet#gateways,Browser action,Inspect gateway diagnostics and open hotel
+Fleet,/fleet#quality,Browser action,Follow quality report into room devices
+Fleet,/fleet#availability,Browser action,Inspect availability by hotel and room
+Fleet,/fleet#alerts,Cold restart readback,alert rule
+Fleet,/fleet#automation,Cold restart readback,automation
+Fleet,/fleet#improvements,Browser action,Scan disposable hotels and reload proposals without deployment
+Fleet,/fleet#publish,Preview,Preview an IPTV lineup for a reporting test hotel
+Fleet,/fleet#updates,Browser action,Open and cancel release setup with no eligible hotels
+Fleet,/fleet#access,Browser action,Inspect license actions and unconfigured relay state
+Fleet,/fleet#vpn,Browser action,Refresh empty VPN grants with no tunnel created
+Fleet,/fleet#users,Cold restart readback,viewer creation
+Fleet,/fleet#audit,Download,Parse audit NDJSON and verify the downloaded checksum

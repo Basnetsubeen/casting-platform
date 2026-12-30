@@ -1,3 +1,4 @@
+import { configRevision, staleConfig, conflictMessage } from "./config-revision.js";
 import type { PrismaClient, ReportPlan } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -114,25 +115,42 @@ export function registerReports(app: FastifyInstance, db: PrismaClient, src: Sou
   const saving = async <T,>(reply: FastifyReply, work: () => Promise<T>) => {
     try { return await work(); } catch (e) {
       if ((e as { code?: string }).code === "P2002") return reply.conflict("Another report has that name.");
-      if ((e as { code?: string }).code === "P2025") return reply.notFound("That report was removed. Reload the page.");
+      if ((e as { code?: string }).code === "P2025") return reply.conflict(conflictMessage);
       throw e;
     }
   };
-  app.get("/api/reports", edit, async () => db.reportPlan.findMany({ orderBy: { name: "asc" } }));
+  const revision = (p: ReportPlan) =>
+    configRevision(p.id, p.name, p.every, p.weekday, p.hour, p.sections, p.recipients, p.on);
+  const view = (p: ReportPlan) => ({ ...p, revision: revision(p) });
+  // Include the read values in the write predicate so concurrent saves
+  // cannot both succeed after loading the same report.
+  const match = (p: ReportPlan) => ({
+    id: p.id, name: p.name, every: p.every, weekday: p.weekday, hour: p.hour, on: p.on,
+    sections: { equals: p.sections }, recipients: { equals: p.recipients },
+  });
+  app.get("/api/reports", edit, async () =>
+    (await db.reportPlan.findMany({ orderBy: { name: "asc" } })).map(view));
   app.post("/api/reports", edit, async (req, reply) => {
     const b = body.safeParse(req.body);
     if (!b.success) return reply.badRequest(zodMessage(b.error));
     if (await db.reportPlan.count() >= MOST) return reply.badRequest(`At most ${MOST} reports.`);
-    return saving(reply, async () => reply.code(201).send(await db.reportPlan.create({ data: { ...b.data, done: localDay(lastPeriod(b.data, new Date(clock())).to) } })));
+    return saving(reply, async () => reply.code(201).send(view(await db.reportPlan.create({ data: { ...b.data, done: localDay(lastPeriod(b.data, new Date(clock())).to) } }))));
   });
   app.put("/api/reports/:id", edit, async (req, reply) => {
     const b = body.safeParse(req.body), old = await db.reportPlan.findUnique({ where: { id: idOf(req) } });
     if (!b.success) return reply.badRequest(zodMessage(b.error));
+    if (!old) return reply.notFound("That report was removed. Reload the page.");
+    if (staleConfig(req, revision(old))) return reply.conflict(conflictMessage);
     // A new time or switching it on starts with the next period, not with one that is already over.
-    const fresh = old && (["on", "every", "weekday", "hour"] as const).some((k) => old[k] !== b.data[k]);
-    return saving(reply, () => db.reportPlan.update({ where: { id: idOf(req) }, data: { ...b.data, ...(fresh && { done: localDay(lastPeriod(b.data, new Date(clock())).to), tries: 0, tryAt: null, error: null }) } }));
+    const fresh = (["on", "every", "weekday", "hour"] as const).some((k) => old[k] !== b.data[k]);
+    return saving(reply, async () => view(await db.reportPlan.update({ where: match(old), data: { ...b.data, ...(fresh && { done: localDay(lastPeriod(b.data, new Date(clock())).to), tries: 0, tryAt: null, error: null }) } })));
   });
-  app.delete("/api/reports/:id", edit, async (req, reply) => { await db.reportPlan.deleteMany({ where: { id: idOf(req) } }); return reply.code(204).send(); });
+  app.delete("/api/reports/:id", edit, async (req, reply) => {
+    const old = await db.reportPlan.findUnique({ where: { id: idOf(req) } });
+    if (old && (staleConfig(req, revision(old)) || !(await db.reportPlan.deleteMany({ where: match(old) })).count))
+      return reply.conflict(conflictMessage);
+    return reply.code(204).send();
+  });
   app.get("/api/reports/:id/preview", edit, async (req, reply) => {
     const p = await db.reportPlan.findUnique({ where: { id: idOf(req) } });
     return p ? content(p) : reply.notFound("That report was removed. Reload the page.");
@@ -140,6 +158,7 @@ export function registerReports(app: FastifyInstance, db: PrismaClient, src: Sou
   app.post("/api/reports/:id/send", edit, async (req, reply) => {
     const p = await db.reportPlan.findUnique({ where: { id: idOf(req) } });
     if (!p) return reply.notFound("That report was removed. Reload the page.");
+    if (staleConfig(req, revision(p))) return reply.conflict(conflictMessage);
     if (clock() - (pressed.get(p.id) ?? -Infinity) < 60_000) return reply.tooManyRequests("It was sent a moment ago. Wait a minute.");
     pressed.set(p.id, clock());
     const r = await send(p);

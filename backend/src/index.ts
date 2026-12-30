@@ -155,7 +155,7 @@ const headendService = { socketPath: process.env.HEADEND_SOCKET_PATH ?? "/run/he
 const deviceStatus = { socketPath: process.env.DEVICE_STATUS_SOCKET_PATH ?? "/run/device-status/status.sock", url: process.env.DEVICE_STATUS_URL || undefined };
 
 const roomCreateSchema = z.object({
-  roomNumber: z.string().min(1),
+  roomNumber: z.string().trim().min(1).max(64).regex(/^[^/\\?#\x00-\x1f]+$/, "Use a room number without URL separators."),
   chromecastIp: z.union([z.ipv4(), z.ipv6()], "Invalid ip"),
   brandTheme: z.string().optional(),
 });
@@ -240,14 +240,20 @@ app.post("/api/rooms", { preHandler: requirePermission("guests.manage") }, async
   const parsed = roomCreateSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const room = await prisma.room.create({
-    data: {
-      ...parsed.data,
-      pairingCode: generatePairingCode(),
-      pairingCodeUntil: new Date(Date.now() + pairingCodeTtlSeconds * 1000),
-    },
-  });
-  return reply.code(201).send(room);
+  try {
+    const room = await prisma.room.create({
+      data: {
+        ...parsed.data,
+        pairingCode: generatePairingCode(),
+        pairingCodeUntil: new Date(Date.now() + pairingCodeTtlSeconds * 1000),
+      },
+    });
+    return reply.code(201).send(room);
+  } catch (error) {
+    if ((error as { code?: string }).code === "P2002")
+      return reply.conflict("This room already exists. Open the existing room to make changes.");
+    throw error;
+  }
 });
 
 app.get("/api/rooms", { preHandler: requirePermission("guests.manage") }, async () =>
