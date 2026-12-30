@@ -1,5 +1,5 @@
 import { Agent, fetch } from "undici";
-import type { AccessSetup, AccessStatus } from "./room-wifi.js";
+import type { AccessSetup, AccessStatus, DeviceCertificate } from "./room-wifi.js";
 
 /** One signed-in device as portal-service applies it. */
 export type AllowEntry = { mac: string; ip: string; downKbps: number; upKbps: number };
@@ -19,6 +19,7 @@ export interface PortalClient {
   health(): Promise<{ ok: boolean; applied: boolean }>;
   /** Which devices may join the Wi-Fi and the switches. Older portal-service builds don't have it. */
   putAccess?(setup: AccessSetup): Promise<void>;
+  certify?(name: string): Promise<DeviceCertificate>;
   access?(after?: number, wait?: number): Promise<AccessStatus>;
 }
 
@@ -80,6 +81,11 @@ export class HttpPortalClient implements PortalClient {
   async putAccess(setup: AccessSetup) {
     const { status, body } = await this.call("/access", { method: "PUT", body: setup });
     if (status !== 204) throw new Error(`portal-service refused device access (${status}): ${String(body.message ?? "")}`);
+  }
+  async certify(name: string) {
+    const { status, body } = await this.call("/access/certificate", { method: "POST", body: { name } });
+    if (status !== 200) throw new Error(`portal-service made no certificate (${status})`);
+    return body as DeviceCertificate;
   }
   async access(after = 0, wait = 0) {
     const { status, body } = await this.call(`/access?after=${after}&wait=${wait}`);

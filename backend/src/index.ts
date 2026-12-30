@@ -571,7 +571,7 @@ const review = registerReview(app, [
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review, kitchen.review, till.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review, kitchen.review, till.review, roomWifi.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();

@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { areaFor } from "./areas.js";
 import { requirePermission } from "./auth.js";
+import { Refused, type ReviewItem, type ReviewSource } from "./review.js";
 import { checkCode, usedUp, codeStatus, generateCode, resolveRate, type WifiCode } from "./wifi.js";
 import { mac } from "./wifi-schema.js";
 import { DuplicateCodeError } from "./wifi-store.js";
@@ -25,13 +26,16 @@ const settingsBody = z.object({
   /** The hotel's own devices and staff that sign in with a name (802.1X). Left out: as they were. */
   accounts: z.array(z.object({ id: z.string().max(32).optional(), name: z.string().trim().regex(/^[A-Za-z0-9._-]{1,40}$/, "Use letters, numbers, dots and dashes for a sign-in name, without spaces"), vlan,
     /** With it, the password is also this device's own Wi-Fi password, WPA3 included. */
-    mac: mac.nullish(), renew: z.boolean().optional() }).strict()).max(2000).optional(),
+    mac: mac.nullish(),
+    /** Null goes back to the password. Anything else leaves its certificate as it is. */
+    cert: z.object({}).nullish(), renew: z.boolean().optional() }).strict()).max(2000).optional(),
 }).strict().refine((s) => !s.on || s.ssid, "Enter the name of the Wi-Fi").refine((s) => !s.on || s.planId, "Choose a plan for guests");
 type Client = { id: string; name: string; address: string; unsigned: boolean; secret: string };
-type Account = { id: string; name: string; vlan: number | null; mac?: string; password: string };
+type Account = { id: string; name: string; vlan: number | null; mac?: string; password: string; cert?: { serial: string; until: number; left?: { by: string; at: number; note: string } } };
+export type DeviceCertificate = { serial: string; until: number; file: string; password: string };
 export type AccessSettings = Omit<z.infer<typeof settingsBody>, "clients" | "accounts"> & { clients: Client[]; accounts: Account[] };
 export const NO_ACCESS: AccessSettings = { on: false, ssid: "", planId: null, tv: true, vlans: { guests: null, tvs: null, allowed: null, unknown: null }, clients: [], accounts: [] };
-export type AccessSetup = { on: boolean; ssid: string; clients: { name: string; address: string; secret: string; unsigned: boolean }[]; keys: { id: string; key: string; vlan: number | null }[]; devices: { mac: string; vlan: number | null }[]; unknown: number | null; accounts: Account[] };
+export type AccessSetup = { on: boolean; ssid: string; clients: { name: string; address: string; secret: string; unsigned: boolean }[]; keys: { id: string; key: string; vlan: number | null }[]; devices: { mac: string; vlan: number | null }[]; unknown: number | null; accounts: (Omit<Account, "cert"> & { cert?: string })[] };
 export type AccessAnswer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: string; id?: string; account?: string; vlan?: number | null };
 export type AccessStatus = { on: boolean; listening: boolean; error: string | null; keys: number; n: number; answers: AccessAnswer[]; signIn?: { on: boolean; up: boolean; error: string | null; server: string; ca: string | null; print: string | null } };
 
@@ -39,6 +43,7 @@ const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789", LEAS
 const newSecret = (length = 32) => Array.from({ length }, () => LETTERS[randomInt(LETTERS.length)]).join("");
 /** A Wi-Fi password can be guessed at away from the hotel, unlike a code typed on the sign-in page, so it is longer. */
 const KEY_LENGTH = 12;
+const DAY = 86_400_000, SOON = 30;
 
 /** Guests' access codes as their own Wi-Fi password, and VLANs for the hotel's devices. */
 export class RoomWifi {
@@ -61,8 +66,26 @@ export class RoomWifi {
     const listed = new Map<string, number | null>();
     for (const d of tvs ?? []) if (d.mac) listed.set(d.mac.toLowerCase(), s.vlans.tvs);
     for (const d of allowed) listed.set(d.mac, s.vlans.allowed);
-    return { ...base, keys: works.map((c) => ({ id: c.id, key: c.code, vlan: place(c) })), devices: [...listed].map(([mac, v]) => ({ mac, vlan: v })), accounts: s.accounts };
+    return { ...base, keys: works.map((c) => ({ id: c.id, key: c.code, vlan: place(c) })), devices: [...listed].map(([mac, v]) => ({ mac, vlan: v })), accounts: s.accounts.map(({ cert, ...a }) => ({ ...a, ...(cert && { cert: cert.serial }) })) };
   }
+  /** Certificates that run out within a month. A new one takes its device off this list. */
+  readonly review: ReviewSource = {
+    id: "certificate", name: "Device certificates", needs: "network.manage", kind: "service",
+    list: async () => ({ past: [], items: (await this.settings()).accounts.flatMap((a): ReviewItem[] => {
+      const days = a.cert ? Math.ceil((a.cert.until - Date.now()) / DAY) : Infinity;
+      if (days > SOON) return [];
+      return [{ id: a.id, product: "gateway", level: "warning", at: a.cert!.until - SOON * DAY, title: `${a.name}: its certificate ${days <= 0 ? "has ended" : `ends in ${days} ${days === 1 ? "day" : "days"}`}`,
+        detail: "Make a new one under Wi-Fi keys and device access and install it. Without one the device can't sign in.", facts: [{ label: "Until", value: new Date(a.cert!.until).toISOString().slice(0, 10) }],
+        choices: [{ id: "leave", label: "Let it run out", does: "The device can’t sign in after that day. It leaves this list." }], ...(a.cert!.left && { settled: a.cert!.left }), alert: days <= 0 ? "A device certificate has ended" : "A device certificate ends soon" }];
+    }) }),
+    decide: async (id, choice, who, note) => {
+      if (choice !== "leave") throw new Refused(400, "Choose one of the answers shown.");
+      const s = await this.settings(), cert = s.accounts.find((a) => a.id === id)?.cert;
+      if (!cert || cert.left) throw new Refused(409, "This is already settled. Reload the page.");
+      cert.left = { by: who.name, at: Date.now(), note };
+      await this.app.wifi.saveAccessSettings(s);
+    },
+  };
   /** Sends the gateway what changed. Repeated now and then, in case it lost its copy. */
   async sync() {
     const s = await this.settings();
@@ -137,7 +160,7 @@ declare module "fastify" { interface FastifyInstance { roomWifi?: RoomWifi } }
 export function registerRoomWifi(app: FastifyInstance, devices: () => Promise<{ mac?: string | null }[]>) {
   const it = { preHandler: requirePermission("network.manage") }, keys = new RoomWifi(app, devices);
   app.decorate("roomWifi", keys);
-  const shown = ({ clients, accounts, ...s }: AccessSettings) => ({ ...s, clients: clients.map(({ secret: _, ...c }) => c), accounts: accounts.map(({ password: _, ...a }) => a) });
+  const shown = ({ clients, accounts, ...s }: AccessSettings) => ({ ...s, clients: clients.map(({ secret: _, ...c }) => c), accounts: accounts.map(({ password: _, cert, ...a }) => ({ ...a, ...(cert && { cert: { until: cert.until } }) })) });
   app.get("/api/wifi/access", it, async () => {
     const settings = await keys.settings(), status = settings.on ? await app.portal.access?.(0).catch(() => null) : null;
     const codes = new Map((await app.wifi.codesById([...new Set((status?.answers ?? []).flatMap((a) => a.id ?? []))])).map((c) => [c.id, c]));
@@ -161,14 +184,29 @@ export function registerRoomWifi(app: FastifyInstance, devices: () => Promise<{ 
       const secret = was && !renew ? was.secret : (secrets[id] = newSecret());
       return { ...c, id, secret };
     });
-    const accounts = next.accounts?.map(({ renew, mac, ...a }) => {
+    const accounts = next.accounts?.map(({ renew, mac, cert, ...a }) => {
       const was = a.id ? names.get(a.id) : undefined, id = was?.id ?? randomBytes(6).toString("hex");
-      return { ...a, ...(mac && { mac }), id, password: was && !renew ? was.password : (secrets[id] = newSecret(20)) };
+      return { ...a, ...(mac && { mac }), ...(was?.cert && cert !== null && { cert: was.cert }), id, password: was && !renew ? was.password : (secrets[id] = newSecret(20)) };
     }) ?? before.accounts;
     const saved: AccessSettings = { ...next, clients, accounts };
     await app.wifi.saveAccessSettings(saved);
     try { await keys.sync(); } catch (error) { req.log.warn({ error }, "Device access saved, gateway not reached"); }
     return { settings: shown(saved), secrets };
+  });
+  app.post("/api/wifi/access/accounts/:id/certificate", it, async (req, reply) => {
+    const id = (req.params as { id: string }).id, name = (await keys.settings()).accounts.find((a) => a.id === id)?.name;
+    if (!name) return reply.notFound("It was removed. Reload the page.");
+    let made: DeviceCertificate | undefined;
+    try { made = await app.portal.certify?.(name); } catch (error) { req.log.warn({ error }, "No device certificate was made"); }
+    if (!made) return reply.code(502).send({ message: "The gateway didn’t make a certificate. Try again in a moment." });
+    // Read again: making one takes a moment, and someone may have saved the list meanwhile.
+    const s = await keys.settings(), a = s.accounts.find((x) => x.id === id);
+    if (!a) return reply.notFound("It was removed. Reload the page.");
+    a.cert = { serial: made.serial, until: made.until };
+    await app.wifi.saveAccessSettings(s);
+    try { await keys.sync(); } catch (error) { req.log.warn({ error }, "Device access saved, gateway not reached"); }
+    reply.header("Cache-Control", "no-store");
+    return { name, until: made.until, file: made.file, password: made.password };
   });
   return keys;
 }

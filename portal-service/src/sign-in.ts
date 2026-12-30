@@ -10,7 +10,9 @@ import { z } from "zod";
 /** A device or person that signs in to the hotel's own networks with a name and password (802.1X). The backend makes every password. */
 export const account = z.object({ id: z.string().regex(/^[0-9a-f]{12}$/), name: z.string().regex(/^[A-Za-z0-9._-]{1,40}$/), password: z.string().regex(/^[A-Za-z0-9]{16,64}$/), vlan: z.number().int().min(1).max(4094).nullable(),
   /** With a hardware address, the password is also this one device's own Wi-Fi password. WPA3 asks for it before the device proves anything. */
-  mac: z.string().regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/).optional() }).strict();
+  mac: z.string().regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/).optional(),
+  /** The number of the only certificate it may use. With one, its password no longer signs it in. */
+  cert: z.string().regex(/^[0-9a-f]{30}$/).optional() }).strict();
 export type Account = z.infer<typeof account>;
 /** What devices check before they give a password away. Kept with the settings, so a restored gateway is still trusted. */
 export type Identity = { ca: string; caKey: string; cert: string; key: string };
@@ -40,30 +42,53 @@ export function reveal(hidden: Buffer, secret: Buffer, authenticator: Buffer): B
   return plain[0] < plain.length ? plain.subarray(1, 1 + plain[0]) : null;
 }
 
+/** A folder for `openssl` that is gone afterwards. */
+async function withFolder<T>(work: (at: (f: string) => string, ssl: (...args: string[]) => Promise<unknown>) => Promise<T>) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "signin-"));
+  try { return await work((f) => path.join(dir, f), (...args) => run("openssl", args, { timeout: 60_000 })); }
+  finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+const serial = () => randomBytes(15).toString("hex").replace(/^./, "4");
+
+/** A certificate and its key for one device, in the one file every system can open. Nothing of it is kept here. */
+export async function certify(id: Identity, name: string, days = 730): Promise<{ serial: string; until: number; file: string; password: string }> {
+  return withFolder(async (at, ssl) => {
+    const number = serial(), password = randomBytes(12).toString("base64url");
+    await fs.writeFile(at("ca.pem"), id.ca); await fs.writeFile(at("ca.key"), id.caKey, { mode: 0o600 }); await fs.writeFile(at("word"), password, { mode: 0o600 });
+    await ssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", at("key.pem"), "-out", at("ask.pem"), "-subj", "/CN=" + name);
+    await fs.writeFile(at("ext"), "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n");
+    await ssl("x509", "-req", "-in", at("ask.pem"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-set_serial", "0x" + number, "-days", String(days), "-extfile", at("ext"), "-out", at("cert.pem"));
+    // Apple's systems and older Windows can't open a file made with OpenSSL's newer defaults.
+    await ssl("pkcs12", "-export", "-inkey", at("key.pem"), "-in", at("cert.pem"), "-certfile", at("ca.pem"), "-name", name, "-keypbe", "PBE-SHA1-3DES", "-certpbe", "PBE-SHA1-3DES", "-macalg", "sha1", "-passout", "file:" + at("word"), "-out", at("all.p12"));
+    return { serial: number, until: Date.parse(new X509Certificate(await fs.readFile(at("cert.pem"))).validTo), file: (await fs.readFile(at("all.p12"))).toString("base64"), password };
+  });
+}
+
 /** Makes what is missing or runs out within two months. The authority stays, so devices that trust it keep working. */
 export async function identity(old: Identity | null, now = Date.now()): Promise<Identity> {
   const left = (pem: string) => Date.parse(new X509Certificate(pem).validTo) - now;
   if (old && left(old.cert) > 60 * DAY) return old;
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "signin-")), at = (f: string) => path.join(dir, f), ssl = (...args: string[]) => run("openssl", args, { timeout: 60_000 });
-  try {
+  return withFolder(async (at, ssl) => {
     if (old && left(old.ca) > 900 * DAY) { await fs.writeFile(at("ca.pem"), old.ca); await fs.writeFile(at("ca.key"), old.caKey, { mode: 0o600 }); }
     else await ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", at("ca.key"), "-out", at("ca.pem"), "-days", "7300", "-subj", "/CN=Hotel device sign-in", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign");
     await ssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", at("key.pem"), "-out", at("ask.pem"), "-subj", "/CN=" + SERVER_NAME);
     await fs.writeFile(at("ext"), `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:${SERVER_NAME}\n`);
     // Phones refuse a server certificate that lasts longer than 825 days.
-    await ssl("x509", "-req", "-in", at("ask.pem"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-set_serial", "0x" + randomBytes(15).toString("hex").replace(/^./, "4"), "-days", "800", "-extfile", at("ext"), "-out", at("cert.pem"));
+    await ssl("x509", "-req", "-in", at("ask.pem"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-set_serial", "0x" + serial(), "-days", "800", "-extfile", at("ext"), "-out", at("cert.pem"));
     const [ca, caKey, cert, key] = await Promise.all(["ca.pem", "ca.key", "cert.pem", "key.pem"].map((f) => fs.readFile(at(f), "utf8")));
     return { ca, caKey, cert, key };
-  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  });
 }
 
-/** Everything FreeRADIUS reads. Only this program can ask it, and it only knows PEAP and TTLS. */
+/** Everything FreeRADIUS reads. Only this program can ask it, and it only knows PEAP, TTLS and certificates. */
 export function files(dir: string, port: number, secret: string, accounts: Account[], id: Identity): Record<string, string> {
   const tunnel = `tls = common\n default_eap_type = mschapv2\n copy_request_to_tunnel = no\n use_tunneled_reply = yes\n virtual_server = inner`;
   return {
     "dictionary": "# Only the standard names.\n",
     // The names and passwords allow no quotes, spaces or line ends (see `account`).
-    "accounts": accounts.map((a) => `"${a.name}" Cleartext-Password := "${a.password}"\n\tClass := 0x${a.id}\n\n`).join(""),
+    "accounts": accounts.filter((a) => !a.cert).map((a) => `"${a.name}" Cleartext-Password := "${a.password}"\n\tClass := 0x${a.id}\n\n`).join(""),
+    // By number, so a certificate that was replaced, or whose device was removed, opens nothing.
+    "devices": accounts.flatMap((a) => (a.cert ? [`"${a.cert}" Auth-Type := Accept\n\tClass := 0x${a.id}\n\n`] : [])).join(""),
     "cert.pem": id.cert + id.ca, "key.pem": id.key, "ca.pem": id.ca,
     "radiusd.conf": `prefix = /usr
 libdir = /usr/lib/freeradius
@@ -99,6 +124,10 @@ modules {
  files {
   filename = ${dir}/accounts
  }
+ files devices {
+  filename = ${dir}/devices
+  key = "%{TLS-Client-Cert-Serial}"
+ }
  pap {
  }
  mschap {
@@ -121,6 +150,10 @@ modules {
    cipher_server_preference = yes
    ecdh_curve = "prime256v1"
    fragment_size = 1024
+  }
+  tls {
+   tls = common
+   virtual_server = certificates
   }
   ttls {
    ${tunnel}
@@ -145,6 +178,13 @@ server default {
  }
  authenticate {
   eap
+ }
+}
+server certificates {
+ authorize {
+  devices
+ }
+ authenticate {
  }
 }
 server inner {

@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { EnforcerLike } from "./enforcer.js";
 import { accessSetup, type Access } from "./radius.js";
+import { account } from "./sign-in.js";
 import { inSubnet } from "./generators.js";
 import { GUEST_SUBNET } from "./types.js";
 
@@ -73,6 +74,10 @@ export function buildApp({ enforcer, access }: { enforcer: EnforcerLike; access?
     app.get("/access", async (req) => {
       const { after, wait } = z.object({ after: z.coerce.number().int().min(0).default(0), wait: z.coerce.number().int().min(0).max(25_000).default(0) }).parse(req.query);
       return access.read(after, wait);
+    });
+    app.post("/access/certificate", async (req, reply) => {
+      const parsed = account.pick({ name: true }).safeParse(req.body);
+      return parsed.success ? access.certify(parsed.data.name) : reply.badRequest("The name of a device is needed");
     });
   }
 
