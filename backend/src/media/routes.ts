@@ -33,6 +33,7 @@ const itemPatch = z.object({
   title: z.string().trim().min(1).max(120).optional(),
   description: z.string().max(2000).nullable().optional(),
   posterId: z.string().min(1).nullable().optional(),
+  groupOnly: z.boolean().optional(),
 });
 const itemIds = z.array(z.string().min(1)).max(1000);
 const playlistName = z.string().trim().min(1).max(60);

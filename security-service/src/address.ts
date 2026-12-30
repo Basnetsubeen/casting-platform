@@ -2,6 +2,8 @@ import type { Network } from "./networks.js";
 
 /** Marks a connection the firewall hands to the opener. network-config-service's OPENED_MARK is the same bit. */
 export const OPENED_MARK = "0x20000000";
+/** What a firewall policy asks for the connections it lets through. network-config-service sets them. */
+export const POLICY_MARK = { inspect: "0x08000000", skip: "0x10000000" };
 /** Routing table and rule that deliver those connections to this computer. */
 export const OPENED_TABLE = "90";
 export const OPENER_PORT = 9443;

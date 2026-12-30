@@ -29,7 +29,8 @@ fi
 page() { ip netns exec $1 curl -sk -m ${3:-3} -o /dev/null -w '%{http_code}' --connect-to ::198.51.100.9 "$2"; }
 quic() { ip netns exec $1 /venv/bin/python3 $T/quic.py "$2" 2>/dev/null; }
 opened() { ip netns exec office curl -s --cacert "${3:-/tmp/hotel.pem}" -m 5 -o /tmp/body -w '%{http_code} %{certs}' --connect-to ::198.51.100.9 "$2" "${@:4}" >/tmp/out; code=$(head -c3 /tmp/out); by=$(grep -m1 Issuer: /tmp/out | sed 's/.*CN *= *//'); [ "$1" = code ] && echo "$code" || echo "$code $by"; }
-settle() { for _ in $(seq 60); do s=$(get /status 'd["applying"], d["state"]'); [ "$s" = "False $1" ] && return; sleep .5; done; echo "FAIL state is $s, want $1: $(get /status 'd["error"]')"; FAILED=1; journalctl -u security-engine -u security-service --no-pager | tail -20; }
+# Loading every threat rule took 31 seconds on a GitHub machine.
+settle() { for _ in $(seq 180); do s=$(get /status 'd["applying"], d["state"]'); [ "$s" = "False $1" ] && return; sleep .5; done; echo "FAIL state is $s, want $1: $(get /status 'd["error"]')"; FAILED=1; journalctl -u security-engine -u security-service --no-pager | tail -20; }
 policy() { api PUT /policy "$1" >/dev/null; settle "${2:-running}"; }
 
 cp /opt/security-service/deploy/*.service /opt/security-service/deploy/*.socket /etc/systemd/system/; systemctl daemon-reload; systemctl start security-service; sleep 2
@@ -47,7 +48,7 @@ if [ "$1" = speed ]; then
   measure "inspection off, TCP"
   policy "{$apps}"; measure "app rules, TCP"; measure "app rules, UDP" "-u -b 2000M -l 1300"
   policy "{\"threats\":\"block\",$apps}"; measure "all rules, TCP"; measure "all rules, UDP" "-u -b 2000M -l 1300"
-  exit 0
+  echo ALL-PASS; exit 0
 fi
 if [ "$1" = tls-speed ]; then
   # A server that is not the slow part: openssl sending one sparse file. Real packet sizes, as above.
@@ -64,7 +65,7 @@ if [ "$1" = tls-speed ]; then
   measure "not opened"
   policy '{"tls":{"networks":["port5"]}}'; for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(get /status 'd["tls"]["state"]')" = running ] && break; sleep .5; done
   measure "opened"
-  exit 0
+  echo ALL-PASS; exit 0
 fi
 want "off until someone turns it on" "$(get /status 'd["state"]')" off
 want "nothing blocked while off" "$(page guest https://www.netflix.com/)" 200
@@ -360,6 +361,28 @@ A=$(date +%s); policy '{"threats":"watch"}'; echo "loaded $(get /status 'd["rule
 want "watch: harmful address reported, not blocked" "$(page guest "https://$NAME/")" 200
 want "watch: ordinary site works" "$(page guest https://www.example.org/)" 200
 sleep 1; want "watch: report names the device" "$(get /events 'sorted({(t["device"]["ip"], t["blocked"], t["outgoing"]) for t in d["threats"]})')" "[('10.10.20.50', False, True)]"
+
+# What a firewall policy asks for. network-config-service marks the connection (enterprise.sh checks that); this is the other half.
+nft -f - <<'NFT'
+table inet hotelgw { chain forward { type filter hook forward priority 0; iifname "port2" oifname "port5" ct mark set ct mark or 0x08000000; iifname "port2" ip daddr 198.51.100.11 ct mark set ct mark or 0x10000000; }; }
+NFT
+ip netns exec office openssl s_server -quiet -accept 443 -cert /tmp/c.pem -key /tmp/k.pem -www >/dev/null 2>&1 &
+ip -n net addr add 198.51.100.11/24 dev e0; ip netns exec net openssl s_server -quiet -accept 198.51.100.11:443 -cert /tmp/c.pem -key /tmp/k.pem -www >/dev/null 2>&1 &
+trusted() { ip netns exec guest curl -sk -m 3 -o /dev/null -w '%{http_code}' --connect-to ::198.51.100.11 "https://$NAME/"; }
+inside() { ip netns exec guest curl -sk -m 3 -o /dev/null -w '%{http_code}' --connect-to ::10.10.40.50 "https://$NAME/"; }
+seen() { sleep 1; get /events 'any(t["remote"] == "10.10.40.50" for t in d["threats"])'; }
+RULES=$(get /status 'd["rules"]["count"]'); sleep .5
+want "between networks: passes" "$(inside)" 200; want "between networks: nothing looks until a policy asks" "$(seen)" False
+P=/etc/network-config-service/ports.json; cp $P /tmp/ports.json
+python3 -c "import json; p=json.load(open('$P')); p['rules']=[{'from':'port2','to':'port5','protocol':'any','action':'accept','protection':'inspect'}]; json.dump(p, open('$P','w'))"
+policy '{"threats":"block"}'
+want "between networks: every threat rule still loads" "$(get /status 'd["rules"]["count"]')" "$RULES"
+want "between networks: a policy that asks has it blocked" "$(inside)" 000; want "between networks: and reported" "$(seen)" True
+want "to the internet: ordinary traffic stays inspected" "$(page guest "https://$NAME/")" 000
+want "to the internet: what a policy trusts is left alone" "$(trusted)" 200
+cp /tmp/ports.json $P; nft delete table inet hotelgw
+want "to the internet: and stopped without that policy" "$(trusted)" 000
+
 policy '{"threats":"block","autoIsolate":true}'
 want "block: ordinary site works" "$(page guest https://www.example.org/)" 200
 want "block: harmful address blocked" "$(page guest "https://$NAME/")" 000
@@ -384,4 +407,5 @@ if [ "$1" = apps ]; then
   for _ in 1 2 3 4 5 6; do api PUT /policy '{}' >/dev/null; settle off; policy '{"networks":{"port2":{"mode":"block","apps":["netflix"],"sites":[]}}}'; done
   want "off and on six times: still blocking" "$(page guest https://www.netflix.com/)" 000
 fi
+[ $FAILED = 0 ] && echo ALL-PASS
 exit $FAILED

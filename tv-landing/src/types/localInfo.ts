@@ -11,6 +11,8 @@ export type LocalInfo = {
   attribution: string[];
   /** Time zones for the world clock. An older server sends none. */
   clocks?: string[];
+  /** Headlines from the feeds the hotel chose. An older server sends none. */
+  news?: { title: string; source: string; at: string | null }[];
 };
 
 export const unitMark = (u: Units) => (u === "fahrenheit" ? "°F" : "°C");

@@ -63,6 +63,7 @@ describe("PMS config", () => {
       welcomeSentence: "Welcome {Name}",
       ignoreZeros: true,
       guestBill: "off",
+      roomStatus: false,
     });
   });
 

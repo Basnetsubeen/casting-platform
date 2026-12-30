@@ -6,6 +6,7 @@ import { useAct } from "../../hooks/useAct";
 import { usePoll } from "../console/bits";
 import { Panel, Table } from "../gateway/kit";
 import Said from "../Said";
+import KitchenPrinters from "./KitchenPrinters";
 import { money, when } from "../wifi/shared";
 import s from "./rooms.module.css";
 
@@ -57,9 +58,11 @@ export default function Orders() {
           {o.note && <p className={s.note}>{o.note}</p>}
           <p className={s.quiet}>{money(o.totalCents, o.currency)}, ordered {minutes(Date.now() - Date.parse(o.createdAt))} ago. {over > 0 ? <strong>{minutes(over)} late.</strong> : `Due in ${minutes(-over)}.`}</p>
           <div className="cx-buttons"><button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => move(o, next)}>{button}</button>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void act("POST", `/api/ops/orders/${o.id}/print`, {}, `Order ${o.number} was printed again.`)}>Print</button>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => move(o, "CANCELLED", `Cancel order ${o.number} for room ${o.room}? The guest sees it was cancelled and pays nothing.`)}>Cancel order</button></div>
         </article>; })}
       </section>; })}</div>
+    <KitchenPrinters />
     <Panel title="Finished in the last 7 days" note={<>A delivered order goes on the room bill. If the property system refuses it, it waits under <Link href="/gateway/charges">Room charges</Link>.</>} action={<input className="input" type="search" aria-label="Room number" placeholder="Room number" value={find} onChange={(e) => setFind(e.target.value)} />}>
       <Table head={["Order", "Room", "Dishes", "Total", "Ordered", "Result"]} empty={find ? "No orders for this room." : "Nothing yet. Turn on ordering for a menu under Hotel menus."}>{closed.slice(0, 200).map((o) => <tr key={o.id} style={{ cursor: "default" }}>
         <td>{o.number}</td><td><strong>{o.room}</strong></td><td style={{ whiteSpace: "normal" }}>{dishes(o)}</td><td className="cx-num">{money(o.totalCents, o.currency)}</td><td>{when(o.createdAt)}</td>

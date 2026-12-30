@@ -74,6 +74,35 @@ export const roomOrders = (db: PrismaClient, room: Room, now: Date) => db.roomOr
   where: { roomId: room.id, stayId: room.stayId, createdAt: { gte: new Date(now.getTime() - 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 20,
   select: { id: true, number: true, lines: true, totalCents: true, currency: true, state: true, minibar: true, createdAt: true, dueAt: true } });
 
+/** What a housekeeper found missing. Returns why it can't be recorded. */
+export function recordMinibar(db: PrismaClient, roomNumber: string, wanted: { id: string; qty: number }[], by: string, cash: Money, now: Date): Promise<string | null> {
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Room" WHERE "roomNumber" = ${roomNumber} FOR UPDATE`;
+    const room = await tx.room.findUnique({ where: { roomNumber } });
+    if (!room?.isActive) return "This room isn’t in use.";
+    const lines: OrderLine[] = [];
+    for (const l of wanted) {
+      const item = await tx.menuItemEntry.findFirst({ where: { id: l.id, isAvailable: true, menu: { minibar: true, isActive: true } } });
+      if (!item || item.priceCents === null) return "An item is no longer in the minibar list. Reload the page.";
+      lines.push({ itemId: item.id, name: item.name, qty: l.qty, priceCents: item.priceCents });
+    }
+    await takeMinibar(tx, room, "staff", by, lines, cash, now);
+    return null;
+  });
+}
+/** Only what the housekeeper saw: something taken since then stays on the list. */
+export const refillMinibar = async (db: PrismaClient, roomNumber: string, until: Date) =>
+  (await db.roomOrder.updateMany({ where: { minibar: true, refilledAt: null, room: { roomNumber }, createdAt: { lte: until } }, data: { refilledAt: new Date() } })).count > 0;
+/** One room's fridge: what can be in it, and what to put back. */
+export async function minibarView(db: PrismaClient, roomNumber: string) {
+  const [menus, taken] = await Promise.all([
+    db.hotelMenu.findMany({ where: { minibar: true, isActive: true }, orderBy: { sortOrder: "asc" }, select: { items: { where: { isAvailable: true, priceCents: { not: null } }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true, priceCents: true } } } }),
+    db.roomOrder.findMany({ where: { minibar: true, refilledAt: null, room: { roomNumber } }, orderBy: { createdAt: "asc" }, take: 200 })]);
+  const back = new Map<string, number>();
+  for (const o of taken) for (const l of o.lines as OrderLine[]) back.set(l.name, (back.get(l.name) ?? 0) + l.qty);
+  return { items: menus.flatMap((m) => m.items), refill: taken.length ? { until: taken.at(-1)!.createdAt, items: [...back].map(([name, qty]) => ({ name, qty })) } : null };
+}
+
 export function registerOrders(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money>) {
   const desk = { preHandler: requirePermission("guests.manage") };
 
@@ -104,28 +133,13 @@ export function registerOrders(app: FastifyInstance, db: PrismaClient, money: ()
   app.post("/api/ops/minibar", desk, async (req, reply) => {
     const b = z.object({ room: z.string().min(1).max(40), lines: orderCommand.shape.lines }).strict().safeParse(req.body);
     if (!b.success) return reply.badRequest("Choose a room and at least one item.");
-    const cash = await money(), now = new Date();
-    const refused = await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Room" WHERE "roomNumber" = ${b.data.room} FOR UPDATE`;
-      const room = await tx.room.findUnique({ where: { roomNumber: b.data.room } });
-      if (!room?.isActive) return "This room isn’t in use.";
-      const lines: OrderLine[] = [];
-      for (const l of b.data.lines) {
-        const item = await tx.menuItemEntry.findFirst({ where: { id: l.id, isAvailable: true, menu: { minibar: true, isActive: true } } });
-        if (!item || item.priceCents === null) return "An item is no longer in the minibar list. Reload the page.";
-        lines.push({ itemId: item.id, name: item.name, qty: l.qty, priceCents: item.priceCents });
-      }
-      await takeMinibar(tx, room, "staff", req.account!.username, lines, cash, now);
-      return null;
-    });
+    const refused = await recordMinibar(db, b.data.room, b.data.lines, req.account!.username, await money(), new Date());
     return refused ? reply.conflict(refused) : reply.code(204).send();
   });
   app.post("/api/ops/minibar/:room/refilled", desk, async (req, reply) => {
-    // Only what the housekeeper saw: something taken since then stays on the list.
     const b = z.object({ until: z.string().datetime() }).strict().safeParse(req.body);
     if (!b.success) return reply.badRequest("Reload the page.");
-    const { count } = await db.roomOrder.updateMany({ where: { minibar: true, refilledAt: null, room: { roomNumber: (req.params as { room: string }).room }, createdAt: { lte: new Date(b.data.until) } }, data: { refilledAt: new Date() } });
-    return count ? reply.code(204).send() : reply.conflict("Someone already refilled this room.");
+    return await refillMinibar(db, (req.params as { room: string }).room, new Date(b.data.until)) ? reply.code(204).send() : reply.conflict("Someone already refilled this room.");
   });
 
   app.post("/api/ops/orders/:id/state", desk, async (req, reply) => {

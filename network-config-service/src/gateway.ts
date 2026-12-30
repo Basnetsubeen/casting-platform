@@ -3,6 +3,7 @@ import { leases, Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { resolve4 } from "node:dns/promises";
 import { get } from "node:http";
 import { z } from "zod";
 import { readMulticast } from "./multicast.js";
@@ -13,7 +14,7 @@ import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.j
 import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { loadPortsConfig, savePortsConfig } from "./store.js";
-import { cuts, timedItems, timedScript } from "./objects.js";
+import { cuts, hostLists, hostsScript, timedItems, timedScript } from "./objects.js";
 import { checkPlan, numberOf, range, upgrade } from "./plan.js";
 import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
 import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
@@ -35,6 +36,7 @@ export interface GatewayOptions {
   pairSocket?: string;
   guestCheckDir?: string;
   timeoutMs?: number;
+  resolve?: (name: string) => Promise<string[]>;
 }
 export async function inventory(simulation: boolean) {
   return Promise.all(
@@ -201,6 +203,8 @@ export class Gateway {
     const config = await loadPortsConfig(this.paths.portsConfigPath);
     await this.uplinks.refresh(config);
     await this.times(config).catch((error) => console.error("Policies with hours were not updated", (error as Error).message));
+    // The rules may be replaced while it asks. The next minute puts that right.
+    void this.names(config)?.catch((error) => console.error("Names in address lists were not updated", (error as Error).message));
     const next = this.uplinks.snapshot();
     if (previous !== next.lastChange)
       await this.record(
@@ -208,6 +212,33 @@ export class Gateway {
         "WAN paths changed",
         next.links.map((l) => l.id + " · " + (l.active ? "routing" : l.healthy ? "standby" : "down")),
       );
+  }
+  /** What the names in address lists last meant: each address, and when it was last given. */
+  private hosts = new Map<string, Map<string, number>>();
+  private asked = 0;
+  /** Asks every minute, without holding up the checks of the internet lines. An address counts for an hour after it was last given, because many services take turns with several. */
+  private names(c: PortsConfig, now = Date.now()): Promise<void> | null {
+    const lists = c.version === 2 ? hostLists(c) : [], wanted = new Set(lists.flatMap((l) => l.hosts));
+    for (const name of this.hosts.keys()) if (!wanted.has(name)) this.hosts.delete(name);
+    if (!lists.length || now - this.asked < 60_000) return null;
+    this.asked = now;
+    return (async () => {
+      const fresh = new Map<string, string[]>();
+      await Promise.all([...wanted].map(async (name) => {
+        const known = this.hosts.get(name) ?? new Map<string, number>(), found = await (this.options.resolve ?? resolve4)(name).catch(() => []);
+        fresh.set(name, found.filter((a) => !known.has(a)));
+        for (const a of found) known.set(a, now);
+        for (const [a, seen] of known) if (now - seen > 3_600_000) known.delete(a);
+        this.hosts.set(name, known);
+      }));
+      await this.fill(c);
+      // A block also ends what was open to an address that wasn't known yet.
+      await this.cut(lists.flatMap((l) => l.blocked.flatMap((s) => l.hosts.flatMap((h) => (fresh.get(h) ?? []).map((a) => ["-s", s, "-d", a])))));
+    })();
+  }
+  private async fill(c: PortsConfig) {
+    for (const { set, hosts } of c.version === 2 ? hostLists(c) : [])
+      await this.runner.run("nft", [hostsScript(set, [...new Set(hosts.flatMap((h) => [...(this.hosts.get(h)?.keys() ?? [])]))])]);
   }
   private timed = { at: 0, on: new Map<string, boolean>() };
   /** Opens and closes what depends on the time, and ends the connections that must not go on. */
@@ -283,6 +314,7 @@ export class Gateway {
       base,
       simulation: this.options.simulation,
       sampledAt: Date.now(),
+      hosts: Object.fromEntries([...this.hosts].map(([name, found]) => [name, [...found.keys()]])),
       uplinks: this.uplinks.snapshot(),
       given: await this.given(live),
       joined: this.options.simulation ? [] : await joinedLinks(live),
@@ -318,6 +350,9 @@ export class Gateway {
     await this.replace(next, old, firewallOnly, guestsUntouched);
     // The new rules begin with every timed policy closed.
     await this.times(next, true);
+    // And with empty name lists. What is known goes back at once, and anything new is asked for straight away.
+    await this.fill(next);
+    this.asked = 0;
     if (old.version === 2 && next.version === 2) await this.cut(cuts(old, next));
   }
   private async replace(next: PortsConfig, old: PortsConfig, firewallOnly: boolean, guestsUntouched: boolean) {

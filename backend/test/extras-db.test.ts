@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerDeviceTasks, TaskRunner } from "../src/device-tasks.js";
 import { registerGuestMessages } from "../src/guest-services/messages.js";
+import { NotPrinted, registerKitchen } from "../src/guest-services/kitchen.js";
 import { registerOrders } from "../src/guest-services/orders.js";
 import { registerTvRoom } from "../src/guest-services/room-state.js";
 import { hashToken } from "../src/guest-services/token.js";
@@ -22,7 +23,8 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     sent.push(path);
     return answer;
   };
-  let runner: TaskRunner;
+  let runner: TaskRunner, kitchen: ReturnType<typeof registerKitchen>, clock = 0;
+  let paper: string[] = [], jam: NotPrinted | null = null;
   const req = (method: string, path: string, payload?: object, headers = desk) => t.app.inject({ method: method as "GET", url: path, headers, payload });
   const tv = (command: object, stay = room.stayId) => req("POST", "/api/tv/room/actions", { stay, command }, { "x-room-tv": token });
   const state = async () => (await req("GET", "/api/tv/room", undefined, { "x-room-tv": token })).json();
@@ -33,6 +35,7 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     t = await buildTestApp((app) => {
       app.decorate("media", { items: async () => [{ id: "pic", type: "IMAGE", isActive: true, uploaded: true }, { id: "song", type: "AUDIO", isActive: true, uploaded: true }] } as never);
       registerOrders(app, db, async () => ({ currency: "AUD", posts }));
+      kitchen = registerKitchen(app, db, async (_to, data) => { if (jam) throw jam; paper.push(data.toString("latin1")); }, () => Date.now() + clock);
       registerTvRoom(app, db, async () => ({ currency: "AUD", posts }));
       registerGuestMessages(app, db);
       registerScreens(app, db);
@@ -57,6 +60,44 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     await t.app.close(); await db.$disconnect();
   });
   beforeEach(async () => { posts = true; sent = []; await db.roomOrder.deleteMany({ where: { roomId: room.id } }); await db.wifiCharge.deleteMany({ where: { roomNumber: tag } }); });
+
+  it("prints each order once in the kitchen it is for, and tells staff when it can't", async () => {
+    const drinks = await db.hotelMenu.create({ data: { name: tag, ordering: true, items: { create: { name: "Tea", priceCents: 500 } } }, include: { items: true } });
+    const order = async (id: string, totalCents: number) => { expect((await tv({ type: "order", lines: [{ id, qty: 1 }], totalCents })).statusCode).toBe(200); return (await state()).orders[0].id as string; };
+    await order(pie, 900);
+    const p = { name: "Hot kitchen", host: "10.10.40.30", port: 9100, menus: [menu], columns: 42 };
+    expect((await req("PUT", "/api/ops/kitchen-printers", { printers: [p] })).statusCode).toBe(403);
+    expect((await req("PUT", "/api/ops/kitchen-printers", { printers: [{ ...p, host: "8.8.8.8" }] }, editor)).statusCode).toBe(400);
+    expect((await req("PUT", "/api/ops/kitchen-printers", { printers: [p] }, editor)).statusCode).toBe(204);
+    await kitchen.round();
+    expect(paper).toEqual([]); // Ordered before there was a printer.
+    const one = await order(club, 1850); await order(drinks.items[0].id, 500);
+    await kitchen.round(); await kitchen.round();
+    expect(paper.length).toBe(1); expect(paper[0]).toContain("1 x Club"); expect(paper[0]).toContain("ROOM " + tag);
+    // The guest takes it back: the kitchen hears that too, once.
+    await tv({ type: "cancel-order", id: one });
+    await kitchen.round(); await kitchen.round();
+    expect(paper.length).toBe(2); expect(paper[1]).toContain("CANCELLED");
+    // It goes quiet halfway: nothing is lost, and the next try says it may be a copy.
+    jam = new NotPrinted("The printer stopped answering while it printed.", true);
+    const two = await order(club, 1850);
+    await kitchen.round();
+    expect((await kitchen.review.list()).items).toEqual([]);
+    clock = 3 * 60_000;
+    expect((await kitchen.review.list()).items).toMatchObject([{ title: "Hot kitchen isn’t printing room orders", facts: [{}, { value: "1" }, {}] }]);
+    expect((await req("POST", `/api/ops/orders/${two}/print`)).statusCode).toBe(502);
+    jam = null; await kitchen.round();
+    expect(paper.length).toBe(3); expect(paper[2]).toContain("MAY BE A COPY");
+    expect((await kitchen.review.list()).items).toEqual([]);
+    expect((await req("POST", `/api/ops/orders/${two}/print`)).statusCode).toBe(200);
+    expect(paper[3]).toContain("COPY");
+    // Staff told the kitchen themselves.
+    jam = new NotPrinted("The printer is out of paper."); await order(club, 1850); await kitchen.round(); clock += 3 * 60_000;
+    const [{ id }] = (await kitchen.review.list()).items; await kitchen.review.decide(id, "told", { id: "", name: "" }, "");
+    jam = null; await kitchen.round();
+    expect(paper.length).toBe(4);
+    await db.siteConfig.deleteMany({ where: { id: "kitchen-printers" } }); clock = 0;
+  });
 
   it("bills an order once, when it is delivered", async () => {
     expect((await tv({ type: "order", lines: [{ id: club, qty: 2 }, { id: pie, qty: 1 }], note: "No onion", totalCents: 4600 })).statusCode).toBe(200);

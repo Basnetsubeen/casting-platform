@@ -23,6 +23,7 @@ export default function PmsPanel() {
   const [nameFormat, setNameFormat] = useState("");
   const [sentence, setSentence] = useState("");
   const [ignoreZeros, setIgnoreZeros] = useState(true);
+  const [roomStatus, setRoomStatus] = useState(false);
   const [guestBill, setGuestBill] = useState<PmsConfig["guestBill"]>("off");
   const [status, setStatus] = useState<PmsStatus | null>(null);
   const [events, setEvents] = useState<PmsEvent[]>([]);
@@ -43,6 +44,7 @@ export default function PmsPanel() {
     setSentence(c.welcomeSentence);
     setIgnoreZeros(c.ignoreZeros);
     setGuestBill(c.guestBill ?? "off");
+    setRoomStatus(!!c.roomStatus);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -74,6 +76,7 @@ export default function PmsPanel() {
     welcomeSentence: sentence,
     ignoreZeros,
     guestBill,
+    roomStatus,
   });
 
   async function run(kind: "save" | "test" | "resync" | "token") {
@@ -241,6 +244,8 @@ export default function PmsPanel() {
             <input type="checkbox" checked={ignoreZeros} onChange={(e) => setIgnoreZeros(e.target.checked)} />
             <span>Ignore leading zeros in room numbers (PMS room 0101 matches room 101).</span>
           </label>
+
+          {adapter === "fias" && <label className="cx-tick"><input type="checkbox" checked={roomStatus} onChange={(e) => setRoomStatus(e.target.checked)} /><span>Tell the property system when housekeeping marks a room<small className="cx-hint">Your property system’s interface must accept room status. It doesn’t confirm it, so check one room after turning this on.</small></span></label>}
 
           {(adapter === "fias" || adapter === "ohip") && <label className="field">
             <span>The bill on the room TV</span>

@@ -31,6 +31,18 @@ describe("FiasAdapter", () => {
     expect(gc.fields.FL).toContain("RO");
   });
 
+  it("tells the PMS a room was cleaned, only when the hotel turned that on", async () => {
+    const off = await setup();
+    await until(() => off.fake.records.length >= 6);
+    expect(off.a.roomStatus({ room: "2781", code: 3, by: "Mia" })).toBe(false);
+    const { fake, a } = await setup({ roomStatus: true });
+    await until(() => fake.types().includes("DR"));
+    expect(fake.records.find((r) => r.type === "LR" && r.fields.RI === "RE")!.fields.FL).toBe("RNRSID");
+    expect(a.roomStatus({ room: "2781", code: 3, by: "Mia" })).toBe(true);
+    await until(() => fake.types().includes("RE"));
+    expect(fake.records.find((r) => r.type === "RE")!.fields).toMatchObject({ RN: "2781", RS: "3", ID: "Mia" });
+  });
+
   it("turns a resync into a snapshot", async () => {
     const { fake, events } = await setup();
     await until(() => fake.types().includes("DR"));

@@ -289,7 +289,7 @@ that a port re-apply keeps the allowlist. Not yet verified with a real phone on 
 
 ### Security gateway (`security-service`)
 
-With 4 GB for Docker, run `test/packets.sh` one part at a time. All of them together ran out of memory on 2026-12-26, and `guard` failed without a fault.
+The **Drills** workflow on GitHub runs `security-service/test/packets.sh` and the firewall drill when you push a `drill/…` branch or start it by hand. Prefer it: with 4 GB for Docker the engine can stop other containers. If you must run it locally, run one part at a time. All of them together ran out of memory on 2026-12-26, and `guard` failed without a fault.
 
 App control and threat blocking. What it does and its limits: [SECURITY_GATEWAY.md](SECURITY_GATEWAY.md). To see the console page on a Mac, run it without touching the firewall:
 

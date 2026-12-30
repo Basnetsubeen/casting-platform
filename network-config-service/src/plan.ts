@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { members } from "./objects.js";
-import { MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
+import { members, remote } from "./objects.js";
+import { ipsecName, MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
 const net = z.string().regex(/^[0-9.]{7,15}\/(?:[1-9]|[12]\d|3[012])$/);
@@ -8,8 +8,8 @@ const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
 const vid = z.number().int().min(1).max(4094);
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39}$/, "Use letters, numbers and spaces for the name");
 const network = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/, "Choose a network");
-/** A network, or a zone of them. */
-const side = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3}|zone:[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39})$/, "Choose a network or a zone");
+/** A network, a zone of them, or a VPN. */
+const side = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3}|ipsec[1-9]\d?|vpn|(zone|vpn):[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39})$/, "Choose a network or a zone");
 const until = z.number().int().positive().optional();
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a time such as 22:00");
 const knownZone = (v: string) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } };
@@ -159,10 +159,11 @@ const schema = z
             name: listName,
             entries: z
               .array(z.union([ip, net]))
-              .min(1)
               .max(64),
+            hosts: z.array(host).max(64).refine((l) => new Set(l).size === l.length, "Enter each name once").optional(),
           })
-          .strict(),
+          .strict()
+          .refine((l) => l.entries.length || l.hosts?.length, "Enter an address or a name"),
       )
       .max(32)
       .optional(),
@@ -217,6 +218,7 @@ const schema = z
             when: label.optional(),
             until,
             log: z.boolean().optional(),
+            protection: z.enum(["inspect", "skip"]).optional(),
             ...service,
             action: z.enum(["accept", "drop"]),
           })
@@ -565,7 +567,7 @@ export function checkPlan(c: PortsConfig): string[] {
       if (blocks.some((b, k) => k && blocks[k - 1].end >= b.start)) fail("Enter each address once");
     }
   }
-  const { forwards = [], mappings = [], nat = [], steering = [], vpn } = parsed.data;
+  const { forwards = [], mappings = [], nat = [], steering = [], vpn, tunnels = [] } = parsed.data;
   /** The device inside, and who may reach it. */
   const reachable = (r: { to: string; sources?: string[] }, fail: (msg: string) => void) => {
     const n = numberOf(r.to);
@@ -620,6 +622,7 @@ export function checkPlan(c: PortsConfig): string[] {
     const blocks = lists.get(name), areas = within.map(range);
     return !!blocks && !(areas.length && blocks.some((b) => !areas.some((a) => b.start >= a.start && b.end <= a.end)));
   };
+  const named = (name?: string) => !!parsed.data.addressLists?.find((l) => l.name === name)?.hosts?.length;
   const { zones = [], services = [], schedules = [] } = parsed.data;
   for (const [what, all] of [["zone", zones], ["service group", services], ["hours", schedules]] as const) for (const v of all) once(what + " " + v.name.toLowerCase());
   for (const z of zones) {
@@ -636,6 +639,7 @@ export function checkPlan(c: PortsConfig): string[] {
     if (s.wan !== "best" && !wans.some((w) => w.portId === s.wan)) fail("Choose an internet line");
     if (s.wan === "best" && s.only) fail("The best line changes, so this can't be kept to one line");
     if (!listed(s.destinationList)) fail("Choose an address list that exists");
+    if (named(s.destinationList)) fail("Choose a list without names. Only policies can use names");
     if (s.sites) {
       // Their addresses are learned from the gateway's own DNS, which only guests always use.
       if (find(s.from)?.role !== "HOTSPOT") fail("Apps and websites can only be matched on a guest network");
@@ -648,10 +652,13 @@ export function checkPlan(c: PortsConfig): string[] {
   }
   for (const [i, rule] of rules.entries()) {
     const fail = (msg: string) => errors.push("Policy " + (i + 1) + " · " + msg);
-    const nets = (v: string) => members({ zones }, v).flatMap((n) => find(n) ?? []);
+    const nets = (v: string): { id: string; subnet: string; role: string }[] => remote(parsed.data, v)?.map((n) => ({ ...n, role: "VPN" })) ?? members({ zones }, v).flatMap((n) => find(n) ?? []);
     const from = nets(rule.from), to = nets(rule.to), out = wans.some((w) => w.portId === rule.to);
     const gone = [rule.from, rule.to].some((v) => v.startsWith("zone:") && !zones.some((z) => "zone:" + z.name === v));
+    const far = [rule.from, rule.to].filter((v) => remote(parsed.data, v)), missing = far.find((v) => !remote(parsed.data, v)!.length);
     if (gone) fail("Choose a zone that exists");
+    else if (missing) fail("Choose a VPN that exists" + (missing === "vpn" ? ". Nobody works from outside yet" : ""));
+    else if (far.length && (far.length > 1 || out)) fail("A VPN can only be connected to a hotel network");
     else {
       if (!from.length) fail("Start from an inside network");
       if (!to.length && !out) fail("Choose a destination network or the internet");
@@ -660,6 +667,18 @@ export function checkPlan(c: PortsConfig): string[] {
     // Guests' devices are strangers. They reach the internet and the sign-in, TV and casting pages, never another network.
     const guests = from.some((n) => n.role === "HOTSPOT");
     if (to.some((n) => n.role === "HOTSPOT") || (guests && to.length)) fail("Guests can't be connected to another hotel network");
+    for (const v of far) {
+      const twice = [...(vpn?.staff ?? []), ...(vpn?.sites ?? [])].filter((p) => "vpn:" + p.name.toLowerCase() === v.toLowerCase()).length > 1;
+      if (twice) fail("Two VPNs have the name " + v.slice(4) + ". Give one of them another name");
+      // An IPsec link only carries the networks both sides agreed on.
+      const link = tunnels.find((t) => ipsecName(t.id) === v);
+      if (link && (v === rule.from ? to : from).some((n) => !link.access.includes(n.id))) fail("Tick this network on the IPsec link first");
+    }
+    if (named(rule.sourceList)) fail("Names can't be used as the source");
+    if (named(rule.destinationList) && !out) fail("Names can only be used in policies to the internet");
+    if (rule.protection && rule.action !== "accept") fail("Only policies that allow can choose the protection");
+    if (rule.protection === "inspect" && out) fail("Internet traffic is inspected as its network is. Change that under Threat protection");
+    if (rule.protection === "skip" && guests) fail("Guests' internet traffic always follows their network's protection");
     if (!listed(rule.sourceList, from.map((n) => n.subnet))) fail("Choose a source list that lies within the source network");
     if (!listed(rule.destinationList, to.map((n) => n.subnet))) fail("Choose a valid list within the destination network");
     if (guests && rule.log) fail("What guests visit isn't listed. Turn this off for guest networks");

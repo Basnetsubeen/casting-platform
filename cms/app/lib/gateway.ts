@@ -29,7 +29,7 @@ export type Port = NetSettings & {
 };
 export type Service = { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number };
 /** `group` is a service group, named by `service`. `when` names hours, and `until` is when the policy ends by itself. */
-export type Rule = Omit<Service, "protocol"> & { protocol: Service["protocol"] | "group"; service?: string; when?: string; until?: number; log?: boolean; name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
+export type Rule = Omit<Service, "protocol"> & { protocol: Service["protocol"] | "group"; service?: string; when?: string; until?: number; log?: boolean; protection?: "inspect" | "skip"; name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
 export type ServiceGroup = { name: string; tcp?: string[]; udp?: string[]; ping?: boolean };
 /** Days are 0 (Sunday) to 6. */
 export type Hours = { name: string; days: number[]; from: string; to: string; timeZone: string };
@@ -47,7 +47,8 @@ export type Tunnel = { id: number; name: string; remote?: string; theirId?: stri
 export type Plan = {
   version: 2; ports: Port[];
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
-  addressLists?: { name: string; entries: string[] }[];
+  /** `hosts` are names on the internet, which only policies to the internet can use. */
+  addressLists?: { name: string; entries: string[]; hosts?: string[] }[];
   /** Several networks, services or hours under one name. A policy names a zone as "zone:Name". */
   zones?: { name: string; networks: string[] }[]; services?: ServiceGroup[]; schedules?: Hours[];
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
@@ -56,6 +57,8 @@ export type Plan = {
 };
 export type State = {
   sampledAt: number;
+  /** The addresses each name in a list has now. */
+  hosts?: Record<string, string[]>;
   uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; jitter?: number | null; loss?: number | null; score?: number | null; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
   /** What the lines without a fixed address have now. `clash` is a hotel network that uses the same addresses. */
   given?: { id: string; address: string | null; router: string | null; clash: string | null; trouble: "password" | "silent" | null }[];
@@ -100,8 +103,15 @@ export const freePorts = (d: Plan) => d.ports.filter((p) => p.role === "SPARE" &
 export const lines = (d: Plan) => d.ports.filter((p) => p.role === "WAN");
 export const lineName = (p: Port) => p.name || "Internet (port " + portNumber(p.portId) + ")";
 /** The networks one side of a policy stands for. */
-export const members = (d: Plan, side: string) => (side.startsWith("zone:") ? d.zones?.find((z) => "zone:" + z.name === side)?.networks ?? [] : [side]);
+export const members = (d: Plan, side: string) => (side === "vpn" ? ["vpn", ...(d.vpn?.staff ?? []).map((p) => "vpn:" + p.name)] : side.startsWith("zone:") ? d.zones?.find((z) => "zone:" + z.name === side)?.networks ?? [] : [side]);
+/** Everyone a policy can name who isn't in the hotel: all staff outside, one of them, a linked hotel, or an IPsec link. `access` is what the VPN page ticks. */
+export const remotes = (d: Plan): { id: string; name: string; access: string[] }[] => [
+  ...(d.vpn?.staff.length ? [{ id: "vpn", name: "Everyone on the VPN", access: [] }] : []),
+  ...[...(d.vpn?.staff ?? []), ...(d.vpn?.sites ?? [])].filter((p) => p.name).map((p) => ({ id: "vpn:" + p.name, name: p.name, access: p.access })),
+  ...(d.tunnels ?? []).filter((t) => t.name).map((t) => ({ id: "ipsec" + t.id, name: t.name, access: t.access }))];
+const isRemote = (id: string) => /^(vpn($|:)|ipsec)/.test(id);
 export function nameOf(d: Plan, id: string) {
+  if (isRemote(id)) return remotes(d).find((r) => r.id === id)?.name ?? "Removed VPN";
   if (id.startsWith("zone:")) return id.slice(5);
   const line = lines(d).find((p) => p.portId === id);
   return line ? lineName(line) : networksOf(d).find((n) => n.id === id)?.name ?? "Removed network";
@@ -218,7 +228,7 @@ export function allowRefused(d: Plan, s: Pick<Seen, "from" | "to" | "service">):
   const from = home(d, s.from), to = home(d, s.to), [protocol, port] = s.service.split("/");
   if (!from || !to) return null;
   const list = (ip: string) => {
-    const known = d.addressLists?.find((l) => l.entries.join() === ip);
+    const known = d.addressLists?.find((l) => l.entries.join() === ip && !l.hosts?.length);
     if (known) return known.name;
     const name = "Device-" + ip.replaceAll(".", "-");
     (d.addressLists ??= []).push({ name, entries: [ip] });
@@ -332,7 +342,9 @@ export const site = (x: string) => x.trim().toLowerCase().replace(/^https?:\/\//
 /** A WireGuard profile for one person. The private key is only ever in this text. */
 export function portableProfile(d: Plan, person: number, keys: { privateKey: string; gatewayKey: string }, host: string) {
   const vpn = d.vpn!, p = vpn.staff[person], nets = networksOf(d);
-  const reach = p.access.flatMap((id) => nets.find((n) => n.id === id)?.subnet ?? []);
+  // A policy can open a network that isn't ticked for them, and their device has to know the way there.
+  const opened = d.rules.filter((r) => !r.off && r.action === "accept" && members(d, r.from).includes("vpn:" + p.name)).flatMap((r) => members(d, r.to));
+  const reach = [...new Set([...p.access, ...opened])].flatMap((id) => nets.find((n) => n.id === id)?.subnet ?? []);
   return `[Interface]\nPrivateKey = ${keys.privateKey}\nAddress = ${p.address}/32\n\n[Peer]\nPublicKey = ${keys.gatewayKey}\nEndpoint = ${host}:${vpn.port}\nAllowedIPs = ${reach.join(", ")}\nPersistentKeepalive = 25\n`;
 }
 export type TunnelState = { id: number; up: boolean; seconds: number | null; rx: number; tx: number; reason: "key" | "settings" | "networks" | "silent" | null };
@@ -366,5 +378,8 @@ export function decide(d: Plan, from: string, to: string, s: Service): { allow: 
     if (r.sourceList || r.destinationList || r.when || r.until) { maybe.push(i); continue; }
     return { allow: r.action === "accept", rule: i, why: "", maybe };
   }
+  const far = remotes(d).find((r) => r.id === from) ?? remotes(d).find((r) => r.id === to);
+  // Someone who works from outside only calls in. A linked hotel is open both ways.
+  if (far?.access.includes(far.id === from ? to : from) && (far.id === from || !d.vpn?.staff.some((p) => "vpn:" + p.name === to))) return { allow: true, rule: null, why: "because the VPN page opens this network.", maybe };
   return to ? { allow: false, rule: null, why: "because no policy allows it.", maybe } : { allow: !!net?.internet, rule: null, why: net?.internet ? "because this network may use the internet." : "because this network may not use the internet.", maybe };
 }

@@ -17,6 +17,14 @@
 
 Under **Hotel menus**, turn on ordering for a menu and give its items prices. Guests then order from the TV or iPad. Cancelling on the TV takes two presses, so a repeated OK can't cancel a new order. **Guest gateway → Room charges** shows whether each charge reached the guest's bill. Posting needs a connected property system. There are no card payments.
 
+### Kitchen printers
+
+Under **Room orders → Kitchen printers**, add a receipt printer by its address on the hotel network. New orders and cancellations print by themselves. Choose which menus print where, and press **Test** to print a sample.
+
+- The printer must speak ESC/POS on port 9100 to 9109, which most network receipt printers do. It is asked whether it has paper and is ready before anything is sent.
+- An order that hasn't printed after two minutes appears under **Needs you**. **Print** on an order prints it again.
+- If the printer stops answering halfway, the order prints again later, marked **MAY BE A COPY**.
+
 ## The bill and check-out on the TV
 
 Choose this under **System → Property system → The bill on the room TV**. It starts off. It needs a FIAS or Oracle Hospitality connection whose interface allows bill view and remote check-out.
@@ -30,6 +38,29 @@ Choose this under **System → Property system → The bill on the room TV**. It
 ## Minibar
 
 Under **Hotel menus**, mark a menu as the minibar and give its items prices. Guests add what they took on the TV or iPad, and it goes on the room bill at once. Housekeeping can record what is missing too. If the guest has left, the charge waits under **Room charges** for someone to decide. **Minibar** lists what to put back in each room, and what to take along in total.
+
+## Housekeeping
+
+**Housekeeping** shows which rooms are to be cleaned, clean or inspected. A room is to be cleaned again when its guest leaves, and each morning of a stay. Until someone marks a room it says **Not marked yet**.
+
+Under **Staff codes**, give each person their own code of six digits. On the room TV they choose **Guest services → Hotel staff** and can then mark the room, record what is missing from the minibar, say it is refilled, and test the TV's connection. It works in empty rooms too.
+
+- Only a TV set up with a room code has this. Five wrong codes stop that TV for 15 minutes.
+- The screen closes after two minutes without a key. Removing someone stops their code at once.
+- The screen never shows the guest's name.
+- With a FIAS property system, turn on **Tell the property system when housekeeping marks a room** under **System → Property system**. The system doesn't confirm it, so check one room first. With Oracle Hospitality it is not sent.
+
+**Test this TV's connection** measures how fast the TV gets data from the hotel's server, for ten seconds at most. The last result shows under **Room iPads**, next to the TV. It says nothing about the internet line.
+
+## Photos for a group
+
+Under **Messages → Guest groups**, choose photos from the media library for a wedding, tour or conference. They show on the group's TVs under **Guest services** until each room checks out. A photo chosen for a group leaves the gallery every room has, even after the group is deleted. Change that per photo in the media library.
+
+Like every uploaded picture, a photo opens for anyone on the hotel network who has its exact address, which can't be guessed.
+
+## News
+
+Under **System → Location, time and weather**, add up to three public news feeds (RSS or Atom). The weather screen shows their newest headlines. Headlines older than two days, or from a feed that hasn't answered for six hours, are left out. Check that the publisher allows showing them in a hotel.
 
 ## Questions and automatic messages
 
@@ -47,4 +78,4 @@ An action runs when the TV is next on, or at a quiet hour. It only works on TVs 
 
 ## Not included
 
-Paid films, SMS, phone ordering, kitchen printers and card payments.
+SMS, phone ordering, a link to the restaurant's till and card payments.

@@ -38,9 +38,10 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     const now = new Date();
     const vacant = { room: room.roomNumber, now, occupied: false, stay: null, options: [], requests: [], messages: [], orders: [],
       currency: null as string | null,
-      wifi: null, wakeUp: null, survey: null, bill: "off", checkOut: null };
-    if (!occupied(room)) return vacant;
-    const [options, requests, messages, call, survey, orders, cash, ownWifi, bill] = await Promise.all([
+      wifi: null, wakeUp: null, survey: null, bill: "off", checkOut: null, album: null as null | { name: string; pictures: { id: string; url: string; title: string }[] } };
+    const staff = await db.housekeeper.count() > 0;
+    if (!occupied(room)) return { ...vacant, staff };
+    const [options, requests, messages, call, survey, orders, cash, ownWifi, bill, group] = await Promise.all([
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
       db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },
         orderBy: { createdAt: "desc" }, take: 30, select: { id: true, title: true, createdAt: true, doneAt: true, source: true } }),
@@ -53,13 +54,16 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
       wifi(room.roomNumber).catch(() => null),
       // Orders, messages and wake-up calls work without the bill.
       billState(app, db, room, now).catch(() => ({ bill: "off" as const, checkOut: null })),
+      db.guestGroup.findFirst({ where: { stays: { has: room.stayId }, NOT: { pictures: { isEmpty: true } } }, orderBy: { name: "asc" } }),
     ]);
+    const shown = group ? await db.mediaGallery.findMany({ where: { id: { in: group.pictures }, type: "IMAGE", uploaded: true, isActive: true }, select: { id: true, url: true, title: true } }) : [];
+    const album = shown.length ? { name: group!.name, pictures: group!.pictures.flatMap((id) => shown.find((p) => p.id === id) ?? []) } : null;
     const answered = survey && await db.surveyResponse.findUnique({
       where: { surveyId_stayKey: { surveyId: survey.id, stayKey: stayKey(survey.id, room.stayId) } } });
     const state = wakeState(call, now);
     const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
     const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
-    return { ...vacant, occupied: true, stay: room.stayId, options, requests, messages, orders, currency: cash.currency, wifi: ownWifi, ...bill,
+    return { ...vacant, staff, occupied: true, stay: room.stayId, options, requests, messages, orders, currency: cash.currency, wifi: ownWifi, ...bill, album,
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
   });

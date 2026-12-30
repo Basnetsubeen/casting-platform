@@ -37,6 +37,13 @@ function WorldClock({ zones, now }: { zones: string[]; now: number }) {
   return rows.length ? <section aria-label="World clock"><ul className="tv-wx-days">{rows.map((r) => <li key={r.city}><strong>{r.city}</strong><span>{r.time}</span><span className="tv-sub-meta">{r.day}</span></li>)}</ul></section> : null;
 }
 
+/** Two days on, a TV that lost the hotel's server shows no news rather than old news. */
+function News({ news, now }: { news: NonNullable<LocalInfo["news"]>; now: number }) {
+  const rows = news.filter((n) => !n.at || now - Date.parse(n.at) < 2 * 86_400_000);
+  return rows.length ? <section className="tv-news" aria-label="News"><h2>News</h2><ul className="tv-sub-list" tabIndex={0} aria-label="Headlines">
+    {rows.map((n) => <li key={n.source + n.title}><strong>{n.title}</strong><span className="tv-sub-meta">{[n.source, n.at && `${weekday.format(new Date(n.at))} ${clock.format(new Date(n.at))}`].filter(Boolean).join(", ")}</span></li>)}</ul></section> : null;
+}
+
 export function WeatherView(p: TileViewProps & { info: LocalInfo | null }) {
   const [dir, setDir] = useState<"departures" | "arrivals">("departures");
   // Re-check data age every 30 s even when no new data arrives.
@@ -74,6 +81,7 @@ export function WeatherView(p: TileViewProps & { info: LocalInfo | null }) {
       </section>
 
       <WorldClock zones={info?.clocks ?? []} now={now} />
+      <News news={info?.news ?? []} now={now} />
 
       {info?.airport && (
         <section className="tv-fl" aria-label="Flights">

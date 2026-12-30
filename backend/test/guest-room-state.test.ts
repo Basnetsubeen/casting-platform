@@ -21,6 +21,7 @@ async function setup(roomExtra: object = {}) {
     roomMessage: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn(), update: vi.fn() },
     roomOrder: { findMany: vi.fn().mockResolvedValue([]) },
     wakeUpCall: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn(), deleteMany: vi.fn(), update: vi.fn() },
+    guestGroup: { findFirst: vi.fn().mockResolvedValue(null) }, housekeeper: { count: vi.fn().mockResolvedValue(0) },
     survey: { findFirst: vi.fn().mockResolvedValue(null), findUnique: vi.fn() },
     surveyResponse: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
     $queryRaw: vi.fn().mockResolvedValue([{ id: "r1", stayId: stay }]),

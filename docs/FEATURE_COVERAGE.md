@@ -22,14 +22,15 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Messages in the guest's language | Partly. Offers can be aimed at a language. The TV menus are not translated |
 | Bill on the TV and express check-out | Have, new. [FIAS and Oracle Hospitality](GUEST_SERVICES.md#the-bill-and-check-out-on-the-tv). Not tried with a real hotel's property system |
 | Good-night message set by housekeeping | Have, new. [Sent by itself](GUEST_SERVICES.md#questions-and-automatic-messages) each evening, the day before leaving or on the last day |
-| Picture albums for a group | Missing. Galleries are for the whole hotel |
+| Picture albums for a group | Have, new. [Only that group's TVs show them](GUEST_SERVICES.md#photos-for-a-group), until check-out |
 | World clock | Have, new. Up to six cities on the weather screen |
-| Regional news | Missing |
+| Regional news | Have, new. Headlines from up to three feeds the hotel chooses, on the weather screen |
 | Chat with reception | Partly, new. Staff ask, and the guest picks an answer with the remote. There is no free typing |
 | Minibar on the TV | Have, new. [Billed at once, with a refill list](GUEST_SERVICES.md#minibar) |
-| Housekeeping reports typed on the TV | Missing. Housekeeping records the minibar in the console |
-| Order printer and till link | Missing |
-| Remote control battery level | Missing |
+| Housekeeping reports typed on the TV | Have, new. [With a code for each person](GUEST_SERVICES.md#housekeeping). Room status goes to a FIAS property system, not to Oracle Hospitality |
+| Order printer | Have, new. [Receipt printers on the hotel network](GUEST_SERVICES.md#kitchen-printers). Not tried on a real printer |
+| Till link | Missing |
+| Remote control battery level | Missing. A TV's web page can't read it |
 
 ## Casting
 
@@ -55,7 +56,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Device list with serial numbers | Have |
 | Warranty and end-of-support dates | Have, new. With a reminder 60 days before |
 | Handover document of how a hotel was built | Have, new. Read from the live system |
-| Speed test from the TV itself | Missing. The internet lines are tested, and channel quality is measured on each TV |
+| Speed test from the TV itself | Have, new. From the hotel's server to the TV, started by staff on the TV |
 
 ## Firewall
 
@@ -76,7 +77,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Undo a change that broke something | Have. It is watched, then undone |
 | IPS, applications, websites, countries, SSL inspection | Have |
 | Site-to-site and staff VPN, SD-WAN, spare device | Have |
-| Different protection per policy | Missing. Protection is set per network |
-| Host names in an address list | Missing |
-| A VPN as a side of a policy | Missing. VPN access is chosen on the VPN |
+| Different protection per policy | Have, new. Look for threats, or don't inspect |
+| Host names in an address list | Have, new. Looked up every minute, for policies to the internet |
+| A VPN as a side of a policy | Have, new. Staff VPN and links to other hotels |
 | OSPF, BGP, IPv6, 802.1X, unknown files in a sandbox | Missing |

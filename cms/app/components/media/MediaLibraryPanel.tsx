@@ -140,7 +140,7 @@ export default function MediaLibraryPanel({ token }: { token: string }) {
       </div>
 
       <Table head={["Title", "Kind", "Size", ""]} empty={lib ? items.length ? "No files match." : "No files yet." : "Loading…"}>
-        {shown.map((it) => <Fragment key={it.id}><tr style={{ cursor: "default" }}><td><strong>{it.title}</strong></td><td>{KIND[it.type]}</td><td>{size(it.bytes)}</td>
+        {shown.map((it) => <Fragment key={it.id}><tr style={{ cursor: "default" }}><td><strong>{it.title}</strong></td><td>{KIND[it.type]}{it.groupOnly && ", guest groups only"}</td><td>{size(it.bytes)}</td>
           <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={`Edit ${it.title}`} aria-expanded={editing === it.id} onClick={() => setEditing(editing === it.id ? null : it.id)}>Edit</button>
             <button type="button" className="btn btn-sm btn-danger" aria-label={`Delete ${it.title}`} onClick={() => del(`/api/library/items/${it.id}`, it.title)}>Delete</button></div></td></tr>
           {editing === it.id && <tr style={{ cursor: "default" }}><td colSpan={4} style={{ whiteSpace: "normal" }}><EditForm token={token} item={it} images={items.filter((i) => i.type === "IMAGE")}
@@ -156,11 +156,12 @@ function EditForm({ token, item, images, onDone, onError }: { token: string; ite
   const [title, setTitle] = useState(item.title);
   const [description, setDescription] = useState(item.description);
   const [posterId, setPosterId] = useState(item.posterId ?? "");
+  const [groupOnly, setGroupOnly] = useState(!!item.groupOnly);
   async function save() {
     try {
       await api(token, `/api/library/items/${item.id}`, {
         method: "PATCH",
-        body: { title, description, ...(item.type === "VIDEO" ? { posterId: posterId || null } : {}) },
+        body: { title, description, ...(item.type === "VIDEO" ? { posterId: posterId || null } : {}), ...(item.type === "IMAGE" ? { groupOnly } : {}) },
       });
       onDone("Saved.");
     } catch (e) { onError(e); }
@@ -178,6 +179,7 @@ function EditForm({ token, item, images, onDone, onError }: { token: string; ite
           </select>
         </div>
       )}
+      {item.type === "IMAGE" && <label className="cx-tick"><input type="checkbox" checked={groupOnly} onChange={(e) => setGroupOnly(e.target.checked)} /><span>Only for guest groups<small className="cx-hint">It doesn’t show in the gallery every room has.</small></span></label>}
       <button type="submit" className="btn btn-sm btn-primary">Save</button>{" "}
       <button type="button" className="btn btn-sm" onClick={() => onDone()}>Close</button>
     </form>

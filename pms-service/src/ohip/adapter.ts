@@ -184,6 +184,9 @@ const chargeBody = (cfg: OhipConfig, c: Charge) => ({
 });
 
 export class OhipAdapter implements Adapter {
+  // shortcut: only the FIAS link sends room status; add Oracle's housekeeping call when a cloud hotel asks for it.
+  roomStatus() { return false; }
+
   private state: LinkState = "off";
   private message: string | null = null;
   private lastEventAt: string | null = null;

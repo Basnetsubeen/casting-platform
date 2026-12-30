@@ -27,14 +27,16 @@ const dryRun = process.env.SECURITY_DRY_RUN === "1";
 const tcpPort = Number(process.env.SECURITY_SERVICE_TCP_PORT) || 0;
 const MAX_ARCHIVE = 64 * 1024 * 1024;
 
-async function readPorts(): Promise<PortEntry[]> {
+async function readPlan(): Promise<{ ports?: PortEntry[]; rules?: { off?: boolean; protection?: string }[] }> {
   try {
-    return (JSON.parse(await fs.readFile(portsPath, "utf8")) as { ports?: PortEntry[] }).ports ?? DEFAULT_PORTS;
+    return JSON.parse(await fs.readFile(portsPath, "utf8"));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_PORTS;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw error;
   }
 }
+const readPorts = async () => (await readPlan()).ports ?? DEFAULT_PORTS;
+const between = async () => !!(await readPlan()).rules?.some((r) => !r.off && r.protection === "inspect");
 
 async function download(): Promise<Buffer> {
   const res = await fetch(rulesUrl, { signal: AbortSignal.timeout(120_000) });
@@ -72,7 +74,7 @@ async function fresh(file: string) {
 
 async function main() {
   const runner = dryRun ? dry : new SystemCommandRunner();
-  const inspector = new Inspector(runner, readPorts, { stateDir, now: Date.now, download, cpus: os.cpus().length, own: () => Object.values(os.networkInterfaces()).flatMap((list) => list!.map((i) => i.mac.toLowerCase())), socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), list: downloadList, ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
+  const inspector = new Inspector(runner, readPorts, { between, stateDir, now: Date.now, download, cpus: os.cpus().length, own: () => Object.values(os.networkInterfaces()).flatMap((list) => list!.map((i) => i.mac.toLowerCase())), socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), list: downloadList, ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
 
   // The engine runs as its own user and connects here. It can write reports and nothing else.
   const events = net.createServer((client) => {

@@ -75,7 +75,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
     const rooms = await db.room.findMany({ where: { isActive: true }, orderBy: { roomNumber: "asc" },
       select: { roomNumber: true, tablet: { select: { lastSeen: true, codeUntil: true, privacy: true, serial: true, setupUntil: true, model: true, system: true } },
         wakeUpCall: { select: { at: true, setBy: true, snoozedUntil: true, answeredAt: true } },
-        tvs: { orderBy: { createdAt: "asc" }, select: { id: true, label: true, pairedAt: true, lastSeen: true, tokenHash: true } },
+        tvs: { orderBy: { createdAt: "asc" }, select: { id: true, label: true, pairedAt: true, lastSeen: true, tokenHash: true, speedMbps: true, speedAt: true } },
         requests: { where: { doneAt: null }, select: fields, orderBy: { createdAt: "asc" } } } });
     return rooms.map(({ wakeUpCall, tvs, ...room }) => ({ ...room, wakeUp: wakeUpCall,
       tvs: tvs.map(({ tokenHash, ...tv }) => ({ ...tv, pending: tokenHash === null })) }));

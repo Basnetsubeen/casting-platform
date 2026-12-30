@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "../auth.js";
+import { publicFeed } from "../iptv/guide-source.js";
 import { zodMessage } from "../zod-message.js";
 import type { LocalInfo, LocalInfoSettings } from "./service.js";
 
@@ -20,6 +21,7 @@ const settingsBody = z
     airportIata: z.string().regex(/^[A-Za-z]{3}$/, "Airport code is 3 letters").nullable(),
     flightsVia: z.enum(["rapidapi", "apimarket"]),
     clocks: z.array(z.string().max(64).refine((v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } }, "Choose cities from the list")).max(6, "Six cities is the most").optional(),
+    news: z.array(z.string().trim().max(500).refine(publicFeed, "A news feed is a public address that starts with https:// and has no ? in it")).max(3, "Three news feeds is the most").optional(),
     weatherKey: key,
     flightsKey: key,
   })
@@ -45,6 +47,7 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
     units: s.units,
     airportIata: s.airportIata,
     clocks: s.clocks,
+    news: s.news,
     airport: svc().airport(s.airportIata),
     flightsVia: s.flightsVia,
     weatherKeySet: Boolean(s.weatherKey),
@@ -72,6 +75,7 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
       airportIata: iata,
       flightsVia: b.flightsVia,
       clocks: b.clocks ? [...new Set(b.clocks)] : prev.clocks,
+      news: b.news ? [...new Set(b.news)] : prev.news,
     };
     const wk = nextKey(b.weatherKey, prev.weatherKey);
     const fk = nextKey(b.flightsKey, prev.flightsKey);
@@ -88,12 +92,12 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
     return svc().nearest(parsed.data.lat, parsed.data.lon);
   });
 
-  // Fetch both now, so staff see straight away whether the location and key work.
+  // Fetch them all now, so staff see straight away whether the location and key work.
   app.post("/api/local-info/refresh", { preHandler: requirePermission("config.manage") }, async (_req, reply) => {
     if (Date.now() - lastCheck < CHECK_EVERY) return reply.code(429).send({ statusCode: 429, error: "Too Many Requests", message: "Checked less than a minute ago — try again shortly" });
     lastCheck = Date.now();
     const outcome = (p: Promise<boolean>) => p.then((ran) => (ran ? "ok" : "not set up"), (err: Error) => err.message);
-    const [weather, flights] = await Promise.all([outcome(svc().refreshWeather()), outcome(svc().refreshFlights())]);
-    return { weather, flights };
+    const [weather, flights, news] = await Promise.all([outcome(svc().refreshWeather()), outcome(svc().refreshFlights()), outcome(svc().refreshNews())]);
+    return { weather, flights, news };
   });
 }

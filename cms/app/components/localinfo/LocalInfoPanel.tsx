@@ -17,6 +17,7 @@ type Settings = {
   airport: Airport | null;
   flightsVia: Via;
   clocks: string[];
+  news?: string[];
   weatherKeySet: boolean;
   flightsKeySet: boolean;
 };
@@ -35,6 +36,8 @@ export default function LocalInfoPanel() {
   const [iata, setIata] = useState("");
   const [via, setVia] = useState<Via>("rapidapi");
   const [clocks, setClocks] = useState<string[]>([]);
+  const [news, setNews] = useState(["", "", ""]);
+  const feeds = news.map((n) => n.trim()).filter(Boolean);
   const [flightsKey, setFlightsKey] = useState("");
   const [weatherKey, setWeatherKey] = useState("");
   const [nearby, setNearby] = useState<Airport[] | null>(null);
@@ -49,6 +52,7 @@ export default function LocalInfoPanel() {
     setIata(s.airportIata ?? "");
     setVia(s.flightsVia);
     setClocks(s.clocks ?? []);
+    setNews([0, 1, 2].map((i) => s.news?.[i] ?? ""));
     setFlightsKey("");
     setWeatherKey("");
   };
@@ -88,6 +92,7 @@ export default function LocalInfoPanel() {
         airportIata: iata.trim() || null,
         flightsVia: via,
         clocks,
+        news: feeds,
         ...(flightsKey.trim() && { flightsKey: flightsKey.trim() }),
         ...(weatherKey.trim() && { weatherKey: weatherKey.trim() }),
         ...(clear && { [clear]: null }),
@@ -98,14 +103,14 @@ export default function LocalInfoPanel() {
 
   const check = () =>
     act(async () => {
-      const r = await api<{ weather: string; flights: string }>(token!, "/api/local-info/refresh", { method: "POST", body: {} });
-      return `Weather: ${r.weather}. Flights: ${r.flights}.`;
+      const r = await api<{ weather: string; flights: string; news: string }>(token!, "/api/local-info/refresh", { method: "POST", body: {} });
+      return `Weather: ${r.weather}. Flights: ${r.flights}. News: ${r.news}.`;
     });
 
   if (!saved) return <p style={{ color: "var(--muted)" }}>{msg?.text ?? "Loading…"}</p>;
   const dirty =
     lat !== (saved.latitude?.toString() ?? "") || lon !== (saved.longitude?.toString() ?? "") || units !== saved.units ||
-    iata.trim().toUpperCase() !== (saved.airportIata ?? "") || via !== saved.flightsVia || clocks.join() !== (saved.clocks ?? []).join() || Boolean(flightsKey.trim() || weatherKey.trim());
+    iata.trim().toUpperCase() !== (saved.airportIata ?? "") || via !== saved.flightsVia || clocks.join() !== (saved.clocks ?? []).join() || feeds.join() !== (saved.news ?? []).join() || Boolean(flightsKey.trim() || weatherKey.trim());
 
   return (
     <div style={{ maxWidth: 1200, display: "grid", gap: 20 }}>
@@ -164,6 +169,12 @@ export default function LocalInfoPanel() {
         {clocks.length > 0 && <div className="cx-buttons">{clocks.map((z) => <button key={z} type="button" className="btn btn-sm" aria-label={`Remove ${city(z)}`} onClick={() => setClocks(clocks.filter((c) => c !== z))}>{city(z)} ×</button>)}</div>}
         <label className="field"><span>Add a city</span><select className="input" value="" disabled={clocks.length >= 6} onChange={(e) => setClocks([...clocks, e.target.value])}>
           <option value="">Choose a city</option>{ZONES.filter((z) => !clocks.includes(z)).map((z) => <option key={z} value={z}>{city(z)} ({z.split("/")[0]})</option>)}</select></label>
+      </section>
+
+      <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
+        <h2 className="panel-title">News</h2>
+        <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>Headlines from up to three public news feeds (RSS or Atom), on the same TV screen. Check that the publisher allows showing them in a hotel.</p>
+        {news.map((n, i) => <label key={i} className="field"><span>Feed {i + 1}</span><input className="input" type="url" placeholder="https://news.example.com/local.xml" value={n} onChange={(e) => setNews(news.map((x, k) => (k === i ? e.target.value : x)))} /></label>)}
       </section>
 
       <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>

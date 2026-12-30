@@ -1,0 +1,39 @@
+# Real traffic through the real firewall and inspection engine. Needs about 2 GB of memory and 20 minutes,
+# so it only runs when a drill/ branch is pushed or someone starts it by hand.
+name: drills
+on:
+  workflow_dispatch:
+  push:
+    branches: ["drill/**"]
+permissions:
+  contents: read
+concurrency:
+  group: drills-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: security-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+      - run: bash test/packets.sh
+  firewall:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: network-config-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npx tsx test/print-enterprise.mts /tmp/ent
+      - run: docker run --rm --privileged -v /tmp/ent:/ent:ro -v "$PWD/test/enterprise.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh

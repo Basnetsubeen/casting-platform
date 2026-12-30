@@ -11,7 +11,7 @@ const KEEP_DAYS = 30;
 
 /** What pms-service should run for these settings. Manual and webhook don't use it. */
 export function serviceConfig(s: PmsSettingsRecord): PmsConfig {
-  if (s.adapter === "fias" && s.fias) return { adapter: "fias", fias: { ...s.fias, ...(billOnTv(s) !== "off" ? { guestBill: true } : {}) } };
+  if (s.adapter === "fias" && s.fias) return { adapter: "fias", fias: { ...s.fias, ...(billOnTv(s) !== "off" ? { guestBill: true } : {}), ...(s.roomStatus ? { roomStatus: true } : {}) } };
   if (s.adapter === "ohip" && s.ohip && s.ohipSecret) return { adapter: "ohip", ohip: { ...s.ohip, clientSecret: s.ohipSecret } };
   return { adapter: "none" };
 }

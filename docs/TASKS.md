@@ -4,7 +4,8 @@ Updated 2026-12-30. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `guest-bill` (on `main` at `572505a`): [the bill and check-out on the TV, minibar, questions and automatic messages](GUEST_SERVICES.md), [warranties and a handover document](CONSOLE.md), and a world clock. It also fixes guests losing TV services on their last day. Two migrations. Needs a new appliance image. Still to try with a real property system
+- [ ] `close-gaps` (on `main` at `dfb96e0`): [kitchen printers, housekeeping on the TV, photos for a group, news and a speed test from the TV](GUEST_SERVICES.md), and [names, VPNs and protection in firewall policies](SECURITY_GATEWAY.md#names-vpns-and-protection-in-a-policy). It also lets a locked film open with the remote. Two migrations. Needs a new appliance image. Still to try with a real receipt printer and property system
+- [x] `guest-bill` (PR #46, merged; its image passed the boot test on 2026-12-30): [the bill and check-out on the TV, minibar, questions and automatic messages](GUEST_SERVICES.md), [warranties and a handover document](CONSOLE.md), and a world clock. It also fixes guests losing TV services on their last day. Two migrations. Needs a new appliance image. Still to try with a real property system
 - [x] `policy-objects` (PR #45, merged; its image passed the boot test on 2026-12-30): [zones, service groups, hours and temporary access](SECURITY_GATEWAY.md#zones-hours-and-temporary-access) for firewall policies, and [offers on the TV with counts](CONSOLE.md#announcements-and-offers). One migration. Needs a new appliance image
 - [x] `self-checking` (PR #44, merged): [networks that are missing on a switch](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch), found and added, and [what fills up next](CONSOLE.md#what-fills-up-next). No migration. Needs a new appliance image
 - [x] `safe-changes` (PR #43, merged; its image passed the boot test on 2026-12-26): [network changes that are watched and undone](PROPERTY_NETWORK_AND_CASTING.md#watched-changes), and [hourly break-in attempts](PROPERTY_NETWORK_AND_CASTING.md#break-in-attempts) from every guest network. No migration. The attempts need a new appliance image
@@ -26,6 +27,8 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Print a test and a real order on each receipt printer model. Pull the paper out and see the order wait, then print
+- [ ] Turn on room status for one FIAS hotel, mark one room, and see it change in the property system
 - [ ] On each switch brand you use, take a guest VLAN off one access point's socket at a quiet hour. See it named under **Switches and access points**, then added back. If the switch shows **Not known**, it does not offer the standard VLAN list
 - [ ] After four weeks at the first hotels, compare **What fills up next** with the provider's own graphs
 - [ ] Make a harmless network change at one hotel and see **Nothing got worse** half an hour later. Then break guest Wi-Fi on purpose at a quiet hour, and see it put back
