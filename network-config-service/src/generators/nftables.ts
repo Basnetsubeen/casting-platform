@@ -1,4 +1,4 @@
-import { forwardTag, hostLists, hostSet, kinds, pairs, tagOf, type Rule } from "../objects.js";
+import { behind, forwardTag, hostLists, hostSet, kinds, pairs, tagOf, type Rule } from "../objects.js";
 import { numberOf, range } from "../plan.js";
 import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, PROTECTION_MARK, REFUSE_SIX, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 import { sideOf } from "../routing.js";
@@ -51,12 +51,12 @@ function sixRules(config: PortsConfig, wans: { interfaceName: string }[], guests
 }
 
 /** People and sister hotels reach only the networks ticked for them. Staff-network access includes the console. */
-function vpnRules({ vpn, tunnels = [] }: PortsConfig, find: (id: string) => HotelNetwork): string[] {
-  const site = (via: string) => (p: { networks: string[]; access: string[] }) => ({ via, at: `{ ${p.networks.join(", ")} }`, access: p.access, site: true });
+function vpnRules(c: PortsConfig, find: (id: string) => HotelNetwork): string[] {
+  const { vpn, tunnels = [] } = c, site = (via: string) => (p: { networks: string[]; access: string[] }) => ({ via, at: `{ ${p.networks.join(", ")} }`, access: p.access, site: true });
   const peers = [
     ...(vpn?.staff ?? []).map((p) => ({ via: VPN_INTERFACE, at: p.address, access: p.access, site: false })),
     ...(vpn?.sites ?? []).map(site(VPN_INTERFACE)),
-    ...tunnels.map((t) => site(ipsecName(t.id))(t)),
+    ...tunnels.map((t) => site(ipsecName(t.id))({ ...t, networks: behind(c, t) })),
   ];
   return peers.flatMap(({ via, at, access, site }) =>
     access.map(find).flatMap((n) => [
@@ -269,6 +269,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   if (six) lines.push(`    iifname ${oneOf([...six.networks.map((n) => n.network), six.wan].map((interfaceName) => ({ interfaceName })))} meta nfproto ipv6 goto six;`);
   // Encryption leaves less room in each packet. Both ends hear the smaller size when they connect.
   if (config.tunnels?.length) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "ipsec*" tcp flags syn / syn,rst tcp option maxseg size set 1360;`);
+  // A link that carries whatever is routed there could otherwise bring packets that claim to come from the hotel.
+  if (config.tunnels?.some((t) => t.inside)) lines.push(`    iifname "ipsec*" ip saddr { ${inside.map((n) => n.subnet).join(", ")} } drop;`);
   if (wans.some((w) => w.pppoe)) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "pppoe*" tcp flags syn / syn,rst tcp option maxseg size > 1452 tcp option maxseg size set 1452;`);
   lines.push("    ct state established,related accept;");
   if (managed && config.multicast?.from) {

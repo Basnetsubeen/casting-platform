@@ -181,7 +181,7 @@ export function buildApp(opts: {
   app.post("/room-status", async (req, reply) => {
     const parsed = z.object({ room: z.string().trim().min(1).max(20), code: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]), by: z.string().max(20) }).safeParse(req.body);
     if (!parsed.success) return bad(reply, "Invalid room status");
-    return { sent: adapter?.roomStatus(parsed.data) ?? false };
+    return { sent: (await adapter?.roomStatus(parsed.data)) ?? false };
   });
 
   app.post("/resync", async (_req, reply) => {

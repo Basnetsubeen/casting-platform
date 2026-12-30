@@ -1,10 +1,10 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, X509Certificate } from "node:crypto";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Access, NOTHING, pmkOf, readAttributes, type AccessSetup } from "../src/radius.js";
-import { account, conceal, reveal, type SignIn } from "../src/sign-in.js";
+import { account, certify, conceal, files, identity, reveal, type SignIn } from "../src/sign-in.js";
 
 // Made with a separate Python program from room key ROOM1207KEYX on "Hotel Guest".
 const ANONCE = "7978f506baa16285f4f3f6cee4f425c0bd5e06883e37ede4a8d8e62c03d660ef";
@@ -194,6 +194,27 @@ describe("signing in with a name", () => {
     expect(reveal(hidden, Buffer.from(SECRET), auth)).toEqual(key);
     expect(reveal(hidden, Buffer.from("another-secret"), auth)).not.toEqual(key);
     expect(reveal(hidden.subarray(0, 9), Buffer.from(SECRET), auth)).toBeNull();
+  });
+  it("makes a certificate for one device, and accepts only the newest one of each device that is listed", async () => {
+    const own = await identity(null), a = await certify(own, "till-1"), b = await certify(own, "till-1");
+    expect(a.serial).toMatch(/^4[0-9a-f]{29}$/);
+    expect(b.serial).not.toBe(a.serial);
+    expect(Buffer.from(a.file, "base64")[0]).toBe(0x30);
+    expect(a.password).toMatch(/^[A-Za-z0-9_-]{16}$/);
+    expect(Math.round((a.until - Date.now()) / 86_400_000)).toBe(730);
+    const f = files("/run/x", 18120, "s", [{ ...who, cert: b.serial }, { ...who, id: "0a1b2c3d4e60", name: "desk" }], own);
+    expect(f.devices).toBe(`"${b.serial}" Auth-Type := Accept\n\tClass := 0x${who.id}\n\n`);
+    // Its password is worth nothing any more.
+    expect(f.accounts).not.toContain("till-1");
+    expect(f.accounts).toContain('"desk"');
+    expect(account.safeParse({ ...who, cert: '4" x' }).success).toBe(false);
+    expect(new X509Certificate(own.ca).subject).toContain("Hotel device sign-in");
+  }, 30_000);
+  it("says a device used its certificate", async () => {
+    server = new Access(await mkdtemp(join(tmpdir(), "access-")), [0, 0], signIn, async () => null as never);
+    await server.apply({ ...setup, accounts: [{ ...who, cert: "4".repeat(30) }] });
+    expect((await send(packet(step)))!.ok).toBe(true);
+    expect((await server.read()).answers.at(-1)).toMatchObject({ why: "certificate", account: who.id });
   });
   it("never writes a name or password that could change FreeRADIUS’s settings", () => {
     for (const bad of [{ ...who, name: 'a" Auth-Type := Accept' }, { ...who, name: "a\nb" }, { ...who, password: 'x"'.repeat(10) }, { ...who, id: "1" }]) expect(account.safeParse(bad).success).toBe(false);

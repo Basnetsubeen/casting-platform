@@ -30,7 +30,7 @@ export default function Tunnels() {
   }, all.length);
   return <Panel title="IPsec links" note="For a head office, cloud or partner with another maker’s firewall." action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || all.length >= 50} onClick={add}><Plus size={15} /> Add link</button>}>
     <Table head={["Name", "Their address", "Their networks", "Can reach here", "Status", "Traffic"]} empty="No IPsec links.">
-      {all.map((v, k) => <tr key={v.id} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New link"}</Open></td><td className="mono">{v.remote ?? "They connect to us"}</td><td className="mono">{v.networks.join(", ") || "—"}</td>
+      {all.map((v, k) => <tr key={v.id} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New link"}</Open></td><td className="mono">{v.remote ?? "They connect to us"}</td><td className="mono">{v.networks.join(", ") || (v.inside ? "From their router" : "—")}</td>
         <td style={{ whiteSpace: "normal" }}>{v.access.map((id) => nameOf(d, id)).join(", ") || "Nothing yet"}</td><td style={{ whiteSpace: "normal" }}>{status(v)}</td><td>{traffic(v)}</td></tr>)}
     </Table>
     {t && <Editor title={t.name || "New link"} edit={edit} blocked={usedBy(d, "ipsec" + t.id)} onRemove={() => update((x) => { x.tunnels!.splice(edit.key!, 1); if (!x.tunnels!.length) delete x.tunnels; })}>
@@ -38,7 +38,8 @@ export default function Tunnels() {
       <Text label="Their address" wide mono value={t.remote ?? ""} placeholder="vpn.example.com" hint="Leave empty when their address changes. They then connect to this hotel, and need an ID." onChange={(v) => set((o) => { if (v.trim()) o.remote = v.trim().toLowerCase(); else delete o.remote; })} />
       <Text label="Their ID" mono value={t.theirId ?? ""} placeholder={t.remote ?? "office.example.com"} hint="Usually their address." onChange={(v) => set((o) => { if (v.trim()) o.theirId = v.trim(); else delete o.theirId; })} />
       <Text label="This hotel’s ID" mono value={t.ourId ?? ""} hint="Leave empty to use this hotel’s address." onChange={(v) => set((o) => { if (v.trim()) o.ourId = v.trim(); else delete o.ourId; })} />
-      <List label="Their networks" wide mono value={t.networks} placeholder="172.20.0.0/16" onChange={(v) => set((o) => { o.networks = v; })} />
+      <List label="Their networks" wide mono value={t.networks} placeholder="172.20.0.0/16" hint={t.inside ? "Leave empty when their router reports them, under Dynamic routing." : undefined} onChange={(v) => set((o) => { o.networks = v; })} />
+      <Text label="This hotel’s address on the link" wide mono value={t.inside ?? ""} placeholder="169.254.10.2/30" hint="Only for a route-based link, such as to a cloud. It is needed to run BGP or OSPF over the link." onChange={(v) => set((o) => { if (v.trim()) o.inside = v.trim(); else delete o.inside; })} />
       <Access nets={networksOf(d).filter((n) => n.role !== "HOTSPOT")} value={t.access} onChange={(v) => set((o) => { o.access = v; })} />
       <SharedKey key={t.id} set={!!t.key} onKey={(key) => set((o) => { o.key = key; })} />
       <div className="span-2"><Copied label="Copy settings for the other side" text={tunnelSheet(d, t, lines(d).find((p) => p.staticWan?.address)?.staticWan?.address.split("/")[0] ?? "")} /></div>

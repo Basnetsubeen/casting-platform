@@ -245,7 +245,7 @@ export default function PmsPanel() {
             <span>Ignore leading zeros in room numbers (PMS room 0101 matches room 101).</span>
           </label>
 
-          {adapter === "fias" && <label className="cx-tick"><input type="checkbox" checked={roomStatus} onChange={(e) => setRoomStatus(e.target.checked)} /><span>Tell the property system when housekeeping marks a room<small className="cx-hint">Your property system’s interface must accept room status. It doesn’t confirm it, so check one room after turning this on.</small></span></label>}
+          {(adapter === "fias" || adapter === "ohip") && <label className="cx-tick"><input type="checkbox" checked={roomStatus} onChange={(e) => setRoomStatus(e.target.checked)} /><span>Tell the property system when housekeeping marks a room<small className="cx-hint">{adapter === "ohip" ? "Your Oracle application needs the Housekeeping API. A room it refuses is named on this page." : "Your property system’s interface must accept room status. It doesn’t confirm it, so check one room after turning this on."}</small></span></label>}
 
           {(adapter === "fias" || adapter === "ohip") && <label className="field">
             <span>The bill on the room TV</span>

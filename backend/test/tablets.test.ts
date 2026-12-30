@@ -160,7 +160,19 @@ it("reports wakeAt as the next ring: null once answered, the snooze time while s
   expect((await read()).wakeAt).toBe(snoozedUntil.toISOString());
   call = { at, snoozedUntil, answeredAt: new Date("2026-12-14T07:11:00Z") };
   expect((await read()).wakeAt).toBeNull();
+  // The hotel's own language until the booking says otherwise, and one the iPad doesn't speak is no language.
+  expect((await read()).language).toBeUndefined();
   await app.close();
+  const later = await setup();
+  let guestLanguage: string | null = null, occupied = true;
+  later.roomTablet.findUnique.mockImplementation(async (args: { include: { room: unknown } }) => ({ room: { ...room, stayId: null, tvClassId: "suite", guestLanguage, guestDisplayName: occupied ? "Guest" : null, publication: null, wakeUpCall: null }, privacy: false, lastSeen: new Date(), stay, routines: {}, ...(args && {}) }));
+  Object.assign(later.db, db, { roomTablet: later.roomTablet, tvClass: { findMany: vi.fn().mockResolvedValue([{ id: "std", isDefault: true, published: { language: "it" } }, { id: "suite", isDefault: false, published: { language: "fr" } }]) } });
+  const says = async () => (await later.app.inject({ url: "/api/tablet", headers: { cookie: "hotelTablet=" + "e".repeat(64) } })).json().language;
+  expect(await says()).toBe("fr");
+  guestLanguage = "de-AT"; expect(await says()).toBe("de");
+  guestLanguage = "sv"; expect(await says()).toBe("fr");
+  guestLanguage = "de"; occupied = false; expect(await says()).toBe("fr");
+  await later.app.close();
 });
 
 describe("iPads expected by serial number", () => {

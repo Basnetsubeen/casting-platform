@@ -198,7 +198,16 @@ The page shows whether each router is connected and which routes were heard, use
 - Policies still decide what may pass. A learned route opens nothing by itself.
 - Changing these settings restarts FRR, so learned routes are gone for a few seconds.
 
-Limits: IPv4 only. OSPF keys are at most 16 characters and use MD5, which is what the standard and Debian 12's FRR offer. No OSPF stub areas, no routes over IPsec or WireGuard links, and a BGP router has to be on the same network. Tested with other FRR routers in `network-config-service/test/routing.sh`, not with another maker's.
+Limits: IPv4 only. OSPF keys are at most 16 characters and use MD5, which is what the standard and Debian 12's FRR offer. No OSPF stub areas, no routes over WireGuard links, and a BGP router has to be on the same network or link. Tested with other FRR routers in `network-config-service/test/routing.sh` and, over two IPsec links, `test/vpn-routes.sh`. Not tested with another maker's router or a real cloud.
+
+### Over an IPsec link
+
+Clouds and many head offices swap routes inside the encrypted link, often over two links so that one can fail.
+
+1. On the link under **Security, VPN**, enter **This hotel's address on the link**, such as `169.254.10.2/30`. The cloud gives it to you. **Their networks** can stay empty.
+2. Choose the link when you add the BGP router, or tick it for OSPF.
+
+The link then carries whatever the routes say, so the other side has to be route-based too. The firewall still lets only the networks from your list reach the hotel networks ticked on the link, and drops packets that claim to come from the hotel. When both links offer a network, BGP is used before OSPF. In the test the second link took over in about half a minute.
 
 ## IPv6
 
@@ -248,7 +257,13 @@ For the hotel's own tills, office computers and staff phones. Each gets a name a
 - The certificate belongs to this hotel and is kept in the backup. A restored gateway or a spare device keeps working with it.
 - FreeRADIUS checks the passwords. It runs under its own user, answers only this gateway, and is off until a name is added.
 
-Limits: devices don't get a certificate of their own to sign in with (EAP-TLS), and accounts from Microsoft or Google can't be used. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
+**A certificate instead of a password (EAP-TLS).** Open a device and choose **Use a certificate instead**. You get a file and a password for it, shown once. Install the file on the device and choose TLS. Nobody can guess it or give it to a fake access point, and the device's password stops working.
+
+- It lasts two years. **Review** reminds you a month before the end.
+- A new certificate replaces the old one, and removing the device ends it, both within the hour.
+- The gateway keeps no copy of the file. It can only be made at the hotel, not from the hub.
+
+Limits: accounts from Microsoft or Google can't be used, and certificates from another authority aren't accepted. The file was not tried on a real phone or computer. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
 
 ## Wi-Fi welcome pages
 

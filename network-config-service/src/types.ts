@@ -117,8 +117,8 @@ export interface PortsConfig {
     staff: { name: string; publicKey: string; address: string; access: string[] }[];
     sites: { name: string; publicKey: string; endpoint?: string; networks: string[]; access: string[] }[];
   };
-  /** IPsec links to other makers' firewalls. `key` names the shared key, which is kept elsewhere. Without `remote` the other side connects to us. */
-  tunnels?: { id: number; name: string; remote?: string; theirId?: string; ourId?: string; key: string; networks: string[]; access: string[] }[];
+  /** IPsec links to other makers' firewalls. `key` names the shared key, which is kept elsewhere. Without `remote` the other side connects to us. With `inside`, our own address on the link, it carries whatever is routed there. */
+  tunnels?: { id: number; name: string; remote?: string; theirId?: string; ourId?: string; key: string; inside?: string; networks: string[]; access: string[] }[];
   /** Routes swapped with other routers. They hear about the networks in `share`, and only `accept` is believed from them. Keys are kept with the IPsec ones. */
   routing?: { share: string[]; accept: string[]; ospf?: { networks: string[]; area: number; key: string }; bgp?: { as: number; peers: { name: string; network: string; address: string; as: number; key?: string }[] } };
 }

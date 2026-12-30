@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { inSubnet } from "./generators.js";
 import { keep, kept } from "./kept.js";
-import { account, attr, conceal, identity, mppe, SERVER_NAME, SignIn, type Attr, type Identity } from "./sign-in.js";
+import { account, attr, certify, conceal, identity, mppe, SERVER_NAME, SignIn, type Attr, type Identity } from "./sign-in.js";
 
 const vlan = z.number().int().min(1).max(4094).nullable();
 export const macText = (v: string) => {
@@ -27,7 +27,7 @@ export const accessSetup = z.object({
 }).strict();
 export type AccessSetup = z.infer<typeof accessSetup>;
 export const NOTHING: AccessSetup = { on: false, ssid: "", clients: [], keys: [], devices: [], unknown: null, accounts: [] };
-export type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: "key" | "known-key" | "own-key" | "device" | "unknown" | "wrong-key" | "no-key" | "unsigned" | "bad-secret" | "not-listed" | "sign-in" | "account" | "wrong-account"; id?: string; account?: string; vlan?: number | null };
+export type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: "key" | "known-key" | "own-key" | "device" | "unknown" | "wrong-key" | "no-key" | "unsigned" | "bad-secret" | "not-listed" | "sign-in" | "account" | "certificate" | "wrong-account"; id?: string; account?: string; vlan?: number | null };
 
 const REQUEST = 1, ACCEPT = 2, REJECT = 3, CHALLENGE = 11, ACCOUNTING = 4, ACCOUNTED = 5, STATUS = 12;
 const USER = 1, CALLED = 30, CALLING = 31, VENDOR = 26, EAP = 79, SIGNED = 80, EXTENDED = 245;
@@ -124,6 +124,12 @@ export class Access {
     // Not waited for: guests' passwords work without it, and `read` says when it is up.
     this.starting = this.starting.then(() => this.signIn.apply(setup.on ? setup.accounts : [], this.proof)).catch((e: Error) => console.error(`device sign-in failed to start: ${e.message}`));
   }
+  /** Worth nothing until the backend lists its number with the device. */
+  async certify(name: string) {
+    this.proof = await this.prove(this.proof);
+    await this.keep();
+    return certify(this.proof, name);
+  }
   private saving: Promise<void> = Promise.resolve();
   /** One at a time, because each goes through the same new file. */
   private keep() { return (this.saving = this.saving.catch(() => {}).then(() => this.write())); }
@@ -214,7 +220,7 @@ export class Access {
           if (r.code === CHALLENGE) return reply(CHALLENGE, pass);
           const who = this.setup.accounts.find((a) => a.id === r.account);
           if (r.code !== ACCEPT || !who) { this.record({ mac, from, ok: false, why: "wrong-account" }); return reply(REJECT, r.code === ACCEPT ? [] : pass); }
-          this.record({ mac, from, ok: true, why: "account", account: who.id, vlan: who.vlan });
+          this.record({ mac, from, ok: true, why: who.cert ? "certificate" : "account", account: who.id, vlan: who.vlan });
           return reply(ACCEPT, [...pass, ...r.keys.map((k) => mppe(k.type, k.key, secret, authenticator)), ...onVlan(who.vlan), attr(27, HOUR), attr(29, tagged(1))]);
         }).catch(() => null);
         this.asked.set(key, step);

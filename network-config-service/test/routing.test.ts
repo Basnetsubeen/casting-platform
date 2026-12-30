@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { describeChanges } from "../src/describe.js";
 import { firstBootPlan } from "../src/gateway.js";
+import { generateNetworkdFiles } from "../src/generators/networkd.js";
 import { generateNftablesRuleset } from "../src/generators/nftables.js";
+import { swanctl } from "../src/ipsec.js";
 import { checkPlan } from "../src/plan.js";
 import { frr, parseRouting, ROUTING_SECRET, saveRoutingKey, writeRouting } from "../src/routing.js";
 import { DEFAULT_ZONE_CONFIG as zones, type PortsConfig } from "../src/types.js";
@@ -45,6 +47,41 @@ describe("swapping routes with other routers", () => {
     for (const n of ["10.10.20.0/24", "10.10.40.0/24", "10.99.0.0/16", "10.254.254.0/24", "172.17.0.0/16"]) expect(at(`deny ${n} le 32`)).toBeLessThan(at("permit 10.0.0.0/8 le 32"));
     expect(lines).toContain("ip protocol ospf route-map HEARD");
     expect(lines.filter((l) => l.startsWith("ip prefix-list TOLD"))).toEqual(["ip prefix-list TOLD seq 1 permit 10.10.40.0/24", "ip prefix-list TOLD seq 9999 deny any"]);
+  });
+  describe("over an IPsec link", () => {
+    const far = { name: "Cloud", network: "ipsec1", address: "169.254.10.1", as: 64512, key: B };
+    const over = (link: object = {}, more: Partial<Routing> = {}) => ({ ...plan({ ospf: undefined, bgp: { as: 65010, peers: [far] }, ...more }), tunnels: [{ id: 1, name: "Cloud", remote: "203.0.113.9", key: A, inside: "169.254.10.2/30", networks: [], access: ["port5"], ...link }] }) as PortsConfig;
+    it("needs an address on the link, and a router there when no networks are typed", () => {
+      expect(checkPlan(over())).toEqual([]);
+      expect(checkPlan(over({}, { bgp: undefined, ospf: { networks: ["ipsec1"], area: 0, key: A } }))).toEqual([]);
+      expect(checkPlan(over({ inside: undefined })).join()).toMatch(/at least one of their networks.+address on the link/);
+      expect(checkPlan({ ...over(), routing: undefined }).join()).toContain("at least one of their networks");
+      for (const inside of ["169.254.10.0/30", "169.254.10.3/30", "10.10.40.9/30", "169.254.0.2/16", "169.254.213.2/30", "x"]) expect(checkPlan(over({ inside })), inside).not.toEqual([]);
+      expect(checkPlan(over({}, { bgp: { as: 65010, peers: [{ ...far, address: "169.254.10.2" }] } })).join()).toContain("another one");
+      expect(checkPlan(over({}, { share: ["ipsec1"] }))).not.toEqual([]);
+    });
+    it("lets the link carry whatever the routes say", () => {
+      expect(swanctl(over(), { [A]: "x".repeat(20) })).toMatch(/local_ts = 0\.0\.0\.0\/0\s+remote_ts = 0\.0\.0\.0\/0/);
+      const file = generateNetworkdFiles(over({ networks: ["172.30.0.0/16"] }), zones).find((f) => f.filename === "35-ipsec1.network")!.content;
+      expect(file).toContain("Address=169.254.10.2/30");
+      expect(file).toContain("Destination=172.30.0.0/16");
+      const conf = frr(over({}, { ospf: { networks: ["ipsec1"], area: 0, key: A } }), keys)!;
+      expect(conf).toContain("deny 169.254.10.0/30 le 32");
+      expect(conf).toContain("router-id 169.254.10.2");
+      expect(conf).toMatch(/interface ipsec1\n(.*\n)* ip ospf network point-to-point/);
+    });
+    it("opens the ticked networks to what may be heard there, and to nothing that pretends to be the hotel", () => {
+      const rules = generateNftablesRuleset(over({ networks: ["172.20.9.0/24", "172.30.0.0/16"] }), zones);
+      expect(rules).toContain('iifname "ipsec1" ip saddr 169.254.10.1 tcp dport 179 accept');
+      expect(rules).toContain('iifname "ipsec1" oifname "port5" ip saddr { 172.30.0.0/16, 172.20.0.0/16 } ip daddr 10.10.40.0/24 accept;');
+      expect(rules.indexOf('iifname "ipsec*" ip saddr { 10.10.')).toBeGreaterThan(-1);
+      expect(rules.indexOf('iifname "ipsec*" ip saddr { 10.10.')).toBeLessThan(rules.indexOf('iifname "ipsec1" oifname "port5"'));
+      // A link without a router stays with its own networks.
+      expect(generateNftablesRuleset({ ...over({ networks: ["172.30.0.0/16"] }), routing: plan().routing }, zones)).toContain('oifname "port5" ip saddr { 172.30.0.0/16 }');
+      const c = over(); c.rules = [{ name: "Reports", from: "ipsec1", to: "port5", protocol: "tcp", port: 443, action: "accept" }];
+      expect(checkPlan(c)).toEqual([]);
+      expect(generateNftablesRuleset(c, zones)).toMatch(/iifname "ipsec1".+172\.20\.0\.0\/16.+443/);
+    });
   });
   it("keeps the settings to itself, and writes them only when they change", async () => {
     const dir = await mkdtemp(join(tmpdir(), "routing-")), conf = join(dir, "frr.conf"), file = join(dir, "keys.json");

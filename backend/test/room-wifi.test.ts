@@ -8,11 +8,11 @@ import type { WifiPlan } from "../src/wifi.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
 const MAC = "3a:11:22:33:44:f5";
-let app: FastifyInstance, store: MemoryWifiStore, wifi: RoomWifi, plan: WifiPlan, sent: AccessSetup[], leases: Map<string, string>, answers: AccessAnswer[], tokens: Awaited<ReturnType<typeof buildTestApp>>["tokenFor"];
+let app: FastifyInstance, store: MemoryWifiStore, wifi: RoomWifi, plan: WifiPlan, sent: AccessSetup[], leases: Map<string, string>, answers: AccessAnswer[], tokens: Awaited<ReturnType<typeof buildTestApp>>["tokenFor"], made = 0;
 beforeEach(async () => {
   store = new MemoryWifiStore(); sent = []; answers = []; leases = new Map([[MAC, "10.10.20.60"]]);
   plan = await store.createPlan({ name: "Stay", downKbps: 20000, upKbps: 5000, maxDevices: 2, durationMinutes: 1440 });
-  const portal = { putAccess: async (s: AccessSetup) => void sent.push(s), access: async () => ({ on: true, listening: true, error: null, keys: 1, n: answers.at(-1)?.n ?? 0, answers }), ipOf: async (mac: string) => leases.get(mac) ?? null } as unknown as PortalClient;
+  const portal = { certify: async (name: string) => ({ serial: "4" + String(++made).padStart(29, "0"), until: Date.now() + 730 * 86_400_000, file: Buffer.from("for " + name).toString("base64"), password: "open-with-this-1" }), putAccess: async (s: AccessSetup) => void sent.push(s), access: async () => ({ on: true, listening: true, error: null, keys: 1, n: answers.at(-1)?.n ?? 0, answers }), ipOf: async (mac: string) => leases.get(mac) ?? null } as unknown as PortalClient;
   const built = await buildTestApp((a) => {
     a.decorate("wifi", store); a.decorate("portal", portal);
     a.decorate("reconciler", { kick: () => undefined } as unknown as WifiReconciler);
@@ -20,7 +20,7 @@ beforeEach(async () => {
   });
   app = built.app; tokens = built.tokenFor;
 });
-const as = async (role: "IT_TECHNICIAN" | "FRONT_DESK", method: "GET" | "PUT", url: string, payload?: object) => app.inject({ method, url, payload, headers: bearer((await tokens(role)).token) });
+const as = async (role: "IT_TECHNICIAN" | "FRONT_DESK", method: "GET" | "PUT" | "POST", url: string, payload?: object) => app.inject({ method, url, payload, headers: bearer((await tokens(role)).token) });
 const on = (over: object = {}) => ({ on: true, ssid: "Hotel Guest", planId: plan.id, tv: true, vlans: { guests: 20, tvs: 30, allowed: null, unknown: null }, clients: [{ name: "AP 1", address: "10.10.40.21" }], ...over });
 const guest = (over: object = {}) => store.rooms.set("1207", { isActive: true, guestName: "Guest", ...over });
 
@@ -120,6 +120,33 @@ describe("devices that sign in with a name", () => {
     expect((await save({ accounts: [{ ...till, renew: true }] })).json().secrets[till.id]).not.toBe(first.secrets[till.id]);
     expect((await save({ accounts: [] })).json().settings.accounts).toEqual([]);
     expect(sent.at(-1)!.accounts).toEqual([]);
+  });
+  it("can have a certificate instead, handed over once", async () => {
+    const [till] = (await save({ accounts: [{ name: "till-1", vlan: 30 }] })).json().settings.accounts, url = `/api/wifi/access/accounts/${till.id}/certificate`;
+    expect((await as("FRONT_DESK", "POST", url)).statusCode).toBe(403);
+    expect((await as("IT_TECHNICIAN", "POST", "/api/wifi/access/accounts/ffffffffffff/certificate")).statusCode).toBe(404);
+    const got = (await as("IT_TECHNICIAN", "POST", url)).json(), serial = sent.at(-1)!.accounts[0].cert;
+    expect(got).toMatchObject({ name: "till-1", password: "open-with-this-1", file: Buffer.from("for till-1").toString("base64") });
+    expect(serial).toMatch(/^4\d{29}$/);
+    const shown = await as("IT_TECHNICIAN", "GET", "/api/wifi/access"), [now] = shown.json().settings.accounts;
+    expect(now.cert.until).toBe(got.until);
+    for (const secret of [serial!, "open-with-this-1"]) expect(shown.body).not.toContain(secret);
+    // Saving the list again, or a form from before, keeps it. A new one replaces it. Null goes back to the password.
+    await save({ accounts: [{ ...now, vlan: 31 }] }); expect(sent.at(-1)!.accounts[0]).toMatchObject({ vlan: 31, cert: serial });
+    await save({ accounts: [till] }); expect(sent.at(-1)!.accounts[0].cert).toBe(serial);
+    await as("IT_TECHNICIAN", "POST", url); expect(sent.at(-1)!.accounts[0].cert).not.toBe(serial);
+    await save({ accounts: [{ ...now, cert: null }] }); expect(sent.at(-1)!.accounts[0]).not.toHaveProperty("cert");
+  });
+  it("are listed for review before a certificate runs out, until someone decides", async () => {
+    const [till] = (await save({ accounts: [{ name: "till-1", vlan: 30 }] })).json().settings.accounts;
+    await as("IT_TECHNICIAN", "POST", `/api/wifi/access/accounts/${till.id}/certificate`);
+    expect((await wifi.review.list()).items).toEqual([]);
+    const settings = await wifi.settings(); settings.accounts[0].cert!.until = Date.now() + 20 * 86_400_000; await store.saveAccessSettings(settings);
+    expect((await wifi.review.list()).items).toMatchObject([{ id: till.id, title: "till-1: its certificate ends in 20 days" }]);
+    await wifi.review.decide(till.id, "leave", { id: "1", name: "sam" }, "Being replaced");
+    expect((await wifi.review.list()).items).toMatchObject([{ settled: { by: "sam", note: "Being replaced" } }]);
+    await as("IT_TECHNICIAN", "POST", `/api/wifi/access/accounts/${till.id}/certificate`);
+    expect((await wifi.review.list()).items).toEqual([]);
   });
   it("need a plain name of their own", async () => {
     for (const accounts of [[{ name: "p", vlan: null, mac: "02:00" }], [{ name: "p", vlan: null, mac: "02:00:00:00:00:41" }, { name: "q", vlan: null, mac: "02-00-00-00-00-41" }], [{ name: 'a" b', vlan: null }], [{ name: "Till", vlan: null }, { name: "till", vlan: null }], [{ name: "x", vlan: 5000 }]]) expect((await save({ accounts })).statusCode).toBe(400);

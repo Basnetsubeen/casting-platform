@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { t } from "./language";
 import styles from "./emergency.module.css";
 
 type Message = { id: string; kind: "emergency" | "drill" | "clear"; texts: { language: string; title: string; body: string }[] };
@@ -31,8 +32,8 @@ export default function Emergency({ children }: { children: ReactNode }) {
   useEffect(() => { if (up) ask.current(); }, [up?.id, read]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!up) return <>{children}</>;
   return <main className={styles.screen} data-kind={up.kind} role="alert">
-    {up.kind === "drill" && <p className={styles.drill}>This is a drill</p>}
+    {up.kind === "drill" && <p className={styles.drill}>{t("This is a drill")}</p>}
     {up.texts.map((t) => <section key={t.language}><h1>{t.title}</h1><p>{t.body}</p></section>)}
-    <button type="button" disabled={up.kind !== "clear" && read === up.id} onClick={() => (up.kind === "clear" ? setClosed(up.id) : setRead(up.id))}>{up.kind === "clear" ? "Continue" : read === up.id ? "The hotel knows you have read this" : "I have read this"}</button>
+    <button type="button" disabled={up.kind !== "clear" && read === up.id} onClick={() => (up.kind === "clear" ? setClosed(up.id) : setRead(up.id))}>{up.kind === "clear" ? t("Continue") : read === up.id ? t("The hotel knows you have read this") : t("I have read this")}</button>
   </main>;
 }

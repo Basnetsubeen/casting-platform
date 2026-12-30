@@ -132,7 +132,7 @@ export function registerHousekeeping(app: FastifyInstance, db: PrismaClient, mon
     return reply.code(204).send();
   });
 
-  /** Tells the property system what it hasn't heard. It never answers, so only a lost connection is tried again. */
+  /** Tells the property system what it hasn't heard. Only what didn't arrive is tried again. */
   async function tell() {
     for (const r of await db.room.findMany({ where: { cleaningTold: false, NOT: { cleaning: null }, isActive: true }, take: 200 })) {
       const state = cleaningOf(r, new Date(now()));

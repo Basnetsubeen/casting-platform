@@ -497,7 +497,7 @@ registerOrders(app, prisma, money, till.bills);
 const kitchen = registerKitchen(app, prisma);
 kitchen.start();
 // Null when the hotel doesn't have its property system told.
-registerHousekeeping(app, prisma, money, async (s) => { const c = await app.pmsStore.settings(); return c.adapter === "fias" && c.roomStatus ? app.pmsClient.roomStatus(s) : null; }).start();
+registerHousekeeping(app, prisma, money, async (s) => { const c = await app.pmsStore.settings(); return (c.adapter === "fias" || c.adapter === "ohip") && c.roomStatus ? app.pmsClient.roomStatus(s) : null; }).start();
 registerBill(app, prisma, currency);
 registerStayMessages(app, prisma);
 
@@ -571,7 +571,7 @@ const review = registerReview(app, [
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review, kitchen.review, till.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review, kitchen.review, till.review, roomWifi.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();

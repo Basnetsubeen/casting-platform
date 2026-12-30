@@ -20,6 +20,41 @@ function setup(handler: (url: string, init: RequestInit) => Response | Promise<R
 }
 const token = () => json({ access_token: "tok", expires_in: 3600 });
 
+describe("room status from housekeeping", () => {
+  const seen: unknown[] = [];
+  const hotel = (answer: () => Response) => setup((u, init) => {
+    if (u.endsWith("/oauth/v1/tokens")) return token();
+    if (init.method === "PUT") { seen.push([u, JSON.parse(String(init.body)), (init.headers as Record<string, string>)["x-hotelid"]]); return answer(); }
+    return page(["0101"], false);
+  });
+  it("goes to Oracle in its words, with the room written its way", async () => {
+    seen.length = 0;
+    const { a } = hotel(() => json({}));
+    await a.poll();
+    expect(await a.roomStatus({ room: "101", code: 2, by: "Mia" })).toBe(true);
+    for (const code of [3, 5] as const) await a.roomStatus({ room: "102", code, by: "Mia" });
+    const url = "https://gw.example.com/hsk/v1/hotels/H1/rooms/status";
+    expect(seen).toEqual([["0101", "Dirty"], ["102", "Clean"], ["102", "Inspected"]].map(([roomId, housekeepingRoomStatus]) => [url, { roomList: [{ roomId }], housekeepingRoomStatus }, "H1"]));
+  });
+  it("is tried again after an outage, a full queue or an old sign-in, and not after a refusal, which is shown", async () => {
+    let status = 503; seen.length = 0;
+    const { a } = hotel(() => json({}, status));
+    await a.poll();
+    const send = () => a.roomStatus({ room: "9", code: 1, by: "" });
+    expect(await send()).toBe(false);
+    status = 429; expect(await send()).toBe(false);
+    seen.length = 0; status = 401; expect(await send()).toBe(false); expect(seen).toHaveLength(2);
+    expect(a.status().message).toBeNull();
+    status = 404; expect(await send()).toBe(true);
+    await a.poll();
+    expect(a.status()).toMatchObject({ state: "connected", message: "Oracle refused the status of room 9 (404)" });
+    status = 200; expect(await send()).toBe(true);
+    expect(a.status().message).toBeNull();
+    const locked = setup(() => json({}, 400));
+    expect(await locked.a.roomStatus({ room: "9", code: 1, by: "" })).toBe(false);
+  });
+});
+
 describe("OhipAdapter", () => {
   it("polls in-house reservations into a complete snapshot", async () => {
     const { a, events, urls } = setup((u, init) => {

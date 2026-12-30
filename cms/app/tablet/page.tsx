@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Lamp } from "lucide-react";
 import Emergency from "./Emergency";
+import { speak, t } from "./language";
 import { Stay, type Snapshot } from "./Stay";
 
 const endpoint = "/casting-api/api/tablet";
@@ -101,20 +102,22 @@ function Tablet() {
             {error && <p role="alert">{error}</p>}
           </form>
         ) : (
-          <p>{state}</p>
+          <p>{t(state)}</p>
         )}
       </main>
     );
-  if (!data.stay)
+  if (!data.stay) {
+    speak(data.language);
     return (
       <main className="suite centered">
         <div className="setup">
-          <span className="eyebrow">Room {data.room}</span>
-          <h1>Welcome to {data.hotel}</h1>
-          <p>Room controls and guest services will be ready after check-in.</p>
+          <span className="eyebrow">{t("Room {room}", { room: data.room })}</span>
+          <h1>{t("Welcome to {hotel}", { hotel: data.hotel })}</h1>
+          <p>{t("Room controls and guest services will be ready after check-in.")}</p>
         </div>
       </main>
     );
+  }
   return (
     <Stay
       key={data.stay}

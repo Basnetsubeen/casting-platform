@@ -21,5 +21,5 @@ export type BillResult = { result: "ok"; items: BillItem[]; balanceCents: number
 export type CheckOutResult = { result: "accepted" | "unsent" | "unsure"; message?: string } | { result: "refused"; reason: "balance" | "date" | "unpaid" | "other"; message?: string };
 /** `code` is the room status of the FIAS table: 1 dirty, 3 clean, 5 inspected, and one more with a guest in it. */
 export type RoomStatus = { room: string; code: 1 | 2 | 3 | 4 | 5 | 6; by: string };
-export interface Adapter { /** Whether it was sent. A PMS doesn't answer this. */ roomStatus(s: RoomStatus): boolean; bill(s: Stay): Promise<BillResult>; checkOut(s: Stay & { balanceCents: number }): Promise<CheckOutResult>; charge(c: Charge): Promise<ChargeResult>; start(): void; stop(): Promise<void>; status(): Omit<PmsStatus, "adapter">; resync(): void; }
+export interface Adapter { /** False when it should be sent again. FIAS never confirms it. */ roomStatus(s: RoomStatus): boolean | Promise<boolean>; bill(s: Stay): Promise<BillResult>; checkOut(s: Stay & { balanceCents: number }): Promise<CheckOutResult>; charge(c: Charge): Promise<ChargeResult>; start(): void; stop(): Promise<void>; status(): Omit<PmsStatus, "adapter">; resync(): void; }
 export type Emit = (e: PmsEventBody) => void;

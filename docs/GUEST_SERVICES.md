@@ -69,7 +69,7 @@ Under **Staff codes**, give each person their own code of six digits. On the roo
 - Only a TV set up with a room code has this. Five wrong codes stop that TV for 15 minutes.
 - The screen closes after two minutes without a key. Removing someone stops their code at once.
 - The screen never shows the guest's name.
-- With a FIAS property system, turn on **Tell the property system when housekeeping marks a room** under **System → Property system**. The system doesn't confirm it, so check one room first. With Oracle Hospitality it is not sent.
+- With a FIAS or Oracle Hospitality property system, turn on **Tell the property system when housekeeping marks a room** under **System → Property system**. A FIAS system doesn't confirm it, so check one room first. Oracle does: a room it refuses is named on that page and isn't sent again. The hotel's Oracle application needs the Housekeeping API.
 
 **Test this TV's connection** measures how fast the TV gets data from the hotel's server, for ten seconds at most. The last result shows under **Room iPads**, next to the TV. It says nothing about the internet line.
 
@@ -110,6 +110,8 @@ The room TV speaks English, German, French, Spanish, Italian, Portuguese, Chines
 3. **Language of the menus** in the room's TV class.
 
 Texts the hotel wrote, such as menus, messages and offers, stay as written. Tiles and requests with a common name, such as "Extra towels", are translated. Staff screens stay in English. Native speakers have not checked the translations.
+
+The room iPad speaks the same languages, in the same order, with its own language button. A choice on one screen does not change the other.
 
 ## Writing to reception
 

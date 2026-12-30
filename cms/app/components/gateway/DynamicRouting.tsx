@@ -10,7 +10,7 @@ import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing } f
 const KIND = { ospf: "OSPF", bgp: "BGP" };
 const ago = (s: number | null) => s === null ? "—" : s < 3600 ? Math.floor(s / 60) + " min" : s < 86400 ? Math.floor(s / 3600) + " h" : Math.floor(s / 86400) + (s < 172800 ? " day" : " days");
 
-function Ticks({ legend, hint, nets, value, onChange }: { legend: string; hint: string; nets: Net[]; value: string[]; onChange: (v: string[]) => void }) {
+function Ticks({ legend, hint, nets, value, onChange }: { legend: string; hint: string; nets: Pick<Net, "id" | "name" | "subnet">[]; value: string[]; onChange: (v: string[]) => void }) {
   return <fieldset className="cx-plain"><legend className="cx-label">{legend}</legend><p className="cx-hint">{hint}</p>
     {nets.map((n) => <Tick key={n.id} label={n.name + ", " + n.subnet} checked={value.includes(n.id)} onChange={(on) => onChange(on ? [...value, n.id] : value.filter((v) => v !== n.id))} />)}</fieldset>;
 }
@@ -19,6 +19,7 @@ function Ticks({ legend, hint, nets, value, onChange }: { legend: string; hint: 
 export default function DynamicRouting({ plan }: { plan: Plan }) {
   const { update, locked, state } = useGateway(), live = useLiveSecurity(), edit = useEditing<number>();
   const r = plan.routing, nets = networksOf(plan).filter((n) => n.role !== "HOTSPOT");
+  const links = (plan.tunnels ?? []).filter((t) => t.inside).map((t) => ({ id: "ipsec" + t.id, name: (t.name || "IPsec link") + " (IPsec)", subnet: t.inside! }));
   const set = (change: (v: Routing) => void) => update((d) => { change(d.routing!); if (!d.routing!.ospf && !d.routing!.bgp) delete d.routing; });
   const home = nets.find((n) => n.role === "CORPORATE") ?? nets[0];
   const start = (change: (v: Routing) => void) => update((d) => { d.routing = { share: [], accept: [] }; change(d.routing); });
@@ -28,7 +29,7 @@ export default function DynamicRouting({ plan }: { plan: Plan }) {
 
   const now = state?.config.routing ? live?.routing : null, peers = r.bgp?.peers ?? [], p = peers[edit.key ?? -1];
   const setPeer = (change: (v: Peer) => void) => set((v) => change(v.bgp!.peers[edit.key!]));
-  const sides: [string, string][] = [...nets.map((n): [string, string] => [n.id, n.name + ", " + n.subnet]), ...lines(plan).filter((l) => l.staticWan).map((l): [string, string] => [l.portId, lineName(l)])];
+  const sides: [string, string][] = [...nets.map((n): [string, string] => [n.id, n.name + ", " + n.subnet]), ...lines(plan).filter((l) => l.staticWan).map((l): [string, string] => [l.portId, lineName(l)]), ...links.map((l): [string, string] => [l.id, l.name + ", " + l.subnet])];
   const status = (v: Peer) => {
     if (!state?.config.routing?.bgp?.peers.some((o) => o.address === v.address)) return <span className="muted">Not applied</span>;
     const n = now?.neighbours.find((o) => o.kind === "bgp" && o.address === v.address);
@@ -47,7 +48,7 @@ export default function DynamicRouting({ plan }: { plan: Plan }) {
     </Panel>
     {r.ospf && <Panel title="OSPF" note="The other router needs the same area and key.">
       <fieldset className="cx-plain cx-pad" disabled={locked}><div className="form-grid">
-        <Ticks legend="Other routers are on" hint="Only these networks are listened to." nets={nets} value={r.ospf.networks} onChange={(v) => set((x) => { x.ospf!.networks = v; })} />
+        <Ticks legend="Other routers are on" hint="Only these are listened to. An IPsec link is listed once it has an address of its own." nets={[...nets, ...links]} value={r.ospf.networks} onChange={(v) => set((x) => { x.ospf!.networks = v; })} />
         <Num label="Area" min={0} max={4294967295} value={r.ospf.area} hint="0 unless the company uses several. It can’t be a stub area." onChange={(v) => set((x) => { x.ospf!.area = v; })} />
         <SharedKey path="/routing-key" min={8} max={16} set={!!r.ospf.key} onKey={(key) => set((x) => { x.ospf!.key = key; })} />
       </div></fieldset>
