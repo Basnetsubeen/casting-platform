@@ -1,4 +1,5 @@
-import type { Adapter, BillItem, BillResult, Charge, CheckOutResult, Stay, ChargeResult, Emit, LinkState, PmsEventBody, PmsGuest, PmsStatus } from "../types.js";
+import type { Adapter, BillItem, BillResult, Charge, CheckOutResult, Stay, ChargeResult, Emit, LinkState, PmsEventBody, PmsGuest, PmsStatus, RoomStatus } from "../types.js";
+import { bare } from "../fias/adapter.js";
 
 export type OhipConfig = { gatewayUrl: string; clientId: string; clientSecret: string; appKey: string; hotelId: string; pollSec: number; transactionCode?: string; cashierId?: string };
 
@@ -11,6 +12,7 @@ export const endpoints = {
     `${base(c)}/csh/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations/${encodeURIComponent(reservationId)}/folios?guestPayOnly=true&fetchInstructions=Postings&fetchInstructions=Windowbalances&limit=500`,
   checkOut: (c: OhipConfig, reservationId: string) =>
     `${base(c)}/csh/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations/${encodeURIComponent(reservationId)}/checkOuts`,
+  roomStatus: (c: OhipConfig) => `${base(c)}/hsk/v1/hotels/${encodeURIComponent(c.hotelId)}/rooms/status`,
   inHouse: (c: OhipConfig, offset: number) =>
     `${base(c)}/rsv/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations?reservationStatus=InHouse&limit=${PAGE}&offset=${offset}`,
 };
@@ -141,6 +143,21 @@ class Client {
     }
   }
 
+  async roomStatus(roomId: string, housekeepingRoomStatus: "Dirty" | "Clean" | "Inspected"): Promise<"done" | "later" | number> {
+    for (let attempt = 0; ; attempt++) {
+      let t: string;
+      try { t = await this.token(); } catch { return "later"; } // a failed sign-in says nothing about the room
+      try {
+        await this.call(endpoints.roomStatus(this.cfg), { method: "PUT", headers: { ...this.headers(t), "Content-Type": "application/json" }, body: JSON.stringify({ roomList: [{ roomId }], housekeepingRoomStatus }) }, "room status");
+        return "done";
+      } catch (e) {
+        const status = (e as { status?: number }).status ?? 0;
+        if (status === 401 && attempt === 0) { this.tok = null; continue; }
+        return status >= 400 && status < 500 && status !== 401 && status !== 429 ? status : "later";
+      }
+    }
+  }
+
   /** Opera settles nothing here, so only a bill with nothing left to pay can be closed. */
   async checkOut(s: Stay & { balanceCents: number }): Promise<CheckOutResult> {
     const now = await this.bill(s);
@@ -184,8 +201,16 @@ const chargeBody = (cfg: OhipConfig, c: Charge) => ({
 });
 
 export class OhipAdapter implements Adapter {
-  // shortcut: only the FIAS link sends room status; add Oracle's housekeeping call when a cloud hotel asks for it.
-  roomStatus() { return false; }
+  /** Rooms as Oracle writes them, so 101 here finds 0101 there. */
+  private rooms = new Map<string, string>();
+  private refused: string | null = null;
+  /** A refused room is not sent again, because it would hold up every other room. Staff see it on the property system page. */
+  async roomStatus({ room, code }: RoomStatus): Promise<boolean> {
+    const status = await this.client.roomStatus(this.rooms.get(bare(room)) ?? room, (["Dirty", "Clean", "Inspected"] as const)[(code - 1) >> 1]);
+    if (status === "later") return false;
+    this.refused = status === "done" ? null : `Oracle refused the status of room ${room} (${status})`;
+    return true;
+  }
 
   private state: LinkState = "off";
   private message: string | null = null;
@@ -225,7 +250,7 @@ export class OhipAdapter implements Adapter {
   }
 
   status(): Omit<PmsStatus, "adapter"> {
-    return { state: this.state, message: this.message, lastEventAt: this.lastEventAt, lastResyncAt: this.lastResyncAt };
+    return { state: this.state, message: this.message ?? this.refused, lastEventAt: this.lastEventAt, lastResyncAt: this.lastResyncAt };
   }
 
   charge(c: Charge): Promise<ChargeResult> {
@@ -268,6 +293,7 @@ export class OhipAdapter implements Adapter {
           for (const g of p.guests) {
             if (seen.has(g.room)) continue; // sharers: first one wins
             seen.add(g.room);
+            this.rooms.set(bare(g.room), g.room);
             emit(g);
             this.lastEventAt = new Date().toISOString();
           }

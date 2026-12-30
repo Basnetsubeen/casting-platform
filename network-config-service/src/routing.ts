@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import type { CommandRunner } from "./apply.js";
 import { saveTunnelKey, TunnelKeys, TUNNEL_KEYS } from "./ipsec.js";
 import { forget, keep } from "./kept.js";
-import { MANAGEMENT_SUBNET, networks, type PortsConfig } from "./types.js";
+import { ipsecName, MANAGEMENT_SUBNET, networks, type PortsConfig } from "./types.js";
 
 /** Read by FRR, which finds it at /etc/frr/frr.conf. */
 export const ROUTING_CONF = "/etc/network-config-service/frr.conf";
@@ -12,16 +12,16 @@ export const ROUTING_SECRET = /^[A-Za-z0-9@$%^&*()_+=.,:;~<>/-]{8,16}$/;
 export const saveRoutingKey = (typed?: string, path = TUNNEL_KEYS) => typed ? saveTunnelKey(typed, path) : (async () => { const secret = randomBytes(12).toString("base64url"); return { ...(await saveTunnelKey(secret, path)), secret }; })();
 
 const number = (ip: string) => ip.split(".").reduce((v, n) => v * 256 + Number(n), 0), dotted = (n: number) => [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
-/** What no neighbour may ever move: containers, the support tunnel and the management port. */
-const OURS = ["172.17.0.0/16", "172.18.0.0/15", "10.252.0.0/15", MANAGEMENT_SUBNET];
+/** What no neighbour may ever move: containers, the support tunnel, the link to the spare device and the management port. */
+export const OURS = ["172.17.0.0/16", "172.18.0.0/15", "10.252.0.0/15", "169.254.213.0/30", MANAGEMENT_SUBNET];
 
-/** This gateway's own address on a network, or on an internet line with a fixed one. */
+/** This gateway's own address on a network, on an internet line with a fixed one, or on an IPsec link that has one. */
 export function sideOf(c: PortsConfig, id: string): { link: string; address: string; subnet: string } | null {
   const n = networks(c).find((v) => v.id === id), wan = c.ports.find((p) => p.portId === id && p.role === "WAN" && p.staticWan);
-  const text = n?.subnet ?? wan?.staticWan?.address;
+  const link = c.tunnels?.find((t) => ipsecName(t.id) === id), text = n?.subnet ?? wan?.staticWan?.address ?? link?.inside;
   if (!text) return null;
   const [ip, bits] = text.split("/"), size = 2 ** (32 - Number(bits)), start = Math.floor(number(ip) / size) * size;
-  return { link: n ? id : wan!.interfaceName, address: n ? dotted(start + 1) : ip, subnet: dotted(start) + "/" + bits };
+  return { link: wan?.interfaceName ?? id, address: n ? dotted(start + 1) : ip, subnet: dotted(start) + "/" + bits };
 }
 export const routingKeys = (c: PortsConfig) => [...(c.routing?.ospf ? [c.routing.ospf.key] : []), ...(c.routing?.bgp?.peers.flatMap((p) => p.key ?? []) ?? [])];
 
@@ -31,7 +31,7 @@ export function frr(c: PortsConfig, keys: Record<string, string>): string | null
   if (!r) return null;
   if (routingKeys(c).some((k) => !keys[k])) throw new Error("A key for another router is missing. Enter it again.");
   const inside = networks(c), subnet = (id: string) => inside.find((n) => n.id === id)!.subnet;
-  const own = [...inside.map((n) => n.subnet), ...(c.vpn ? [c.vpn.subnet, ...c.vpn.sites.flatMap((s) => s.networks)] : []), ...(c.tunnels ?? []).flatMap((t) => t.networks), ...OURS];
+  const own = [...inside.map((n) => n.subnet), ...(c.vpn ? [c.vpn.subnet, ...c.vpn.sites.flatMap((s) => s.networks)] : []), ...(c.tunnels ?? []).flatMap((t) => [...t.networks, ...(t.inside ? [sideOf(c, ipsecName(t.id))!.subnet] : [])]), ...OURS];
   const id = sideOf(c, r.ospf?.networks[0] ?? r.bgp!.peers[0].network)!.address;
   const out = ["frr defaults traditional", "log syslog warnings", "service integrated-vtysh-config", "!"];
   // Ours first: a neighbour that offers a piece of a hotel network would otherwise win, because the smaller network is always preferred.
@@ -43,7 +43,9 @@ export function frr(c: PortsConfig, keys: Record<string, string>): string | null
     // OSPF has no way to refuse a route when it is heard, so it is refused before it reaches the kernel.
     "ip protocol ospf route-map HEARD", "ip protocol bgp route-map HEARD", "!");
   if (r.ospf) {
-    for (const n of r.ospf.networks) out.push(`interface ${n}`, ` ip ospf area ${r.ospf.area}`, " ip ospf authentication message-digest", ` ip ospf message-digest-key 1 md5 ${keys[r.ospf.key]}`, " no ip ospf passive", "exit");
+    for (const n of r.ospf.networks) out.push(`interface ${n}`, ` ip ospf area ${r.ospf.area}`, " ip ospf authentication message-digest", ` ip ospf message-digest-key 1 md5 ${keys[r.ospf.key]}`, " no ip ospf passive",
+      // A link has two ends, and the other firewall may count its packet size differently.
+      ...(n.startsWith("ipsec") ? [" ip ospf network point-to-point", " ip ospf mtu-ignore"] : []), "exit");
     out.push("router ospf", ` ospf router-id ${id}`, " passive-interface default", " redistribute connected metric-type 1 route-map TOLD", "exit", "!");
   }
   if (r.bgp) {

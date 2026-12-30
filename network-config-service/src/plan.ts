@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { members, remote } from "./objects.js";
+import { behind, members, remote } from "./objects.js";
 import { checkSix } from "./ipv6.js";
-import { sideOf } from "./routing.js";
+import { OURS, sideOf } from "./routing.js";
 import { ipsecName, MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
@@ -10,6 +10,8 @@ const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
 const vid = z.number().int().min(1).max(4094);
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39}$/, "Use letters, numbers and spaces for the name");
 const network = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/, "Choose a network");
+/** Where another router can be: a network or an IPsec link. */
+const routed = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3}|ipsec[1-9]\d?)$/, "Choose a network");
 /** A network, a zone of them, or a VPN. */
 const side = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3}|ipsec[1-9]\d?|vpn|(zone|vpn):[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39})$/, "Choose a network or a zone");
 const sharedKey = z.string().regex(/^[a-f0-9]{32}$/, "Enter or create a shared key");
@@ -286,7 +288,8 @@ const schema = z
             theirId: ikeId.optional(),
             ourId: ikeId.optional(),
             key: sharedKey,
-            networks: z.array(net).min(1, "Enter at least one of their networks").max(32),
+            inside: net.optional(),
+            networks: z.array(net).max(32),
             access: z.array(network).min(1, "Choose at least one network here").max(32),
           })
           .strict(),
@@ -297,9 +300,9 @@ const schema = z
       .object({
         share: z.array(network).max(32),
         accept: z.array(net).max(100),
-        ospf: z.object({ networks: z.array(network).min(1, "Choose the network the other router is on").max(8), area: z.number().int().min(0).max(4294967295), key: sharedKey }).strict().optional(),
+        ospf: z.object({ networks: z.array(routed).min(1, "Choose the network the other router is on").max(8), area: z.number().int().min(0).max(4294967295), key: sharedKey }).strict().optional(),
         bgp: z
-          .object({ as: asNumber, peers: z.array(z.object({ name: label, network, address: ip, as: asNumber, key: sharedKey.optional() }).strict()).min(1, "Add the other router").max(16) })
+          .object({ as: asNumber, peers: z.array(z.object({ name: label, network: routed, address: ip, as: asNumber, key: sharedKey.optional() }).strict()).min(1, "Add the other router").max(16) })
           .strict()
           .optional(),
       })
@@ -760,6 +763,15 @@ export function checkPlan(c: PortsConfig): string[] {
     // Keys are looked up by who calls, so two links can't answer to the same name.
     once("IPsec link to " + (t.theirId ?? t.remote));
     if (!t.remote && !t.theirId) fail(t.name + " · Enter their ID, because their address isn't known");
+    if (t.inside) {
+      // Clouds hand out link-local addresses here, which a network for people can't use.
+      const own = range(t.inside), clash = areas.find((a) => own.start <= a.end && own.end >= a.start);
+      if (!ip.safeParse(t.inside.split("/")[0]).success || own.bits < 24 || own.bits > 30 || own.value === own.start || own.value === own.end) fail(t.name + " · Enter this hotel's address on the link, such as 169.254.10.2/30");
+      else if (OURS.map(range).some((r) => own.start <= r.end && own.end >= r.start)) fail(t.name + " · This device uses those addresses itself. Choose others for the link");
+      else if (clash) fail(t.name + " · " + t.inside + " overlaps " + clash.label);
+      areas.push({ ...own, label: "the link " + t.name });
+    }
+    if (!behind(parsed.data, t).length || (!t.networks.length && !t.inside)) fail(t.name + " · Enter at least one of their networks, or give the link an address on the link and add their router under Dynamic routing");
     beyond(t, fail);
     opens(t, fail);
   }
@@ -767,8 +779,10 @@ export function checkPlan(c: PortsConfig): string[] {
   if (shared) {
     const fail = (msg: string) => errors.push("Dynamic routing · " + msg);
     if (!shared.ospf && !shared.bgp) fail("Choose OSPF or BGP");
-    for (const id of [...shared.share, ...(shared.ospf?.networks ?? [])]) {
-      if (!find(id)) fail("Choose networks that exist");
+    const linked = (id: string) => id.startsWith("ipsec") && !!sideOf(c, id);
+    for (const id of [...shared.share, ...(shared.ospf?.networks ?? []).filter((v) => !linked(v))]) {
+      if (id.startsWith("ipsec")) fail("Give the IPsec link an address of its own first");
+      else if (!find(id)) fail("Choose networks that exist");
       else if (find(id)!.role === "HOTSPOT") fail("The guest network is never shared with other routers");
     }
     for (const list of [shared.share, shared.accept, shared.ospf?.networks ?? []]) if (new Set(list).size !== list.length) fail("Each network can be listed once");
@@ -779,7 +793,7 @@ export function checkPlan(c: PortsConfig): string[] {
     for (const p of shared.bgp?.peers ?? []) {
       once("router " + p.address);
       const side = sideOf(c, p.network), at = numberOf(p.address), link = side && range(side.subnet), pool = find(p.network)?.pool;
-      if (!side || find(p.network)?.role === "HOTSPOT") fail(p.name + " · Choose a hotel network, or an internet line with a fixed address");
+      if (!side || find(p.network)?.role === "HOTSPOT") fail(p.name + " · Choose a hotel network, an internet line with a fixed address, or an IPsec link with an address of its own");
       else if (at <= link!.start || at >= link!.end || p.address === side.address) fail(p.name + " · Its address must be another one on " + side.subnet);
       else if (pool && at >= numberOf(pool.start) && at <= numberOf(pool.end)) fail(p.name + " · Its address is one that DHCP hands out");
     }

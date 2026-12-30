@@ -497,7 +497,7 @@ registerOrders(app, prisma, money, till.bills);
 const kitchen = registerKitchen(app, prisma);
 kitchen.start();
 // Null when the hotel doesn't have its property system told.
-registerHousekeeping(app, prisma, money, async (s) => { const c = await app.pmsStore.settings(); return c.adapter === "fias" && c.roomStatus ? app.pmsClient.roomStatus(s) : null; }).start();
+registerHousekeeping(app, prisma, money, async (s) => { const c = await app.pmsStore.settings(); return (c.adapter === "fias" || c.adapter === "ohip") && c.roomStatus ? app.pmsClient.roomStatus(s) : null; }).start();
 registerBill(app, prisma, currency);
 registerStayMessages(app, prisma);
 

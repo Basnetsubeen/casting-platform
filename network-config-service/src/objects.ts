@@ -3,7 +3,7 @@ import { ipsecName, networks, VPN_INTERFACE, type PortsConfig, type Schedule } f
 
 export type Rule = NonNullable<PortsConfig["rules"]>[number];
 type Forward = NonNullable<PortsConfig["forwards"]>[number];
-type Policies = Pick<PortsConfig, "ports" | "rules" | "forwards" | "zones" | "services" | "schedules" | "addressLists" | "vpn" | "tunnels">;
+type Policies = Pick<PortsConfig, "ports" | "rules" | "forwards" | "zones" | "services" | "schedules" | "addressLists" | "vpn" | "tunnels" | "routing">;
 export const TAG_MASK = "0x00ffffff";
 
 /** The networks a policy side stands for. A line or a network is itself, "zone:Name" is every network in that zone. */
@@ -11,10 +11,12 @@ export const members = (c: Pick<PortsConfig, "zones">, side: string) =>
   side.startsWith("zone:") ? (c.zones?.find((z) => "zone:" + z.name === side)?.networks ?? []) : [side];
 
 /** Who a VPN side stands for: "vpn" is everyone who works from outside, "vpn:Name" one person or linked hotel, "ipsec3" one IPsec link. Null for anything else. */
-export function remote(c: Pick<PortsConfig, "vpn" | "tunnels">, side: string): { id: string; subnet: string }[] | null {
+export function remote(c: Pick<PortsConfig, "vpn" | "tunnels" | "routing">, side: string): { id: string; subnet: string }[] | null {
   const people = (c.vpn?.staff ?? []).filter((p) => side === "vpn" || side === "vpn:" + p.name), hotels = (c.vpn?.sites ?? []).filter((s) => side === "vpn:" + s.name);
   if (side === "vpn" || side.startsWith("vpn:")) return [...people.map((p) => p.address + "/32"), ...hotels.flatMap((s) => s.networks)].map((subnet) => ({ id: VPN_INTERFACE, subnet }));
-  return side.startsWith("ipsec") ? (c.tunnels?.find((t) => ipsecName(t.id) === side)?.networks ?? []).map((subnet) => ({ id: side, subnet })) : null;
+  if (!side.startsWith("ipsec")) return null;
+  const link = c.tunnels?.find((t) => ipsecName(t.id) === side);
+  return link ? behind(c, link).map((subnet) => ({ id: side, subnet })) : [];
 }
 
 const number = (ip: string) => ip.split(".").reduce((n, p) => n * 256 + Number(p), 0);
@@ -22,6 +24,11 @@ const inside = (entry: string, subnet: string) => {
   const [ip, bits = "32"] = entry.split("/"), [net, size] = subnet.split("/"), block = 2 ** (32 - Number(size));
   return Number(bits) >= Number(size) && Math.floor(number(ip) / block) === Math.floor(number(net) / block);
 };
+/** What is at the other end of an IPsec link: the networks typed there, and those a router on it may tell us about. None lies within another. */
+export function behind(c: Pick<PortsConfig, "routing">, t: NonNullable<PortsConfig["tunnels"]>[number]): string[] {
+  const id = ipsecName(t.id), r = c.routing, all = [...new Set([...t.networks, ...(r?.ospf?.networks.includes(id) || r?.bgp?.peers.some((p) => p.network === id) ? r.accept : [])])];
+  return all.filter((n) => !all.some((o) => o !== n && inside(n, o)));
+}
 /** What one policy means for each pair of networks. Without `to` it is the internet. An address list counts only where its addresses live. */
 export function pairs(c: Policies, r: Pick<Rule, "from" | "to" | "sourceList" | "destinationList">) {
   const all = networks(c), get = (side: string): { id: string; subnet: string }[] => remote(c, side) ?? members(c, side).flatMap((id) => all.find((n) => n.id === id) ?? []);

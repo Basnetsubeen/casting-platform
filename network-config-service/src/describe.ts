@@ -119,7 +119,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
       out.push(...listed("VPN profile", "VPN profiles", was.vpn?.staff, now.vpn.staff, (v) => quoted(v.name), reach, key), ...listed("linked site", "linked sites", was.vpn?.sites, now.vpn.sites, (v) => quoted(v.name), (v) => ": " + list(v.networks), (v, w) => (v.publicKey === w.publicKey ? ": " + list(v.networks) : ": new key")));
     }
   }
-  const link = (t: NonNullable<PortsConfig["tunnels"]>[number]) => ": " + (t.remote ? "with " + t.remote : "they connect to us") + ", their networks " + list(t.networks) + ", reaches " + list(t.access.map(named));
+  const link = (t: NonNullable<PortsConfig["tunnels"]>[number]) => ": " + (t.remote ? "with " + t.remote : "they connect to us") + (t.networks.length ? ", their networks " + list(t.networks) : "") + (t.inside ? ", our address on it " + t.inside : "") + ", reaches " + list(t.access.map(named));
   out.push(...listed("IPsec link", "IPsec links", was.tunnels, now.tunnels, (t) => quoted(t.name), link, (t, w) => link(t) + (t.key === w.key ? "" : ", new key")));
   if (!same(now.routing, was.routing)) {
     const r = now.routing, w = was.routing;

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { t } from "./language";
 import { Sunrise, BookOpen, Clapperboard, MoonStar, Check, AlertCircle, LoaderCircle } from "lucide-react";
 import type { Hardware } from "./Stay";
 
@@ -52,9 +53,9 @@ function command(key: Field, value: NonNullable<Settings[Field]>) {
   }
 }
 function display(value: string | boolean | number) {
-  if (typeof value === "boolean") return value ? "On" : "Off";
+  if (typeof value === "boolean") return value ? t("On") : t("Off");
   if (typeof value === "number") return value.toFixed(1) + " °C";
-  return value.charAt(0).toUpperCase() + value.slice(1);
+  return t(value.charAt(0).toUpperCase() + value.slice(1));
 }
 
 export function RoutineEditor({
@@ -111,11 +112,11 @@ export function RoutineEditor({
   const failed = Object.values(result).includes("Unconfirmed");
   return (
     <>
-      <p>Choose what changes together. Saved settings clear at checkout.</p>
+      <p>{t("Choose what changes together. Saved settings clear at checkout.")}</p>
       {fields.map((k) => (
         <label key={k} className="routine-field">
           <span>
-            {labels[k]}
+            {t(labels[k])}
             {result[k] && (
               <small className="result">
                 {result[k] === "Sending" ? (
@@ -125,12 +126,12 @@ export function RoutineEditor({
                 ) : (
                   <Check />
                 )}
-                {result[k]}
+                {t(result[k]!)}
               </small>
             )}
           </span>
           <select
-            aria-label={labels[k]}
+            aria-label={t(labels[k])}
             disabled={locked || (!choices[k].length && !unavailable(k))}
             value={settings[k] === undefined ? "" : String(settings[k])}
             onChange={(e) => {
@@ -139,10 +140,10 @@ export function RoutineEditor({
               report({});
             }}
           >
-            <option value="">{choices[k].length || unavailable(k) ? "No change" : "Unavailable"}</option>
+            <option value="">{choices[k].length || unavailable(k) ? t("No change") : t("Unavailable")}</option>
             {unavailable(k) && (
               <option disabled value={String(settings[k])}>
-                Offline · {display(settings[k]!)}
+                {t("Offline")} · {display(settings[k]!)}
               </option>
             )}
             {choices[k].map((v) => (
@@ -153,31 +154,31 @@ export function RoutineEditor({
           </select>
         </label>
       ))}
-      {failed && <p role="alert">Stopped at the first unconfirmed change. Check the room before retrying.</p>}
-      {!valid && <p>Choose an available setting and clear any offline choices.</p>}
+      {failed && <p role="alert">{t("Stopped at the first unconfirmed change. Check the room before retrying.")}</p>}
+      {!valid && <p>{t("Choose an available setting and clear any offline choices.")}</p>}
       {valid && !running && !failed && Object.keys(result).length > 0 && (
-        <p role="status">Routine sent. Check the room view for updated device states.</p>
+        <p role="status">{t("Routine sent. Check the room view for updated device states.")}</p>
       )}
       <button className="primary" disabled={locked || !valid} onClick={apply}>
-        {running ? "Running…" : "Run routine"}
+        {running ? t("Running…") : t("Run routine")}
       </button>
       <button
         disabled={locked || !valid}
-        onClick={() => send({ type: "routine", slot, settings }, "Saved for this stay")}
+        onClick={() => send({ type: "routine", slot, settings }, t("Saved for this stay"))}
       >
-        Save for my stay
+        {t("Save for my stay")}
       </button>
       {saved[slot] && (
         <button
           disabled={locked}
           onClick={async () => {
-            if (await send({ type: "routine", slot, settings: null }, "Original settings restored")) {
+            if (await send({ type: "routine", slot, settings: null }, t("Original settings restored"))) {
               edit(initial());
               report({});
             }
           }}
         >
-          Restore defaults
+          {t("Restore defaults")}
         </button>
       )}
     </>

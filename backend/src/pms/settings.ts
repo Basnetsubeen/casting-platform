@@ -15,7 +15,7 @@ export type PmsSettingsRecord = {
   ignoreZeros: boolean;
   /** What guests may do with their bill on the room TV. Only with a link that can read bills. */
   guestBill?: "off" | "view" | "checkout";
-  /** Tell the property system when housekeeping changes a room. FIAS only. */
+  /** Tell the property system when housekeeping changes a room. */
   roomStatus?: boolean;
 };
 

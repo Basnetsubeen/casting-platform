@@ -19,7 +19,7 @@ const stamp = (d = new Date()) => {
   const p = (n: number) => String(n).padStart(2, "0");
   return { DA: p(d.getFullYear() % 100) + p(d.getMonth() + 1) + p(d.getDate()), TI: p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) };
 };
-const bare = (room: string) => room.trim().replace(/^0+(?=.)/, "");
+export const bare = (room: string) => room.trim().replace(/^0+(?=.)/, "");
 const rec = (type: string, fields: Record<string, string> = {}): FiasRecord => ({ type, fields });
 
 function handshake({ charset, guestBill, roomStatus }: FiasConfig): Buffer {

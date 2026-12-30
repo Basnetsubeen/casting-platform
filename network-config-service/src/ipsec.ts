@@ -48,8 +48,8 @@ export function swanctl(config: PortsConfig, keys: Record<string, string>): stri
     }
     children {
       net {
-        local_ts = ${t.access.map((id) => inside.find((n) => n.id === id)!.subnet).join(", ")}
-        remote_ts = ${t.networks.join(", ")}
+        local_ts = ${t.inside ? "0.0.0.0/0" : t.access.map((id) => inside.find((n) => n.id === id)!.subnet).join(", ")}
+        remote_ts = ${t.inside ? "0.0.0.0/0" : t.networks.join(", ")}
         esp_proposals = ${ESP}
         rekey_time = 1h
         start_action = ${waits ? "none" : "start"}

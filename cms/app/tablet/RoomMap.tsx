@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { Tv, Blinds, Lightbulb } from "lucide-react";
+import { t } from "./language";
 
 type Props = {
   lights: { name: string; state: string | null }[];
@@ -221,16 +222,16 @@ export function RoomMap({ lights, shade, sheer, tv, open, busy, toggleLamp }: Pr
         tv={!!tv}
       />
       {/* Native buttons follow the drawing's viewBox as the tablet rotates. */}
-      <button className="room-target bed-area" aria-label="Bed alarm" onClick={() => open("Wake-up alarm")} />
-      <button className="room-target window-area" aria-label="Window shades" onClick={() => open("Shades")} />
-      <button className="room-target television-area" aria-label="Room television" onClick={() => open("TV remote")} />
+      <button className="room-target bed-area" aria-label={t("Wake-up alarm")} onClick={() => open("Wake-up alarm")} />
+      <button className="room-target window-area" aria-label={t("Shades")} onClick={() => open("Shades")} />
+      <button className="room-target television-area" aria-label={t("Room TV")} onClick={() => open("TV remote")} />
       {["Left pendant", "Right pendant"].map((name, index) => {
         const lamp = lights.find((l) => l.name === name);
         return (
           <button
             key={name}
             className={"room-target " + (index ? "right-lamp" : "left-lamp")}
-            aria-label={name + " lamp"}
+            aria-label={t(name)}
             aria-pressed={lamp?.state ? lamp.state === "on" : undefined}
             disabled={busy}
             onClick={() => lamp?.state ? toggleLamp(name, lamp.state !== "on") : open("Lighting")}
@@ -238,21 +239,21 @@ export function RoomMap({ lights, shade, sheer, tv, open, busy, toggleLamp }: Pr
         );
       })}
       {lights.some((l) => l.state) && (
-        <button className="pin lamp" aria-label="Lighting" onClick={() => open("Lighting")}>
+        <button className="pin lamp" aria-label={t("Lighting")} onClick={() => open("Lighting")}>
           <Lightbulb />
-          {lit} on
+          {t("{n} on", { n: lit })}
         </button>
       )}
       {(shade || sheer) && (
-        <button className="pin curtain" aria-label="Shades" onClick={() => open("Shades")}>
+        <button className="pin curtain" aria-label={t("Shades")} onClick={() => open("Shades")}>
           <Blinds />
-          Shades
+          {t("Shades")}
         </button>
       )}
       {tv !== undefined && (
-        <button className="pin screen-pin" aria-label="TV remote" onClick={() => open("TV remote")}>
+        <button className="pin screen-pin" aria-label={t("TV remote")} onClick={() => open("TV remote")}>
           <Tv />
-          TV
+          {t("TV")}
         </button>
       )}
     </div>

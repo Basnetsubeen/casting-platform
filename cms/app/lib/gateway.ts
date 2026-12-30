@@ -43,7 +43,7 @@ export type Vpn = {
   sites: { name: string; publicKey: string; endpoint?: string; networks: string[]; access: string[] }[];
 };
 /** An IPsec link to another maker's firewall. `key` only names the shared key. */
-export type Tunnel = { id: number; name: string; remote?: string; theirId?: string; ourId?: string; key: string; networks: string[]; access: string[] };
+export type Tunnel = { id: number; name: string; remote?: string; theirId?: string; ourId?: string; key: string; inside?: string; networks: string[]; access: string[] };
 export type Plan = {
   version: 2; ports: Port[];
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
@@ -383,7 +383,8 @@ export const TUNNEL_WHY: Record<string, string> = {
 export function tunnelSheet(d: Plan, t: Tunnel, ours: string) {
   const nets = networksOf(d);
   return ["IPsec link: " + t.name, "Version: IKEv2, shared key", "This hotel’s address: " + (ours || "ask the hotel"), "This hotel’s ID: " + (t.ourId || ours || "its address"), "Your ID: " + (t.theirId ?? t.remote ?? ""),
-    "Networks at the hotel: " + t.access.flatMap((id) => nets.find((n) => n.id === id)?.subnet ?? []).join(", "), "Your networks: " + t.networks.join(", "),
+    "Networks at the hotel: " + t.access.flatMap((id) => nets.find((n) => n.id === id)?.subnet ?? []).join(", "), "Your networks: " + (t.networks.join(", ") || "as your router reports them"),
+    ...(t.inside ? ["Traffic selectors: 0.0.0.0/0 on both sides, route-based (the routes decide what uses the link)", "This hotel’s address on the link: " + t.inside + ". Yours is another one in the same network"] : []),
     "Phase 1: AES-256-GCM or AES-256 with SHA-256, group 20, 19 or 14, 8 hours", "Phase 2: AES-256-GCM or AES-256 with SHA-256, forward secrecy group 20, 19 or 14, 1 hour"].join("\n");
 }
 export function freeVpnAddress(vpn: Vpn) {

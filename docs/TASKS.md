@@ -4,7 +4,9 @@ Updated 2026-12-30. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `finish-gaps` (on `main` at `f5afc0f`, not merged): [TV menus in the guest's language and writing to reception](GUEST_SERVICES.md#the-tv-in-the-guests-language), [orders sent to a till](GUEST_SERVICES.md#a-till), [802.1X](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), and [OSPF and BGP](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Two migrations and a new appliance image
+- [ ] `device-certificates` (not merged): [a certificate for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), [learned routes over IPsec](PROPERTY_NETWORK_AND_CASTING.md#over-an-ipsec-link), the room iPad in nine languages, and room status to Oracle Hospitality. No migration. Needs a new appliance image
+- [x] `ipv6-wpa3` (PR #49, merged): [IPv6](PROPERTY_NETWORK_AND_CASTING.md#ipv6) and WPA3 for device passwords
+- [x] `finish-gaps` (PR #48, merged): [TV menus in the guest's language and writing to reception](GUEST_SERVICES.md#the-tv-in-the-guests-language), [orders sent to a till](GUEST_SERVICES.md#a-till), [802.1X](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), and [OSPF and BGP](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Two migrations and a new appliance image
 - [x] `close-gaps` (PR #47, merged; its image passed the boot test on 2026-12-30): [kitchen printers, housekeeping on the TV, photos for a group, news and a speed test from the TV](GUEST_SERVICES.md), and [names, VPNs and protection in firewall policies](SECURITY_GATEWAY.md#names-vpns-and-protection-in-a-policy). It also lets a locked film open with the remote. Two migrations. Needs a new appliance image. Still to try with a real receipt printer and property system
 - [x] `guest-bill` (PR #46, merged; its image passed the boot test on 2026-12-30): [the bill and check-out on the TV, minibar, questions and automatic messages](GUEST_SERVICES.md), [warranties and a handover document](CONSOLE.md), and a world clock. It also fixes guests losing TV services on their last day. Two migrations. Needs a new appliance image. Still to try with a real property system
 - [x] `policy-objects` (PR #45, merged; its image passed the boot test on 2026-12-30): [zones, service groups, hours and temporary access](SECURITY_GATEWAY.md#zones-hours-and-temporary-access) for firewall policies, and [offers on the TV with counts](CONSOLE.md#announcements-and-offers). One migration. Needs a new appliance image
@@ -29,7 +31,7 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 ## Before deploying
 
 - [ ] Print a test and a real order on each receipt printer model. Pull the paper out and see the order wait, then print
-- [ ] Turn on room status for one FIAS hotel, mark one room, and see it change in the property system
+- [ ] Turn on room status for one FIAS and one Oracle hotel, mark one room, and see it change in the property system
 - [ ] On each switch brand you use, take a guest VLAN off one access point's socket at a quiet hour. See it named under **Switches and access points**, then added back. If the switch shows **Not known**, it does not offer the standard VLAN list
 - [ ] After four weeks at the first hotels, compare **What fills up next** with the provider's own graphs
 - [ ] Make a harmless network change at one hotel and see **Nothing got worse** half an hour later. Then break guest Wi-Fi on purpose at a quiet hour, and see it put back
@@ -176,7 +178,8 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] Try LACP with a real switch, and multicast with real TVs and a switch that uses IGMP snooping
 - [ ] Passpoint sign-in
 - [x] WPA3 for room passwords (`ipv6-wpa3`)
-- [ ] A certificate for each device (EAP-TLS)
+- [x] A certificate for each device (EAP-TLS), and routes learned over IPsec links (`device-certificates`)
+- [ ] Install a device certificate on a real iPhone, Android phone and Windows computer, and swap routes with a real cloud over IPsec
 - [ ] Try WPA3 room passwords on a real access point, and IPv6 with a real provider
 - [ ] Try 802.1X on a real access point and switch, OSPF and BGP with another maker's router, and the till link with a real till
 - [x] [A spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device) (`paired-devices`)

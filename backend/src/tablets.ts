@@ -9,9 +9,11 @@ import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { requirePermission } from "./auth.js";
 import { fromGuestWifi } from "./guest-network.js";
+import { languageOf } from "./guest-services/language.js";
 import { occupied } from "./guest-services/occupied.js";
 import { cancelOrder, isOpen, orderCommand, placeOrder, roomOrders, takeBack, type Money } from "./guest-services/orders.js";
 import { setWake, validWakeTime } from "./guest-services/wake.js";
+import { TV_LANGUAGES } from "./tv/schema.js";
 import { control, roomControls, scene, temperature } from "./room-controls.js";
 
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
@@ -57,6 +59,12 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
   const commands = new AttemptLimiter(60, 60_000);
   const readHotel = sharedRead(async () => db.hotelLandingPage.findFirst({ select: { hotelName: true, heroImageUrl: true,
       backgroundImageUrl: true, weatherDisplay: true, pairingSiteHost: true } }));
+  /** What the room's TV speaks, so an iPad beside it says the same. Never a reason for the iPad to stop working. */
+  const readClasses = sharedRead(async () => db.tvClass.findMany({ select: { id: true, isDefault: true, published: true } }));
+  const spoken = async (tvClassId: string | null) => {
+    const live = (await readClasses().catch(() => [])).filter((c) => c.published), own = live.find((c) => c.id === tvClassId) ?? live.find((c) => c.isDefault);
+    return (own?.published as { language?: string } | undefined)?.language;
+  };
   const readCatalog = sharedRead(async () => {
     return Promise.all([
       readPolicy(db), app.localInfo.snapshot(),
@@ -188,7 +196,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
       await db.roomTablet.updateMany({ where: { tokenHash }, data: { lastSeen: new Date() } });
     }
     const hotel = await readHotel();
-    const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl };
+    const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl, language: await spoken(room.tvClassId) };
     if (!occupied(room)) return { ...base, stay: null };
     const [hardware, [policy, info, menus, services, announcements, groups, channels], requests, options, orders, cash] = await Promise.all([
       controls.snapshot(room.roomNumber), readCatalog(),
@@ -203,7 +211,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
     const allowed = pub?.lineup ? new Set(pub.lineup.channelIds) : null;
     const weather = info.weather?.now;
     const ssid = process.env.TABLET_WIFI_SSID;
-    return { ...base, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: ring(current.room.wakeUpCall),
+    return { ...base, language: TV_LANGUAGES.find((l) => l === languageOf(room.guestLanguage)) ?? base.language, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: ring(current.room.wakeUpCall),
       requests, requestOptions: options.map(o => o.title), orders, currency: cash.currency, hardware,
       menus: menus.map(m => ({ ...m, open: isOpen(m, new Date()) })), services, features,
       channels: channels.filter(c => (!allowed || allowed.has(c.id)) && (c.kind === "TV" ? features.tv : features.radio)).map(({id,...c})=>c),

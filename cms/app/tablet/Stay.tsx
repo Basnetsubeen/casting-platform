@@ -2,6 +2,7 @@
 
 import { Dining, money, ORDER_STATE, type Menu, type Order } from "./Dining";
 import { useEffect, useRef, useState } from "react";
+import { choose, chosen, LANGUAGES, nameOf, speak, t, tag } from "./language";
 import {
   AlarmClock,
   Blinds,
@@ -16,6 +17,7 @@ import {
   ConciergeBell,
   DoorClosed,
   Fan,
+  Languages,
   Play,
   Lightbulb,
   Minus,
@@ -59,6 +61,8 @@ export type Hardware = {
   tv: { on: boolean; title: string; muted: boolean; paused?: boolean; volume?: number | null; channel: number | null } | null;
 };
 export type Snapshot = {
+  /** From the guest's booking, or the hotel's own. */
+  language?: string | null;
   requestOptions?: string[];
   room: string;
   guest: string | null;
@@ -105,8 +109,8 @@ const nav = [
   ["Hotel", ConciergeBell],
   ["Requests", ClipboardList],
 ] as const;
-const formatClock = (date: Date) => date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const timeLabel = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const formatClock = (date: Date) => date.toLocaleTimeString(tag(), { hour: "2-digit", minute: "2-digit" });
+const timeLabel = (at: string) => new Date(at).toLocaleTimeString(tag(), { hour: "2-digit", minute: "2-digit" });
 const escapeWifi = (s: string) => s.replace(/[\\;,:"]/g, (c) => "\\" + c);
 
 /** Same rule as tv-landing/src/utils/pairUrl.ts: a bare IP address or localhost has no certificate. */
@@ -119,6 +123,8 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
   dispatch: (command: object) => Promise<void>;
   demo?: boolean;
 }) {
+  const [own, setOwn] = useState(() => chosen(data.stay)), language = speak(own ?? data.language);
+  useEffect(() => { document.documentElement.lang = language; }, [language]);
   const [tab, setTab] = useState<string>("My room");
   const [running, setRunning] = useState(false);
   const [slot, setSlot] = useState<Slot>("morning");
@@ -194,7 +200,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
       await refresh();
       return true;
     } catch (e) {
-      setNotice((e as Error).message);
+      setNotice(t((e as Error).message));
       await refresh();
       return false;
     } finally {
@@ -210,11 +216,11 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         disabled={busy}
         onClick={() =>
           placed
-            ? send({ type: "cancel", id: placed.id }, "Request cancelled")
-            : send({ type: "request", title }, "Request sent to the front desk")
+            ? send({ type: "cancel", id: placed.id }, t("Request cancelled"))
+            : send({ type: "request", title }, t("Request sent to the front desk"))
         }
       >
-        {placed ? "Cancel · " + title : title}
+        {placed ? t("Cancel") + " · " + t(title) : t(title)}
       </button>
     );
   }
@@ -224,10 +230,10 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
       <button
         key={name}
         disabled={busy || !hw?.scenes.find((s) => s.name === name)?.state}
-        onClick={() => send({ type: "scene", name }, name + " scene requested")}
+        onClick={() => send({ type: "scene", name }, t("{name} scene requested", { name: t(name) }))}
       >
         <Icon />
-        {name}
+        {t(name)}
       </button>
     );
   }
@@ -236,7 +242,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
     <div className="temperature">
       <button
         className="degree"
-        aria-label="Toggle temperature unit"
+        aria-label={t("Change between °C and °F")}
         disabled={!climate}
         onClick={() => setFahrenheit(!fahrenheit)}
       >
@@ -247,7 +253,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         {[-0.5, 0.5].map((step) => (
           <button
             key={step}
-            aria-label={step < 0 ? "Cooler" : "Warmer"}
+            aria-label={step < 0 ? t("Cooler") : t("Warmer")}
             disabled={busy || !climate || climate.temp + step < 18 || climate.temp + step > 26}
             onClick={() => climate && send({ type: "temperature", value: climate.temp + step })}
           >
@@ -269,8 +275,10 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
     } else sheet.current?.close();
   }, [screen]);
   const date = new Date(now);
+  // "22°C · Partly cloudy"
+  const weather = data.weather?.split(" · ").map((part) => t(part)).join(" · ");
   const greeting =
-    date.getHours() < 12 ? "Good morning" : date.getHours() < 18 ? "Good afternoon" : "Good evening";
+    date.getHours() < 12 ? t("Good morning") : date.getHours() < 18 ? t("Good afternoon") : t("Good evening");
   const alarm = data.wakeAt && Date.parse(data.wakeAt) > now ? timeLabel(data.wakeAt) : null;
   const curtain = hw?.shades.find((s) => s.name === "Curtain")?.state;
   const sheer = hw?.shades.find((s) => s.name === "Sheer")?.state;
@@ -281,23 +289,23 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         <Cast />
         <span>
           <small aria-live="polite">
-            {tv?.on ? tv.paused ? "Paused" : "Now playing" : "Room TV"}
-            {tv?.on && (tv.muted ? " · Muted" : tv.volume != null ? " · " + tv.volume + "%" : "")}
+            {tv?.on ? tv.paused ? t("Paused") : t("Now playing") : t("Room TV")}
+            {tv?.on && (tv.muted ? " · " + t("Muted") : tv.volume != null ? " · " + tv.volume + "%" : "")}
           </small>
-          {tv?.on ? tv.title : tv ? "TV off" : "Remote unavailable"}
+          {tv?.on ? tv.title : tv ? t("TV off") : t("Remote unavailable")}
         </span>
         <button
-          aria-label="TV power"
+          aria-label={t("TV power")}
           disabled={!tv || busy}
           aria-pressed={tv?.on}
-          onClick={() => send({ type: "tv", action: tv?.on ? "turn_off" : "turn_on" }, "TV power change requested")}
+          onClick={() => send({ type: "tv", action: tv?.on ? "turn_off" : "turn_on" }, t("TV power change requested"))}
         >
           <Power />
         </button>
       </div>
       <div className="remote-buttons">
         <button
-          aria-label="Mute"
+          aria-label={t("Mute")}
           disabled={!tv?.on || busy}
           aria-pressed={tv?.muted}
           onClick={() => send({ type: "mute", value: !tv?.muted })}
@@ -313,16 +321,16 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         ).map(([action, Icon]) => (
           <button
             key={action}
-            aria-label={action.replaceAll("_", " ")}
+            aria-label={action === "volume_up" ? t("Louder") : t("Quieter")}
             disabled={!tv?.on || busy}
-            onClick={() => send({ type: "tv", action }, action === "volume_up" ? "Volume up requested" : "Volume down requested")}
+            onClick={() => send({ type: "tv", action }, action === "volume_up" ? t("Volume up requested") : t("Volume down requested"))}
           >
             <Icon />
           </button>
         ))}
         {[-1, 1].map((step) => {
           const changeChannel = currentChannel >= 0;
-          const label = (step < 0 ? "Previous " : "Next ") + (changeChannel ? "channel" : "track");
+          const label = changeChannel ? (step < 0 ? t("Previous channel") : t("Next channel")) : step < 0 ? t("Previous track") : t("Next track");
           return (
             <button
               key={step}
@@ -343,9 +351,9 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
           );
         })}
         <button
-          aria-label="Play or pause"
+          aria-label={t("Play or pause")}
           disabled={!tv?.on || busy}
-          onClick={() => send({ type: "tv", action: "media_play_pause" }, "Playback change requested")}
+          onClick={() => send({ type: "tv", action: "media_play_pause" }, t("Playback change requested"))}
         >
           {tv?.paused ? <Play /> : <Pause />}
         </button>
@@ -354,21 +362,21 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
   );
   const activity = (
     <>
-      {!data.requests.length && !data.orders?.length && <p>Requests you send to the hotel will appear here.</p>}
+      {!data.requests.length && !data.orders?.length && <p>{t("Requests you send to the hotel will appear here.")}</p>}
       {data.orders?.map((o) => (
         <article className="activity" key={o.id}>
           {o.state === "DELIVERED" ? <Check /> : <Utensils />}
           <div>
             <h3>{o.lines.map((l) => (l.qty > 1 ? l.qty + " × " : "") + l.name).join(", ")}</h3>
             <p>
-              {o.minibar ? "On your room bill" : ORDER_STATE[o.state]}
-              {["NEW", "PREPARING"].includes(o.state) && ", ready about " + timeLabel(o.dueAt)}. {money(o.totalCents, o.currency)}
-              {o.state === "CANCELLED" ? ", not charged." : " on the room bill."}
+              {o.minibar ? t("On your room bill") : t(ORDER_STATE[o.state])}
+              {["NEW", "PREPARING"].includes(o.state) && t(", ready about {time}", { time: timeLabel(o.dueAt) })} · {money(o.totalCents, o.currency)}
+              {o.state === "CANCELLED" && " · " + t("Not charged")}
             </p>
           </div>
           {o.state === "NEW" && (
-            <button aria-label={"Cancel order " + o.number} disabled={busy} onClick={() => send({ type: "cancel-order", id: o.id }, "Order cancelled")}>
-              Cancel
+            <button aria-label={t("Cancel order {n}", { n: o.number })} disabled={busy} onClick={() => send({ type: "cancel-order", id: o.id }, t("Order cancelled"))}>
+              {t("Cancel")}
             </button>
           )}
         </article>
@@ -377,18 +385,18 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         <article className="activity" key={r.id}>
           {r.doneAt ? <Check /> : <Clock3 />}
           <div>
-            <h3>{r.title}</h3>
+            <h3>{t(r.title)}</h3>
             <p>
-              Sent {timeLabel(r.createdAt)} · {r.doneAt ? "Completed " + timeLabel(r.doneAt) : "Waiting for staff"}
+              {t("Sent {time}", { time: timeLabel(r.createdAt) })} · {r.doneAt ? t("Completed {time}", { time: timeLabel(r.doneAt) }) : t("Waiting for staff")}
             </p>
           </div>
           {!r.doneAt && (
             <button
-              aria-label={"Cancel " + r.title}
+              aria-label={t("Cancel") + " · " + t(r.title)}
               disabled={busy}
-              onClick={() => send({ type: "cancel", id: r.id }, "Request cancelled")}
+              onClick={() => send({ type: "cancel", id: r.id }, t("Request cancelled"))}
             >
-              Cancel
+              {t("Cancel")}
             </button>
           )}
         </article>
@@ -397,8 +405,8 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
   );
   return (
     <main className="suite">
-      <nav className="rail" aria-label="Guest services">
-        <button className="home-mark" aria-label="Return to my room" onClick={() => setTab("My room")}>
+      <nav className="rail" aria-label={t("Guest services")}>
+        <button className="home-mark" aria-label={t("Return to my room")} onClick={() => setTab("My room")}>
         <svg
           className="monogram"
           aria-hidden="true"
@@ -418,47 +426,50 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         </button>
         <div className="rail-nav">
           {nav.map(([name, Icon]) => (
-            <button key={name} aria-label={name} aria-pressed={tab === name} onClick={() => setTab(name)}>
+            <button key={name} aria-label={t(name)} aria-pressed={tab === name} onClick={() => setTab(name)}>
               <Icon />
-              {name}
+              {t(name)}
               {name === "Requests" && pending.length > 0 && <b>{pending.length}</b>}
             </button>
           ))}
         </div>
         <button className="bedside" onClick={() => open("Bedside clock")}>
           <Moon />
-          Bedside
+          {t("Bedside")}
         </button>
       </nav>
       <div className="canvas">
         <header className="mast">
           <div>
             <div className="eyebrow">
-              {data.hotel} <i /> Room {data.room}
+              {data.hotel} <i /> {t("Room {room}", { room: data.room })}
             </div>
             <h1>
               {tab === "My room"
                 ? greeting + (data.guest ? ", " + data.guest : "")
                 : tab === "Hotel"
-                  ? "At the hotel"
+                  ? t("At the hotel")
                   : tab === "Requests"
-                    ? "Your requests"
-                    : "Watch & listen"}
+                    ? t("Your requests")
+                    : t("Watch & listen")}
             </h1>
           </div>
           <div className="utilities">
-            <button className="weather" aria-label="Local information" onClick={() => open("Local information")}>
+            <button className="weather" aria-label={t("Local information")} onClick={() => open("Local information")}>
               {data.weather && (
                 <>
                   <CloudSun />
-                  {data.weather}
+                  {weather}
                 </>
               )}
             </button>
-            <button aria-label="Bedside clock" onClick={() => open("Bedside clock")}>
+            <button aria-label={t("Bedside clock")} onClick={() => open("Bedside clock")}>
               {formatClock(date)}
             </button>
-            <button className="round" aria-label="Wi-Fi" onClick={() => open("Wi-Fi")}>
+            <button className="round" aria-label={t("Language")} onClick={() => open("Language")}>
+              <Languages />
+            </button>
+            <button className="round" aria-label={t("Wi-Fi")} onClick={() => open("Wi-Fi")}>
               <Wifi />
             </button>
           </div>
@@ -468,36 +479,36 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
             <div className="room-grid">
               <div className="stage">
                 <RoomMap lights={hw?.lights ?? []} tv={tv?.on} shade={curtain} sheer={sheer} open={open}
-                  busy={busy} toggleLamp={(name, on) => send({type: "light", name, on}, name + " change requested")} />
+                  busy={busy} toggleLamp={(name, on) => send({type: "light", name, on}, t("{name} change requested", { name: t(name) }))} />
               </div>
               <section className="comfort panel">
-                <button className="climate-label" onClick={() => open("Climate")} aria-label="Climate">
+                <button className="climate-label" onClick={() => open("Climate")} aria-label={t("Climate")}>
                   <Snowflake />
-                  Climate<span>{climate?.mode ?? "Unavailable"}</span>
+                  {t("Climate")}<span>{t(climate?.mode ?? "Unavailable")}</span>
                   <ChevronRight />
                 </button>
                 {climate && temperature}
                 <div className="settings">
                   <button onClick={() => open("Lighting")}>
                     <Lightbulb />
-                    Lighting
+                    {t("Lighting")}
                     <small className="lamp-count">
                       {hw?.lights.some((l) => l.state)
-                        ? count + " on"
+                        ? t("{n} on", { n: count })
                         : hw?.scenes.some((s) => s.state)
-                          ? "Scenes"
-                          : "Unavailable"}
+                          ? t("Scenes")
+                          : t("Unavailable")}
                     </small>
                     <ChevronRight />
                   </button>
                   <button onClick={() => open("Shades")}>
                     <Blinds />
-                    Shades<small>{curtain || sheer || "Unavailable"}</small>
+                    {t("Shades")}<small>{t(curtain || sheer || "Unavailable")}</small>
                     <ChevronRight />
                   </button>
-                  <button aria-label="Wake-up alarm" onClick={() => open("Wake-up alarm")}>
+                  <button aria-label={t("Wake-up alarm")} onClick={() => open("Wake-up alarm")}>
                     <AlarmClock />
-                    Wake-up<small>{alarm || "Off"}</small>
+                    {t("Wake-up")}<small>{alarm || t("Off")}</small>
                     <ChevronRight />
                   </button>
                   <button
@@ -507,12 +518,12 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                     onClick={() =>
                       send(
                         { type: "privacy", value: !data.privacy },
-                        data.privacy ? "Privacy off" : "Do not disturb shown at the front desk",
+                        data.privacy ? t("Privacy off") : t("Do not disturb shown at the front desk"),
                       )
                     }
                   >
                     <DoorClosed />
-                    Do not disturb
+                    {t("Do not disturb")}
                     <span className="toggle" />
                   </button>
                 </div>
@@ -520,8 +531,8 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
             </div>
             <section className="routine-strip">
               <div className="line">
-                <h2>Routines</h2>
-                <small>Tap to customise or run</small>
+                <h2>{t("Routines")}</h2>
+                <small>{t("Tap to customise or run")}</small>
               </div>
               <div className="routines">
                 {slots.map((k) => {
@@ -529,7 +540,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                   return (
                     <button
                       className={k}
-                      aria-label={name}
+                      aria-label={t(name)}
                       key={k}
                       onClick={() => {
                         setSlot(k);
@@ -538,8 +549,8 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                     >
                       <Icon />
                       <span>
-                        {name}
-                        {data.routines?.[k] && <small>Custom</small>}
+                        {t(name)}
+                        {data.routines?.[k] && <small>{t("Custom")}</small>}
                       </span>
                       <ChevronRight />
                     </button>
@@ -555,25 +566,25 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
               {remote}
               {data.features?.cast!==false && <button className="cast" onClick={() => open("Connect your phone")}>
                 <Cast />
-                Cast or AirPlay
+                {t("Cast or AirPlay")}
                 <ArrowUpRight />
               </button>}
             </section>
             {(data.features?.tv !== false || data.features.radio) && <section className="panel guide">
               <div className="line">
-                <h2>{data.features?.tv === false ? "Radio" : data.features?.radio === false ? "Live TV" : "TV & radio"}</h2>
+                <h2>{data.features?.tv === false ? t("Radio") : data.features?.radio === false ? t("Live TV") : t("TV & radio")}</h2>
                 <AudioLines />
               </div>
               <input
-                aria-label="Search channels"
+                aria-label={t("Search channels")}
                 type="search"
-                placeholder="Find a channel by name or number"
+                placeholder={t("Find a channel by name or number")}
                 value={query}
                 onChange={(e) => search(e.target.value)}
               />
               {!data.channels.some((c) =>
                 (c.number + " " + c.name).toLowerCase().includes(query.toLowerCase()),
-              ) && <p>{query ? "No matching channels." : "No channels are currently listed."}</p>}
+              ) && <p>{query ? t("No matching channels.") : t("No channels are currently listed.")}</p>}
               {data.channels
                 .filter((c) => (c.number + " " + c.name).toLowerCase().includes(query.toLowerCase()))
                 .map((c) => (
@@ -581,10 +592,10 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                     key={c.number}
                     aria-pressed={tv?.channel === c.number}
                     disabled={busy || !canTune(c.number)}
-                    onClick={() => send({ type: "channel", number: c.number }, "Channel requested")}
+                    onClick={() => send({ type: "channel", number: c.number }, t("Channel requested"))}
                   >
                     {c.kind === "RADIO" ? <Radio /> : <Tv />} {c.number} · {c.name}
-                    {canTune(c.number) ? <ChevronRight /> : <small>{tv ? "On TV only" : "TV unavailable"}</small>}
+                    {canTune(c.number) ? <ChevronRight /> : <small>{tv ? t("On TV only") : t("TV unavailable")}</small>}
                   </button>
                 ))}
             </section>}
@@ -596,7 +607,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
               {directory.map(([name, Icon]) => (
                 <button key={name} onClick={() => open(name)}>
                   <Icon />
-                  {name}
+                  {t(name)}
                   <ArrowUpRight />
                 </button>
               ))}
@@ -606,9 +617,9 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                 <img alt="" src={data.image} />
               )}
               <div>
-                <h2>Hotel updates</h2>
+                <h2>{t("Hotel updates")}</h2>
                 {!data.announcements.length && (
-                  <p>Need advice or local recommendations? Our concierge can help.</p>
+                  <p>{t("Need advice or local recommendations? Our concierge can help.")}</p>
                 )}
                 {data.announcements.map((a, i) => (
                   <article key={i}>
@@ -624,12 +635,12 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         {tab === "Requests" && (
           <>
             <div className="line">
-              <h2>{pending.length} pending</h2>
+              <h2>{t("{n} pending", { n: pending.length })}</h2>
               <button className="primary" onClick={() => open("New request")}>
-                New request <Plus />
+                {t("New request")} <Plus />
               </button>
             </div>
-            {data.privacy && <p>Do not disturb is on. Staff can see your privacy preference.</p>}
+            {data.privacy && <p>{t("Do not disturb is on. Staff can see your privacy preference.")}</p>}
             <section className="panel log">{activity}</section>
           </>
         )}
@@ -637,7 +648,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
       <dialog
         className={screen === "Bedside clock" ? "room-sheet clock" : "room-sheet"}
         ref={sheet}
-        aria-label={screen}
+        aria-label={t(screen)}
         onCancel={(e) => {
           e.preventDefault();
           if (!ringing && !running) open("");
@@ -648,39 +659,39 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
       >
         <section className="sheet">
           <div className="line">
-            <h2>{screen}</h2>
+            <h2>{t(screen)}</h2>
             {!ringing && (
-              <button className="round" aria-label="Close" disabled={running} onClick={() => open("")}>
+              <button className="round" aria-label={t("Close")} disabled={running} onClick={() => open("")}>
                 <X />
               </button>
             )}
           </div>
           {screen === "Bedside clock" && (
             <div className="clock-face">
-              <span>{date.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</span>
+              <span>{date.toLocaleDateString(tag(), { weekday: "long", month: "long", day: "numeric" })}</span>
               <strong>{formatClock(date)}</strong>
               <button onClick={() => open("Wake-up alarm")}>
                 <AlarmClock />
-                {alarm ? "Alarm · " + alarm : "Set alarm"}
+                {alarm ? t("Alarm") + " · " + alarm : t("Set alarm")}
               </button>
-              {alarm && <p className="clock-note">Keep the app open, connected and audible.</p>}
+              {alarm && <p className="clock-note">{t("Keep the app open, connected and audible.")}</p>}
             </div>
           )}
           {ringing && (
             <>
               <button className="primary" disabled={busy} onClick={() => send({ type: "alarm", at: null })}>
-                Dismiss alarm
+                {t("Dismiss alarm")}
               </button>
               <button
                 disabled={busy}
                 onClick={() =>
                   send(
                     { type: "alarm", at: new Date(Date.now() + 9 * 60000).toISOString() },
-                    "Snoozed for 9 minutes",
+                    t("Snoozed for 9 minutes"),
                   )
                 }
               >
-                Snooze 9 minutes
+                {t("Snooze 9 minutes")}
               </button>
             </>
           )}
@@ -707,26 +718,26 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                   setTab("Watch");
                 }}
               >
-                Browse channels <ChevronRight />
+                {t("Browse channels")} <ChevronRight />
               </button>
             </>
           )}
           {screen === "Lighting" && (
             <>
-              <h3>Scenes</h3>
+              <h3>{t("Scenes")}</h3>
               <div className="scenes">{Object.keys(sceneIcons).map(scene)}</div>
-              <h3>Individual lights</h3>
+              <h3>{t("Individual lights")}</h3>
               {hw?.lights.map((l) => (
                 <button
                   key={l.name}
-                  aria-label={l.name}
+                  aria-label={t(l.name)}
                   disabled={!l.state || busy}
                   aria-pressed={l.state === "on"}
                   onClick={() => send({ type: "light", name: l.name, on: l.state !== "on" })}
                 >
                   <Lightbulb />
-                  {l.name}
-                  <small>{l.state || "Unavailable"}</small>
+                  {t(l.name)}
+                  <small>{t(l.state || "Unavailable")}</small>
                 </button>
               ))}
             </>
@@ -736,16 +747,16 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
               {hw?.shades.map((s) => (
                 <article key={s.name}>
                   <h3>
-                    {s.name} · {s.state || "Unavailable"}
+                    {t(s.name)} · {t(s.state || "Unavailable")}
                   </h3>
                   <div className="segments">
-                    {["open", "stop", "close"].map((action) => (
+                    {([["open", "Open"], ["stop", "Stop"], ["close", "Close"]] as const).map(([action, label]) => (
                       <button
                         key={action}
                         disabled={!s.state || busy}
-                        onClick={() => send({ type: "shade", name: s.name, action }, s.name + " · " + action + " requested")}
+                        onClick={() => send({ type: "shade", name: s.name, action }, t("{name}: change requested", { name: t(s.name) }))}
                       >
-                        {action}
+                        {t(label)}
                       </button>
                     ))}
                   </div>
@@ -755,10 +766,10 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
           )}
           {screen === "Climate" && climate && (
               <>
-                <h3>Target temperature</h3>
+                <h3>{t("Target temperature")}</h3>
                 {temperature}
                 <h3>
-                  <SlidersHorizontal /> Mode
+                  <SlidersHorizontal /> {t("Mode")}
                 </h3>
                 <div className="segments">
                   {climate.modes.map((value) => (
@@ -768,12 +779,12 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                       aria-pressed={value === climate.mode}
                       onClick={() => send({ type: "mode", value })}
                     >
-                      {value}
+                      {t(value)}
                     </button>
                   ))}
                 </div>
                 <h3>
-                  <Fan /> Fan
+                  <Fan /> {t("Fan")}
                 </h3>
                 <div className="segments">
                   {climate.fans.map((value) => (
@@ -783,15 +794,21 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                       aria-pressed={value === climate.fan}
                       onClick={() => send({ type: "fan", value })}
                     >
-                      {value}
+                      {t(value)}
                     </button>
                   ))}
                 </div>
               </>
             )}
+          {screen === "Language" && LANGUAGES.map((l) => (
+            <button key={l} lang={l} aria-pressed={language === l} onClick={() => { choose(data.stay!, l); setOwn(l); open(""); }}>
+              {language === l && <Check />}
+              {nameOf(l)}
+            </button>
+          ))}
           {screen === "New request" && (
             <>
-              {data.privacy && <p>Do not disturb is on.</p>}
+              {data.privacy && <p>{t("Do not disturb is on.")}</p>}
               {(data.requestOptions ?? ["Housekeeping", "Fresh towels", "Water", "Front desk", "Concierge", "Dining assistance"]).map(
                 request,
               )}
@@ -815,21 +832,21 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                     ";;"
                   }
                 />
-                <p>Scan with your phone to connect.</p>
+                <p>{t("Scan with your phone to connect.")}</p>
               </>
             ) : (
-              <p>Contact the front desk for guest Wi-Fi access.</p>
+              <p>{t("Contact the front desk for guest Wi-Fi access.")}</p>
             ))}
           {screen === "Housekeeping" && (
             <>
-              {data.privacy && <p>Do not disturb is on.</p>}
+              {data.privacy && <p>{t("Do not disturb is on.")}</p>}
               {["Housekeeping", "Fresh towels", "Water"].map(request)}
             </>
           )}
           {screen === "Wake-up alarm" && (
             <>
-              <p>The alarm sounds on this iPad. Keep the app open, connected and audible.</p>
-              <input type="time" aria-label="Alarm time" value={time} onChange={(e) => setTime(e.target.value)} />
+              <p>{t("The alarm sounds on this iPad. Keep the app open, connected and audible.")}</p>
+              <input type="time" aria-label={t("Alarm time")} value={time} onChange={(e) => setTime(e.target.value)} />
               <button
                 className="primary"
                 disabled={!time || busy}
@@ -840,10 +857,10 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                   const at = new Date();
                   at.setHours(hour, minute, 0, 0);
                   if (+at <= Date.now()) at.setDate(at.getDate() + 1);
-                  if (await send({ type: "alarm", at: at.toISOString() }, "Alarm set")) open("");
+                  if (await send({ type: "alarm", at: at.toISOString() }, t("Alarm set"))) open("");
                 }}
               >
-                Set alarm
+                {t("Set alarm")}
               </button>
               {data.wakeAt && (
                 <button
@@ -851,18 +868,17 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
                     if (await send({ type: "alarm", at: null })) open("");
                   }}
                 >
-                  Cancel alarm
+                  {t("Cancel alarm")}
                 </button>
               )}
             </>
           )}
           {screen === "Connect your phone" && (
             <>
-              <h3>Cast from your phone</h3>
+              <h3>{t("Cast from your phone")}</h3>
               {demo && <p>This preview has no receiver. Pairing is available on a configured room TV.</p>}
               <p>
-                Connect to guest Wi-Fi and follow the pairing instructions on your room TV. Select Cast or AirPlay
-                where available.
+                {t("Connect to guest Wi-Fi and follow the pairing instructions on your room TV. Select Cast or AirPlay where available.")}
               </p>
               {data.pairingCode && data.pairingHost && (
                 <QRCodeSVG
@@ -910,10 +926,10 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
           )}
           {screen === "Local information" && (
             <>
-              <p>{data.weather}</p>
-              <button onClick={() => open("Wi-Fi")}>Guest Wi-Fi</button>
-              <button onClick={() => open("Wake-up alarm")}>Wake-up alarm</button>
-              {!!data.flights?.length && <h3>Departures</h3>}
+              <p>{weather}</p>
+              <button onClick={() => open("Wi-Fi")}>{t("Guest Wi-Fi")}</button>
+              <button onClick={() => open("Wake-up alarm")}>{t("Wake-up alarm")}</button>
+              {!!data.flights?.length && <h3>{t("Departures")}</h3>}
               {data.flights?.map((f, i) => (
                 <p key={i}>
                   {f.number} · {f.place} · {f.time}
@@ -925,12 +941,12 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
 
           {unavailable(screen) && (
             <>
-              <p>We can’t reach this control. Try again or ask the front desk for help.</p>
+              <p>{t("We can’t reach this control. Try again or ask the front desk for help.")}</p>
               <button disabled={busy} onClick={async () => {
                 setBusy(true);
                 try { await refresh(); } finally { setBusy(false); }
-              }}>{busy ? "Checking…" : "Check connection"}</button>
-              <button onClick={() => open("New request")}>Request help</button>
+              }}>{busy ? t("Checking…") : t("Check connection")}</button>
+              <button onClick={() => open("New request")}>{t("Request help")}</button>
             </>
           )}
           {notice && screen && (

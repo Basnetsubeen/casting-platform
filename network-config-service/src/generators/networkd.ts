@@ -144,7 +144,7 @@ function vpnFiles({ vpn }: PortsConfig): NetworkdFile[] {
 const tunnelFiles = ({ tunnels = [] }: PortsConfig): NetworkdFile[] =>
   tunnels.flatMap((t) => [
     { filename: `35-${ipsecName(t.id)}.netdev`, content: ["[NetDev]", "Name=" + ipsecName(t.id), "Kind=xfrm", "MTUBytes=1400", "", "[Xfrm]", "InterfaceId=" + (1000 + t.id), "Independent=yes", ""].join("\n") },
-    { filename: `35-${ipsecName(t.id)}.network`, content: ["[Match]", "Name=" + ipsecName(t.id), "", "[Network]", "LinkLocalAddressing=no", "IPForward=ipv4", ...t.networks.flatMap((v) => ["", "[Route]", "Destination=" + v, "Scope=link"]), ""].join("\n") },
+    { filename: `35-${ipsecName(t.id)}.network`, content: ["[Match]", "Name=" + ipsecName(t.id), "", "[Network]", "LinkLocalAddressing=no", "IPForward=ipv4", ...(t.inside ? ["Address=" + t.inside] : []), ...t.networks.flatMap((v) => ["", "[Route]", "Destination=" + v, "Scope=link"]), ""].join("\n") },
   ]);
 
 export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
