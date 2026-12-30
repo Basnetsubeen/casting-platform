@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { describeChanges } from "../src/describe.js";
 import { firstBootPlan } from "../src/gateway.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
-import { readBond, staleLinks } from "../src/bonds.js";
+import { readBond, rebuild, staleLinks } from "../src/bonds.js";
 import { checkPlan } from "../src/plan.js";
 import { DEFAULT_ZONE_CONFIG as zones, type PortsConfig } from "../src/types.js";
 
@@ -59,6 +59,13 @@ describe("joined ports", () => {
     expect(staleLinks(joined(), joined())).toEqual([]);
     expect(staleLinks(joined(), joined({ mode: "BACKUP" }))).toEqual([...vlans, "lag3"]);
     expect(staleLinks(joined(), plain())).toEqual([...vlans, "lag3"]);
+  });
+  it("starts only the ports a moved VLAN sits on again, and never an internet line", () => {
+    const moved = plain(); moved.ports[3] = { ...moved.ports[2], portId: "port4", interfaceName: "port4" }; moved.ports[2] = { ...plain().ports[3], portId: "port3", interfaceName: "port3" };
+    expect(rebuild(plain(), moved)).toEqual(["port4"]);
+    const line = plain(); line.ports[0].uplink = { ...line.ports[0].uplink!, tier: 2 };
+    expect(rebuild(plain(), line)).toEqual([]);
+    expect(rebuild(plain(), plain())).toEqual([]);
   });
 });
 

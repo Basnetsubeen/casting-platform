@@ -25,7 +25,7 @@ start() { /lib/systemd/systemd-networkd >>/log 2>&1 & }
 apply() {
   rm -f $N/10-* $N/15-* $N/20-*; cp /j/$1/*.net* $N/; networkctl reload
   while read -r link; do [ -e /sys/class/net/$link ] && networkctl delete $link; done < /j/$1/delete
-  restart
+  [ "$1" = moved ] || restart
 }
 mkdir -p $N /run/systemd/netif /run/dbus; cp /j/alone/*.net* $N/; dbus-daemon --system --fork
 # Without a device manager, networkd only sets ports up when /sys is read-only, as in a container.
@@ -43,4 +43,7 @@ $S ip link set s3 down; sleep 0.4; ok "the spare cable takes over" reaches; $S i
 networkctl delete lag3; restart; ok "a half-finished change is undone" reaches
 switch single; apply again; ok "the VLAN goes back to one port" reaches
 ok "nothing is left behind" '[ ! -e /sys/class/net/lag3 ] && ip -o link show vlan120 | grep -q "vlan120@port3"'
+$S ip link del v120; $S ip link add link s4 name v120 type vlan id 120; $S ip addr add 10.20.120.2/24 dev v120; $S ip link set v120 up
+apply moved; networkctl reconfigure $(cat /j/moved/rebuild); ok "the VLAN moves to another port without starting networkd again" reaches
+ok "it sits on the other port" 'ip -o link show vlan120 | grep -q "vlan120@port4"'
 [ $FAILED = 0 ] && echo ALL-PASS || { tail -30 /log; exit 1; }

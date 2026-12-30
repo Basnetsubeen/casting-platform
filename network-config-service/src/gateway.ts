@@ -1,6 +1,6 @@
 import { describeChanges } from "./describe.js";
 import { leases, Uplinks } from "./uplinks.js";
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { resolve4, resolve6 } from "node:dns/promises";
@@ -9,7 +9,7 @@ import { z } from "zod";
 import { readMulticast } from "./multicast.js";
 import { readGuestCheck } from "./guest-check.js";
 import { askPair, type PairStatus } from "./pair.js";
-import { joinedLinks, staleLinks } from "./bonds.js";
+import { joinedLinks, rebuild, staleLinks } from "./bonds.js";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
 import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
@@ -425,7 +425,7 @@ export class Gateway {
       const stale = staleLinks(old, next);
       for (const link of stale)
         if (await fs.access("/sys/class/net/" + link).then(() => true, () => false)) await this.runner.run("networkctl", ["delete", link]);
-      const links = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
+      const links = rebuild(old, next).filter((link) => existsSync("/sys/class/net/" + link));
       const bonds = (c: PortsConfig) => c.ports.map((p) => p.bond);
       // After a reload networkd can still point a port at a joined link that was deleted, so it has to start again.
       if (!isDeepStrictEqual(bonds(old), bonds(next))) await this.runner.run("systemctl", ["restart", "systemd-networkd.service"]);

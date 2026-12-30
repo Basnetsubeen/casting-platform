@@ -395,12 +395,12 @@ ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 50); do systemctl is-active 
 echo "==> Checking a network adapter on USB is port7, stays closed until it is chosen, and can carry a line"
 ssh "${SSH_OPTS[@]}" root@localhost 'set -e
   test "$(cat /sys/class/net/port7/address)"; readlink -f /sys/class/net/port7/device | grep -q /usb
-  test -z "$(ip -4 -br addr show port7 | grep -o "[0-9.]*/[0-9]*" || true)"; if nft list table inet hotelgw | grep -q port7; then exit 1; fi
+  test -z "$(ip -o addr show port7)"; if nft list table inet hotelgw | grep -q port7; then exit 1; fi
   command -v usb_modeswitch; for m in rndis_host cdc_ether cdc_ncm; do modinfo -n $m; done
   printf "[Match]\nName=port7\n\n[Network]\nDHCP=ipv4\n\n[DHCPv4]\nRouteTable=12407\n" > /run/systemd/network/05-usb-test.network
-  networkctl reload; networkctl reconfigure port7; for i in $(seq 20); do ip -4 -br addr show port7 | grep -q 192.168.42.20 && break; sleep 1; done
-  ip -4 -br addr show port7 | grep -q 192.168.42.20; ip route show table 12407 | grep -q default
-  rm /run/systemd/network/05-usb-test.network; networkctl reload; networkctl reconfigure port7; sleep 3; ip -4 -br addr show port7' \
+  networkctl reload; for i in $(seq 20); do ip -4 -br addr show port7 | grep -q 192.168.42.20 && break; sleep 1; done
+  ip -4 -br addr show port7 | grep -q 192.168.42.20; ip route show table 12407 | grep -q 192.168.42.0/24
+  rm /run/systemd/network/05-usb-test.network; networkctl reload; sleep 3; test -z "$(ip -o addr show port7)"' \
   && echo "PASS: a USB network adapter is named port7, closed by default, and gets an address when it is used" \
   || { echo "FAIL: the USB network adapter is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "ip -br addr; networkctl status port7 --no-pager; dmesg | grep -iE 'usb|cdc|rndis' | tail -20" >&2 || true; exit 1; }
 

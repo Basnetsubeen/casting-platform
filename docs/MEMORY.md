@@ -99,6 +99,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - After changing the gateway rules run `network-config-service/test/enterprise.sh`. It checks them on a real kernel in 30 seconds.
 - `portal-service` and `security-service` share `/var/lib/guest-names`. Safe search on guest networks needs that folder in both.
 - After changing guest speed rules run `portal-service/test/shaping.sh`. After changing the firewall run `security-service/test/packets.sh` with each of `fence`, `apps`, `threats`, `tls` and `files`, one at a time. On a Mac set `DOCKER_DEFAULT_PLATFORM=linux/arm64`.
+- Never run `networkctl reload` and then `networkctl reconfigure` on an internet line. With networkd 252, in a virtual machine whose DHCP server answers at once, the line had no address after 6 of 15 tries. Reload alone starts every port whose file changed.
 - `port7` is the phone or modem on USB. It comes and goes, so never count it with the six ports, and keep its line in the plan while it is unplugged. Whatever compares or counts ports must leave it out.
 - `casting-backup` checks each port's interface by itself. A new kind of interface has to be added there too, or every backup at that hotel fails.
 - Never build or run the security engine drill on a laptop with 4 GB for Docker: it stopped other containers on 2026-12-30. Push to a `drill/…` branch and `.github/workflows/drills.yml` runs it on GitHub. It counts only when the last line is `ALL-PASS`.
@@ -167,7 +168,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
-- 2026-12-31: Added backup internet over USB, and fixed backups at hotels with a PPPoE line (`usb-backup`).
+- 2026-12-31: Added backup internet over USB, fixed backups at hotels with a PPPoE line, and stopped network changes from restarting every internet line (`usb-backup`).
 - 2026-12-30: Added device certificates, routes over IPsec, the iPad's languages and room status to Oracle (`device-certificates`).
 - 2026-12-30: Added IPv6 and WPA3 for device passwords (`ipv6-wpa3`).
 - 2026-12-26: Added networks missing on switches and the capacity forecast.

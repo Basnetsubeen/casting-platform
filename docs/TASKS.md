@@ -4,7 +4,7 @@ Updated 2026-12-31. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `usb-backup` (not merged): [backup internet over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb) from an Android phone or a USB modem. It also fixes backups, which failed at every hotel with a PPPoE line. No migration. Needs a new appliance image. Update the hub first
+- [ ] `usb-backup` (not merged): [backup internet over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb) from an Android phone or a USB modem. It also fixes backups, which failed at every hotel with a PPPoE line, and network changes, which restarted every internet line and could leave one without an address. No migration. Needs a new appliance image. Update the hub first
 - [x] `device-certificates` (PR #50, merged; its image passed the boot test on 2026-12-31): [a certificate for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), [learned routes over IPsec](PROPERTY_NETWORK_AND_CASTING.md#over-an-ipsec-link), the room iPad in nine languages, and room status to Oracle Hospitality. No migration. Needs a new appliance image
 - [x] `ipv6-wpa3` (PR #49, merged): [IPv6](PROPERTY_NETWORK_AND_CASTING.md#ipv6) and WPA3 for device passwords
 - [x] `finish-gaps` (PR #48, merged): [TV menus in the guest's language and writing to reception](GUEST_SERVICES.md#the-tv-in-the-guests-language), [orders sent to a till](GUEST_SERVICES.md#a-till), [802.1X](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), and [OSPF and BGP](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Two migrations and a new appliance image
