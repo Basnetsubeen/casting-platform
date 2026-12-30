@@ -7,6 +7,7 @@ import { usePoll } from "../console/bits";
 import { Panel, Table } from "../gateway/kit";
 import Said from "../Said";
 import KitchenPrinters from "./KitchenPrinters";
+import Till from "./Till";
 import { money, when } from "../wifi/shared";
 import s from "./rooms.module.css";
 
@@ -63,6 +64,7 @@ export default function Orders() {
         </article>; })}
       </section>; })}</div>
     <KitchenPrinters />
+    <Till />
     <Panel title="Finished in the last 7 days" note={<>A delivered order goes on the room bill. If the property system refuses it, it waits under <Link href="/gateway/charges">Room charges</Link>.</>} action={<input className="input" type="search" aria-label="Room number" placeholder="Room number" value={find} onChange={(e) => setFind(e.target.value)} />}>
       <Table head={["Order", "Room", "Dishes", "Total", "Ordered", "Result"]} empty={find ? "No orders for this room." : "Nothing yet. Turn on ordering for a menu under Hotel menus."}>{closed.slice(0, 200).map((o) => <tr key={o.id} style={{ cursor: "default" }}>
         <td>{o.number}</td><td><strong>{o.room}</strong></td><td style={{ whiteSpace: "normal" }}>{dishes(o)}</td><td className="cx-num">{money(o.totalCents, o.currency)}</td><td>{when(o.createdAt)}</td>

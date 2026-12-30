@@ -1,11 +1,14 @@
+import { createHmac } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerDeviceTasks, TaskRunner } from "../src/device-tasks.js";
 import { registerGuestMessages } from "../src/guest-services/messages.js";
 import { NotPrinted, registerKitchen } from "../src/guest-services/kitchen.js";
+import { registerTill, tillHas } from "../src/guest-services/till.js";
 import { registerOrders } from "../src/guest-services/orders.js";
 import { registerTvRoom } from "../src/guest-services/room-state.js";
 import { hashToken } from "../src/guest-services/token.js";
+import { Answered } from "../src/public-post.js";
 import { registerScreens } from "../src/screens.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -23,7 +26,8 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     sent.push(path);
     return answer;
   };
-  let runner: TaskRunner, kitchen: ReturnType<typeof registerKitchen>, clock = 0;
+  let runner: TaskRunner, kitchen: ReturnType<typeof registerKitchen>, till: ReturnType<typeof registerTill>, clock = 0;
+  let rung: { body: Record<string, unknown>; headers: Record<string, string> }[] = [], deaf: Error | null = null;
   let paper: string[] = [], jam: NotPrinted | null = null;
   const req = (method: string, path: string, payload?: object, headers = desk) => t.app.inject({ method: method as "GET", url: path, headers, payload });
   const tv = (command: object, stay = room.stayId) => req("POST", "/api/tv/room/actions", { stay, command }, { "x-room-tv": token });
@@ -34,7 +38,8 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     db = new PrismaClient({ datasourceUrl: url });
     t = await buildTestApp((app) => {
       app.decorate("media", { items: async () => [{ id: "pic", type: "IMAGE", isActive: true, uploaded: true }, { id: "song", type: "AUDIO", isActive: true, uploaded: true }] } as never);
-      registerOrders(app, db, async () => ({ currency: "AUD", posts }));
+      till = registerTill(app, db, async (_to, body, over) => { if (deaf) throw deaf; rung.push({ body: body as never, headers: over!.headers as never }); }, () => Date.now() + clock);
+      registerOrders(app, db, async () => ({ currency: "AUD", posts }), (o) => till.bills(o));
       kitchen = registerKitchen(app, db, async (_to, data) => { if (jam) throw jam; paper.push(data.toString("latin1")); }, () => Date.now() + clock);
       registerTvRoom(app, db, async () => ({ currency: "AUD", posts }));
       registerGuestMessages(app, db);
@@ -97,6 +102,52 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     jam = null; await kitchen.round();
     expect(paper.length).toBe(4);
     await db.siteConfig.deleteMany({ where: { id: "kitchen-printers" } }); clock = 0;
+  });
+
+  it("hands each order to the till once, signed, and never bills what the till bills", async () => {
+    const admin = bearer((await t.tokenFor("ADMINISTRATOR")).token), order = async () => { expect((await tv({ type: "order", lines: [{ id: club, qty: 2 }], note: "No onion", totalCents: 3700 })).statusCode).toBe(200); return db.roomOrder.findFirstOrThrow({ where: { roomId: room.id }, orderBy: { number: "desc" } }); };
+    const step = (id: string, state: string) => req("POST", `/api/ops/orders/${id}/state`, { state }), charges = () => db.wifiCharge.findMany({ where: { roomNumber: tag }, orderBy: { createdAt: "asc" } });
+    await db.menuItemEntry.update({ where: { id: club }, data: { tillCode: "4711" } });
+    const setup = { on: true, address: "https://till.example.com/orders?key=abc", bills: "till" };
+    expect((await req("PUT", "/api/ops/till", setup, editor)).statusCode).toBe(403);
+    expect((await req("PUT", "/api/ops/till", { ...setup, address: "http://till.example.com" }, admin)).statusCode).toBe(400);
+    const { secret } = (await req("PUT", "/api/ops/till", setup, admin)).json();
+    expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // Neither the secret nor the key in the address is shown again.
+    expect((await req("GET", "/api/ops/till")).body).not.toMatch(new RegExp(secret + "|abc"));
+    expect((await req("PUT", "/api/ops/till", { on: true, bills: "till" }, admin)).json()).toEqual({ secret: null });
+
+    const one = await order(); await till.round(); await till.round();
+    expect(rung).toHaveLength(1);
+    expect(rung[0].body).toMatchObject({ event: "order.placed", order: { id: one.id, number: one.number, room: tag, note: "No onion", currency: "AUD", total: 3700, bill: "till", lines: [{ code: "4711", name: "Club", quantity: 2, price: 1850 }] } });
+    expect(JSON.stringify(rung[0].body)).not.toContain("Ada");
+    const [, at, sum] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(rung[0].headers["x-signature"])!;
+    expect(createHmac("sha256", secret).update(at + "." + JSON.stringify(rung[0].body)).digest("hex")).toBe(sum);
+    expect(rung[0].headers["idempotency-key"]).toBe(one.id + ":placed");
+    await step(one.id, "DELIVERED");
+    expect(await charges()).toEqual([]);
+
+    // No answer: it may have the order or not, so a cancellation is sent as well and a delivery waits for staff.
+    deaf = new Error("It didn’t answer within 10 seconds.");
+    const three = await order(); await till.round(); await step(three.id, "DELIVERED");
+    const two = await order(); clock = 60_000; await till.round(); await step(two.id, "CANCELLED");
+    expect(await charges()).toMatchObject([{ state: "MANUAL", amountCents: 3700, message: expect.stringContaining("till") }]);
+    expect((await till.review.list()).items).toEqual([]);
+    clock = 5 * 60_000; await till.round();
+    expect((await till.review.list()).items).toMatchObject([{ title: "The till isn’t taking room orders" }]);
+    deaf = null; clock += 3 * 60_000; await till.round(); await till.round();
+    expect(rung.slice(1).map((r) => [r.body.event, (r.body.order as { id: string }).id])).toEqual([["order.cancelled", two.id]]);
+    expect((await till.review.list()).items).toEqual([]);
+
+    // One order the till can't take doesn't hold up the next.
+    deaf = new Answered(422); const bad = await order(); await till.round();
+    expect(tillHas((await db.roomOrder.findUniqueOrThrow({ where: { id: bad.id } })).printed)).toBe(false);
+    await req("PUT", "/api/ops/till", { on: false, bills: "till" }, admin);
+    expect((await step(bad.id, "DELIVERED")).statusCode).toBe(200);
+    expect((await charges()).at(-1)).toMatchObject({ state: "MANUAL" });
+    const plain = await order(); await step(plain.id, "DELIVERED");
+    expect((await charges()).at(-1)).toMatchObject({ state: "WAITING" });
+    await db.siteConfig.deleteMany({ where: { id: "till" } }); clock = 0; deaf = null;
   });
 
   it("bills an order once, when it is delivered", async () => {

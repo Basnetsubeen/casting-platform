@@ -12,6 +12,7 @@ type MenuItem = {
   description?: string | null;
   price?: string | null;
   priceCents?: number | null;
+  tillCode?: string | null;
   imageUrl?: string | null;
   sortOrder: number;
   isAvailable?: boolean;
@@ -129,9 +130,9 @@ export default function MenuEditor({
       action={<div className="cx-buttons">
         <label className="toggle"><input type="checkbox" checked={menu.isActive !== false} onChange={(e) => void update(`/api/menus/${menu.id}`, { isActive: e.target.checked })} /><span>Show to guests</span></label>
         <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteMenu(menu.id)}>Delete menu</button></div>}>
-      <Table head={["Dish", "Description", "Price", "State", ""]} empty="No dishes yet.">
+      <Table head={["Dish", "Description", "Price", ...(menu.ordering ? ["Till code"] : []), "State", ""]} empty="No dishes yet.">
         {(menu.items ?? []).map((it) => { const out = it.isAvailable === false; return <tr key={it.id} className={out ? "cx-off" : undefined} style={{ cursor: "default" }}>
-          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering || menu.minibar ? <Price item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}`, body)} /> : it.price || "—"}</td><td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
+          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering || menu.minibar ? <Price item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}`, body)} /> : it.price || "—"}</td>{menu.ordering && <td><TillCode key={it.tillCode} item={it} onSave={(tillCode) => update(`/api/menus/items/${it.id}`, { tillCode })} /></td>}<td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
           <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={out ? `Mark ${it.name} available` : `Mark ${it.name} sold out`} onClick={() => void update(`/api/menus/items/${it.id}`, { isAvailable: out })}>{out ? "Available again" : "Sold out"}</button>
             <button type="button" className="btn btn-sm btn-danger" aria-label={`Remove ${it.name}`} onClick={() => deleteItem(it.id)}>Remove</button></div></td></tr>; })}
       </Table>
@@ -156,6 +157,14 @@ function Price({ item, currency, onSave }: { item: MenuItem; currency?: string; 
   return <form className="cx-buttons" onSubmit={(e) => { e.preventDefault(); void onSave({ priceCents: cents, ...(cents !== null && currency ? { price: money(cents, currency) } : {}) }); }}>
     <input className="input" style={{ width: 92 }} inputMode="decimal" aria-label={`Price of ${item.name}` + (currency ? ` in ${currency}` : "")} value={value} onChange={(e) => setValue(e.target.value)} />
     {value !== was && <button className="btn btn-sm btn-primary" disabled={!ok || !currency}>Save price</button>}</form>;
+}
+
+/** The number the hotel's till knows this dish by. Only needed when a till is connected. */
+function TillCode({ item, onSave }: { item: MenuItem; onSave: (code: string) => Promise<boolean> }) {
+  const was = item.tillCode ?? "", [value, setValue] = useState(was);
+  return <form className="cx-buttons" onSubmit={(e) => { e.preventDefault(); void onSave(value.trim()); }}>
+    <input className="input" style={{ width: 92 }} maxLength={40} aria-label={`Till code of ${item.name}`} value={value} onChange={(e) => setValue(e.target.value)} />
+    {value.trim() !== was && <button className="btn btn-sm btn-primary">Save code</button>}</form>;
 }
 
 function Ordering({ menu, unpriced, onSave }: { menu: HotelMenu; unpriced: number; onSave: (body: object) => Promise<boolean> }) {

@@ -29,16 +29,17 @@ export function isOpen({ opensAt, closesAt }: Hours, now: Date): boolean {
 
 const totalOf = (lines: OrderLine[]) => lines.reduce((sum, l) => sum + l.qty * l.priceCents, 0);
 
-/** Puts a finished order on the bill. A guest who has left can't be billed by itself, so staff decide. */
-const billOrder = (tx: Prisma.TransactionClient, o: { id: string; number: number; totalCents: number; currency: string; reservationId: string | null }, roomNumber: string, name: string, posts: boolean, gone: boolean) =>
+const LEFT = "The guest who ordered has checked out.";
+/** Puts a finished order on the bill. `wait` says why staff must decide first. */
+const billOrder = (tx: Prisma.TransactionClient, o: { id: string; number: number; totalCents: number; currency: string; reservationId: string | null }, roomNumber: string, name: string, posts: boolean, wait: string | null) =>
   tx.wifiCharge.create({ data: { kind: "ORDER", codeId: "order:" + o.id, planId: "", planName: `${name} ${o.number}`, areaName: "Room orders", roomNumber, reservationId: o.reservationId,
-    amountCents: o.totalCents, currency: o.currency, state: posts && !gone ? "WAITING" : "MANUAL", message: gone ? "The guest who ordered has checked out." : null } });
+    amountCents: o.totalCents, currency: o.currency, state: posts && !wait ? "WAITING" : "MANUAL", message: wait } });
 
 /** Already taken from the fridge, so it is finished and billed at once. An empty room means the last guest took it. */
 async function takeMinibar(tx: Prisma.TransactionClient, room: Room, source: string, by: string, lines: OrderLine[], { currency, posts }: Money, now: Date) {
   const gone = !occupied(room);
   const o = await tx.roomOrder.create({ data: { roomId: room.id, stayId: gone ? "left:" + room.stayId : room.stayId, reservationId: gone ? null : room.reservationId, source, lines, minibar: true, totalCents: totalOf(lines), currency, state: "DELIVERED", dueAt: now, doneAt: now, handledBy: by } });
-  if (o.totalCents) await billOrder(tx, o, room.roomNumber, "Minibar", posts, gone);
+  if (o.totalCents) await billOrder(tx, o, room.roomNumber, "Minibar", posts, gone ? LEFT : null);
 }
 
 /** Returns what to tell the guest when the order can't be taken. The caller holds the room's lock and has checked the stay. */
@@ -103,7 +104,7 @@ export async function minibarView(db: PrismaClient, roomNumber: string) {
   return { items: menus.flatMap((m) => m.items), refill: taken.length ? { until: taken.at(-1)!.createdAt, items: [...back].map(([name, qty]) => ({ name, qty })) } : null };
 }
 
-export function registerOrders(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money>) {
+export function registerOrders(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money>, biller: (o: { printed: string[] }) => Promise<"us" | "till" | "unsure"> = async () => "us") {
   const desk = { preHandler: requirePermission("guests.manage") };
 
   app.get("/api/ops/orders", desk, async (req, reply) => {
@@ -155,8 +156,9 @@ export function registerOrders(app: FastifyInstance, db: PrismaClient, money: ()
       if (state !== "DELIVERED") return true;
       const o = await tx.roomOrder.findUniqueOrThrow({ where: { id }, include: { room: true } });
       if (!o.totalCents) return true;
-      const gone = o.room.stayId !== o.stayId;
-      await billOrder(tx, o, o.room.roomNumber, "Room order", posts, gone);
+      const by = await biller(o);
+      if (by === "till") return true;
+      await billOrder(tx, o, o.room.roomNumber, "Room order", posts, o.room.stayId !== o.stayId ? LEFT : by === "unsure" ? "The till may have billed this order. Check there first." : null);
       return true;
     });
     if (!moved) return reply.conflict("Someone else already moved this order on. The list is up to date now.");

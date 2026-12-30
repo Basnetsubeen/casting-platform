@@ -15,6 +15,9 @@ export function isPublic(address: string) {
   return family === 4 ? !closed.check(address, "ipv4") : family === 6 && open6.check(address, "ipv6") && !closed.check(address, "ipv6");
 }
 
+/** The other side answered, but not with a yes. */
+export class Answered extends Error { constructor(readonly status: number) { super(`The other side answered ${status}.`); } }
+
 const PRIVATE = "That address is inside a private network.";
 /** The connection uses exactly the addresses checked here, so a name can't change its answer in between. */
 const lookup: NonNullable<RequestOptions["lookup"]> = (host, options, done) =>
@@ -31,12 +34,12 @@ export function publicPost(address: string, body: unknown, over: RequestOptions 
   if (isIP(host) && !isPublic(host)) return Promise.reject(new Error(PRIVATE));
   const text = Buffer.from(JSON.stringify(body));
   return new Promise<void>((ok, fail) => {
-    const req = request(url, { method: "POST", lookup, agent: false, signal: AbortSignal.timeout(10_000), headers: { "content-type": "application/json", "content-length": text.length }, ...over }, (res) => {
+    const req = request(url, { method: "POST", lookup, agent: false, signal: AbortSignal.timeout(10_000), ...over, headers: { "content-type": "application/json", "content-length": text.length, ...(over.headers as object) } }, (res) => {
       const code = res.statusCode ?? 0;
       res.destroy();
-      if (code >= 200 && code < 300) ok(); else fail(new Error(`The other side answered ${code}.`));
+      if (code >= 200 && code < 300) ok(); else fail(new Answered(code));
     });
-    req.on("error", (e: NodeJS.ErrnoException) => fail(e.message === PRIVATE || /answered/.test(e.message) ? e : new Error(e.name === "TimeoutError" || e.name === "AbortError" ? "It didn’t answer within 10 seconds." : "Couldn’t connect to it.")));
+    req.on("error", (e: NodeJS.ErrnoException) => fail(e.message === PRIVATE || e instanceof Answered ? e : new Error(e.name === "TimeoutError" || e.name === "AbortError" ? "It didn’t answer within 10 seconds." : "Couldn’t connect to it.")));
     req.end(text);
   });
 }

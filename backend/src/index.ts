@@ -75,6 +75,7 @@ import { registerGuestMessages } from "./guest-services/messages.js";
 import { registerBill } from "./guest-services/bill.js";
 import { registerOrders } from "./guest-services/orders.js";
 import { registerKitchen } from "./guest-services/kitchen.js";
+import { registerTill } from "./guest-services/till.js";
 import { registerHousekeeping } from "./guest-services/housekeeping.js";
 import { registerStayMessages } from "./guest-services/stay-messages.js";
 import { HttpPortalClient } from "./portal-client.js";
@@ -490,7 +491,9 @@ registerTvPairing(app, prisma);
 registerTvRoom(app, prisma, money, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null));
 registerGuestStaffRoutes(app, prisma);
 registerGuestMessages(app, prisma);
-registerOrders(app, prisma, money);
+const till = registerTill(app, prisma);
+till.start();
+registerOrders(app, prisma, money, till.bills);
 const kitchen = registerKitchen(app, prisma);
 kitchen.start();
 // Null when the hotel doesn't have its property system told.
@@ -568,7 +571,7 @@ const review = registerReview(app, [
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review, kitchen.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review, kitchen.review, till.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
@@ -939,6 +942,7 @@ const menuItemSchema = z.object({
   description: z.string().optional(),
   price: z.string().optional(),
   priceCents: z.number().int().min(0).max(10_000_000).nullable().optional(),
+  tillCode: z.string().trim().max(40).transform((v) => v || null).nullable().optional(),
   imageUrl: z.string().optional(),
   sortOrder: z.number().optional(),
   isAvailable: z.boolean().optional(),
