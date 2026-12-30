@@ -182,6 +182,24 @@ The service is `hotel-multicast`. Tests: `os-image/tests/test_multicast.py`, and
 
 The key is kept on the device, outside the settings file, and is only shown when it is made. Each link says whether it is up and, if not, why: no answer, a different key, or different settings. `network-config-service/test/ipsec.sh` checks it against a second strongSwan on a real kernel. It has not been tried with another maker's real firewall.
 
+## Routes from other routers (OSPF and BGP)
+
+**Management → Routes** can learn the way to other networks from a head office, a provider or a core router, and tell them about the hotel's networks. FRR does the talking. It is off until it is set up.
+
+1. Choose OSPF for routers inside the hotel or company, or BGP for a provider, a data centre or a cloud.
+2. Tick the networks the others hear about. Guest networks can't be chosen.
+3. List the networks they may tell you about. Everything outside the list is refused.
+4. Enter the area and key for OSPF, or each router's address, AS number and key for BGP. Then review and apply like any other change.
+
+The page shows whether each router is connected and which routes were heard, used and refused.
+
+- A smaller network always wins over a larger one, so a wrong or hostile router could take over part of the hotel. Pieces of the hotel's own networks, VPNs and the gateway's internal addresses are therefore refused before the list is read. So is a default route.
+- The firewall lets only the named BGP routers in. OSPF is heard only on the networks you choose, and only with the key.
+- Policies still decide what may pass. A learned route opens nothing by itself.
+- Changing these settings restarts FRR, so learned routes are gone for a few seconds.
+
+Limits: IPv4 only. OSPF keys are at most 16 characters and use MD5, which is what the standard and Debian 12's FRR offer. No OSPF stub areas, no routes over IPsec or WireGuard links, and a BGP router has to be on the same network. Tested with other FRR routers in `network-config-service/test/routing.sh`, not with another maker's.
+
 ## Guest separation and QoS
 
 Give each guest port a different aligned IPv4 network from /16 to /27. Use the first usable address as its gateway. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.
@@ -196,7 +214,23 @@ Enable **Share a bandwidth budget** to set total signed-in download and upload l
 2. On the page, enter the same Wi-Fi name and a plan, then add each access point. The secret is shown once.
 3. **Latest answers** says why a device got in, or didn’t.
 
-Limits: WPA2 only. A phone nobody has seen before needs access points that pass on its first handshake. There is no username and certificate sign-in (802.1X), and a device already on Wi-Fi stays until it next joins. Tested against FreeRADIUS tools, not with real access points.
+Limits: WPA2 only. A phone nobody has seen before needs access points that pass on its first handshake. A device already on Wi-Fi stays until it next joins. Tested against FreeRADIUS tools, not with real access points.
+
+### Devices that sign in with a name (802.1X)
+
+For the hotel's own tills, office computers and staff phones. Each gets a name and password, so a lost one is taken off the list without changing the password for all. It works on Wi-Fi and on switch ports, and it is on the same page.
+
+1. Add the device and choose its network. The password is made for you and shown once.
+2. On the access point, make a WPA2 or WPA3 Enterprise network. On a switch, turn on 802.1X for the port. Both ask this gateway, as above.
+3. Download the certificate and install it on the device. Enter `signin.hotel.internal` as the server name or domain.
+4. On the device, choose PEAP with MSCHAPv2. TTLS also works.
+
+- A device that skips the certificate can be tricked into giving its password to a fake access point.
+- Each device is asked again every hour, so one that is removed is out within the hour.
+- The certificate belongs to this hotel and is kept in the backup. A restored gateway or a spare device keeps working with it.
+- FreeRADIUS checks the passwords. It runs under its own user, answers only this gateway, and is off until a name is added.
+
+Limits: devices don't get a certificate of their own to sign in with (EAP-TLS), and accounts from Microsoft or Google can't be used. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
 
 ## Wi-Fi welcome pages
 

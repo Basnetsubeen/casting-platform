@@ -14,7 +14,7 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | VLANs, address pools, DHCP options, reserved addresses, DNS, static routes | Yes | Yes | Yes |
 | Joined ports (LACP or a spare cable) | [No, not on the MX](https://documentation.meraki.com/MX/Networks_and_Routing/MX_Layer_2_Functionality) | Not checked | Yes, for the ports to the switch |
 | Multicast TV between networks | [No, not on the MX](https://documentation.meraki.com/General_Administration/Other_Topics/Multicast_support) | [From an internet line](https://help.ui.com/hc/en-us/articles/14957610078615-UniFi-Gateway-IGMP-Proxy-IPTV-) | Yes, listed channels only, with a live list of what is watched |
-| OSPF, BGP | Yes | Yes | No. A hotel gateway rarely needs them |
+| OSPF, BGP | Yes | Yes | Yes, for IPv4 |
 | Firewall between networks | Yes | Yes, by zones | Yes. Ordered policies with hit counts, [zones, service groups, hours and end times](SECURITY_GATEWAY.md#zones-hours-and-temporary-access). Networks are closed to each other unless opened |
 | Port forwarding, source NAT, one-to-one addresses | Yes | Yes | Yes, for each internet line |
 | App control, threat blocking, isolation | Yes | Yes | Yes. [Security gateway](SECURITY_GATEWAY.md) |
@@ -62,4 +62,4 @@ Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) sho
 ## Not covered
 
 - **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP and can restart what a socket powers, switch it off or add a missing VLAN, but change nothing else, so there is no Wi-Fi heatmap, radio view, rogue access point search or switch port schedule. Use the brand's own console beside ours.
-- **Order to build next:** device certificates for staff Wi-Fi (802.1X), IPv6, then OSPF and BGP.
+- **Order to build next:** IPv6.
