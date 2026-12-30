@@ -7,6 +7,9 @@ import { requirePermission } from "../auth.js";
 import { zodMessage } from "../zod-message.js";
 import { classJson, themeJson, type ClassJson } from "./schema.js";
 import { seedDefaults, type LandingSeed } from "./migrate.js";
+import { countViews, show } from "../campaigns.js";
+import { occupied } from "../guest-services/occupied.js";
+import { roomTvFor } from "../guest-services/token.js";
 import { buildHome, emptyTiles, resolveClass } from "./resolve.js";
 import { InUse, NameTaken, NotFound, VersionConflict, type ClassRow, type Content, type ContentIds, type RoomAssign, type ThemeRow, type TvStore } from "./store.js";
 
@@ -258,7 +261,10 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
     if (!c?.published || !theme) return bad(reply, "TV home not set up", 503);
     const page = q.room && db ? await db.room.findUnique({ where:{roomNumber:q.room},
       select:{isActive:true,publication:{select:{landing:{select:{landing:true}}}}} }) : null;
-    return withLanding(buildHome(c.name, c.published, theme, await app.tv.content()),
+    const now = new Date(), content = await app.tv.content(), own = db ? await roomTvFor(db, req) : null;
+    const announcements = show(content.announcements, { roomNumber: own?.room.roomNumber ?? q.room, guest: own?.room ?? null, groups: own ? await db!.guestGroup.findMany({ select: { id: true, stays: true } }) : [] }, now);
+    if (own && occupied(own.room) && c.published.showAnnouncements) await countViews(db!, announcements.map((a) => a.id), own.room.stayId, now);
+    return withLanding(buildHome(c.name, c.published, theme, { ...content, announcements }),
       page?.isActive && page.publication?.landing?.landing);
   });
 
@@ -266,7 +272,8 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
     const q = parse(z.object({ class: z.string().max(128) }), req.query, reply); if (!q) return;
     const c = await app.tv.cls(q.class); if (!c) return bad(reply, "Not found", 404);
     const t = await app.tv.theme(c.draft.themeId); if (!t) return bad(reply, "Pick a theme");
-    return { ...buildHome(c.name, c.draft, t.draft, await app.tv.content()), themeHasDraft: hasDraft(t) };
+    const content = await app.tv.content();
+    return { ...buildHome(c.name, c.draft, t.draft, { ...content, announcements: show(content.announcements, { guest: null, groups: [] }, new Date()) }), themeHasDraft: hasDraft(t) };
   });
 
   app.get("/api/tv/assignments", { preHandler: requirePermission("content.manage") }, async () => ({

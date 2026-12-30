@@ -66,7 +66,7 @@ export const PRODUCTS: Product[] = [
       ] },
       { label: "Guest content", pages: [
         { id: "films", label: "Films", note: "Films guests rent on the TV and pay for on the room bill.", perm: CONTENT, words: "vod video on demand movies movie rental pay per view ppv cinema rent" },
-        { id: "announcements", label: "Announcements", note: "Messages shown on every TV.", perm: CONTENT, words: "message alert ticker" },
+        { id: "announcements", label: "Announcements and offers", note: "What the TV home screen promotes, for whom and when, and how many stays saw it.", perm: CONTENT, words: "message alert ticker campaign promotion advert marketing upsell" },
         { id: "menus", label: "Hotel menus", note: "Dining and in-room menus for TVs and phones.", perm: CONTENT, words: "food restaurant dining" },
         { id: "services", label: "Hotel services", note: "Concierge and amenity details shown to guests.", perm: CONTENT, words: "directory amenities concierge" },
         { id: "pages", label: "Custom pages", note: "Extra pages guests can open from a tile.", perm: CONTENT },

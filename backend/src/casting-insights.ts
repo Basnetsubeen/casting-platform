@@ -3,27 +3,11 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
+import { countOpened } from "./campaigns.js";
 import { roomTvFor } from "./guest-services/token.js";
+import { TILE_TYPES } from "./tv/schema.js";
 
-const tiles = z
-  .object({
-    feature: z.enum([
-      "cast",
-      "menus",
-      "services",
-      "events",
-      "page",
-      "gallery",
-      "wifi",
-      "weather",
-      "videos",
-      "music",
-      "documents",
-      "iptv",
-      "guest-services",
-    ]),
-  })
-  .strict();
+const tiles = z.object({ feature: z.enum(TILE_TYPES), campaign: z.string().min(1).max(80).optional() }).strict();
 export const applications = [
   "YouTube",
   "Netflix",
@@ -90,6 +74,7 @@ export function registerCastingInsights(
     const paired = await roomTvFor(db, req);
     if (!paired?.room.isActive) return reply.unauthorized();
     await recordLaunch(db, parsed.data.feature);
+    if (parsed.data.campaign) await countOpened(db, parsed.data.campaign, paired.room.stayId);
     return reply.code(204).send();
   });
   // Optional trusted broker event. Never accept app identity from a guest or infer it from traffic.

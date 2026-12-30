@@ -253,6 +253,20 @@ A channel often carries several languages. The guest presses **Down** on the TV 
 
 There are no subtitles or second languages yet, and a guest can't rent from the iPad.
 
+### Announcements and offers
+
+**TV and IPTV → Guest content → Announcements and offers** decides what the top of the TV's home screen shows. Each one can have a picture, dates, days and hours, and can open a tile such as Menus or Films.
+
+It can be for every TV, chosen rooms, a guest group, guests by language, VIP guests, or guests who leave today or tomorrow. The last four work only on TVs that were set up with a room code. Three show at a time, the most important first. High and urgent ones also keep the screen saver off. Room tablets follow the same rules, without the picture.
+
+The table shows how many stays saw each one and how many opened it. A stay counts once, and only from TVs set up with a room code. The saved record can't be traced to a room or guest. It also says what to change:
+
+- No TV showed it in a day.
+- It runs outside the hour when most guests look at the TV.
+- Few guests open it.
+
+A new hotel's first TV class has **Announcements banner** off. The page names the classes that hide announcements.
+
 ### Emergency message
 
 **Rooms and devices → Emergency message** replaces what every room TV, lobby screen and room iPad shows, with sound. Guests can’t close it. The page lists the rooms it did **not** reach, so staff know where to go first. **Start a drill** marks the screen as a drill and ends after 30 minutes. A message can hold six languages.

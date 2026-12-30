@@ -32,6 +32,22 @@ App control and threat blocking for every network that reaches the internet thro
 
 The page shows app totals for each network, never which device used an app. Threat reports name the device, because staff must be able to find it. They are kept for 7 days on the appliance.
 
+## Zones, hours and temporary access
+
+**Security → Firewall policies → Zones, services and hours** holds names that policies use.
+
+- **Zones** cover several networks. Guest and hotel networks can't share one.
+- **Service groups** cover several ports, such as cameras or a Windows domain. Eleven come ready-made.
+- **Hours** are days and times on the hotel's clock. Hours that pass midnight belong to the day they begin.
+
+A policy or port forward can also end by itself, after an hour, a day, a week or at a chosen time. The appliance does this alone, so it works without the console or the hub. If the appliance stops checking the time, timed access closes within two minutes.
+
+When a policy ends, is removed or is replaced by a block, the connections it had opened end too. Other connections stay up. Each connection carries a number for its policy, so connections opened before this version are not ended.
+
+**Blocked lately** lists connections between hotel networks that no policy allowed in the last day. **Allow** drafts a policy for those two devices and that service only. Nothing changes until someone applies it. A policy can also list what it matched. Guests are never in either list.
+
+A port range always goes to the same ports on the device.
+
 ## Rating, review and stored traffic
 
 - **Security rating** scores 18 checks out of 100 and lists what to fix first, with the points each fix adds. What can't be read is left out and shown as not known. With less than half known there is no score. The hub shows each hotel's newest score and the average over time under **Security**.

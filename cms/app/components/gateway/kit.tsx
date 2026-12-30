@@ -62,7 +62,7 @@ export function ServicePick({ value, onChange, groups, onGroup }: { value: Parti
   </>;
 }
 
-const local = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+export const local = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 export const when = (at: number) => new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 /** Something that ends by itself, so nobody has to remember to close it. */
 export function Ends({ value, onChange }: { value?: number; onChange: (v?: number) => void }) {

@@ -1,4 +1,5 @@
 import {mediaPolicy,roomMedia} from "./fleet/editions.js";
+import { show } from "./campaigns.js";
 import { readPolicy } from "./fleet/execute.js";
 import { sharedRead } from "./tablet-catalog.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -57,7 +58,6 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, currency
   const readHotel = sharedRead(async () => db.hotelLandingPage.findFirst({ select: { hotelName: true, heroImageUrl: true,
       backgroundImageUrl: true, weatherDisplay: true, pairingSiteHost: true } }));
   const readCatalog = sharedRead(async () => {
-    const now = new Date();
     return Promise.all([
       readPolicy(db), app.localInfo.snapshot(),
       db.hotelMenu.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
@@ -65,9 +65,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, currency
           select: { id: true, name: true, price: true, priceCents: true, description: true } } } }),
       db.hotelService.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" },
         select: { name: true, description: true, phoneNumber: true, hours: true } }),
-      db.announcement.findMany({ where: { isActive: true, AND: [
-        { OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gt: now } }] },
-      ] }, select: { title: true, message: true }, take: 12 }),
+      db.announcement.findMany({ where: { isActive: true } }), db.guestGroup.findMany({ select: { id: true, stays: true } }),
       db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number: true, name: true, kind: true }, orderBy: { number: "asc" } }),
     ] as const);
   });
@@ -192,7 +190,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, currency
     const hotel = await readHotel();
     const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl };
     if (!occupied(room)) return { ...base, stay: null };
-    const [hardware, [policy, info, menus, services, announcements, channels], requests, options, orders, money] = await Promise.all([
+    const [hardware, [policy, info, menus, services, announcements, groups, channels], requests, options, orders, money] = await Promise.all([
       controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { title: true } }),
@@ -209,7 +207,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, currency
       requests, requestOptions: options.map(o => o.title), orders, currency: money, hardware,
       menus: menus.map(m => ({ ...m, open: isOpen(m, new Date()) })), services, features,
       channels: channels.filter(c => (!allowed || allowed.has(c.id)) && (c.kind === "TV" ? features.tv : features.radio)).map(({id,...c})=>c),
-      announcements, routines: routines.parse(current.routines),
+      announcements: show(announcements, { roomNumber: room.roomNumber, guest: current.room, groups }, new Date()).map(({ title, message }) => ({ title, message })), routines: routines.parse(current.routines),
       weather: weather ? Math.round(weather.temp) + (info.units === "fahrenheit" ? "°F" : "°C") + " · " + weather.text : hotel?.weatherDisplay,
       attribution: info.attribution, flights: info.flights?.departures.slice(0, 8),
       wifi: ssid ? { ssid, password: process.env.TABLET_WIFI_PASSWORD || "" } : null,

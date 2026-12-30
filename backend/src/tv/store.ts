@@ -24,7 +24,7 @@ export type PublicEvent = { id: string; title: string; description: string | nul
 export type PublicPage = { id: string; title: string; slug: string; backgroundColor: string | null; textColor: string | null; isActive: boolean; sortOrder: number };
 export type PublicMedia = { id: string; title: string; description: string | null; url: string; type: string; category: string; isActive: boolean; sortOrder: number; posterUrl: string | null };
 export type PublicPlaylist = { id: string; name: string; kind: "VIDEO" | "AUDIO"; items: PublicMedia[] };
-export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: Date | null; endDate: Date | null; backgroundColor: string | null; textColor: string | null };
+export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: Date | null; endDate: Date | null; backgroundColor: string | null; textColor: string | null; tile?: string | null; imageUrl?: string | null };
 export type Content = { menus: PublicMenu[]; services: PublicService[]; events: PublicEvent[]; pages: PublicPage[]; gallery: PublicMedia[]; announcements: PublicAnnouncement[]; playlists: PublicPlaylist[]; documents: PublicMedia[] };
 
 export type ContentIds = Record<"menus" | "services" | "events" | "pages" | "gallery" | "playlists" | "documents", Set<string>>;
@@ -203,7 +203,7 @@ export class PrismaTvStore implements TvStore {
       this.db.schedule.findMany({ where: { isActive: true }, orderBy: { startTime: "asc" } }),
       this.db.customPage.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, slug: true, backgroundColor: true, textColor: true, isActive: true, sortOrder: true } }),
       this.db.mediaGallery.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, posterId: true } }),
-      this.db.announcement.findMany({ where: { isActive: true, AND: [{ OR: [{ startDate: null }, { startDate: { lte: now } }] }, { OR: [{ endDate: null }, { endDate: { gte: now } }] }] }, orderBy: { createdAt: "desc" } }),
+      this.db.announcement.findMany({ where: { isActive: true }, include: { image: { select: { url: true } } } }),
       this.db.mediaPlaylist.findMany({ orderBy: { name: "asc" } }),
     ]);
     const byId = new Map(media.map((m) => [m.id, m]));

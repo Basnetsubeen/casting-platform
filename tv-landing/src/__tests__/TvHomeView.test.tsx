@@ -30,6 +30,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  localStorage.clear();
   window.history.replaceState({}, "", "/");
 });
 
@@ -125,6 +126,20 @@ describe("TvHomeView", () => {
     expect(rule(".tv-nav-item--active")).toContain("background: var(--tv-primary");
   });
 
+  it("an offer opens its tile with the remote, and the hotel learns it was opened", () => {
+    localStorage.setItem("roomTvToken", "t".repeat(64));
+    const sent = vi.fn().mockResolvedValue(new Response(null, { status: 204 })); vi.stubGlobal("fetch", sent);
+    const offer = { id: "o", title: "Late supper", message: "Until midnight", priority: "NORMAL", isActive: true, startDate: null, endDate: null, backgroundColor: null, textColor: null, tile: "menus", imageUrl: null };
+    view({ ...home, tiles: [tile("m", "menus", "Dining")], announcements: [offer, { ...offer, id: "p", title: "No such tile", tile: "films" }] });
+    const link = screen.getByRole("link", { name: /Late supper/ });
+    expect(link.getAttribute("href")).toContain("view=menus");
+    expect(screen.queryByRole("link", { name: /No such tile/ })).toBeNull();
+    link.addEventListener("click", (e) => e.preventDefault());
+    fireEvent.keyDown(window, { key: "ArrowUp" }); fireEvent.keyDown(window, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(link);
+    fireEvent.click(link);
+    expect(JSON.parse(sent.mock.calls.find(([u]) => String(u).endsWith("/api/tv/launch"))![1].body)).toEqual({ feature: "menus", campaign: "o" });
+  });
   it("shows the announcements banner", () => {
     view({ ...home, announcements: [{ id: "a", title: "Pool closed", message: "Maintenance until 5pm", priority: "high", isActive: true, startDate: null, endDate: null, backgroundColor: null, textColor: null }] });
     expect(screen.getByText("Pool closed")).toBeTruthy();

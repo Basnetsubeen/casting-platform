@@ -204,6 +204,28 @@ model Announcement {
   textColor       String?   @default("#FFFFFF")
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+  /// 0 is Sunday. None means every day.
+  days            Int[]     @default([])
+  fromMinute      Int?
+  toMinute        Int?
+  audience        String    @default("all")
+  audienceValues  String[]  @default([])
+  /// The kind of tile that opens when the guest selects it.
+  tile            String?
+  imageId         String?
+  image           MediaGallery? @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  views           AnnouncementView[]
+}
+
+/// One row per stay that saw it. `stay` is a one-way hash; `hours` has a bit for each hour of the day it was seen.
+model AnnouncementView {
+  announcementId String
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  stay           String
+  hours          Int
+  openedAt       DateTime?
+
+  @@id([announcementId, stay])
 }
 
 model HotelService {
@@ -292,6 +314,7 @@ model FilmRental {
 
 model MediaGallery {
   film        Film?
+  announcements Announcement[]
   id          String   @id @default(cuid())
   title       String
   description String?

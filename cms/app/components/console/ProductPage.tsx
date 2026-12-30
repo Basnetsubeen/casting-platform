@@ -42,7 +42,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "iptv/headend-channels": page(headend, {}, "Lineup"),
   "iptv/headend-cards": page(headend, {}, "Cards"),
   "iptv/headend-output": page(headend, {}, "OutputPage"),
-  "iptv/announcements": page(content, {}, "Announcements"),
+  "iptv/announcements": page(() => import("../iptv/Campaigns")),
   "iptv/menus": page(content, {}, "Menus"),
   "iptv/services": page(content, {}, "Services"),
   "iptv/pages": page(content, {}, "CustomPages"),

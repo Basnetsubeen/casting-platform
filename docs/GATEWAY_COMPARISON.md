@@ -15,7 +15,7 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Joined ports (LACP or a spare cable) | [No, not on the MX](https://documentation.meraki.com/MX/Networks_and_Routing/MX_Layer_2_Functionality) | Not checked | Yes, for the ports to the switch |
 | Multicast TV between networks | [No, not on the MX](https://documentation.meraki.com/General_Administration/Other_Topics/Multicast_support) | [From an internet line](https://help.ui.com/hc/en-us/articles/14957610078615-UniFi-Gateway-IGMP-Proxy-IPTV-) | Yes, listed channels only, with a live list of what is watched |
 | OSPF, BGP | Yes | Yes | No. A hotel gateway rarely needs them |
-| Firewall between networks | Yes | Yes, by zones | Yes. Ordered policies with hit counts. Networks are closed to each other unless opened |
+| Firewall between networks | Yes | Yes, by zones | Yes. Ordered policies with hit counts, [zones, service groups, hours and end times](SECURITY_GATEWAY.md#zones-hours-and-temporary-access). Networks are closed to each other unless opened |
 | Port forwarding, source NAT, one-to-one addresses | Yes | Yes | Yes, for each internet line |
 | App control, threat blocking, isolation | Yes | Yes | Yes. [Security gateway](SECURITY_GATEWAY.md) |
 | Speed limits | Yes | Yes | Yes, per device, code, plan and port, with data allowances and busy hours |
