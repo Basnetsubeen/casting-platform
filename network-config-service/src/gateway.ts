@@ -28,7 +28,7 @@ import { forget, keep, kept } from "./kept.js";
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
-type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string; firewallOnly?: boolean; guestsUntouched?: boolean };
+type Pending = { id: string; deadline: number; previous: PortsConfig; attempted?: PortsConfig; restarting?: boolean; actor: string; firewallOnly?: boolean; guestsUntouched?: boolean };
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
   simulation: boolean;
@@ -361,6 +361,14 @@ export class Gateway {
     }
     await this.installNetwork(next,old,firewallOnly,guestsUntouched);
   }
+  private async dropChangedVpn(old: PortsConfig, next: PortsConfig) {
+    if (this.options.simulation || isDeepStrictEqual(old.vpn, next.vpn)) return;
+    const there = await fs.access("/sys/class/net/" + VPN_INTERFACE).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; return false; },
+    );
+    if (there) await this.runner.run("networkctl", ["delete", VPN_INTERFACE]);
+  }
   private async installNetwork(next: PortsConfig, old: PortsConfig, firewallOnly: boolean, guestsUntouched: boolean) {
     // nft replaces our tables in one transaction. A rule change has no reason
     // to interrupt guest DHCP, rebuild shapers or restart the portal.
@@ -369,13 +377,7 @@ export class Gateway {
       return;
     }
     // The VPN device keeps its old peers until it is made again.
-    const vpnMoved = !isDeepStrictEqual(next.vpn, old.vpn);
     if (next.vpn && !this.options.simulation) await ensureVpnKey(this.options.vpnKeyPath);
-    const dropVpn = async () => {
-      if (!vpnMoved || this.options.simulation) return;
-      const there = await fs.access("/sys/class/net/" + VPN_INTERFACE).then(() => true, () => false);
-      if (there) await this.runner.run("networkctl", ["delete", VPN_INTERFACE]);
-    };
     const dropTunnels = async () => {
       if (this.options.simulation) return;
       for (const link of tunnelLinks(old).filter((l) => !tunnelLinks(next).includes(l)))
@@ -383,7 +385,7 @@ export class Gateway {
     };
     // Routes, NAT and VPN leave guests signed in: no portal restart, no traffic hold.
     if (guestsUntouched) {
-      await dropVpn();
+      await this.dropChangedVpn(old, next);
       await applyPortsConfig(next, this.zones, this.runner, this.paths);
       await dropTunnels();
       await this.tunnels(next);
@@ -401,7 +403,7 @@ export class Gateway {
       );
       await this.runner.run("nft", ["-f", guard]);
     }
-    await dropVpn();
+    await this.dropChangedVpn(old, next);
     await applyPortsConfig(next, this.zones, this.runner, this.paths);
     await dropTunnels();
     await this.tunnels(next);
@@ -458,16 +460,19 @@ export class Gateway {
     const pending = await read<Pending | null>(this.marker, null);
     if (!pending || (!atStartup && pending.deadline > Date.now())) return;
     if (atStartup) {
-      await this.settle(pending.previous);
       if (!this.options.simulation) {
-        // Start networkd with the known-good config. After listen, finish the portal
-        // restart and remove the temporary traffic hold before clearing this marker.
-        await write(this.marker, { ...pending, deadline: 0 });
+        // networkd may already have loaded the trial files. Preserve that topology
+        // across retries before replacing ports.json, including for older markers.
+        const attempted = pending.attempted ?? await loadPortsConfig(this.paths.portsConfigPath);
+        await write(this.marker, { ...pending, attempted, restarting: true, deadline: 0 });
+        await this.dropChangedVpn(attempted, pending.previous);
+        await this.settle(pending.previous);
         return;
       }
+      await this.settle(pending.previous);
       await this.record("system", "Restored after restart", [pending.id]);
       await forget(this.marker);
-    } else await this.revert(pending, "system", "Confirmation timed out");
+    } else await this.revert(pending, "system", pending.restarting ? "Restored after restart" : "Confirmation timed out");
   }
   async startup() {
     await this.recover(true);
@@ -488,7 +493,7 @@ export class Gateway {
     await this.dial(live).catch((error) => console.error("PPPoE lines could not be started", (error as Error).message));
   }
   private async revert(p: Pending, actor: string, reason: string) {
-    const current = await loadPortsConfig(this.paths.portsConfigPath);
+    const current = p.attempted ?? await loadPortsConfig(this.paths.portsConfigPath);
     await this.install(p.previous, current, p.firewallOnly, p.guestsUntouched, true);
     await this.protect(p.previous);
     await this.settle(p.previous);
@@ -592,6 +597,7 @@ export class Gateway {
       id: randomUUID(),
       actor,
       previous,
+      attempted: next,
       deadline: Date.now() + (this.options.timeoutMs ?? 120000),
     };
     await this.record(actor, "Apply requested", [marker.id, ...changes]);

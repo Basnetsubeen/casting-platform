@@ -607,7 +607,7 @@ def main(phase):
         assert state["pending"] is None, "Gateway rollback is still pending"
         assert "table inet hotelgw_switch" not in run("nft", "list", "tables"), "Traffic still on hold"
         history = state["history"]
-        assert history[0]["actor"] == "system" and history[0]["event"] == "Confirmation timed out"
+        assert history[0]["actor"] == "system" and history[0]["event"] == "Restored after restart"
         assert history[1]["event"] == "Apply requested" and history[2]["event"] == "Confirmed"
         assert plan["rules"][0]["port"] == 9001
         assert "10.34.0.1/24" in run("ip", "-4", "addr", "show", "vlan340")

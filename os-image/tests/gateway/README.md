@@ -22,3 +22,18 @@ This tests the gateway services and Linux data path. It does not test the produc
 ## Persistent gateway settings
 
 Run `bash os-image/tests/gateway/run.sh --persistence` for three cold boots of one disposable disk. Four virtual PCI Ethernet adapters are each connected to an isolated QEMU hub. The test installs the custom OS udev rule and port naming helper, verifies port identities and the management assignment, and saves a draft on the first boot. It checks the original live settings before applying and confirming on the second boot. The third boot verifies the kernel addresses, VLAN, route, firewall, DHCP server configuration and confirmation history. The serial logs are named `draft.serial`, `confirm.serial` and `verify.serial`.
+
+## Firewall, NAT, VPN and multi-WAN across reboots
+
+Run `bash os-image/tests/gateway/run.sh --live` with the same prerequisites. The four boots reuse one private test disk with no external NIC. Keep the disk private and discard it after reviewing the serial logs. It contains disposable WireGuard keys.
+
+| Serial log | Expected result |
+| --- | --- |
+| `install.serial` | The production service applies and confirms a dual-WAN plan. Two isolated ISP peers report the translated source addresses they actually see. |
+| `verify.serial` | A different boot ID, the same revision, full plan and gateway public key, and passing traffic checks without submitting another plan. |
+| `trial.serial` | An unconfirmed change moves an allowed TCP port, removes a VIP, adds a WireGuard peer and creates VLAN 321. The guest verifies the changes before shutdown. |
+| `recover.serial` | The system logs recovery against the trial ID. The trial peer and VLAN disappear from Linux, and the original policy passes the same traffic checks. |
+
+Each full pass obtains guest and staff DHCP leases, tests both VLANs and cross-VLAN denial, and checks allowed and rejected TCP connections. It exercises a source-restricted VIP, a staff WireGuard client and an authenticated guest. It then drops upstream traffic with carrier up, restores it, drops carrier and restores it again. The original guest authorisation must still work on each path. VIP and tunnel access are rechecked on return to the primary.
+
+Timings end at the first observed successful new guest TCP connection after the monitor reports the expected uplink. Polling every 500 ms adds delay. An existing TCP stream may still break when its public IP changes. Run the default test separately for the real confirmation timeout, WAN DHCP and static route.

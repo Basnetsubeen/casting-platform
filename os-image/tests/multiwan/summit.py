@@ -157,7 +157,7 @@ def main(phase):
         before = probe(api)
         if phase == "after":
             events = [e for e in before["history"] if e["event"] != "WAN paths changed"]
-            assert [e["event"] for e in events[:2]] == ["Confirmation timed out", "Apply requested"]
+            assert [e["event"] for e in events[:2]] == ["Restored after restart", "Apply requested"]
             assert events[0]["actor"] == "system" and events[0]["changes"][0] == events[1]["changes"][0]
             assert any(e["event"] == "Confirmed" for e in events[2:])
             assert "tcp dport 9002" not in run("nft", "list", "table", "inet", "hotelgw")

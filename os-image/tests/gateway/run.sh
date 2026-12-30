@@ -27,14 +27,31 @@ if [[ ${1:-} == --persistence ]]; then
   bash "$lab/persistence.sh" "$disk" "$QEMU_IMAGE"
   exit
 fi
-COPYFILE_DISABLE=1 tar -cf "$disk/lab.tar" -C "$lab" check.sh check.mjs \
-  -C "$PWD/portal-service/deploy" portal-block.nft
-docker run --rm --network none -v "$disk:/fixture" -w /fixture --entrypoint timeout "$QEMU_IMAGE" \
-  650 qemu-system-x86_64 -machine q35,accel=tcg -cpu max -m 1536 -smp 2 \
-  -display none -nic none -no-reboot -snapshot -kernel kernel -initrd initrd \
-  -append 'root=/dev/vda rw console=ttyS0 fsck.mode=skip net.ifnames=0 apparmor=0' \
-  -drive if=virtio,format=raw,file=root.ext4 \
-  -drive if=virtio,format=raw,file=lab.tar,readonly=on \
-  -serial file:gateway.serial -monitor none
-grep -a 'LAB ' "$disk/gateway.serial"
-grep -aq 'LAB all checks passed' "$disk/gateway.serial"
+# The live test deliberately reuses one private disk. Keep the default smoke
+# test on a snapshot, and never attach an external network to either.
+phases=(gateway)
+snapshot=-snapshot
+if [[ ${1:-} == --live ]]; then
+  phases=(install verify trial recover)
+  snapshot=
+fi
+for phase in "${phases[@]}"; do
+  case "$phase" in
+    gateway) script=check.mjs ;;
+    trial) script=trial.mjs ;;
+    *) script=live.mjs ;;
+  esac
+  echo "$phase" >"$disk/phase"
+  cp "$lab/$script" "$disk/check.mjs"
+  COPYFILE_DISABLE=1 tar -cf "$disk/lab.tar" -C "$lab" check.sh clients.mjs \
+    -C "$PWD/portal-service/deploy" portal-block.nft -C "$disk" check.mjs phase
+  docker run --rm --network none -v "$disk:/fixture" -w /fixture --entrypoint timeout "$QEMU_IMAGE" \
+    650 qemu-system-x86_64 -machine q35,accel=tcg -cpu max -m 1536 -smp 2 \
+    -display none -nic none -no-reboot $snapshot -kernel kernel -initrd initrd \
+    -append 'root=/dev/vda rw console=ttyS0 fsck.mode=skip net.ifnames=0 apparmor=0' \
+    -drive if=virtio,format=raw,file=root.ext4 \
+    -drive if=virtio,format=raw,file=lab.tar,readonly=on \
+    -serial "file:$phase.serial" -monitor none
+  grep -a 'LAB ' "$disk/$phase.serial"
+  grep -aq 'LAB all checks passed' "$disk/$phase.serial"
+done
