@@ -88,6 +88,35 @@ describe("a guest's own Wi-Fi password", () => {
     expect(answers.filter((a) => a === null).length).toBeGreaterThan(20);
   });
 });
+describe("a device with a Wi-Fi password of its own", () => {
+  const PRINTER = "02:00:00:00:00:41", own = { id: "0a1b2c3d4e5f", name: "printer-1", password: "Kd83hfKqPz72mnXa", vlan: 30, mac: PRINTER };
+  // WPA3 asks before the device shows anything, so only the address is known.
+  const wpa3 = (mac: string) => [attr(1, mac.replaceAll(":", "")), attr(31, mac), attr(30, AP)];
+  const quiet = { apply: async () => {}, ask: async () => null, close: async () => {}, up: true, error: null };
+  beforeEach(async () => { access = new Access(dir, [], quiet, async () => null as never); await access.apply({ ...setup, accounts: [own] }); });
+  it("gets it at its first WPA3 join, and nobody else does", async () => {
+    expect(ask(wpa3(PRINTER))).toMatchObject({ ok: true, key: own.password, vlan: "30" });
+    expect(ask(wpa3("02:00:00:00:00:42"))!.ok).toBe(false);
+    expect((await access.read()).answers).toMatchObject([{ why: "own-key", account: own.id, mac: PRINTER }, { why: "no-key" }]);
+    expect((await access.read()).answers[0]).not.toHaveProperty("id");
+  });
+  it("keeps it when it is also a TV or an allowed device", async () => {
+    await access.apply({ ...setup, accounts: [own], devices: [{ mac: PRINTER, vlan: 77 }] });
+    expect(ask(wpa3(PRINTER))).toMatchObject({ key: own.password, vlan: "30" });
+    // A wired port has no password to give.
+    expect(ask([attr(1, "020000000041"), attr(31, PRINTER)])).toMatchObject({ ok: true, key: undefined, vlan: "77" });
+  });
+  it("can’t be used from another device, even with the right password", async () => {
+    await access.apply({ ...setup, keys: [], accounts: [{ ...own, password: "ROOM1207KEYXROOM" }] });
+    expect(ask([...phone, evs(1, ANONCE), evs(2, FRAME)])!.ok).toBe(false);
+  });
+  it("loses it when it is taken off the list, or the address is changed", async () => {
+    await access.apply({ ...setup, accounts: [{ ...own, mac: "02:00:00:00:00:43" }] });
+    expect([ask(wpa3(PRINTER))!.ok, ask(wpa3("02:00:00:00:00:43"))!.ok]).toEqual([false, true]);
+    await access.apply(setup);
+    expect(ask(wpa3("02:00:00:00:00:43"))!.ok).toBe(false);
+  });
+});
 describe("devices without a sign-in", () => {
   const wired = (mac: string) => [attr(1, mac.replaceAll(":", "")), attr(31, mac)];
   it("puts a listed device on its VLAN, and follows the rule for the rest", async () => {

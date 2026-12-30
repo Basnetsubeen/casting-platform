@@ -111,6 +111,10 @@ describe("devices that sign in with a name", () => {
     expect((await as("IT_TECHNICIAN", "GET", "/api/wifi/access")).body).not.toContain(first.secrets[till.id]);
     // A form that doesn’t know about them leaves them alone.
     expect((await save({})).json().settings.accounts).toEqual([till]);
+    // With its hardware address it can join WPA3 at once.
+    expect((await save({ accounts: [{ ...till, mac: "02-00-00-00-00-4A" }] })).json().settings.accounts).toEqual([{ ...till, mac: "02:00:00:00:00:4a" }]);
+    expect(sent.at(-1)!.accounts).toEqual([{ ...till, mac: "02:00:00:00:00:4a", password: first.secrets[till.id] }]);
+    expect((await save({ accounts: [{ ...till, mac: null }] })).json().settings.accounts).toEqual([till]);
     expect((await save({ accounts: [{ ...till, vlan: null }] })).json().secrets).not.toHaveProperty(till.id);
     expect(sent.at(-1)!.accounts[0]).toMatchObject({ vlan: null, password: first.secrets[till.id] });
     expect((await save({ accounts: [{ ...till, renew: true }] })).json().secrets[till.id]).not.toBe(first.secrets[till.id]);
@@ -118,7 +122,7 @@ describe("devices that sign in with a name", () => {
     expect(sent.at(-1)!.accounts).toEqual([]);
   });
   it("need a plain name of their own", async () => {
-    for (const accounts of [[{ name: 'a" b', vlan: null }], [{ name: "Till", vlan: null }, { name: "till", vlan: null }], [{ name: "x", vlan: 5000 }]]) expect((await save({ accounts })).statusCode).toBe(400);
+    for (const accounts of [[{ name: "p", vlan: null, mac: "02:00" }], [{ name: "p", vlan: null, mac: "02:00:00:00:00:41" }, { name: "q", vlan: null, mac: "02-00-00-00-00-41" }], [{ name: 'a" b', vlan: null }], [{ name: "Till", vlan: null }, { name: "till", vlan: null }], [{ name: "x", vlan: 5000 }]]) expect((await save({ accounts })).statusCode).toBe(400);
     expect((await save({ accounts: [{ name: "a b", vlan: null }] })).json().message).toMatch(/^Use letters/);
   });
   it("are named in the log", async () => {

@@ -14,7 +14,7 @@ import Said from "../Said";
 import type { Plan } from "./shared";
 
 type Client = { id?: string; name: string; address: string; unsigned: boolean; renew?: boolean };
-type Account = { id?: string; name: string; vlan: number | null; renew?: boolean };
+type Account = { id?: string; name: string; vlan: number | null; mac?: string | null; renew?: boolean };
 type Vlans = { guests: number | null; tvs: number | null; allowed: number | null; unknown: number | null };
 type Settings = { on: boolean; ssid: string; planId: string | null; tv: boolean; vlans: Vlans; clients: Client[]; accounts: Account[] };
 type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: string; vlan?: number | null; room: string | null; note: string | null; account: string | null };
@@ -24,7 +24,8 @@ type Reply = { settings: Settings; status: { listening: boolean; error: string |
 const WHY: Record<string, string> = {
   key: "Used their own Wi-Fi password.", "known-key": "Known from before, with a password that still works.", device: "A device the hotel knows.", unknown: "Not a device the hotel knows. Sent to the network for unknown devices.",
   "wrong-key": "The password matched no code that works now. It may be mistyped, or the guest has checked out.",
-  "no-key": "The access point didn’t pass on the password check, and this phone has not joined before. Turn on external keys on the access point.",
+  "own-key": "Used its own Wi-Fi password.",
+  "no-key": "The access point asked before the password was checked, and this device is new. WPA3 always does that: let it join once over WPA2 with the same Wi-Fi name, or enter its MAC address below. If this is WPA2, turn on external keys on the access point.",
   stranger: "Not a device the hotel knows.", "not-listed": "This address isn’t in the list of access points and switches.",
   "bad-secret": "The secret on the access point is not the one shown here. Make a new one and enter it again.",
   unsigned: "The question wasn’t signed. Update the access point, or allow unsigned questions for it.",
@@ -105,15 +106,16 @@ export default function AccessKeys() {
           <td><Open onClick={() => setOne({ at, client: c })}>{c.name}</Open></td><td className="mono">{c.address.replace(/\/32$/, "")}</td>
           <td>{last ? new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : <span className="muted">None since the last restart</span>}</td></tr>; })}
       </Table>
-      <p className="cx-hint cx-pad">On the access point, choose WPA2 with an external key for each user (often called PPSK, iPSK or DPSK) and RADIUS on ports 1812 and 1813. WPA3 doesn’t support this.</p>
+      <p className="cx-hint cx-pad">On the access point, choose WPA2 with an external key for each user (often called PPSK, iPSK or DPSK) and RADIUS on ports 1812 and 1813.</p>
+      <p className="cx-hint cx-pad">WPA3 asks for the password before a device has shown anything, so it works for devices the hotel already knows: those that joined once over WPA2 under the same Wi-Fi name, and those with a MAC address below. Keep WPA2 on 2.4 GHz and use WPA3 on the faster bands. The access point has to take WPA3 passwords from RADIUS; check its manual.</p>
     </Panel>
-    <Panel title="Devices that sign in with a name" note="For tills, office computers and staff phones. Each has a name and password of its own (802.1X), so losing one never means changing the Wi-Fi password for all."
+    <Panel title="Devices that sign in with a name" note="For tills, office computers and staff phones. Each has a name and password of its own (802.1X), so losing one never means changing the Wi-Fi password for all. With a MAC address, the same password is also its own Wi-Fi password, for printers and other devices that can’t sign in with a name."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => setWho({ at: saved.accounts.length, account: { name: "", vlan: null } })}>Add</button>}>
       {saved.accounts.length > 0 && !saved.on && <p className="notice cx-pad">These can’t sign in yet. Turn on “Answer access points and switches” above.</p>}
       {signIn?.on && !signIn.up && <p className="notice notice-error cx-pad" role="alert">{signIn.error ?? "The sign-in is starting."}</p>}
       <Table head={["Name", "Network", "Last sign-in"]} empty="None yet. Add one for each device or person.">
         {saved.accounts.map((a, at) => { const last = status?.answers.find((x) => x.account === a.id); return <tr key={a.id} onClick={() => setWho({ at, account: a })}>
-          <td><Open onClick={() => setWho({ at, account: a })}>{a.name}</Open></td><td>{a.vlan === null ? "The Wi-Fi’s or port’s own" : vlans.find(([id]) => id === String(a.vlan))?.[1] ?? "VLAN " + a.vlan}</td>
+          <td><Open onClick={() => setWho({ at, account: a })}>{a.name}</Open>{a.mac && <small className="cx-hint mono">{a.mac}</small>}</td><td>{a.vlan === null ? "The Wi-Fi’s or port’s own" : vlans.find(([id]) => id === String(a.vlan))?.[1] ?? "VLAN " + a.vlan}</td>
           <td>{last ? new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : <span className="muted">None since the last restart</span>}</td></tr>; })}
       </Table>
       <div className="cx-hint cx-pad">
@@ -148,6 +150,7 @@ export default function AccessKeys() {
         <Text label="Sign-in name" wide required value={who.account.name} placeholder="till-restaurant" hint="Letters, numbers, dots and dashes." onChange={(name) => setWho({ ...who, account: { ...who.account, name } })} />
         {vlans.length ? <Pick label="Network" value={who.account.vlan === null ? "" : String(who.account.vlan)} none="The Wi-Fi’s or port’s own network" options={vlans} onChange={(v) => setWho({ ...who, account: { ...who.account, vlan: v ? Number(v) : null } })} />
           : <Num label="Network (VLAN)" min={1} max={4094} value={who.account.vlan ?? undefined} hint="Leave empty for the Wi-Fi’s or port’s own network" onChange={(v) => setWho({ ...who, account: { ...who.account, vlan: v || null } })} />}
+        <Text label="MAC address" wide mono value={who.account.mac ?? ""} placeholder="02:00:00:00:00:41" hint="Optional. Lets this one device use the password as its own Wi-Fi password, with WPA2 or WPA3. Turn off private addresses on the device first." onChange={(mac) => setWho({ ...who, account: { ...who.account, mac: mac || null } })} />
         {who.account.id && <Tick label="Make a new password" checked={!!who.account.renew} onChange={(renew) => setWho({ ...who, account: { ...who.account, renew } })} hint="The old one works for an hour at most." />}
       </div>
       <Said said={said?.ok ? null : said} />
@@ -155,7 +158,7 @@ export default function AccessKeys() {
         <span className="cx-grow" /><button type="button" className="btn" onClick={() => setWho(null)}>Cancel</button><button className="btn btn-primary" disabled={busy}>Save</button></div>
     </form></Drawer>}
     {secret && <Drawer title={secret.account ? "Password for this device" : "Secret for this equipment"} onClose={() => setSecret(null)}>
-      <p>{secret.account ? <>Sign in as “{secret.name}” with this password.</> : <>Enter this on “{secret.name}” as the RADIUS shared secret.</>} It is shown only now.</p>
+      <p>{secret.account ? <>Sign in as “{secret.name}” with this password. If you entered its MAC address, it is also the device’s own password for “{saved.ssid}”.</> : <>Enter this on “{secret.name}” as the RADIUS shared secret.</>} It is shown only now.</p>
       <p className="mono" style={{ fontSize: 18, overflowWrap: "anywhere", userSelect: "all" }}>{secret.text}</p>
       <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" onClick={() => void navigator.clipboard?.writeText(secret.text)}>Copy</button><button type="button" className="btn btn-primary" onClick={() => setSecret(null)}>Done</button></div>
     </Drawer>}

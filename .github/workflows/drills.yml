@@ -51,6 +51,21 @@ jobs:
       - run: npm ci && npm run build
       - run: docker build -t portal-signin - < test/sign-in.Dockerfile
       - run: docker run --rm --network none -v "$PWD:/portal:ro" portal-signin timeout 300 bash /portal/test/sign-in.sh
+  wpa3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: portal-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" && sudo modprobe mac80211_hwsim radios=3
+      - run: docker build -t portal-wpa3 - < test/wpa3.Dockerfile
+      - run: docker run --rm --privileged --network host -v "$PWD:/portal:ro" portal-wpa3 timeout 300 bash /portal/test/wpa3.sh
   routing:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
