@@ -6,9 +6,11 @@ test "$PWD" = /lab
 grep -Eq 'role=(edge|peer|alpha|beta)( |$)' /proc/cmdline
 test "$(cat /sys/block/vdb/ro)" = 1
 export NO_COLOR=1 WAN_LAB=dual
-trap 'echo LAB failure "$LINENO"; if [[ -f aurora-continuity ]];then journalctl --no-pager -n 15 -u aurora-continuity; wg show all latest-handshakes; ip -s link show au-path1; ip route show table 12250; tc -s filter show dev au-path1 egress; fi; ip -br addr; ip route; ip rule; wg show all transfer; journalctl --no-pager -n 14 -u network-config-service -u portal-service' ERR
+trap 'echo LAB failure "$LINENO"; if [[ -f aurora-continuity ]];then journalctl --no-pager -n 15 -u aurora-continuity; wg show all latest-handshakes; ip -s link show au-path1; ip route show table 12250; tc -s filter show dev au-path1 egress; fi; journalctl -n 12 -u hotel-pppoe@5;ip -br addr; ip route; ip rule; wg show all transfer; journalctl --no-pager -n 14 -u network-config-service -u portal-service' ERR
 if [[ -f relay_pair.py ]]; then
   export RELAY_PAIR=1
+  width=2
+  if [[ -f hotel-pppoe@.service ]]; then export THIRD_WAN=1; width=3; fi
   if grep -Eq 'role=(alpha|beta)( |$)' /proc/cmdline; then
     # Older routing fixtures create /lab unconditionally and exit on reboot.
     sed -i 's|mkdir /lab |mkdir -p /lab |' /etc/systemd/system/probe.service
@@ -21,7 +23,7 @@ if [[ -f relay_pair.py ]]; then
     ip route add default via 203.0.113.139
     sysctl -qw net.ipv4.ip_forward=1
     nice -n 5 yes >/dev/null &
-    exec python3 -u aurora-continuity hub --node "$node" --probe 203.0.113.9:9400 --keys hub --internet eth0 --egress 203.0.113.77 --next-hop 203.0.113.138
+    exec python3 -u aurora-continuity hub --line-count "$width" --node "$node" --probe 203.0.113.9:9400 --keys hub --internet eth0 --egress 203.0.113.77 --next-hop 203.0.113.138
   fi
 fi
 mkdir -p /run/lab
@@ -85,6 +87,14 @@ ip link set cable master br0
 ip link set cable up
 ip link set port1 up
 for n in 2 3 4 5;do
+  if [[ $n == 5 && ${THIRD_WAN:-0} == 1 ]]; then
+    # Carry the private test wire over a separate VLAN (VZ limits each VM to four NICs).
+    ip link add link eth0 name port5 type vlan id 405
+    ip link set port5 up
+    cp hotel-pppoe@.service /etc/systemd/system/
+    modprobe pppoe
+    continue
+  fi
   ip netns add room$n
   ip link add port$n type veth peer name client$n netns room$n
   ip link set port$n up
@@ -113,7 +123,7 @@ if [[ -f aurora-continuity ]]; then
     install -m 644 relay_pair.py /usr/local/sbin/
     endpoints='203.0.113.140 --secondary 203.0.113.141 --egress 203.0.113.77'
   fi
-  echo "OPTIONS=--relay $endpoints --lines port1 port6 --site 203.0.113.9:51831 --bridge docker0" >/etc/aurora-continuity/edge.env
+  echo "OPTIONS=--relay $endpoints --lines port1 port6${THIRD_WAN:+ pppoe5} --site 203.0.113.9:51831 --bridge docker0" >/etc/aurora-continuity/edge.env
 fi
 node /run/lab/check.mjs
 echo LAB PASS

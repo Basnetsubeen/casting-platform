@@ -33,7 +33,7 @@ def down():
     Path("/run/aurora-continuity/status.json").unlink(missing_ok=True)
     for p in range(12240, 12260):
         run("ip", "-4", "rule", "del", "priority", p, "protocol", RULE_PROTOCOL, check=False)
-    for dev in reversed(DEVICES):
+    for dev in reversed((*DEVICES, "au-path3")):
         alias = Path("/sys/class/net", dev, "ifalias")
         if alias.exists() and alias.read_text().strip() == "aurora-continuity":
             run("ip", "link", "delete", dev)
@@ -61,7 +61,8 @@ def install_guard(args):
             source = f'oifname "au-relay" ip daddr != 10.254.246.0/29 snat to {args.egress}'
             forward += '\n  oifname "au-relay" ip daddr 10.254.246.0/29 drop'
         if args.bridge:
-            forward += f'\n  iifname "{args.bridge}" oifname {{ "{args.lines[0]}", "{args.lines[1]}" }} ct direction original drop'
+            names = ", ".join(f'"{line}"' for line in args.lines)
+            forward += f'\n  iifname "{args.bridge}" oifname {{ {names} }} ct direction original drop'
         if args.site:
             addr, port = args.site.split(":")
             local = f'ip daddr {addr} udp dport {port} oifname != "au-relay" drop'
@@ -182,7 +183,8 @@ def main():
     p.add_argument("role", choices=["edge", "hub", "down"])
     p.add_argument("--keys", type=Path, default=Path("/etc/aurora-continuity"))
     p.add_argument("--relay", type=ipaddress.IPv4Address)
-    p.add_argument("--lines", nargs=2)
+    p.add_argument("--lines", nargs="+")
+    p.add_argument("--line-count", type=int, choices=(2,3), default=2)
     p.add_argument("--internet")
     p.add_argument("--bridge")
     p.add_argument("--site")
@@ -197,8 +199,10 @@ def main():
         down()
         return
     if args.role == "edge":
-        if not args.relay or not args.lines or len(set(args.lines)) != 2 or not all(re.fullmatch("port[1-6]", x) for x in args.lines):
-            p.error("Specify --relay and two different monitored --lines")
+        if (not args.relay or not args.lines or len(args.lines) not in ((2,3) if args.secondary else (2,))
+                or not all(re.fullmatch("(?:port|pppoe)[1-6]", x) for x in args.lines)
+                or len({x[-1] for x in args.lines}) != len(args.lines)):
+            p.error("Specify distinct monitored lines. A third line requires paired relays.")
         if args.site:
             addr, port = args.site.split(":")
             if not ipaddress.IPv4Address(addr) or not 1 <= int(port) <= 65535:
@@ -210,7 +214,7 @@ def main():
             p.error("Invalid interface")
     if args.role == "edge" and args.bridge and args.bridge in args.lines:
         p.error("A service bridge cannot be an ISP port")
-    if any(Path("/sys/class/net", name).exists() for name in DEVICES):
+    if any(Path("/sys/class/net", name).exists() for name in (*DEVICES, "au-path3")):
         p.error("Reserved device in use")
     if args.probe and not args.node:
         p.error("Use --probe on paired hubs")

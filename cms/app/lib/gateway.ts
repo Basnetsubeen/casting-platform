@@ -262,7 +262,7 @@ export function assign(d: Plan, p: Port, role: Role) {
     if (wans.length === 1) delete w.uplink;
     else {
       // A public name server that also answers on 443. A new line starts as a backup.
-      w.uplink ??= { target: "9.9.9.9", port: 443, tier: w === port ? 2 : 1, weight: 1 };
+      w.uplink ??= { target: "9.9.9.9", port: 443, tier: w === port ? Math.min(4, 1 + Math.max(1, ...wans.filter(v => v !== port).map(v => v.uplink?.tier ?? 1))) : 1, weight: 1 };
     }
   }
 }

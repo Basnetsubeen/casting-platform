@@ -101,6 +101,10 @@ function Join({ p, free, set }: { p: Port; free: Port[]; set: (change: (v: Port)
 function Wan({ p, set, many, problem }: { p: Port; set: (change: (v: Port) => void) => void; many: boolean; problem?: string }) {
   return <>
     {problem && <p className="notice notice-error span-2" role="status">{problem}</p>}
+    {many && <div className="notice span-2">
+      <strong>{p.uplink?.tier === 1 ? "Primary link" : p.uplink?.tier === 2 ? "Secondary link" : p.uplink?.tier === 3 ? "Third link" : "Reserve link"}</strong>
+      <p>Each provider can use DHCP, PPPoE or a fixed address. Equal priorities share traffic by weight. Higher numbers take over if earlier links fail.</p>
+    </div>}
     <Pick label="Address" wide value={p.staticWan ? "static" : p.pppoe ? "pppoe" : "dhcp"} options={[["dhcp", "Automatic from the provider (DHCP)"], ["pppoe", "Username and password (PPPoE)"], ["static", "Fixed address"]]}
       hint={p.staticWan || p.pppoe ? undefined : many ? "Works with a cable modem or a 4G or 5G router, so either can be a backup." : undefined}
       onChange={(v) => set((x) => setLine(x, v as "dhcp"))} />

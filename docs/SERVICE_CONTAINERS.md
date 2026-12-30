@@ -31,6 +31,48 @@ For an isolated regression check after building all three local images, run `sh 
 
 The A/B build with `OS_SERVICE_CATALOG=1` installs `casting-workloads`. The property CMS lists profiles under **System → Services → Custom containers**. Staff with system view can read status. A property administrator can deploy a registered image, stop it, start it, restart it or remove the stopped container. The platform logs the request and result in the property audit log. Review the local host journal with `journalctl -u casting-workloads`. Run host approval commands through an individually attributable administrator session.
 
+### Reusable profiles and service networking
+
+A property administrator can create a stopped instance, review its limits, start it, stop it, restart it or remove it. Start is disabled while enabled. Built-in controls manage the service inside its existing supervisor. Custom controls address the matching Docker container by ID. Removing a dashboard-created instance releases its settings and reservations. A retained data volume requires host review before reusing its name. For a single host-approved profile, Remove keeps the profile available for redeployment.
+
+For a reusable vendor connector, install a root-owned file such as `/srv/casting/workloads/templates/property-adapter.json` with mode 0600. Use a root-only directory. Replace the example digest with the verified, locally installed image ID and use the vendor's real service ports. This example describes the policy format only.
+
+```json
+{
+  "profile": {
+    "name": "property-adapter",
+    "image": "sha256:REPLACE_WITH_64_HEX_DIGITS",
+    "uid": 1000, "cpu": 0.5, "memory": 256
+  },
+  "networks": ["none", "hotel-net-services"],
+  "bindings": ["127.0.0.1"],
+  "services": [
+    {"label": "Integration API", "target": 8088, "protocol": "tcp"},
+    {"label": "Events", "target": 8089, "protocol": "udp"}
+  ]
+}
+```
+
+* The host approves the image, command, identity, environment and optional volume once. Keep network, IP and forwarding choices outside the base profile. Changing a template invalidates stale creation requests. Existing instances retain their approved configuration.
+* One service network per instance prevents a connector becoming an unintended bridge between zones. On a user-defined bridge, peers use `hotel-addon-INSTANCE` and the service's container port. Select automatic addressing or a reserved IPv4 address inside the provisioned subnet. Keep static addresses outside the automatic allocation range.
+* Use `none` for isolated jobs, an approved internal bridge for private peers and provisioned macvlan or ipvlan for direct access. Publishing requires a non-internal bridge explicitly labelled both `io.casting.appliance.network=approved` and `io.casting.appliance.egress=approved`. Review its routing, egress restrictions, host bindings and firewall before labelling it. Bind to loopback by default. Only allow a private service IP when necessary. Verify isolation from guest, management and WAN networks with real traffic.
+* Leave host ports empty for peer-only access. Up to 16 TCP or UDP mappings can use host ports 20000–29999. The manager reserves each protocol and port across managed profiles, including stopped ones. Docker can reject a start if a separate host service has taken the port. The manager checks published bindings on start. Verify application responses separately and supply a Docker health check in the image.
+* An image can run multiple services under its own supervisor. Start, stop and resource limits apply to the entire container. Use separate instances for independent upgrades or crash isolation. The manager reserves at most half of host CPU and RAM in aggregate. Plan disk, I/O and network headroom separately.
+
+### Offline development VM
+
+For Apple silicon, use the isolated Debian fixture from the gateway lab. The VM has no physical network adapters. The first run stages Debian Docker packages and a local ARM64 `python:3.12-slim` image. Use a private directory outside sync and a prepared `aurora-router-fixture:local` image.
+
+```sh
+export LAB_ROOT="$HOME/aurora-workload-lab"
+export WORKLOAD_SPOOL="$LAB_ROOT/spool"
+bash os-image/workloads/run-lab.sh /absolute/path/to/router-fixture "$LAB_ROOT"
+```
+
+Keep that launcher running. Include `docker-compose.workloads-local.yml` alongside the controller's existing Compose files with the same exported mailbox path. Build the bridge from `os-image/workloads/Dockerfile.local` in this checkout. The API sees only a private Unix socket. The bridge has no network and no Docker socket. Only the lab VM owns the test engine. Restart the launcher with the same directory after a Mac restart to recover the test data disk. The VM launch is manual.
+
+The lab offers `site-check` on `hotel-net-lab` (172.29.99.0/24) with HTTP readiness on TCP 8088 and a UDP ping response on 8089. Loopback forwarding terminates inside the VM. To reproduce the network probes in a dedicated test lab, launch with `WORKLOAD_TEST_PROBES=1`. Create `qa-north` and `qa-south` with both protocols forwarded to 23456 and 23457 respectively. Check the guest log for HTTP, UDP and peer DNS results. Stop and remove only the test instances. Leave the probes off during regular use.
+
 ### Approve an image
 
 A host administrator reviews the image, command, network and storage contract. Verify provenance and the expected image ID through a trusted channel before loading a vendor archive. Docker image IDs pin content and do not authenticate a publisher. Registry credentials, image archives and arbitrary Docker arguments never go through the CMS. The test release key and OS signatures do not sign third-party images.

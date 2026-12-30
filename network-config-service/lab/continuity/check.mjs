@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { run, log, until, state, change, addr, curl, tcp } from "./clients.mjs";
 const relay = process.env.CONTINUITY_RELAY === "1";
 const paired = process.env.RELAY_PAIR === "1";
+const third = process.env.THIRD_WAN === "1";
 const allReady = () => {
   const pair = state().relay;
   return pair?.ready && pair.paths.every(p => p.healthy) && pair;
@@ -24,7 +25,13 @@ for (const [i, address, gateway] of [
     uplink: { target: "203.0.113.9", port: 9400, tier: i ? 2 : 1, weight: 1, maxMs: 200 },
   });
 }
-Object.assign(c.ports[3], { role: "LAN", subnet: "10.45.0.0/24" });
+if (third) {
+  const {key} = JSON.parse(run(curl + "/run/network-config-service/network-config.sock -H Content-Type:application/json -d @- http://localhost/line-key",JSON.stringify({secret:"lab-only"})));
+  c.ports[4] = {mode:"ACCESS",vlanIds:[],portId:"port5",interfaceName:"pppoe5",role:"WAN",name:"Third ISP",
+    pppoe:{user:"labhotel", key, dns:["9.9.9.9"]},
+    uplink:{target:"203.0.113.9",port:9400,tier:3,weight:1,maxMs:200}};
+}
+Object.assign(c.ports[3], { role: third ? "CORPORATE" : "LAN", subnet: "10.45.0.0/24" });
 c.nat = [{ name: "Transit", from: "port2", wan: "routed", address: "203.0.113.77" }];
 c.ports[2].tags[0].internet = true;
 c.nat.push({ ...c.nat[0], from: "vlan30", name: "Cast receivers" });
@@ -95,8 +102,8 @@ if (relay) {
   // Compare the same 8 MiB in each direction including transport headers,
   // retransmits and health traffic. Counters are IP bytes on both uplinks.
   run("nft -f -", `table ip overhead {
-    chain outbound { type filter hook postrouting priority 120; oifname { "port1", "port6" } udp dport { 51901, 51902 } counter; }
-    chain inbound { type filter hook prerouting priority -200; iifname { "port1", "port6" } udp sport { 51901, 51902 } counter; }
+    chain outbound { type filter hook postrouting priority 120; oifname { "port1", "port6", "pppoe5" } udp dport { 51901, 51902, 51906 } counter; }
+    chain inbound { type filter hook prerouting priority -200; iifname { "port1", "port6", "pppoe5" } udp sport { 51901, 51902, 51906 } counter; }
   }\n`);
   run("ip netns exec room2 python3 -", `
 import socket, threading
@@ -252,6 +259,14 @@ for (let i = 0; i < 4; i++) {
 if (relay) {
   // Remove the secondary ISP too. The preferred route is already port1.
   await cycle("backup loss", "tc qdisc add dev port6 root netem loss 100%", "port1");
+  if (third) {
+    assert.equal(state().relay.paths.length, 6);
+    await cycle("third ISP", "tc qdisc add dev port1 root netem loss 100%", "port5");
+    await until(()=>{const r=state().relay;return r?.ready && r.paths[r.active].line==="pppoe5"});
+    assert.equal(run("ip -4 -o addr show dev pppoe5").includes("198.51.101.2"),true);
+    log("PPPoE carried all sessions during dual ISP loss");
+    await cycle("primary restored", "tc qdisc del dev port1 root", "port1");
+  }
   await sleep(2200);
   await cycle("backup return", "tc qdisc del dev port6 root", "port1");
 }
@@ -290,8 +305,8 @@ if (relay) {
   else assert.ok(udp.sent > 1000 && udp.received >= 0.999 * udp.sent && udp.maxGap < 500);
   if (paired) {
     run("nft -f -", `table ip disconnect {
-      chain output { type filter hook output priority -50; udp dport { 51901, 51902 } drop; }
-      chain leak { type filter hook postrouting priority 120; iifname "port2" oifname { "port1", "port6" } ip daddr 203.0.113.9 tcp dport 9400 counter; }
+      chain output { type filter hook output priority -50; udp dport { 51901, 51902, 51906 } drop; }
+      chain leak { type filter hook postrouting priority 120; iifname "port2" oifname { "port1", "port6", "pppoe5" } ip daddr 203.0.113.9 tcp dport 9400 counter; }
     }\n`);
     await until(() => {
       const r = state().relay;

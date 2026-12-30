@@ -76,7 +76,7 @@ export async function gatewaySample(read: (service: "device" | "network" | "secu
   const pair = network?.relay;
   const relayCheck = network?.simulation || (!pair && !network?.relayExpected) ? undefined
     : !pair || pair.stale || !Number.isInteger(pair.at) || pair.at > now || now - pair.at > 3000
-      || !Array.isArray(pair.paths) || pair.paths.length !== 4 ? "stale"
+      || !Array.isArray(pair.paths) || ![4,6].includes(pair.paths.length) ? "stale"
     : !pair.ready || !pair.paths[pair.active]?.healthy ? "offline"
     : pair.paths.every((p: Loose) => p?.healthy === true) ? undefined : "degraded";
   const parsed = gateway.safeParse({

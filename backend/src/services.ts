@@ -99,7 +99,20 @@ export function registerServices(app: FastifyInstance, send = control) {
 
 const workloadName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const operation = z.enum(["deploy", "start", "stop", "restart", "remove"]);
+const forward = z.object({
+  bind: z.string().max(15), host: z.number().int().min(20000).max(29999),
+  target: z.number().int().min(1).max(65535), protocol: z.enum(["tcp", "udp"]),
+}).strict();
+const create = z.object({
+  template: workloadName, revision: z.string().regex(/^[0-9a-f]{64}$/), name: workloadName,
+  memory: z.number().int().min(32).max(32768), cpu: z.number().min(.1).max(16),
+  network: z.string().regex(/^(none|hotel-net-[a-z][a-z0-9-]{0,39})$/),
+  ip: z.string().max(15).regex(/^([0-9]{1,3}(\.[0-9]{1,3}){3})?$/),
+  forwards: z.array(forward).max(16),
+}).strict();
 const workload = z.object({
+  ip: z.string().max(15).optional(), managed: z.boolean().optional(),
+  forwards: z.array(forward).max(16).optional(),
   name: workloadName,
   image: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   state: z.enum(["approved", "created", "running", "restarting", "exited", "dead", "paused", "blocked"]),
@@ -109,31 +122,42 @@ const workload = z.object({
   cpu: z.number().positive(),
   persistent: z.boolean(),
 });
-type Task = { name: string; action: z.infer<typeof operation> };
+const template = workload.pick({ name:true, image:true, cpu:true, memory:true, persistent:true }).extend({
+  revision: create.shape.revision, networks: z.array(create.shape.network).max(12),
+  bindings: z.array(forward.shape.bind).max(8),
+  services: z.array(forward.pick({ target:true, protocol:true }).extend({ label:z.string().max(40) })).max(16),
+});
+class WorkloadConflict extends Error {}
+type Task = { action: "create"; spec: z.infer<typeof create> } | { action: "templates" } | { name: string; action: z.infer<typeof operation> };
 
 function workloads(task?: Task) {
-  return new Promise<z.infer<typeof workload>[]>((resolve, reject) => {
+  const data = task?.action === "create" ? JSON.stringify(task.spec) : undefined;
+  const schema = task?.action === "templates" ? z.array(template) : z.array(workload);
+  return new Promise<z.infer<typeof schema>>((resolve, reject) => {
     const req = request({
       socketPath: "/run/casting-workloads/control.sock",
-      method: task ? "POST" : "GET",
-      path: task ? "/" + task.name + "/" + task.action : "/",
+      method: !task || task.action === "templates" ? "GET" : "POST",
+      headers: data ? { "Content-Length": Buffer.byteLength(data), "Content-Type": "application/json" } : {},
+      path: !task ? "/" : "name" in task ? "/" + task.name + "/" + task.action : "/" + task.action,
       agent: false,
     }, (res) => {
       let body = "";
       res.on("data", chunk => {
         body += chunk;
-        if (body.length > 32768) req.destroy(Error("Oversized reply"));
+        if (body.length > 262144) req.destroy(Error("Oversized reply"));
       });
       res.on("error", reject);
       res.on("end", () => {
         try {
+          if (res.statusCode === 409 && task?.action === "create")
+            throw new WorkloadConflict(z.string().max(120).parse(JSON.parse(body).message));
           if (res.statusCode !== 200) throw Error("Workload unavailable");
-          resolve(z.array(workload).max(64).parse(JSON.parse(body)));
+          resolve(schema.max(64).parse(JSON.parse(body)));
         } catch (e) { reject(e); }
       });
     });
     const timer = setTimeout(() => req.destroy(Error("Workload timeout")), task ? 90000 : 15000);
-    req.on("close", () => clearTimeout(timer)).on("error", reject).end();
+    req.on("close", () => clearTimeout(timer)).on("error", reject).end(data);
   });
 }
 
@@ -144,6 +168,25 @@ export function registerWorkloads(app: FastifyInstance, dispatch = workloads) {
     reply.header("cache-control", "no-store");
     try { return await dispatch(); }
     catch { return reply.serviceUnavailable("Custom containers require an enabled appliance host."); }
+  });
+  app.get(path + "/templates", guard, async (req, reply) => {
+    if (req.account?.role !== "ADMINISTRATOR") return reply.forbidden("Property administrator required.");
+    reply.header("cache-control", "no-store");
+    try { return await dispatch({ action: "templates" }); }
+    catch { return reply.serviceUnavailable("Check the appliance template catalog."); }
+  });
+  app.post(path, { ...guard, bodyLimit: 4096 }, async (req, reply) => {
+    if (req.account?.role !== "ADMINISTRATOR") return reply.forbidden("Property administrator required.");
+    const parsed = create.safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Check the container name, resources and network.");
+    const spec = parsed.data;
+    await app.users.addAudit({ username:req.account.username, method:"CONTROL", route:path,
+      target: spec.name + "/create/" + spec.template + "/" + spec.network, status:202 });
+    try { return await dispatch({ action:"create", spec }); }
+    catch (e) {
+      if (e instanceof WorkloadConflict) return reply.conflict(e.message);
+      return reply.serviceUnavailable("Refresh the inventory before retrying creation.");
+    }
   });
   app.post(path + "/:name/:action", guard, async (req, reply) => {
     if (req.account?.role !== "ADMINISTRATOR") return reply.forbidden("Property administrator required.");

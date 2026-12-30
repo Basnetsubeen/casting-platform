@@ -21,6 +21,11 @@ it("requires fresh authenticated relay status and four distinct paths", () => {
   expect(read({active:null})?.ready).toBe(false);
   expect(read({ready:false})?.ready).toBe(false);
   expect(read({paths: [...paths.slice(0,3), paths[2]]})).toBeNull();
+  const six = [1,2].flatMap(relay => ["port1","port6","pppoe5"].map(line=>({...paths[0], relay,line})));
+  expect(read({paths:six, active:5})?.ready).toBe(true);
+  expect(read({active:5})).toBeNull();
+  expect(read({paths:six.slice(1)})).toBeNull();
+  expect(read({paths:six.map(p=>p.line==="pppoe5"?{...p,line:"pppoe1"}:p)})).toBeNull();
   paths[0].healthy = false;
   expect(read({})?.ready).toBe(false);
   expect(parseRelay("bad data")).toBeNull();

@@ -23,7 +23,7 @@ else
   # Only this package staging container needs a network. The VMs have none outside the pair.
   docker run --platform linux/arm64 --pull never --rm --entrypoint sh aurora-router-fixture:local -ec '
     apt-get update >&2
-    apt-get install --download-only --no-install-recommends -y dnsmasq isc-dhcp-client curl conntrack >&2
+    apt-get install --download-only --no-install-recommends -y dnsmasq isc-dhcp-client curl conntrack ppp pppoe >&2
     mkdir /extras
     for f in /var/cache/apt/archives/*.deb; do dpkg-deb -x "$f" /extras; done
     tar -cf - -C /extras .
@@ -46,6 +46,9 @@ if [[ ${CONTINUITY_RELAY:-0} == 1 ]]; then
   cp "$lab/../deploy/aurora-continuity" "$lab/continuity/providers.sh" "$scratch/boot/"
   mkdir "$scratch/boot"/{edge,hub}
   if [[ ${RELAY_PAIR:-0} == 1 ]]; then
+    if [[ ${THIRD_WAN:-0} == 1 ]]; then
+      cp os-image/live-build-config/config/includes.chroot/etc/systemd/system/hotel-pppoe@.service "$scratch/boot/"
+    fi
     cp "$lab/../deploy/relay_pair.py" "$scratch/boot/"
     cp "${RELAY_ARP:?provide Linux iputils-arping tar}" "$scratch/boot/arp.tar"
   fi
@@ -53,7 +56,7 @@ if [[ ${CONTINUITY_RELAY:-0} == 1 ]]; then
 import {newKeys} from './network-config-service/dist/vpn.js'
 import {writeFileSync} from 'node:fs'
 const paired = process.env.RELAY_PAIR === "1";
-for (const dev of paired ? ["leg0","leg1","leg2","leg3","au-relay"] : ["au-path1", "au-path2", "au-relay"]) {
+for (const dev of paired ? ["leg0","leg1","leg2","leg3",...(process.env.THIRD_WAN==="1"?["leg4","leg5"]:[]),"au-relay"] : ["au-path1", "au-path2", "au-relay"]) {
   for (const [local,remote] of [["edge","hub"],["hub","edge"]]) {
     if (paired && (dev === "au-relay") !== (local === "edge")) continue;
     const pair = newKeys();

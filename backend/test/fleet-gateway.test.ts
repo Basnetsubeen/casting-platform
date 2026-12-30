@@ -43,6 +43,8 @@ describe("gateway report", () => {
     expect(keys(site("a",await sample({...pair,ready:false})))).toContain("relay-down");
     expect((await sample())?.relayCheck).toBe("stale");
     expect((await sample({...pair,at:now-3001}))?.relayCheck).toBe("stale");
+    expect((await sample({...pair,active:5,paths:Array(6).fill({healthy:true})}))?.relayCheck).toBeUndefined();
+    expect((await sample({...pair,paths:Array(5).fill({healthy:true})}))?.relayCheck).toBe("stale");
     expect((await sample({...pair,paths:Array(4).fill({healthy:true})}))?.relayCheck).toBeUndefined();
   });
 

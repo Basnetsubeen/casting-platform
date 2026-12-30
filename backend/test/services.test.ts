@@ -55,6 +55,17 @@ it("restricts custom image actions to audited profile references", async () => {
     expect(dispatch).not.toHaveBeenCalled();
     expect((await post("/agent/deploy")).statusCode).toBe(200);
     expect(dispatch).toHaveBeenCalledWith({ name: "agent", action: "deploy" });
+    const spec = { template:"connector", revision:"a".repeat(64), name:"pms-east",
+      cpu:.25, memory:128, network:"hotel-net-test", ip:"",
+      forwards:[{bind:"127.0.0.1",host:20001,target:8081,protocol:"tcp"}] };
+    expect((await post("",tech,spec)).statusCode).toBe(403);
+    expect((await app.inject({url:path+"/templates",headers:tech})).statusCode).toBe(403);
+    expect((await post("",admin,{...spec,args:["override"]})).statusCode).toBe(400);
+    expect((await post("",admin,{...spec,network:"host"})).statusCode).toBe(400);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect((await post("",admin,spec)).statusCode).toBe(200);
+    expect(dispatch).toHaveBeenCalledWith({action:"create",spec});
+    expect((await app.users.listAudit(20)).some(e=>e.target==="pms-east/create/connector/hotel-net-test")).toBe(true);
     const audit = await app.users.listAudit(20);
     expect(audit.some(e => e.target === "agent/deploy" && e.status === 202)).toBe(true);
     expect(audit.some(e => e.target === path + "/agent/deploy" && e.status === 200)).toBe(true);

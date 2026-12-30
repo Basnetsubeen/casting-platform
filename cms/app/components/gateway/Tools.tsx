@@ -151,13 +151,13 @@ function RelayPaths({current, stale}: { current: State; stale: boolean }) {
   const describePath = (i: number | null) => {
     if (i === null) return "No path";
     const p = pair.paths[i];
-    return "Relay " + p.relay + " · Port " + portNumber(p.line);
+    return "Relay " + p.relay + " · Port " + p.line.slice(-1) + (p.line.startsWith("pppoe") ? " · PPPoE" : "");
   };
   const count = pair.paths.filter(p => p.healthy).length;
   return <Panel title="Encrypted relays" note="One path carries traffic. Standby paths exchange health checks.">
     <div className={s.relay}>
       <strong role="status">{pair.ready ? describePath(pair.active) + " in use" : "Waiting for a confirmed return path"}</strong>
-      <span> · {count} of 4 paths responding</span>
+      <span> · {count} of {pair.paths.length} paths responding</span>
       <div className={s.grid}>
         {pair.paths.map((p,i) => {
           const selected = pair.ready && pair.active === i;

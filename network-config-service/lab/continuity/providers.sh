@@ -20,17 +20,35 @@ if [[ ${RELAY_PAIR:-0} == 1 ]]; then
 else
   ip addr add 203.0.113.80/32 dev lo
 fi
-for i in 0 1; do
+for i in 0 1 ${THIRD_WAN:+2}; do
   ns=isp$i
   ip netns add "$ns"
-  ip link set eth$i netns "$ns"
+  incoming=eth$i
+  port=$((51901+i))
+  if [[ $i = 2 ]];then
+    tar --keep-directory-symlink -xf extras.tar -C /
+    modprobe pppoe
+    ip -n isp0 link add link eth0 name eth2 type vlan id 405
+    ip -n isp0 link set eth2 netns "$ns"
+    port=51906
+  else
+    ip link set eth$i netns "$ns"
+  fi
   ip link add transit$i type veth peer name outside netns "$ns"
   ip addr add 203.0.113.$((65+i*4))/30 dev transit$i
   ip link set transit$i up
   ip -n "$ns" addr add 203.0.113.$((66+i*4))/30 dev outside
   ip -n "$ns" link set outside up
-  ip -n "$ns" addr add "$(if [ "$i" = 0 ]; then echo 192.0.2.1/24; else echo 198.51.100.2/24; fi)" dev eth$i
   ip -n "$ns" link set eth$i up
+  if [[ $i = 2 ]];then
+    printf 'require-chap\nnoipdefault\nnoipv6\nnodefaultroute\nnoccp\n' >/etc/ppp/pppoe-server-options
+    printf 'labhotel * lab-only *\n' >/etc/ppp/chap-secrets
+    chmod 600 /etc/ppp/chap-secrets
+    ip netns exec "$ns" pppoe-server -I eth2 -L 198.51.101.1 -R 198.51.101.2 -N 1
+    incoming='ppp*'
+  else
+    ip -n "$ns" addr add "$(if [ "$i" = 0 ]; then echo 192.0.2.1/24; else echo 198.51.100.2/24; fi)" dev eth$i
+  fi
   # Unequal latency and jitter between the two independent providers.
   ip netns exec "$ns" tc qdisc add dev outside root netem delay "$((8+8*i))ms" 1ms
   ip -n "$ns" route add default via 203.0.113.$((65+i*4))
@@ -41,8 +59,8 @@ table ip provider {
  chain forward { type filter hook forward priority filter; policy drop;
   ct state established,related accept
   iifname "eth$i" ip daddr 203.0.113.65 udp dport 9451 accept
-  iifname "eth$i" ip daddr $relays udp dport $((51901+i)) counter accept
-  iifname "eth$i" ip daddr 203.0.113.9 tcp dport 9400 counter accept
+  iifname "$incoming" ip daddr $relays udp dport $port counter accept
+  iifname "$incoming" ip daddr 203.0.113.9 tcp dport 9400 counter accept
  }
 }
 EOF

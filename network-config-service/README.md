@@ -105,6 +105,20 @@ The edge checks the active path every 35 ms. Standby probes normally run at half
 
 The operator view addresses a gap seen when comparing the supplied Meraki MX connectivity timeline at 02:50 and the gateway administration views in network-feature at 01:08. ISP link status alone could mask a failed relay. The Controller now distinguishes tunnel response, provider health and the active path.
 
+### Three providers and PPPoE
+
+In **Network → Interfaces**, assign three separate ports to Internet. Give each a provider name and choose DHCP, a fixed address or PPPoE independently. Set the PPPoE user and password, optional provider VLAN and service name, then save the credential. Use a reachable probe on each line and review the configuration before confirming. Tiers 1, 2 and 3 give ordered failover. Equal tiers share traffic by weight. The controller suggests the next tier up to 4 without rewriting existing priorities.
+
+Paired relays support two or three lines. Schedule a coordinated change before using a third path. Leave the four existing keys in place. Relay 1 additionally owns `leg4.key` and relay 2 owns `leg5.key`. Install their public keys as `leg4.peer` and `leg5.peer` on the edge. Add `--line-count 3` on both hubs and permit site UDP traffic to port 51906 alongside 51901 and 51902. A third provider dialled on port 5 uses the logical interface in the edge options.
+
+```
+OPTIONS=--relay 203.0.113.140 --secondary 203.0.113.141 --egress 203.0.113.77 --lines port1 port6 pppoe5
+```
+
+Verify six healthy paths before enabling relay NAT. The encrypted path stays on a working tunnel after recovery to avoid another cut. The ordinary WAN selector can return to a higher priority independently. The hotel ISPs may have different addresses. Continuity still depends on the relay operator's stable routed egress and redundant return path.
+
+For the isolated Apple silicon lab, set `THIRD_WAN=1` alongside the paired mode environment below. Include Debian `ppp` and `pppoe` in the extracted gateway packages and supply the kernel PPPoE module. The third test wire uses a separate VLAN on a shared virtual cable to fit the four-NIC limit. It models an independent provider and NAT, with CHAP authentication and a logical PPPoE interface. It does not measure physical carrier independence.
+
 ### Local verification
 
 For paired mode use `CONTINUITY_RELAY=1 RELAY_PAIR=1 RELAY_ARP=/absolute/path/to/arp.tar bash network-config-service/lab/continuity/run.sh /absolute/path/to/router-fixture`. Provide a trusted tar of iputils-arping extracted for the Debian guest architecture, including usr/bin/arping and missing dependencies. This boots two additional relay VMs. The launcher cuts virtual power using the host hypervisor. The upstream-only failure is restricted to the test network. See [measured results](lab/continuity/RESULTS.md).
