@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { get as httpGet } from "node:http";
@@ -75,7 +76,7 @@ export function createProxy(options: {
       : (options.request ?? fetch)(url, { headers, redirect: "error", signal });
     // A path change can strand both a pooled socket and the first new SYN.
     // Bound the entire read (including the body) below the 5 s discovery
-    // budget. Only a timed-out fresh attempt gets a final connection.
+    // budget. Allow a final socket if the route was still switching.
     const lookup = async (signal: AbortSignal, fresh: boolean) => {
       const res = await request(signal, fresh);
       if (!res.ok) {
@@ -93,10 +94,14 @@ export function createProxy(options: {
         result = await lookup(signal, retried || attempt > 0);
         break;
       } catch (error) {
-        const code = (error as { cause?: { code?: string } })?.cause?.code ?? "";
+        const failure = error as { code?: string; cause?: { code?: string } };
+        // fetch wraps socket errors in cause, while http.get returns the error directly.
+        const code = failure?.cause?.code ?? failure?.code ?? "";
         const timeout = signal.aborted || (error instanceof Error && error.name === "TimeoutError");
-        if (retried || deadline.aborted || attempt === 2 || (!timeout &&
-            (attempt > 0 || !["ECONNRESET","EPIPE","UND_ERR_SOCKET","ENETUNREACH","EHOSTUNREACH"].includes(code)))) throw error;
+        const pathDown = ["ENETDOWN", "ENETUNREACH", "EHOSTUNREACH", "EHOSTDOWN", "EADDRNOTAVAIL", "ETIMEDOUT"].includes(code);
+        const reset = attempt === 0 && ["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"].includes(code);
+        if (retried || deadline.aborted || attempt === 2 || !(timeout || pathDown || reset)) throw error;
+        if (pathDown) await delay((attempt ? 650 : 280) + Math.random() * 100, undefined, { signal: deadline });
         url.searchParams.set("retry", "1");
       }
     }

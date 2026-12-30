@@ -40,3 +40,19 @@ export function parsePeers(dump: string) {
 export async function peers(runner: CommandRunner) {
   return runner.run("wg", ["show", VPN_INTERFACE, "dump"]).then((r) => parsePeers(r.stdout), () => null);
 }
+
+// WireGuard remembers the local address that received each peer's last
+// packet. Setting the same remote endpoint clears that cached local source
+// without removing the peer or losing its session keys. Use the kernel's
+// numeric endpoint so a failover never waits for DNS or rewinds roaming.
+export async function reselectSitePaths(runner: CommandRunner, keys: Set<string>) {
+  if (!keys.size) return;
+  const { stdout } = await runner.run("wg", ["show", VPN_INTERFACE, "endpoints"], 1200);
+  const args = ["set", VPN_INTERFACE];
+  for (const line of stdout.trim().split("\n")) {
+    const [key, endpoint] = line.split("\t");
+    if (keys.has(key) && /^\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}$/.test(endpoint))
+      args.push("peer", key, "endpoint", endpoint);
+  }
+  if (args.length > 2) await runner.run("wg", args, 1200);
+}

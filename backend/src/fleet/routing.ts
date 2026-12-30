@@ -165,7 +165,7 @@ export const routes = z.strictObject({
       }),
     )
     .max(64),
-  nat: z.array(z.strictObject({ name, from: link, wan, address })).max(32),
+  nat: z.array(z.strictObject({ name, from: link, wan: z.union([wan, z.literal("routed")]), address })).max(32),
   forwards: z
     .array(
       z.strictObject({

@@ -11,17 +11,20 @@ func cable() throws -> [FileHandle] {
     return pair.map { FileHandle(fileDescriptor: $0, closeOnDealloc: true) }
 }
 let primary = try cable(), spare = try cable()
-let roles = ["peer", "backup", "edge"]
-let cables = [[primary[0]], [spare[0]], [primary[1], spare[1]]]
+// A shared upstream VM can keep the very same sockets open across both WANs.
+let dual = CommandLine.arguments.contains("--dual")
+let roles = dual ? ["peer", "edge"] : ["peer", "backup", "edge"]
+let cables = dual ? [[primary[0], spare[0]], [primary[1], spare[1]]] :
+    [[primary[0]], [spare[0]], [primary[1], spare[1]]]
 let scratch = file(CommandLine.arguments[1])
 var guests: [VZVirtualMachine] = []
 for (i, role) in roles.enumerated() {
     let config = VZVirtualMachineConfiguration()
     config.cpuCount = 2
-    config.memorySize = UInt64(role == "edge" ? 768 : 512) * 1024 * 1024
+    config.memorySize = UInt64(dual ? (role == "edge" ? 1536 : 768) : (role == "edge" ? 768 : 512)) * 1024 * 1024
     let loader = VZLinuxBootLoader(kernelURL: file("kernel"))
     loader.initialRamdiskURL = file("initrd-apple")
-    loader.commandLine = "root=/dev/vda rw console=tty0 systemd.mask=serial-getty@hvc0.service fsck.mode=skip net.ifnames=0 apparmor=0 role=" + role
+    loader.commandLine = "root=/dev/vda rw console=tty0 systemd.mask=serial-getty@hvc0.service fsck.mode=skip net.ifnames=0 apparmor=0 role=" + role + (dual ? " aurora_wire_test" : "")
     config.bootLoader = loader
     let disk = scratch.appendingPathComponent(role + ".raw")
     try FileManager.default.copyItem(at: file("root.ext4"), to: disk)
@@ -34,7 +37,7 @@ for (i, role) in roles.enumerated() {
     config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     config.networkDevices = cables[i].enumerated().map { j, handle in
         let nic = VZVirtioNetworkDeviceConfiguration()
-        nic.macAddress = VZMACAddress(string: "52:54:00:00:01:0\(i+j+1)")!
+        nic.macAddress = VZMACAddress(string: "52:54:00:00:01:0\((dual ? i*2 : i)+j+1)")!
         nic.attachment = VZFileHandleNetworkDeviceAttachment(fileHandle: handle)
         return nic
     }
@@ -51,7 +54,7 @@ watchdog.schedule(deadline: .now() + 2, repeating: 1)
 watchdog.setEventHandler {
     if let log=try? Data(contentsOf: file("edge.log")),String(decoding:log,as:UTF8.self).components(separatedBy:"Lab boot").count>2 {print("Repeated boot");exit(1)}
     if guests.contains(where: { $0.state == .error }) { print("VM error"); exit(1) }
-    if guests[2].state == .stopped {
+    if guests.last?.state == .stopped {
         let text = (try? Data(contentsOf: file("edge.log"))) ?? Data()
         exit(String(decoding: text, as: UTF8.self).contains("LAB PASS") ? 0 : 1)
     }

@@ -7,6 +7,6 @@ printf '%s\n' '<plist version="1.0"><dict><key>com.apple.security.virtualization
 swiftc -module-cache-path "$TMPDIR/aurora-routing-swift-cache" "$(dirname "$0")/NativeLab.swift" -o "$tmp/NativeLab"
 codesign -s - --entitlements "$tmp/vz.plist" "$tmp/NativeLab"
 status=0
-"$tmp/NativeLab" "$(basename "$tmp")" || status=$?
+"$tmp/NativeLab" "$(basename "$tmp")" "$@" || status=$?
 grep -a 'LAB ' edge.log
 exit "$status"

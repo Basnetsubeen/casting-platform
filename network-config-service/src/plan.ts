@@ -223,7 +223,7 @@ const schema = z
       .array(z.object({ name: label, wan: id, address: ip, to: ip, tcp: ports, udp: ports, sourceList: listName.optional(), sources: z.array(z.union([ip, net])).min(1).max(32).optional() }).strict())
       .max(64)
       .optional(),
-    nat: z.array(z.object({ name: label, from: network, wan: id, address: ip }).strict()).max(32).optional(),
+    nat: z.array(z.object({ name: label, from: network, wan: z.union([id, z.literal("routed")]), address: ip }).strict()).max(32).optional(),
     steering: z
       .array(
         z
@@ -604,8 +604,23 @@ export function checkPlan(c: PortsConfig): string[] {
   for (const [i, n] of nat.entries()) {
     const fail = (msg: string) => errors.push("Source address " + (i + 1) + " · " + msg);
     once("source address for " + n.from + " on " + n.wan);
-    if (!find(n.from)) fail("Choose an inside network");
-    else if (!find(n.from)!.nat) fail("NAT is off for this network. Turn it on, or remove this rule");
+    const source = find(n.from);
+    if (!source) fail("Choose an inside network");
+    else if (!source.nat) fail("NAT is off for this network. Turn it on, or remove this rule");
+    if (n.wan === "routed") {
+      // This /32 is delivered by routing, never by ARP on a particular WAN.
+      if (wans.length < 2) fail("A shared routed address requires multiple internet lines");
+      const addr = range(n.address + "/32");
+      if (!addr.valid || segments.some(s => addr.value >= s.start && addr.value <= s.end) ||
+          wans.some(w => w.uplink?.target === n.address))
+        fail("Use a routed unicast address outside all connected networks and probe addresses");
+      if (nat.some(other => other !== n && other.from === n.from))
+        fail("Remove other source addresses for this network before using all lines");
+      const subnet = source && range(source.subnet);
+      if (subnet && mappings.some(m => numberOf(m.to) >= subnet.start && numberOf(m.to) <= subnet.end))
+        fail("A one-to-one address would override the shared source address");
+      continue;
+    }
     const problem = publicAddress(n.address, wans.find((w) => w.portId === n.wan));
     if (problem) fail(problem);
   }
@@ -690,6 +705,10 @@ export function checkPlan(c: PortsConfig): string[] {
     if (!t.remote && !t.theirId) fail(t.name + " · Enter their ID, because their address isn't known");
     beyond(t, fail);
     opens(t, fail);
+  }
+  for (const n of nat.filter(n => n.wan === "routed")) {
+    if (areas.slice(segments.length).some(area => numberOf(n.address) >= area.start && numberOf(n.address) <= area.end))
+      errors.push("The shared source address overlaps a VPN network");
   }
   if (c.dynamic && !errors.length) {
     try { compile(c); } catch (error) { errors.push((error as Error).message); }

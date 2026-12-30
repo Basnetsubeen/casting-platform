@@ -10,7 +10,8 @@ import { FormatReader, hasTsPacket } from "../../iptv-probe/src/ts.ts";
 import { nftRuleset } from "../../portal-service/src/generators.ts";
 import { execFileSync } from "node:child_process";
 
-const origin = "172.20.0.1",
+const dual = process.env.WAN_LAB === "dual";
+const origin = dual ? "203.0.113.9" : "172.20.0.1",
   backendUrl = "http://" + origin + ":9400";
 const session = "0123456789abcdef",
   sharedSecret = "lab-only";
@@ -33,11 +34,19 @@ function upstream() {
   });
   bulk.bind(9402, origin);
   createServer((req, res) => {
-    res.setHeader("x-path", role);
+    res.setHeader("x-path", dual ? (req.socket.remoteAddress === "192.0.2.10" ? "peer" : "backup") : role);
     if (/^\/tv\/\d+\.ts$/.test(req.url)) {
       res.setHeader("x-segment", req.url);
       res.setHeader("Connection", "close");
       return res.end(segment);
+    }
+    if (dual && req.url === "/cast.ts") {
+      if (req.socket.remoteAddress !== "203.0.113.77") return res.writeHead(403).end();
+      res.writeHead(200, {"content-type":"video/mp2t"});
+      for (let i = 0; i < 4; i++) res.write(segment);
+      const clock = setInterval(() => res.write(segment), 1000);
+      res.on("close", () => clearInterval(clock));
+      return;
     }
     const h = req.headers;
     if (
@@ -59,7 +68,7 @@ function upstream() {
     res.end();
   }).listen(9400, origin);
 }
-async function edge() {
+function isolatedPortal() {
   const guestIf = "port2",
     ip = "10.10.20.2";
   const mac = execFileSync("ip", ["netns", "exec", "guest", "cat", "/sys/class/net/ve/address"], {
@@ -69,8 +78,11 @@ async function edge() {
     { ip, mac },
   ]);
   execFileSync("nft", ["-f", "-"], { input: rules });
+}
+async function edge() {
+  if (!dual) isolatedPortal(); // The dual-WAN lab runs the real portal service.
   const { app } = createProxy({ backendUrl, sharedSecret });
-  await app.listen({ host: "10.10.20.1", port: 8080 });
+  await app.listen({ host: dual ? "172.22.0.2" : "10.10.20.1", port: dual ? 4100 : 8080 });
   report("ready", true);
   const sample = readFileSync("program.ts"),
     f = new FormatReader();
@@ -114,7 +126,7 @@ async function edge() {
 async function verifyPortal() {
   // Same MAC with an unregistered IP must not reach the working WAN responder.
   await new Promise((resolve, reject) => {
-    const socket = connect({ host: "192.0.2.2", port: 9700, localAddress: "10.10.20.3" });
+    const socket = connect({ host: dual ? origin : "192.0.2.2", port: 9700, localAddress: "10.10.20.3" });
     socket.on("connect", () => reject(Error("Unregistered guest reached the WAN")));
     socket.on("error", reject);
     socket.setTimeout(750, () => {
@@ -125,13 +137,13 @@ async function verifyPortal() {
 }
 async function guest() {
   const cast = (proof) =>
-    fetch("http://10.10.20.1:8080" + castURL, {
+    fetch("http://10.10.20.1:" + (dual ? 4100 : 8080) + castURL, {
       headers: { "x-guest-device-id": "phone", authorization: "Bearer " + proof },
       signal: AbortSignal.timeout(5000),
     });
   assert.equal((await cast("other-room")).status, 401);
   await verifyPortal();
-  const conn = connect(9700, "192.0.2.2");
+  const conn = connect(9700, dual ? origin : "192.0.2.2");
   let echoes = 0,
     last = 0,
     maxGap = 0;
@@ -160,9 +172,44 @@ async function guest() {
   await verifyPortal();
   report("isolation", true);
 }
+async function receiver() {
+  // A single HTTP response for the whole run. Never reconnect or seek.
+  const sample = readFileSync("program.ts");
+  const response = await fetch(backendUrl + "/cast.ts");
+  assert.equal(response.status, 200);
+  let block = Buffer.alloc(0), seconds = 0, start = 0, last = 0, gap = 0, minBuffer = Infinity;
+  for await (const part of response.body) {
+    block = Buffer.concat([block, part]);
+    while (block.length >= sample.length) {
+      assert.ok(block.subarray(0, sample.length).equals(sample));
+      block = block.subarray(sample.length);
+      const now = performance.now();
+      if (last) gap = Math.max(gap, Math.round(now - last));
+      last = now;
+      if (++seconds === 4) start = now;
+      if (start) {
+        // Check remaining playable media just before adding this second.
+        minBuffer = Math.min(minBuffer, Math.floor((seconds - 1) * 1000 - (now - start)));
+        report("receiver", {seconds, gap, minBuffer});
+      }
+    }
+    if (existsSync("/tmp/finish")) return;
+  }
+  throw Error("Receiver stream closed");
+}
 async function main() {
-  if (role === "peer" || role === "backup") upstream();
+  if (dual && role === "hub") {
+    upstream();
+    tcpServer(socket => {
+      // Validate the source as seen across the virtual wire, including after a cut.
+      const expected = socket.localAddress === origin ? "203.0.113.77" : "10.45.0.2";
+      if (socket.remoteAddress !== expected) return socket.destroy();
+      socket.on("error", () => socket.destroy()); // A readiness probe can reset without sending data.
+      socket.pipe(socket);
+    }).listen(9700, "0.0.0.0");
+  } else if (role === "peer" || role === "backup") upstream();
   else if (role === "outside") tcpServer((s) => s.pipe(s)).listen(9700, "192.0.2.2");
+  else if (dual && role === "receiver") await receiver();
   else if (role === "guest") await guest();
   else if (role === "edge") await edge();
   else throw Error("Unknown lab role");

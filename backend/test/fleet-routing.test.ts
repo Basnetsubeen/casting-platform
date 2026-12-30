@@ -22,6 +22,7 @@ const payload = routingAction.parse({
     action: "apply",
     settings: {
       ...settings,
+      nat: [{ name: "Guests", from: "port2", wan: "routed", address: "203.0.113.77" }],
       dynamic: {
         protocol: "bgp",
         local: 64522,
@@ -37,6 +38,16 @@ const payload = routingAction.parse({
 });
 
 afterEach(() => vi.unstubAllEnvs());
+it("round trips shared source addresses only in outbound NAT rules", () => {
+  const shared = { name: "Guests", from: "port2", wan: "routed", address: "203.0.113.77" };
+  const config = { ...settings, nat: [shared] };
+  expect(reportRoutes({ ...raw, config })?.settings).toEqual(config);
+  const accepts = (changes: object) =>
+    routingAction.safeParse({ ...payload, change: { action: "apply", settings: { ...config, ...changes } } }).success;
+  expect(accepts({})).toBe(true);
+  expect(accepts({ nat: [{ ...shared, wan: "unknown" }] })).toBe(false);
+  expect(accepts({ mappings: [{ name: "Web", wan: shared.wan, address: shared.address, to: "10.10.40.20" }] })).toBe(false);
+});
 it("omits local keys and never advertises a simulated gateway", () => {
   expect(reportRoutes(raw)?.settings).toEqual(settings);
   expect(reportRoutes({ ...raw, simulation: true })).toBeUndefined();

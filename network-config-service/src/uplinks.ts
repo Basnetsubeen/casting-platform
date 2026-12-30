@@ -1,3 +1,4 @@
+import { reselectSitePaths } from "./vpn.js";
 import { Sampler, type Link, type Probe } from "./sampler.js";
 import type { CommandRunner } from "./apply.js";
 import { limited, LINE_MASK, lineMark, type PortConfig, type PortsConfig } from "./types.js";
@@ -90,6 +91,7 @@ export function matchesDefault(current: string, active: Pick<Link, "interfaceNam
 }
 // Called inside the same serialization boundary as gateway changes and rollback.
 export class Uplinks {
+  private vpnPath = "";
   private fingerprint = "";
   private instability = new Map<string, { drops:number[]; until:number }>();
   private validated = "";
@@ -197,6 +199,7 @@ export class Uplinks {
       this.state = [];
       this.seen.clear();
       this.instability.clear();
+      this.vpnPath = "";
       this.silent = 0;
       this.best = null;
       this.confirmations = 0;
@@ -327,6 +330,11 @@ export class Uplinks {
     this.state = measured;
     for (const r of measured) r.active = active.some((p) => p.portId === r.id);
     await this.choose(c, healthy, measured);
+    if (!active.length) this.vpnPath = "";
+    else if (this.vpnPath !== key) {
+      await reselectSitePaths(this.runner, new Set(c.vpn?.sites.map(s => s.publicKey)));
+      this.vpnPath = key;
+    }
   }
   /** Points the line rules at the lines that suit them now. */
   private async choose(c: PortsConfig, usable: Link[], read: Reading[]) {

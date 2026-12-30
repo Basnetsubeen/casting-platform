@@ -390,7 +390,11 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("  chain postrouting {");
   lines.push("    type nat hook postrouting priority 100;");
   for (const m of config.mappings ?? []) lines.push(`    oifname "${m.wan}" ip saddr ${m.to} snat to ${m.address};`);
-  for (const n of config.nat ?? []) lines.push(`    oifname "${n.wan}" ip saddr ${find(n.from).subnet} snat to ${n.address};`);
+  for (const n of config.nat ?? []) {
+    // Explicit SNAT keeps the same conntrack translation when the egress NIC changes.
+    const out = n.wan === "routed" ? oneOf(wans) : `"${n.wan}"`;
+    lines.push(`    oifname ${out} ip saddr ${find(n.from).subnet} snat to ${n.address};`);
+  }
   // These keep their own addresses. The provider's router has to know the way back.
   if (managed) for (const n of inside) if (!n.nat) for (const wan of wans) lines.push(`    oifname "${wan.interfaceName}" ip saddr ${n.subnet} accept;`);
   for (const wanPort of wans) lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);

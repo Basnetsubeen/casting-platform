@@ -507,3 +507,52 @@ it("damps repeated WAN drops, protects fresh traffic and immediately uses the la
   now=80000;
   expect(await bounce()).toEqual(["port1"]);
 });
+
+it("uses one provider-routed SNAT address on both lines without assigning it to a NIC", () => {
+  const c = dual();
+  c.nat = [{ name: "Guests", from: "port6", wan: "routed", address: "203.0.113.77" }];
+  expect(checkPlan(c)).toEqual([]);
+  expect(generateNetworkdFiles(c,z)).toEqual(generateNetworkdFiles(dual(),z));
+  const rules = generateNftablesRuleset(c,z);
+  expect(rules).toContain('oifname { "port1", "port4" } ip saddr 172.20.0.0/24 snat to 203.0.113.77');
+  expect(rules.indexOf("snat to 203.0.113.77")).toBeLessThan(rules.indexOf("masquerade"));
+});
+it("refuses ambiguous or unroutable shared addresses and preserves local SNAT checks", () => {
+  const c = dual();
+  const shared = { name: "Guests", from: "port6", wan: "routed", address: "203.0.113.77" };
+  for (const address of ["127.0.0.1","224.1.1.1","10.10.20.3","172.20.0.9","192.0.2.5","203.0.113.9"]) {
+    expect(checkPlan({ ...c, nat:[{...shared,address}] })).not.toEqual([]);
+  }
+  expect(checkPlan({ ...c, nat:[{...shared,wan:"port4"}] })).not.toEqual([]);
+  expect(checkPlan({ ...c, nat:[shared,{...shared,wan:"port4",address:"198.51.100.3"}] })).not.toEqual([]);
+  expect(checkPlan({ ...c, nat:[shared], vpn:{port:51831,subnet:"203.0.113.0/24",staff:[],sites:[]} })).not.toEqual([]);
+});
+
+it("refreshes only known site VPN paths after a change and retries on failure", async () => {
+  const c = dual();
+  const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  c.vpn = { subnet:"10.88.0.0/24",port:51830,staff:[],sites:[
+    { name:"Remote",publicKey:key,endpoint:"203.0.113.10:51831",networks:["172.19.0.0/24"],access:["port5"] }
+  ] };
+  const commands: string[][] = [];
+  let drop = false, fail = false;
+  const monitor = new Uplinks({run:async(cmd,args)=>{
+    if(cmd==="wg") {
+      commands.push(args);
+      if(fail) throw Error("not ready");
+      return {stdout:"staff\t192.0.2.1:3333\n"+key+"\t203.0.113.10:51831\n",stderr:""};
+    }
+    return {stdout:"",stderr:""};
+  }},async()=>[drop?"down":1,1]);
+  const refresh = ["set","wg-hotel","peer",key,"endpoint","203.0.113.10:51831"];
+  await monitor.refresh(c);
+  await monitor.refresh(c);
+  expect(commands).toEqual([["show","wg-hotel","endpoints"],refresh]);
+  drop=fail=true;
+  await expect(monitor.refresh(c)).rejects.toThrow("not ready");
+  fail=false;
+  await monitor.refresh(c);
+  expect(commands.at(-1)).toEqual(refresh);
+  expect(commands.length).toBe(5);
+  monitor.close();
+});

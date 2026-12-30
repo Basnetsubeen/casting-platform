@@ -165,3 +165,18 @@ test("a fresh connection after a path reset cannot follow a redirect or replay a
   assert.equal(seen.length, 6);
   assert.ok(seen.every(path => path.startsWith("/api/sessions/" + session + "/authorize-proxy?")));
 });
+
+test("rechecks authorisation after an old socket resets and the new path is briefly unreachable", async t => {
+  let calls = 0;
+  const { app } = createProxy({ backendUrl: "http://backend", sharedSecret:"test", request:async url=>{
+    if (++calls === 1) throw new TypeError("fetch failed", {cause:{code:"UND_ERR_SOCKET"}});
+    assert.equal(new URL(String(url)).searchParams.get("retry"), "1");
+    if (calls === 2) throw Object.assign(Error("route down"), {code:"EHOSTUNREACH"});
+    return new Response(null, {status:410});
+  }});
+  t.after(()=>app.close());
+  const result = await app.inject(lookup);
+  assert.equal(result.statusCode,401);
+  assert.equal(calls,3);
+  assert.ok(!result.body.includes(mapping.chromecastIp));
+});
