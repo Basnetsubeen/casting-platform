@@ -3,7 +3,7 @@ import { leases, Uplinks } from "./uplinks.js";
 import { promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { resolve4 } from "node:dns/promises";
+import { resolve4, resolve6 } from "node:dns/promises";
 import { get } from "node:http";
 import { z } from "zod";
 import { readMulticast } from "./multicast.js";
@@ -14,6 +14,7 @@ import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.j
 import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { loadPortsConfig, savePortsConfig } from "./store.js";
+import { sixNow } from "./ipv6.js";
 import { cuts, hostLists, hostsScript, timedItems, timedScript } from "./objects.js";
 import { checkPlan, numberOf, range, upgrade } from "./plan.js";
 import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
@@ -225,9 +226,9 @@ export class Gateway {
     if (!lists.length || now - this.asked < 60_000) return null;
     this.asked = now;
     return (async () => {
-      const fresh = new Map<string, string[]>();
+      const fresh = new Map<string, string[]>(), look = this.options.resolve ?? (async (name: string) => (await Promise.all([resolve4(name), c.ipv6 ? resolve6(name) : []].map((v) => Promise.resolve(v).catch(() => [])))).flat());
       await Promise.all([...wanted].map(async (name) => {
-        const known = this.hosts.get(name) ?? new Map<string, number>(), found = await (this.options.resolve ?? resolve4)(name).catch(() => []);
+        const known = this.hosts.get(name) ?? new Map<string, number>(), found = await look(name).catch(() => []);
         fresh.set(name, found.filter((a) => !known.has(a)));
         for (const a of found) known.set(a, now);
         for (const [a, seen] of known) if (now - seen > 3_600_000) known.delete(a);
@@ -235,12 +236,15 @@ export class Gateway {
       }));
       await this.fill(c);
       // A block also ends what was open to an address that wasn't known yet.
-      await this.cut(lists.flatMap((l) => l.blocked.flatMap((s) => l.hosts.flatMap((h) => (fresh.get(h) ?? []).map((a) => ["-s", s, "-d", a])))));
+      await this.cut(lists.flatMap((l) => l.blocked.flatMap((s) => l.hosts.flatMap((h) => (fresh.get(h) ?? []).map((a) => ["-s", s, "-d", a])))), c);
     })();
   }
   private async fill(c: PortsConfig) {
-    for (const { set, hosts } of c.version === 2 ? hostLists(c) : [])
-      await this.runner.run("nft", [hostsScript(set, [...new Set(hosts.flatMap((h) => [...(this.hosts.get(h)?.keys() ?? [])]))])]);
+    for (const { set, hosts } of c.version === 2 ? hostLists(c) : []) {
+      const found = [...new Set(hosts.flatMap((h) => [...(this.hosts.get(h)?.keys() ?? [])]))];
+      await this.runner.run("nft", [hostsScript(set, found.filter((a) => !a.includes(":")))]);
+      if (c.ipv6) await this.runner.run("nft", [hostsScript(set + "_six", found.filter((a) => a.includes(":")))]);
+    }
   }
   private timed = { at: 0, on: new Map<string, boolean>() };
   /** Opens and closes what depends on the time, and ends the connections that must not go on. */
@@ -249,11 +253,13 @@ export class Gateway {
     if (!items.length || (!force && !moved.length && Math.abs(now - this.timed.at) < 30_000)) return;
     await this.runner.run("nft", [timedScript(items)]);
     this.timed = { at: now, on: new Map(items.map((t) => [t.key, t.on])) };
-    await this.cut(moved.filter((t) => t.on !== t.opens).flatMap((t) => t.cut));
+    await this.cut(moved.filter((t) => t.on !== t.opens).flatMap((t) => t.cut), c);
   }
   /** conntrack also reports failure when there was nothing to end. */
-  private async cut(found: string[][]) {
-    for (const args of found) await this.runner.run("conntrack", ["-D", "-f", "ipv4", ...args]).catch(() => {});
+  private async cut(found: string[][], c?: PortsConfig) {
+    for (const args of found) if (!args.some((a) => a.includes(":"))) await this.runner.run("conntrack", ["-D", "-f", "ipv4", ...args]).catch(() => {});
+    // IPv6 connections aren't known by a device's IPv4 address, so all are looked at again. The ones still allowed carry on.
+    if (c?.ipv6 && found.length) await this.runner.run("conntrack", ["-D", "-f", "ipv6"]).catch(() => {});
   }
   private get marker() {
     return this.paths.portsConfigPath + ".pending";
@@ -319,6 +325,7 @@ export class Gateway {
       hosts: Object.fromEntries([...this.hosts].map(([name, found]) => [name, [...found.keys()]])),
       uplinks: this.uplinks.snapshot(),
       given: await this.given(live),
+      ...(live.ipv6 && !this.options.simulation ? { six: await sixNow(live, this.runner).catch(() => null) } : {}),
       joined: this.options.simulation ? [] : await joinedLinks(live),
       multicast: !live.multicast ? "off" : this.options.simulation || await this.multicast() ? "running" : "stopped",
       ...(await this.pair().then((p) => p?.paired ? { pair: { role: p.role, problem: p.problem ?? null } }
@@ -355,7 +362,11 @@ export class Gateway {
     // And with empty name lists. What is known goes back at once, and anything new is asked for straight away.
     await this.fill(next);
     this.asked = 0;
-    if (old.version === 2 && next.version === 2) await this.cut(cuts(old, next));
+    if (old.version === 2 && next.version === 2) {
+      const ended = cuts(old, next), moved = !isDeepStrictEqual(old.ipv6, next.ipv6);
+      // Without its own chains, IPv6 that is already open would carry on.
+      await this.cut(moved ? [...ended, []] : ended, old.ipv6 ? old : next);
+    }
   }
   private async replace(next: PortsConfig, old: PortsConfig, firewallOnly: boolean, guestsUntouched: boolean) {
     // nft replaces our tables in one transaction. A rule change has no reason
@@ -587,7 +598,7 @@ export class Gateway {
     // The guest DNS learns the addresses of these names, so it has to read a new list.
     const names = (c: PortsConfig) => (c.steering ?? []).flatMap((s) => (s.sites ? [s.sites] : []));
     const guestsUntouched = previous.version === 2 && next.version === 2 &&
-      isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.guestDns, next.guestDns) && isDeepStrictEqual(names(previous), names(next));
+      isDeepStrictEqual(previous.ports, next.ports) && isDeepStrictEqual(previous.guestDns, next.guestDns) && isDeepStrictEqual(previous.ipv6, next.ipv6) && isDeepStrictEqual(names(previous), names(next));
     const marker = {
       guestsUntouched,
       firewallOnly: guestsUntouched && isDeepStrictEqual(generateNetworkdFiles(previous, this.zones), generateNetworkdFiles(next, this.zones)),

@@ -90,7 +90,7 @@ export interface PortsConfig {
   version?: 2;
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   /** `hosts` are names on the internet. The gateway looks up their addresses itself. */
-  addressLists?: { name: string; entries: string[]; hosts?: string[] }[];
+  addressLists?: { name: string; entries: string[]; six?: string[]; hosts?: string[] }[];
   /** Networks one policy can name together, as "zone:Name". Guest networks and hotel networks never share one. */
   zones?: { name: string; networks: string[] }[];
   /** Several services under one name, for policies whose protocol is "group". */
@@ -107,6 +107,8 @@ export interface PortsConfig {
   nat?: { name: string; from: string; wan: string; address: string }[];
   /** Which internet line a network or service uses. "best" is the one that suits calls best now. `only` never falls back to another line. */
   steering?: (Partial<Service> & { name: string; from: string; destinationList?: string; sites?: string[]; wan: string; only?: boolean })[];
+  /** IPv6 over one internet line. The provider gives a block and each network gets the part `id` of it, which never changes. Without `static` the block is asked for. */
+  ipv6?: { wan: string; static?: { address: string; gateway: string; prefix: string }; networks: { network: string; id: number }[] };
   /** Networks whose TVs are asked which channels they still want, and channels passed to them from another network. */
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
   vpn?: {
@@ -159,6 +161,8 @@ export const PROTECTION_MARK = { inspect: "0x08000000", skip: "0x10000000" } as 
 /** security-service puts this on connections it opens to read (its own nft.ts and `ip rule`). Only this computer can set it. */
 export const OPENED_MARK = "0x20000000";
 export const lineMark = (portId: string) => "0x0" + portId.slice(4) + "000000";
+/** Tells a device at once that IPv6 isn't open here, so it uses IPv4 without waiting. Many ignore the ICMP answer for TCP. */
+export const REFUSE_SIX = ["meta l4proto tcp reject with tcp reset", "reject with icmpv6 admin-prohibited"];
 export const ipsecName = (id: number) => "ipsec" + id;
 export const VPN_INTERFACE = "wg-hotel";
 export const VPN_KEY = "/etc/network-config-service/vpn.key";

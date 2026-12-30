@@ -9,6 +9,7 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
 import type { Area } from "../wifi/shared";
 import Drawer from "../Drawer";
+import Ipv6 from "./Ipv6";
 import { useGateway } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
 import { site } from "../../lib/gateway";
@@ -19,7 +20,7 @@ const Off = () => <span className="muted">Off</span>;
 
 /** Management → Networks and VLANs. `guest` shows only the networks with a sign-in page, for the gateway pages. */
 export default function Networks({ guest = false }: { guest?: boolean }) {
-  return <WithPlan>{() => <NetworkList guest={guest} />}</WithPlan>;
+  return <WithPlan>{(plan) => <><NetworkList guest={guest} />{!guest && <Ipv6 plan={plan} />}</>}</WithPlan>;
 }
 function NetworkList({ guest }: { guest: boolean }) {
   const { plan, state, update, locked } = useGateway();

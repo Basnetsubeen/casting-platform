@@ -1,3 +1,4 @@
+import { isIPv4, isIPv6 } from "node:net";
 import type { Network } from "./networks.js";
 
 /** Marks a connection the firewall hands to the opener. network-config-service's OPENED_MARK is the same bit. */
@@ -20,7 +21,20 @@ export function inside(address: string, subnet: string) {
   const [base, bits] = subnet.split("/"), size = 2 ** (32 - Number(bits));
   return Math.floor(number(address) / size) === Math.floor(number(base) / size);
 }
-export const isPublic = (address: string) => !PRIVATE.some((p) => inside(address, p));
+export const isPublic = (address: string) => isIPv4(address) && !PRIVATE.some((p) => inside(address, p));
+
+/** The eight parts of an IPv6 address. */
+function parts(ip: string) {
+  const [head, tail] = ip.split("::").map((side) => side.split(":").filter(Boolean).map((g) => parseInt(g, 16)));
+  return tail ? [...head, ...Array<number>(Math.max(0, 8 - head.length - tail.length)).fill(0), ...tail] : head;
+}
+/** The first half of an IPv6 address, which names its network. */
+export const half = (ip: string) => parts(ip).slice(0, 4).map((g) => g.toString(16)).join(":");
+export const sixNumber = (ip: string) => parts(ip).reduce((n, g) => n * 65536n + BigInt(g), 0n);
+/** Every program writes IPv6 addresses its own way. This is the usual short one. */
+export const plain = (ip: string) => (isIPv6(ip) ? new URL(`http://[${ip}]`).hostname.slice(1, -1) : ip);
+/** Whether an address of either kind is on this network. */
+export const belongs = (ip: string, n: Network) => (isIPv4(ip) ? inside(ip, n.subnet) : !!n.six && isIPv6(ip) && n.six.some((p) => half(p) === half(ip)));
 /** The gateway always has the first address of a network. */
 export const gatewayOf = (subnet: string) => written(number(subnet.split("/")[0]) + 1);
 

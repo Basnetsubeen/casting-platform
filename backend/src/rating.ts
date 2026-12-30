@@ -7,7 +7,7 @@ import { policyUse, type LiveHits, type Use } from "./policy-use.js";
 
 export type Policy = { name?: string; off?: boolean; from: string; to: string; protocol: "tcp" | "udp" | "any" | "group"; service?: string; port?: number; portEnd?: number; when?: string; until?: number; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
 type Open = { name: string; off?: boolean; until?: number; sources?: string[]; tcp?: string[]; udp?: string[] };
-export type Plan = { ports: { portId: string; role: string; name?: string; subnet?: string; tags?: { id: number; subnet: string; name?: string; service?: string }[] }[]; rules: Policy[]; forwards?: Open[]; mappings?: Open[]; addressLists?: { name: string; entries: string[]; hosts?: string[] }[]; zones?: { name: string; networks: string[] }[]; services?: { name: string; tcp?: string[]; udp?: string[]; ping?: boolean }[] };
+export type Plan = { ports: { portId: string; role: string; name?: string; subnet?: string; tags?: { id: number; subnet: string; name?: string; service?: string }[] }[]; rules: Policy[]; forwards?: Open[]; mappings?: Open[]; addressLists?: { name: string; entries: string[]; six?: string[]; hosts?: string[] }[]; zones?: { name: string; networks: string[] }[]; services?: { name: string; tcp?: string[]; udp?: string[]; ping?: boolean }[] };
 export type Hits = Record<number, { packets: number }>;
 /** What would put it right. Neither ever opens more than is open now. */
 export type Fix = { do: "off" } | { do: "remove" } | { do: "limit"; days: number; services: { protocol: "tcp" | "udp"; port: number }[]; other: string[] };
@@ -21,6 +21,7 @@ function holds(lists: Plan["addressLists"], a?: string, b?: string) {
   if (!a || a === b) return true;
   const find = (name?: string) => lists?.find((l) => l.name === name);
   const outer = find(a)?.entries, inner = find(b)?.entries, named = find(b)?.hosts ?? [];
+  if (find(b)?.six?.some((e) => !find(a)?.six?.includes(e))) return false;
   // The addresses behind a name change, so only the same name holds it.
   if (!outer || !inner || !(inner.length + named.length) || !named.every((h) => find(a)?.hosts?.includes(h))) return false;
   return inner.every((e) => {

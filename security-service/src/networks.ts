@@ -12,10 +12,15 @@ export interface PortEntry {
 export interface Network { id: string; role: string; subnet: string; name?: string;
   /** Set while SSL inspection is on here: this network's addresses on the loopback interface. */
   inner?: string;
+  /** Its IPv6 networks now. The provider can change them. */
+  six?: string[];
   /** Addresses given out automatically. */
   pool?: { start: string; end: string };
   /** The gateway hands out no addresses here, so another server has to. */
   otherDhcp?: true }
+
+/** All addresses of a network's devices, as the engine's rules write them. */
+export const homeOf = (n: Network) => (n.inner || n.six ? `[${[n.subnet, ...(n.inner ? [n.inner] : []), ...(n.six ?? [])].join(",")}]` : n.subnet);
 
 /** Only networks whose devices belong to the hotel. A guest's own traffic is never opened, whatever the request says. */
 export const mayOpen = (n: Network) => (n.role === "CORPORATE" || n.role === "LAN") && Number(n.subnet.split("/")[1]) >= 16;

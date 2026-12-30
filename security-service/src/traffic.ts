@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { gatewayOf, inside } from "./address.js";
+import { belongs, gatewayOf } from "./address.js";
 import type { Use } from "./habits.js";
 import { mayOpen, type Network } from "./networks.js";
 import { text, type CommandRunner } from "./runner.js";
@@ -11,7 +11,7 @@ export interface Flow { key: string; proto: string; device: string; remote: stri
 export function parseFlows(out: string): Flow[] {
   const flows: Flow[] = [];
   for (const line of out.split("\n")) {
-    const m = /^(?:\s*\[DESTROY\]\s+)?ipv4\s+\d+\s+(\w+)\s.*?src=(\S+) dst=(\S+)(?: sport=(\d+) dport=(\d+))?.*? bytes=(\d+) .*? bytes=(\d+)/.exec(line);
+    const m = /^(?:\s*\[DESTROY\]\s+)?ipv[46]\s+\d+\s+(\w+)\s.*?src=(\S+) dst=(\S+)(?: sport=(\d+) dport=(\d+))?.*? bytes=(\d+) .*? bytes=(\d+)/.exec(line);
     if (m) flows.push({ key: `${m[1]} ${m[2]}:${m[4] ?? 0} ${m[3]}:${m[5] ?? 0}`, proto: m[1], device: m[2], remote: m[3], port: Number(m[5] ?? 0), up: Number(m[6]), down: Number(m[7]) });
   }
   return flows;
@@ -41,11 +41,14 @@ export class Traffic {
   private at = 0;
   private now: { seconds: number; networks: { id: string; devices: number; connections: number; down: number; up: number }[]; devices: Device[] } = { seconds: 0, networks: [], devices: [] };
   error: string | null = null;
-  constructor(private readonly runner: CommandRunner, private readonly clock: () => number, private readonly country: (ip: string) => string = () => "") {}
+  constructor(private readonly runner: CommandRunner, private readonly clock: () => number, private readonly country: (ip: string) => string = () => "",
+    /** A device goes by its IPv4 address, whichever kind it uses. */
+    private readonly who: (ip: string) => string = (ip) => ip) {}
+  private read = (out: string) => parseFlows(out).map((f) => ({ ...f, device: this.who(f.device), remote: this.who(f.remote) }));
 
   /** Short connections come and go between two looks, so each one's last count arrives here as it ends. */
   ended(line: string, state: State, networks: Network[]) {
-    const [f] = parseFlows(line), net = f && this.home(f, networks);
+    const [f] = this.read(line), net = f && this.home(f, networks);
     if (!net) { if (f) this.inward(f, networks); return; }
     const before = this.seen.get(f.key), known = before && f.down >= before.down && f.up >= before.up ? before : { down: 0, up: 0 };
     this.seen.delete(f.key);
@@ -59,9 +62,9 @@ export class Traffic {
   /** Ended since the last look, for the speeds shown next. */
   private late: { net: Network; device: string; app: string; down: number; up: number }[] = [];
   private home(f: Flow, networks: Network[]) {
-    const net = networks.find((n) => inside(f.device, n.subnet));
+    const net = networks.find((n) => belongs(f.device, n));
     // The gateway goes on from its own address when it opens a connection, which would count it twice.
-    return !net || f.device === gatewayOf(net.subnet) || networks.some((n) => inside(f.remote, n.subnet)) ? undefined : net;
+    return !net || f.device === gatewayOf(net.subnet) || networks.some((n) => belongs(f.remote, n)) ? undefined : net;
   }
   /** What habits.ts learns from: hotel-owned devices only, and only while it is on. */
   learning = false;
@@ -70,7 +73,7 @@ export class Traffic {
   taken() { const out = { uses: [...this.uses.values()], calls: [...this.calls.values()] }; this.uses.clear(); this.calls.clear(); return out; }
   private inward(f: Flow, networks: Network[]) {
     if (!this.learning || this.calls.size >= 50_000) return;
-    const from = networks.find((n) => inside(f.device, n.subnet)), to = networks.find((n) => inside(f.remote, n.subnet));
+    const from = networks.find((n) => belongs(f.device, n)), to = networks.find((n) => belongs(f.remote, n));
     if (from && to && mayOpen(from) && f.device !== gatewayOf(from.subnet) && f.remote !== gatewayOf(to.subnet)) this.calls.set(f.device + " " + f.remote, [f.device, f.remote]);
   }
   /** Counting the rows of an hour again for every connection would be slow. */
@@ -102,7 +105,7 @@ export class Traffic {
   reset() { this.taken(); this.seen.clear(); this.names.clear(); this.late = []; this.at = 0; this.now = { seconds: 0, networks: [], devices: [] }; }
 
   async sample(state: State, networks: Network[]) {
-    const result = await this.runner.run("conntrack", ["-L", "-f", "ipv4", "-o", "extended"], { timeoutMs: 20_000 });
+    const result = await this.runner.run("conntrack", ["-L", "-o", "extended"], { timeoutMs: 20_000 });
     this.error = result.code === 0 ? null : "Traffic could not be measured.";
     if (this.error) return;
     const now = this.clock(), seconds = this.at ? (now - this.at) / 1000 : 0, day = Math.floor(now / DAY), step = Math.floor(now / STEP) * STEP;
@@ -115,7 +118,7 @@ export class Traffic {
       if (!d.apps.includes(app)) d.apps.push(app);
       return d;
     };
-    for (const f of parseFlows(text(result))) {
+    for (const f of this.read(text(result))) {
       const net = this.home(f, networks);
       if (!net) { this.inward(f, networks); continue; }
       next.set(f.key, { up: f.up, down: f.down });

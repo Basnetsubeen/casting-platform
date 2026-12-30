@@ -51,6 +51,28 @@ jobs:
       - run: npm ci && npm run build
       - run: docker build -t portal-signin - < test/sign-in.Dockerfile
       - run: docker run --rm --network none -v "$PWD:/portal:ro" portal-signin timeout 300 bash /portal/test/sign-in.sh
+  wpa3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: portal-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends qemu-system-x86
+      # This computer's kernel has no simulated radios. Debian's has, so the test starts on its own in a small virtual machine.
+      - run: docker build -t portal-wpa3 - < test/wpa3.Dockerfile
+      - run: |
+          mkdir /tmp/root && docker export "$(docker create portal-wpa3)" | sudo tar x -C /tmp/root
+          sudo mkdir /tmp/root/portal && sudo cp -r dist node_modules package.json test /tmp/root/portal/
+          sudo mke2fs -q -t ext4 -d /tmp/root /tmp/disk.img 3G
+          sudo timeout 400 qemu-system-x86_64 -accel kvm -cpu host -m 2048 -smp 2 -nographic -no-reboot -nic none -drive file=/tmp/disk.img,if=virtio,format=raw \
+            -kernel /tmp/root/boot/vmlinuz-* -initrd /tmp/root/boot/initrd.img-* -append "root=/dev/vda rw console=ttyS0 quiet init=/portal/test/wpa3.sh" | tee /tmp/out
+          grep -q "^ALL-PASS" /tmp/out
   routing:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -64,3 +86,17 @@ jobs:
           node-version: 22
       - run: npm ci && npx tsx test/print-routing.mts /tmp/routing
       - run: docker run --init --rm --privileged -v /tmp/routing:/x:ro -v "$PWD/../os-image/live-build-config/config/includes.chroot/etc/frr/daemons:/daemons:ro" -v "$PWD/test/routing.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh
+  ipv6:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: network-config-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm ci --prefix ../portal-service && npm ci --prefix ../security-service && npx tsx test/print-ipv6.mts /tmp/six
+      - run: sudo modprobe ifb && docker build -t ipv6-drill - < test/ipv6.Dockerfile
+      - run: docker run --init --rm --privileged -e CI=1 -v /tmp/six:/x:ro -v "$PWD/test/ipv6.sh:/t.sh:ro" ipv6-drill timeout 300 bash /t.sh

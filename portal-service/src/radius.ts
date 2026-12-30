@@ -27,7 +27,7 @@ export const accessSetup = z.object({
 }).strict();
 export type AccessSetup = z.infer<typeof accessSetup>;
 export const NOTHING: AccessSetup = { on: false, ssid: "", clients: [], keys: [], devices: [], unknown: null, accounts: [] };
-export type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: "key" | "known-key" | "device" | "unknown" | "wrong-key" | "no-key" | "unsigned" | "bad-secret" | "not-listed" | "sign-in" | "account" | "wrong-account"; id?: string; account?: string; vlan?: number | null };
+export type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: "key" | "known-key" | "own-key" | "device" | "unknown" | "wrong-key" | "no-key" | "unsigned" | "bad-secret" | "not-listed" | "sign-in" | "account" | "wrong-account"; id?: string; account?: string; vlan?: number | null };
 
 const REQUEST = 1, ACCEPT = 2, REJECT = 3, CHALLENGE = 11, ACCOUNTING = 4, ACCOUNTED = 5, STATUS = 12;
 const USER = 1, CALLED = 30, CALLING = 31, VENDOR = 26, EAP = 79, SIGNED = 80, EXTENDED = 245;
@@ -78,7 +78,8 @@ const onVlan = (id: number | null) => (id === null ? [] : [attr(64, tagged(13)),
 /** Tells access points and switches which devices may join, with which key and on which VLAN. */
 export class Access {
   private setup = NOTHING;
-  private keys: { id: string; key: string; vlan: number | null; pmk: Buffer }[] = [];
+  /** With `mac`, only that device may use it. */
+  private keys: { id: string; key: string; vlan: number | null; mac?: string; pmk: Buffer }[] = [];
   private made = new Map<string, Buffer>();
   private known = new Map<string, string>();
   private listed = new Map<string, number | null>();
@@ -107,15 +108,16 @@ export class Access {
   }
   async apply(setup: AccessSetup) {
     const version = ++this.version, made = new Map<string, Buffer>(), keys: typeof this.keys = [];
-    const every = setup.on ? setup.keys : [];
+    const every = setup.on ? [...setup.keys, ...setup.accounts.flatMap((a) => (a.mac ? [{ id: a.id, key: a.password, vlan: a.vlan, mac: a.mac }] : []))] : [];
     // Each key takes about a millisecond of work, done away from the main thread and only once.
     for (let i = 0; i < every.length; i += 64)
       await Promise.all(every.slice(i, i + 64).map(async (k, at) => { const name = setup.ssid + "\0" + k.key, pmk = this.made.get(name) ?? (await pmkOf(k.key, setup.ssid)); made.set(name, pmk); keys[i + at] = { ...k, pmk }; }));
     if (version !== this.version) return;
     this.setup = setup; this.keys = keys; this.made = made;
     this.listed = new Map(setup.devices.map((d) => [d.mac, d.vlan]));
-    const live = new Set(keys.map((k) => k.id));
-    if (setup.on) for (const [mac, id] of this.known) if (!live.has(id)) this.known.delete(mac);
+    const live = new Map(keys.map((k) => [k.id, k]));
+    if (setup.on) for (const [mac, id] of this.known) if (!live.has(id) || (live.get(id)!.mac ?? mac) !== mac) this.known.delete(mac);
+    for (const k of keys) if (k.mac) this.known.set(k.mac, k.id);
     if (setup.on && setup.accounts.length) this.proof = await this.prove(this.proof).catch((e: Error) => { console.error(`device sign-in has no certificate: ${e.message}`); return this.proof; });
     await this.keep();
     await this.listen(setup.on);
@@ -224,7 +226,7 @@ export class Access {
     if (!mac || eap) return no("sign-in");
     const called = /^([0-9a-f]{2}(?:[-:]?[0-9a-f]{2}){5})(?::(.+))?$/i.exec(text(CALLED)), ssid = called?.[2];
     const proof = handshake(attrs), letIn = (k: (typeof this.keys)[number], why: "key" | "known-key") => {
-      this.record({ mac, from, ok: true, why, id: k.id, vlan: k.vlan });
+      this.record({ mac, from, ok: true, vlan: k.vlan, ...(k.mac ? { why: "own-key", account: k.id } : { why, id: k.id }) });
       return reply(ACCEPT, [...onVlan(k.vlan), attr(69, hidden(k.key, secret, authenticator)), ...(proof?.ruckus ? [attr(VENDOR, Buffer.concat([Buffer.from([0, 0, 0x61, 0xdd, 142, 35, 0]), k.pmk]))] : [])]);
     };
     const mine = this.keys.find((k) => k.id === this.known.get(mac));
@@ -237,12 +239,13 @@ export class Access {
       if (this.scans.second !== second) this.scans = { second, left: SCANS };
       // Trying every key is work a stranger can ask for. The access point asks again in a moment.
       if (this.scans.left-- <= 0) return null;
-      const found = this.keys.find(fits);
+      const found = this.keys.find((k) => (k.mac ?? mac) === mac && fits(k));
       if (!found) return no("wrong-key");
       this.known.set(mac, found.id);
       void this.keep().catch(() => {});
       return letIn(found, "key");
     }
+    if (ssid !== undefined && mine?.mac) return letIn(mine, "known-key");
     if (this.listed.has(mac)) {
       const to = this.listed.get(mac)!;
       this.record({ mac, from, ok: true, why: "device", vlan: to });

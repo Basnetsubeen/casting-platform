@@ -37,14 +37,14 @@ export function inSubnet(ip: string, subnet: string): boolean {
 }
 
 /** Guest VLANs as entries of their own, in port order, which network-config-service checks when a change is applied. */
-export function guestEntries(ports: PortRoleEntry[], dns?: GuestDns, lines: LineRule[] = []): PortRoleEntry[] {
+export function guestEntries(ports: PortRoleEntry[], dns?: GuestDns, lines: LineRule[] = [], six: string[] = []): PortRoleEntry[] {
   const lineSites = lines.flatMap((l) => (l.sites ? [l.sites] : []));
   return ports
     .flatMap(({ tags, ...port }) => [
       port,
       ...(tags ?? []).filter((t) => t.service === "GUEST").map(({ id, service: _, ...tag }) => ({ ...tag, role: "HOTSPOT", interfaceName: "vlan" + id })),
     ])
-    .map((p) => (p.role === "HOTSPOT" ? { ...p, ...(dns && { dns }), ...(lineSites.length && { lineSites }) } : p));
+    .map((p) => (p.role === "HOTSPOT" ? { ...p, ...(dns && { dns }), ...(lineSites.length && { lineSites }), ...(six.includes(p.interfaceName) && { six: true as const }) } : p));
 }
 /** These go into dnsmasq's config, so the values network-config-service allowed are checked again here. */
 function dhcpExtras({ domain, options, reserved }: DhcpPool, subnet: string) {
@@ -104,6 +104,7 @@ export function guestNetFrom(
   return {
     guestIf: guest.interfaceName,
     ...(guest.signIn === false ? { open: true as const } : {}),
+    ...(guest.six ? { six: true as const } : {}),
     ...(guest.dhcp === false ? { noDhcp: true as const } : {}),
     ...(guest.qos ? { qos: guest.qos } : {}),
     wanIf: wan.interfaceName,
@@ -163,6 +164,9 @@ export function sitesRuleset(nets: GuestNet | GuestNet[]): string {
   ].join("\n");
 }
 
+/** Names a device in the list of those whose speed limit also counts for IPv6. */
+export const sixKey = (net: GuestNet, mac: string) => net.guestIf + " " + mac;
+
 function netmask(subnet: string): string {
   return intToIp(parseSubnet(subnet).mask);
 }
@@ -172,7 +176,7 @@ function netmask(subnet: string): string {
  * the ports config never touches who is signed in. A drop here is final even though hotelgw's
  * forward chain would accept guest → WAN traffic.
  */
-export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], blocked: string[] = []): string {
+export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], blocked: string[] = [], shaped: { has(key: string): boolean } = new Set<string>()): string {
   const nets = Array.isArray(input) ? input : [input];
   const lines = [
     "table inet hotelgw_portal {}",
@@ -196,6 +200,8 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], bl
     if (entries.length)
       lines.push(`    elements = { ${entries.map((e) => e.mac + " . " + e.ip).join(", ")} }`);
     lines.push("  }");
+    const macs = net.six ? [...new Set(entries.map((e) => e.mac))].filter((mac) => shaped.has(sixKey(net, mac))) : [];
+    if (net.six) lines.push(`  set six${index ? "_" + index : ""} {`, "    type ether_addr;", ...(macs.length ? [`    elements = { ${macs.join(", ")} }`] : []), "  }");
     for (const wan of net.wanIfs ?? [net.wanIf]) {
       const path = `${g} oifname "${wan}"`;
       if (net.preAuthHttps?.length)
@@ -203,6 +209,8 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], bl
           `    ${path} ip saddr ${net.subnet} ip daddr { ${net.preAuthHttps.join(", ")} } tcp dport 443 accept`,
         );
       if (net.preAuthSites) forward.push(`    ${path} meta mark ${SITE_MARK} accept`);
+      // IPv6 addresses come and go, so the device itself is what counts. Turned away at once, it uses IPv4 and finds the sign-in page.
+      if (net.six) for (const answer of ["meta l4proto tcp reject with tcp reset", "reject with icmpv6 admin-prohibited"]) forward.push(`    ${path} meta nfproto ipv6 ether saddr != @six${index ? "_" + index : ""} ${answer}`);
       forward.push(`    ${path} ether saddr . ip saddr != @${name} drop`);
     }
     redirect.push(
@@ -356,6 +364,7 @@ export function tcSetupCommands(net: GuestNet): string[][] {
       "dev",
       net.ifb ?? IFB,
     ),
+    ...(net.six ? [tc(..."filter add dev".split(" "), net.guestIf, ..."parent ffff: protocol ipv6 u32 match u32 0 0 action mirred egress redirect dev".split(" "), net.ifb ?? IFB)] : []),
     ...root(net.ifb ?? IFB),
     ...lookup(net.ifb ?? IFB, "12"),
   ];
@@ -454,6 +463,12 @@ export function tcAddDevice(net: GuestNet, e: AllowEntry): string[][] {
   ];
   return [...side(net.guestIf, e.downKbps, "dst"), ...side(net.ifb ?? IFB, e.upKbps, "src")];
 }
+
+/** Puts a device's IPv6 in the class its IPv4 address has. Its IPv6 addresses change, its hardware address doesn't. */
+export const tcSixAdd = (net: GuestNet, mac: string, minor: number) =>
+  ([[net.guestIf, "dst_mac"], [net.ifb ?? IFB, "src_mac"]] as const).map(([dev, side]) => tc("filter", "add", "dev", dev, "parent", "1:", "protocol", "ipv6", "prio", "3", "handle", "0x" + minor.toString(16), "flower", side, mac, "flowid", "1:" + minor.toString(16)));
+export const tcSixDel = (net: GuestNet, minor: number) =>
+  [net.guestIf, net.ifb ?? IFB].map((dev) => tc("filter", "del", "dev", dev, "parent", "1:", "protocol", "ipv6", "prio", "3", "handle", "0x" + minor.toString(16), "flower"));
 
 export function tcChangeDevice(net: GuestNet, e: AllowEntry): string[][] {
   const hex = classMinor(e.ip, net.subnet).toString(16);

@@ -48,12 +48,14 @@ export type Plan = {
   version: 2; ports: Port[];
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   /** `hosts` are names on the internet, which only policies to the internet can use. */
-  addressLists?: { name: string; entries: string[]; hosts?: string[] }[];
+  addressLists?: { name: string; entries: string[]; six?: string[]; hosts?: string[] }[];
   /** Several networks, services or hours under one name. A policy names a zone as "zone:Name". */
   zones?: { name: string; networks: string[] }[]; services?: ServiceGroup[]; schedules?: Hours[];
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
   rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn; tunnels?: Tunnel[]; routing?: Routing;
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
+  /** Without `static` the provider gives the addresses. `id` is a network's place in the provider's block. */
+  ipv6?: { wan: string; static?: { address: string; gateway: string; prefix: string }; networks: { network: string; id: number }[] };
 };
 export type State = {
   sampledAt: number;
@@ -62,6 +64,8 @@ export type State = {
   uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; jitter?: number | null; loss?: number | null; score?: number | null; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
   /** What the lines without a fixed address have now. `clash` is a hotel network that uses the same addresses. */
   given?: { id: string; address: string | null; router: string | null; clash: string | null; trouble: "password" | "silent" | null }[];
+  /** What the provider gave the line and each network. */
+  six?: { line: string | null; router: string | null; networks: Record<string, string | null> };
   /** `ports` is null when the link can’t be read. */
   joined?: { portId: string; mode: "LACP" | "BACKUP"; ports: { portId: string; state: "working" | "waiting" | "not-joined" | "no-link" }[] | null }[];
   draft: null | { id: string; actor: string; time: number; stale: boolean; plan: Plan };
@@ -168,11 +172,28 @@ function references(d: Plan) {
     ...(d.mappings ?? []).map((r) => ({ label: "One-to-one address “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
     ...(d.forwards ?? []).map((r) => ({ label: "Port forward “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
     ...(d.multicast ? [...d.multicast.networks.map((_, i) => ({ label: "TV multicast", at: d.multicast!.networks as unknown as Record<string, unknown>, k: String(i) })), { label: "TV multicast", at: d.multicast as Record<string, unknown>, k: "from" }] : []),
+    ...(d.ipv6 ? [{ label: "IPv6", at: d.ipv6 as Record<string, unknown>, k: "wan" }, ...d.ipv6.networks.map((n) => ({ label: "IPv6", at: n as Record<string, unknown>, k: "network" }))] : []),
     ...d.routes.map((r) => ({ label: "Route " + r.destination, at: r as Record<string, unknown>, k: "portId" })),
     ...[d.routing?.share ?? [], d.routing?.ospf?.networks ?? []].flatMap((list) => list.map((_, i) => ({ label: "Dynamic routing", at: list as unknown as Record<string, unknown>, k: String(i) }))),
     ...(d.routing?.bgp?.peers ?? []).map((p) => ({ label: "Router “" + p.name + "”", at: p as Record<string, unknown>, k: "network" })),
     ...[...(d.vpn?.staff ?? []), ...(d.vpn?.sites ?? []), ...(d.tunnels ?? [])].flatMap((v) => v.access.map((_, i) => ({ label: "VPN “" + v.name + "”", at: v.access as unknown as Record<string, unknown>, k: String(i) }))),
   ];
+}
+/** Turns IPv6 on or off for one network. Its place in the provider's block never changes while it is on, so its addresses stay. */
+export function setSix(d: Plan, network: string, on: boolean, wan: string) {
+  const six = (d.ipv6 ??= { wan, networks: [] });
+  if (!on) six.networks = six.networks.filter((n) => n.network !== network);
+  else if (!six.networks.some((n) => n.network === network)) {
+    let id = 0;
+    while (six.networks.some((n) => n.id === id)) id++;
+    six.networks.push({ network, id });
+  }
+  if (!six.networks.length) delete d.ipv6;
+}
+/** Policies that block addresses on the internet for a network with IPv6, but list only IPv4 ones. */
+export function fourOnly(d: Plan) {
+  const has = (side: string) => (side.startsWith("zone:") ? d.zones?.find((z) => "zone:" + z.name === side)?.networks ?? [] : [side]).some((id) => d.ipv6?.networks.some((n) => n.network === id));
+  return d.rules.flatMap((r, i) => { const l = d.addressLists?.find((v) => v.name === r.destinationList); return !r.off && r.action === "drop" && has(r.from) && l?.entries.length && !l.six?.length ? [r.name || "Policy " + (i + 1)] : []; });
 }
 /** What would stop working if a network or line went away. */
 export const usedBy = (d: Plan, id: string) => [...new Set(references(d).filter((r) => r.at[r.k] === id).map((r) => r.label))];

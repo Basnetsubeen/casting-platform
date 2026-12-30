@@ -18,6 +18,8 @@ export interface LineRule { sites?: string[] }
 export interface GuestNet {
   /** Everyone here goes straight online. */
   open?: true;
+  /** Has IPv6 as well. */
+  six?: true;
   /** Another server hands out addresses. */
   noDhcp?: true;
   lineSites?: string[][];
@@ -47,6 +49,7 @@ export interface AllowEntry {
 }
 
 export interface PortRoleEntry {
+  six?: true;
   lineSites?: string[][];
   qos?: QoS;
   role: string;

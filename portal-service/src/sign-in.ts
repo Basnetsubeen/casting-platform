@@ -8,7 +8,9 @@ import { promisify } from "node:util";
 import { z } from "zod";
 
 /** A device or person that signs in to the hotel's own networks with a name and password (802.1X). The backend makes every password. */
-export const account = z.object({ id: z.string().regex(/^[0-9a-f]{12}$/), name: z.string().regex(/^[A-Za-z0-9._-]{1,40}$/), password: z.string().regex(/^[A-Za-z0-9]{16,64}$/), vlan: z.number().int().min(1).max(4094).nullable() }).strict();
+export const account = z.object({ id: z.string().regex(/^[0-9a-f]{12}$/), name: z.string().regex(/^[A-Za-z0-9._-]{1,40}$/), password: z.string().regex(/^[A-Za-z0-9]{16,64}$/), vlan: z.number().int().min(1).max(4094).nullable(),
+  /** With a hardware address, the password is also this one device's own Wi-Fi password. WPA3 asks for it before the device proves anything. */
+  mac: z.string().regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/).optional() }).strict();
 export type Account = z.infer<typeof account>;
 /** What devices check before they give a password away. Kept with the settings, so a restored gateway is still trusted. */
 export type Identity = { ca: string; caKey: string; cert: string; key: string };

@@ -75,7 +75,7 @@ describe("firewall table", () => {
     const text = nftRuleset({ ...input, policy: policy({ networks: { port2: { mode: "allow", apps: ["netflix"], sites: [] } } }) });
     expect(text).toContain('iifname "port2" oifname { "port1" } tcp dport != { 53, 80, 443 } drop');
     expect(text).toContain('iifname "port2" oifname { "port1" } udp dport != { 53, 123, 443 } drop');
-    expect(text).toContain('iifname "port2" oifname { "port1" } meta l4proto != { tcp, udp, icmp } drop');
+    expect(text).toContain('iifname "port2" oifname { "port1" } meta l4proto != { tcp, udp, icmp, icmpv6 } drop');
   });
   test("isolated devices keep only their remaining time", () => {
     const text = nftRuleset({ ...input, policy: DEFAULT_POLICY, isolated: [{ mac: "02:00:00:00:00:01", seconds: 90 }] });

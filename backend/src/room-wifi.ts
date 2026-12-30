@@ -4,6 +4,7 @@ import { z } from "zod";
 import { areaFor } from "./areas.js";
 import { requirePermission } from "./auth.js";
 import { checkCode, usedUp, codeStatus, generateCode, resolveRate, type WifiCode } from "./wifi.js";
+import { mac } from "./wifi-schema.js";
 import { DuplicateCodeError } from "./wifi-store.js";
 import { zodMessage } from "./zod-message.js";
 
@@ -22,10 +23,12 @@ const settingsBody = z.object({
     unsigned: z.boolean().default(false), renew: z.boolean().optional(),
   }).strict()).max(200),
   /** The hotel's own devices and staff that sign in with a name (802.1X). Left out: as they were. */
-  accounts: z.array(z.object({ id: z.string().max(32).optional(), name: z.string().trim().regex(/^[A-Za-z0-9._-]{1,40}$/, "Use letters, numbers, dots and dashes for a sign-in name, without spaces"), vlan, renew: z.boolean().optional() }).strict()).max(2000).optional(),
+  accounts: z.array(z.object({ id: z.string().max(32).optional(), name: z.string().trim().regex(/^[A-Za-z0-9._-]{1,40}$/, "Use letters, numbers, dots and dashes for a sign-in name, without spaces"), vlan,
+    /** With it, the password is also this device's own Wi-Fi password, WPA3 included. */
+    mac: mac.nullish(), renew: z.boolean().optional() }).strict()).max(2000).optional(),
 }).strict().refine((s) => !s.on || s.ssid, "Enter the name of the Wi-Fi").refine((s) => !s.on || s.planId, "Choose a plan for guests");
 type Client = { id: string; name: string; address: string; unsigned: boolean; secret: string };
-type Account = { id: string; name: string; vlan: number | null; password: string };
+type Account = { id: string; name: string; vlan: number | null; mac?: string; password: string };
 export type AccessSettings = Omit<z.infer<typeof settingsBody>, "clients" | "accounts"> & { clients: Client[]; accounts: Account[] };
 export const NO_ACCESS: AccessSettings = { on: false, ssid: "", planId: null, tv: true, vlans: { guests: null, tvs: null, allowed: null, unknown: null }, clients: [], accounts: [] };
 export type AccessSetup = { on: boolean; ssid: string; clients: { name: string; address: string; secret: string; unsigned: boolean }[]; keys: { id: string; key: string; vlan: number | null }[]; devices: { mac: string; vlan: number | null }[]; unknown: number | null; accounts: Account[] };
@@ -150,15 +153,17 @@ export function registerRoomWifi(app: FastifyInstance, devices: () => Promise<{ 
     if (next.planId && !(await app.wifi.getPlan(next.planId))?.active) return reply.badRequest("Choose a plan that is on");
     if (new Set(next.clients.map((c) => c.address)).size !== next.clients.length) return reply.badRequest("Each address can be listed once");
     if (next.accounts && new Set(next.accounts.map((a) => a.name.toLowerCase())).size !== next.accounts.length) return reply.badRequest("Each sign-in name can be used once");
+    const macs = next.accounts?.flatMap((a) => a.mac ?? []) ?? [];
+    if (new Set(macs).size !== macs.length) return reply.badRequest("Each MAC address can be used once");
     const before = await keys.settings(), old = new Map(before.clients.map((c) => [c.id, c])), names = new Map(before.accounts.map((a) => [a.id, a])), secrets: Record<string, string> = {};
     const clients = next.clients.map(({ renew, ...c }) => {
       const was = c.id ? old.get(c.id) : undefined, id = was?.id ?? randomBytes(6).toString("hex");
       const secret = was && !renew ? was.secret : (secrets[id] = newSecret());
       return { ...c, id, secret };
     });
-    const accounts = next.accounts?.map(({ renew, ...a }) => {
+    const accounts = next.accounts?.map(({ renew, mac, ...a }) => {
       const was = a.id ? names.get(a.id) : undefined, id = was?.id ?? randomBytes(6).toString("hex");
-      return { ...a, id, password: was && !renew ? was.password : (secrets[id] = newSecret(20)) };
+      return { ...a, ...(mac && { mac }), id, password: was && !renew ? was.password : (secrets[id] = newSecret(20)) };
     }) ?? before.accounts;
     const saved: AccessSettings = { ...next, clients, accounts };
     await app.wifi.saveAccessSettings(saved);

@@ -78,6 +78,8 @@ describe("policy review", () => {
     const addressLists = [{ name: "All", entries: ["10.10.20.0/24"] }, { name: "One", entries: ["10.10.20.7"] }];
     expect(list([{ ...base, sourceList: "All" }, { ...base, sourceList: "One" }], null, { addressLists })).toEqual([[1, "repeat"]]);
     expect(list([{ ...base, sourceList: "One" }, { ...base, sourceList: "All" }], null, { addressLists })).toEqual([]);
+    // An IPv6 address the first list doesn't have is not covered by it.
+    expect(list([{ ...base, sourceList: "All" }, { ...base, sourceList: "One" }], null, { addressLists: [addressLists[0], { ...addressLists[1], six: ["2001:db8::7"] }] })).toEqual([]);
   });
   it("finds policies that open everything, and ones nothing uses", () => {
     expect(list([{ from: "port3", to: "vlan120", protocol: "any", action: "accept" }])).toEqual([[0, "broad"]]);

@@ -1,6 +1,6 @@
-import { forwardTag, hostLists, kinds, pairs, tagOf, type Rule } from "../objects.js";
+import { forwardTag, hostLists, hostSet, kinds, pairs, tagOf, type Rule } from "../objects.js";
 import { numberOf, range } from "../plan.js";
-import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, PROTECTION_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
+import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, PROTECTION_MARK, REFUSE_SIX, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 import { sideOf } from "../routing.js";
 
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
@@ -11,6 +11,44 @@ const matches = (config: PortsConfig, rule: Rule) =>
 const SEEN = "type ipv4_addr . ipv4_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 1d;";
 const NOTE = "{ ip saddr . ip daddr . meta l4proto . th dport counter };";
 const oneOf = (ports: { interfaceName: string }[]) => `{ ${ports.map((p) => `"${p.interfaceName}"`).join(", ")} }`;
+
+/** IPv6 in chains of its own. There is no address translation, so nothing from the internet may begin a connection, and what IPv4 closes is closed here too. */
+function sixRules(config: PortsConfig, wans: { interfaceName: string }[], guests: { interfaceName: string }[], verdict: (i: number, rule: Rule) => string): string[] {
+  const six = config.ipv6!, wan = `"${six.wan}"`, has = (id: string) => six.networks.some((n) => n.network === id);
+  const nets = oneOf(six.networks.map((n) => ({ interfaceName: n.network }))), strangers = guests.filter((g) => has(g.interfaceName));
+  const failover = wans.length > 1;
+  const policies = (config.rules ?? []).flatMap((rule, i) => {
+    if (rule.off || rule.sourceList) return [];
+    const listed = config.addressLists?.find((l) => l.name === rule.destinationList);
+    return [...new Set(pairs(config, rule).filter((p) => !p.to && has(p.from)).map((p) => p.from))].flatMap((from) =>
+      (rule.destinationList ? [...(listed?.six?.length ? [` ip6 daddr { ${listed.six.join(", ")} }`] : []), ...(listed?.hosts?.length ? [" ip6 daddr @" + hostSet(listed.hosts) + "_six"] : [])] : [""]).flatMap((target) =>
+        matches(config, rule).map((service) => `    iifname "${from}" oifname ${wan}${target}${service.replace("icmp type", "icmpv6 type")}${verdict(i, rule)}`)));
+  });
+  return [
+    "  chain six_in {",
+    `    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept;`,
+    `    iifname ${nets} icmpv6 type nd-router-solicit ip6 hoplimit 255 accept;`,
+    `    iifname ${nets} icmpv6 type echo-request limit rate 50/second accept;`,
+    ...(six.static ? [] : [`    iifname ${wan} icmpv6 type nd-router-advert ip6 hoplimit 255 accept;`, `    iifname ${wan} ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept;`]),
+    // The staff console, SSH and names answer over IPv4 only.
+    "    drop;",
+    "  }",
+    "",
+    // Devices that are turned away use IPv4 straight away. uplinks.ts empties this while the line works.
+    ...(failover ? ["  chain six_line {", ...REFUSE_SIX.map((r) => `    ${r};`), "  }", ""] : []),
+    "  chain six {",
+    ...(failover ? ["    jump six_line;"] : []),
+    `    iifname ${nets} fib saddr . iif oif missing drop;`,
+    ...REFUSE_SIX.map((r) => `    iifname ${nets} oifname != ${wan} ${r};`),
+    "    ct state established,related accept;",
+    ...(strangers.length ? [`    iifname ${oneOf(strangers)} ct state new add @six_sources { ether saddr limit rate over 200/second burst 1000 packets } drop;`] : []),
+    ...policies,
+    `    iifname ${nets} oifname ${wan} accept;`,
+    "    drop;",
+    "  }",
+    "",
+  ];
+}
 
 /** People and sister hotels reach only the networks ticked for them. Staff-network access includes the console. */
 function vpnRules({ vpn, tunnels = [] }: PortsConfig, find: (id: string) => HotelNetwork): string[] {
@@ -92,7 +130,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("  set guest_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
   // shortcut: applying new rules empties these, and they fill again as names are looked up, within five minutes. Keep them in a table of their own if that shows.
   for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
-  if (managed) for (const { set } of hostLists(config)) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1h; size 4096; }`);
+  if (managed) for (const { set } of hostLists(config)) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1h; size 4096; }`, ...(config.ipv6 ? [`  set ${set}_six { type ipv6_addr; flags timeout; timeout 1h; size 4096; }`] : []));
+  const six = managed ? config.ipv6 : undefined, sixOn = (id: string) => !!six?.networks.some((n) => n.network === id);
+  if (six) lines.push("  set six_sources { type ether_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
   // Which services a policy that opens everything is used for, so the console can offer to limit it to those. Only new connections get this far.
   const wide = (rule: NonNullable<PortsConfig["rules"]>[number]) => managed && !rule.off && rule.action === "accept" && rule.protocol === "any" && !rule.sourceList && !rule.destinationList && pairs(config, rule).some((p) => p.to);
   const timed = (v: { when?: string; until?: number }) => managed && !!(v.when || v.until);
@@ -114,6 +154,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   /** Where one pair goes: its addresses and its names each need a rule of their own. A list with neither matches nothing. */
   const targets = (p: ReturnType<typeof pairs>[number], listed?: string) =>
     [...(p.targets.length ? [" ip daddr " + some(p.targets, listed)] : []), ...(p.hosts ? [" ip daddr @" + p.hosts] : []), ...(listed ? [] : p.targets.length ? [] : [""])];
+  if (six) lines.push(...sixRules(config, wans, guests, verdict));
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
@@ -125,6 +166,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     }
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
+  if (six) lines.push("    meta nfproto ipv6 jump six_in;");
   // The addresses and ports of os-image/…/hotel-pair. Everything on the cable itself is encrypted.
   const spare = config.ports.find((p) => p.role === "PAIR")?.interfaceName;
   if (spare) lines.push('    iifname != "wg-pair" ip daddr 169.254.213.0/30 drop comment "Spare device: only over its own cable"');
@@ -217,13 +259,14 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
   if (managed) {
     for (const guest of guests) {
-      lines.push(`    iifname "${guest.interfaceName}" meta nfproto ipv6 drop;`);
+      if (!sixOn(guest.interfaceName)) lines.push(`    iifname "${guest.interfaceName}" meta nfproto ipv6 drop;`);
       lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop;`);
       for (const other of guests)
         if (other !== guest)
           lines.push(`    iifname "${guest.interfaceName}" oifname "${other.interfaceName}" drop;`);
     }
   }
+  if (six) lines.push(`    iifname ${oneOf([...six.networks.map((n) => n.network), six.wan].map((interfaceName) => ({ interfaceName })))} meta nfproto ipv6 goto six;`);
   // Encryption leaves less room in each packet. Both ends hear the smaller size when they connect.
   if (config.tunnels?.length) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "ipsec*" tcp flags syn / syn,rst tcp option maxseg size set 1360;`);
   if (wans.some((w) => w.pppoe)) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "pppoe*" tcp flags syn / syn,rst tcp option maxseg size > 1452 tcp option maxseg size set 1452;`);

@@ -14,7 +14,7 @@ export function engineConfig(networks: Network[], policy: Policy, dir = ENGINE_D
 ---
 vars:
   address-groups:
-    HOME_NET: "[${[...networks.map((n) => n.subnet), ...(opens ? [INNER_NET] : [])].join(",")}]"
+    HOME_NET: "[${[...networks.flatMap((n) => [n.subnet, ...(n.six ?? [])]), ...(opens ? [INNER_NET] : [])].join(",")}]"
     EXTERNAL_NET: "${between ? "any" : "!$HOME_NET"}"
     HTTP_SERVERS: "$HOME_NET"
     SMTP_SERVERS: "$HOME_NET"

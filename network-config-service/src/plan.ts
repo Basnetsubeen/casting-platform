@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { members, remote } from "./objects.js";
+import { checkSix } from "./ipv6.js";
 import { sideOf } from "./routing.js";
 import { ipsecName, MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
@@ -163,10 +164,11 @@ const schema = z
             entries: z
               .array(z.union([ip, net]))
               .max(64),
+            six: z.array(z.union([z.ipv6(), z.cidrv6()]).refine((v) => !/[.%]/.test(v), "Enter IPv6 addresses such as 2001:db8::1")).max(64).optional(),
             hosts: z.array(host).max(64).refine((l) => new Set(l).size === l.length, "Enter each name once").optional(),
           })
           .strict()
-          .refine((l) => l.entries.length || l.hosts?.length, "Enter an address or a name"),
+          .refine((l) => l.entries.length || l.six?.length || l.hosts?.length, "Enter an address or a name"),
       )
       .max(32)
       .optional(),
@@ -240,6 +242,14 @@ const schema = z
           .strict(),
       )
       .max(64)
+      .optional(),
+    ipv6: z
+      .object({
+        wan: id,
+        static: z.object({ address: z.cidrv6("Enter the line’s address with its size, such as 2001:db8::2/64"), gateway: z.ipv6("Enter the address of the provider’s router"), prefix: z.cidrv6("Enter the block from the provider, such as 2001:db8:40::/48") }).strict().optional(),
+        networks: z.array(z.object({ network, id: z.number().int().min(0).max(65535) }).strict()).min(1, "Choose at least one network").max(64),
+      })
+      .strict()
       .optional(),
     multicast: z
       .object({ networks: z.array(network).min(1, "Choose at least one network").max(31), from: network.optional(), channels: z.array(z.union([ip, net])).min(1).max(64).optional(), sources: z.array(z.union([ip, net])).min(1).max(32).optional() })
@@ -349,7 +359,7 @@ export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
 }
 const labels: Record<string, string> = {
   zones: "Zone", services: "Service group", schedules: "Hours",
-  routing: "Dynamic routing", peers: "router", ports: "Port", forwards: "Port forward", mappings: "One-to-one address", routes: "Route", rules: "Policy", nat: "Source address", steering: "Line rule", vpn: "VPN", staff: "person", sites: "hotel", tags: "network", pool: "DHCP", reserved: "fixed address", options: "option", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
+  ipv6: "IPv6", routing: "Dynamic routing", peers: "router", ports: "Port", forwards: "Port forward", mappings: "One-to-one address", routes: "Route", rules: "Policy", nat: "Source address", steering: "Line rule", vpn: "VPN", staff: "person", sites: "hotel", tags: "network", pool: "DHCP", reserved: "fixed address", options: "option", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
 };
 /** ports.1.preAuthSites.0 is "Port 2 website 1" on the staff screen. */
 const where = (path: PropertyKey[]) =>
@@ -637,8 +647,10 @@ export function checkPlan(c: PortsConfig): string[] {
     const blocks = lists.get(name), areas = within.map(range);
     return !!blocks && !(areas.length && blocks.some((b) => !areas.some((a) => b.start >= a.start && b.end <= a.end)));
   };
+  errors.push(...checkSix(parsed.data as PortsConfig, inside));
   const named = (name?: string) => !!parsed.data.addressLists?.find((l) => l.name === name)?.hosts?.length;
-  const { zones = [], services = [], schedules = [] } = parsed.data;
+  const { zones = [], services = [], schedules = [], addressLists = [] } = parsed.data;
+  const sixOnly = (name?: string) => addressLists.some((l) => l.name === name && l.six?.length && !l.entries.length);
   for (const [what, all] of [["zone", zones], ["service group", services], ["hours", schedules]] as const) for (const v of all) once(what + " " + v.name.toLowerCase());
   for (const z of zones) {
     const fail = (msg: string) => errors.push("Zone " + z.name + " · " + msg), roles = z.networks.map((n) => find(n)?.role);
@@ -654,6 +666,7 @@ export function checkPlan(c: PortsConfig): string[] {
     if (s.wan !== "best" && !wans.some((w) => w.portId === s.wan)) fail("Choose an internet line");
     if (s.wan === "best" && s.only) fail("The best line changes, so this can't be kept to one line");
     if (!listed(s.destinationList)) fail("Choose an address list that exists");
+    if (sixOnly(s.destinationList)) fail("Choose a list with IPv4 addresses");
     if (named(s.destinationList)) fail("Choose a list without names. Only policies can use names");
     if (s.sites) {
       // Their addresses are learned from the gateway's own DNS, which only guests always use.
@@ -689,6 +702,7 @@ export function checkPlan(c: PortsConfig): string[] {
       const link = tunnels.find((t) => ipsecName(t.id) === v);
       if (link && (v === rule.from ? to : from).some((n) => !link.access.includes(n.id))) fail("Tick this network on the IPsec link first");
     }
+    if (sixOnly(rule.sourceList) || (!out && sixOnly(rule.destinationList))) fail("Choose a list with IPv4 addresses");
     if (named(rule.sourceList)) fail("Names can't be used as the source");
     if (named(rule.destinationList) && !out) fail("Names can only be used in policies to the internet");
     if (rule.protection && rule.action !== "accept") fail("Only policies that allow can choose the protection");

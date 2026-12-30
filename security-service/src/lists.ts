@@ -1,9 +1,10 @@
 import { lookup } from "node:dns/promises";
 import { promises as fs } from "node:fs";
 import https from "node:https";
+import { isIPv6 } from "node:net";
 import path from "node:path";
 import { z } from "zod";
-import { isPublic, number } from "./address.js";
+import { isPublic, number, plain, sixNumber } from "./address.js";
 import { ALWAYS_ALLOWED } from "./catalog.js";
 import { SITE } from "./site.js";
 
@@ -25,6 +26,13 @@ function span(value: string): [number, number] | null {
 const PRIVATE_SPANS = ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3"].map((p) => span(p)!);
 const safe = ([from, to]: [number, number]) => to - from < 2 ** 24 && !PRIVATE_SPANS.some(([a, b]) => from <= b && to >= a);
 
+/** An IPv6 address or block in its usual form, when it is on the internet and no wider than a /16. */
+function six(entry: string) {
+  const [ip, bits = "128"] = entry.split("/"), n = Number(bits);
+  return isIPv6(ip) && /^\d{1,3}$/.test(bits) && n >= 16 && n <= 128 && sixNumber(ip) >> 125n === 1n ? plain(ip) + (n < 128 ? "/" + n : "") : null;
+}
+const sixHas = (entry: string, ip: string) => { const [at, bits = "128"] = entry.split("/"), rest = BigInt(128 - Number(bits)); return sixNumber(at) >> rest === sixNumber(ip) >> rest; };
+
 /** Reads the usual ways such lists are written: one entry a line, hosts files, web addresses and ad-block rules. */
 export function parseList(text: string): ListData & { skipped: number } {
   const names = new Set<string>(), addresses = new Set<string>();
@@ -34,6 +42,7 @@ export function parseList(text: string): ListData & { skipped: number } {
     if (!line) continue;
     if (names.size + addresses.size >= MAX_ENTRIES) { skipped++; continue; }
     const hosts = /^(?:0\.0\.0\.0|127\.0\.0\.1)\s+(\S+)$/.exec(line), entry = (hosts?.[1] ?? line).replace(/^\|\|/, "").replace(/\^.*$/, "").replace(/\s*-\s*/, "-");
+    if (isIPv6(entry.split("/")[0])) { const block = six(entry); if (block) addresses.add(block); else skipped++; continue; }
     const range = span(entry.replace(/:\d+$/, ""));
     if (range) { if (safe(range)) addresses.add(entry.replace(/:\d+$/, "").replace(/\/32$/, "")); continue; }
     const name = entry.replace(/^[a-z]+:\/\//, "").replace(/[/:?].*$/, "").replace(/^\*?\./, "").replace(/\.$/, "");
@@ -108,8 +117,9 @@ export class Lists {
   of(l: Wanted): ListData { const d = this.data.get(l.id); return d?.url === l.url ? d : { names: [], addresses: [] }; }
   /** Which list named an address. */
   named(wanted: Wanted[], ip: string) {
+    if (isIPv6(ip)) return wanted.find((l) => this.of(l).addresses.some((a) => a.includes(":") && sixHas(a, ip)))?.id;
     const n = number(ip);
-    return wanted.find((l) => this.of(l).addresses.some((a) => { const [from, to] = span(a)!; return n >= from && n <= to; }))?.id;
+    return wanted.find((l) => this.of(l).addresses.some((a) => { if (a.includes(":")) return false; const [from, to] = span(a)!; return n >= from && n <= to; }))?.id;
   }
   summary(wanted: Wanted[]) {
     return wanted.map((l) => { const d = this.data.get(l.id), mine = d?.url === l.url ? d : undefined; return { id: l.id, names: mine?.names.length ?? 0, addresses: mine?.addresses.length ?? 0, skipped: mine?.skipped ?? 0, updated: mine?.at ?? null, error: this.errors.get(l.id) ?? null }; });
