@@ -87,13 +87,13 @@ export function capture(command: string, { portId, seconds, address }: z.infer<t
 
 type PolicyHits = { packets: number; bytes: number; services?: string[]; other?: string[] };
 /** How often each policy matched since the rules were last loaded, by its position in the list, and what a wide one was used for. */
-export function parseHits(json: string): Record<number, PolicyHits> {
+export function parseHits(json: string, kind = "policy"): Record<number, PolicyHits> {
   const hits: Record<number, PolicyHits> = {}, { nftables } = JSON.parse(json) as { nftables: { rule?: { comment?: string; expr: { counter?: { packets: number; bytes: number } }[] }; set?: { name: string; elem?: (string | number | { concat: (string | number)[] })[] } }[] };
   const at = (id: string) => (hits[Number(id)] ??= { packets: 0, bytes: 0 });
   for (const { rule, set } of nftables) {
-    const [, noted, what] = set?.name.match(/^policy_(\d+)_(uses|other)$/) ?? [];
+    const [, noted, what] = (kind === "policy" && set?.name.match(/^policy_(\d+)_(uses|other)$/)) || [];
     if (noted) at(noted)[what === "uses" ? "services" : "other"] = (set!.elem ?? []).map((e) => (typeof e === "object" ? e.concat.join("/") : String(e))).sort();
-    const id = rule?.comment?.match(/^policy (\d+)$/)?.[1];
+    const id = rule?.comment?.match(new RegExp(`^${kind} (\\d+)$`))?.[1];
     const counter = rule?.expr.find((e) => e.counter)?.counter;
     if (!id || !counter) continue;
     at(id).packets += counter.packets;
@@ -101,6 +101,18 @@ export function parseHits(json: string): Record<number, PolicyHits> {
   }
   return hits;
 }
+type Seen = { from: string; to: string; service: string; count: number; ago: number };
+const DAY = 86_400;
+/** Connections in the last day, newest first: what no policy allowed, and what each watched policy matched. `ago` is in seconds. */
+export function parseSeen(json: string) {
+  const { nftables } = JSON.parse(json) as { nftables: { set?: { name: string; elem?: { elem: { val: { concat: [string, string, string, number] }; timeout?: number; expires?: number; counter?: { packets: number } } }[] } }[] };
+  const read = (set: NonNullable<(typeof nftables)[number]["set"]>): Seen[] => (set.elem ?? []).map(({ elem: { val: { concat: [from, to, protocol, port] }, timeout = DAY, expires = timeout, counter } }) => ({ from, to, service: protocol + "/" + port, count: counter?.packets ?? 0, ago: timeout - expires })).sort((a, b) => a.ago - b.ago).slice(0, 200);
+  const sets = nftables.flatMap((v) => v.set ?? []), policies: Record<number, Seen[]> = {};
+  for (const set of sets) { const id = /^policy_(\d+)_seen$/.exec(set.name)?.[1]; if (id) policies[Number(id)] = read(set); }
+  const refused = sets.find((s) => s.name === "refused");
+  return { refused: refused ? read(refused) : [], policies };
+}
+/** Everything the firewall counts and notes, or nulls when it can't be read. */
 export async function policyHits(runner: CommandRunner) {
-  return runner.run("nft", ["-j", "list", "table", "inet", "hotelgw"]).then((r) => parseHits(r.stdout), () => null);
+  return runner.run("nft", ["-j", "list", "table", "inet", "hotelgw"]).then(({ stdout }) => ({ policies: parseHits(stdout), forwards: parseHits(stdout, "forward"), seen: parseSeen(stdout) }), () => ({ policies: null, forwards: null, seen: null }));
 }

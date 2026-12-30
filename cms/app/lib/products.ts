@@ -66,7 +66,7 @@ export const PRODUCTS: Product[] = [
       ] },
       { label: "Guest content", pages: [
         { id: "films", label: "Films", note: "Films guests rent on the TV and pay for on the room bill.", perm: CONTENT, words: "vod video on demand movies movie rental pay per view ppv cinema rent" },
-        { id: "announcements", label: "Announcements", note: "Messages shown on every TV.", perm: CONTENT, words: "message alert ticker" },
+        { id: "announcements", label: "Announcements and offers", note: "What the TV home screen promotes, for whom and when, and how many stays saw it.", perm: CONTENT, words: "message alert ticker campaign promotion advert marketing upsell" },
         { id: "menus", label: "Hotel menus", note: "Dining and in-room menus for TVs and phones.", perm: CONTENT, words: "food restaurant dining" },
         { id: "services", label: "Hotel services", note: "Concierge and amenity details shown to guests.", perm: CONTENT, words: "directory amenities concierge" },
         { id: "pages", label: "Custom pages", note: "Extra pages guests can open from a tile.", perm: CONTENT },
@@ -139,6 +139,7 @@ export const PRODUCTS: Product[] = [
       { label: "Firewall policies", pages: [
         { id: "policies", label: "Policies", note: "What each network may reach. The first match decides.", perm: NET, words: "firewall rules allow block acl" },
         { id: "addresses", label: "Address lists", note: "Named addresses to reuse in policies and line rules.", perm: NET, words: "objects groups" },
+        { id: "objects", label: "Zones, services and hours", note: "Names for groups of networks, groups of ports, and the hours a policy counts.", perm: NET, words: "zone interface service group schedule time object" },
       ] },
       { label: "Threat protection", pages: [
         { id: "incidents", label: "Incidents", note: "What each suspicious device did, how far it got, and what to do about it.", perm: NET, words: "xdr mitre attack investigation case response timeline soc" },

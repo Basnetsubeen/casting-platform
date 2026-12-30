@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addNetwork, address, assign, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, serviceText, setReach, setLine, settingsOf, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
+import { addNetwork, address, allowRefused, assign, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, SERVICE_GROUPS, serviceText, setReach, setLine, settingsOf, setVlan, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
 import { checkPlan } from "../../network-config-service/src/plan.js";
 import { defaultPortsConfig } from "../../network-config-service/src/types.js";
 
@@ -137,6 +137,40 @@ it("lets one network open connections to another with a tick, and takes that bac
   d.rules = [{ from: "port5", to: "vlan30", protocol: "any", action: "drop" }];
   setReach(d, "port5", "vlan30", true);
   expect(reach(d, "port5", "vlan30")).toBe("yes");
+});
+
+it("takes a tick back even when a zone gave the access", () => {
+  const d = plan();
+  d.zones = [{ name: "Hotel", networks: ["port5", "vlan30"] }];
+  d.rules = [{ name: "Together", from: "zone:Hotel", to: "zone:Hotel", protocol: "any", action: "accept" }];
+  expect([reach(d, "port5", "vlan30"), usedBy(d, "vlan30"), nameOf(d, "zone:Hotel")]).toEqual(["yes", ["Zone “Hotel”"], "Hotel"]);
+  setReach(d, "port5", "vlan30", false);
+  expect([reach(d, "port5", "vlan30"), reach(d, "vlan30", "port5")]).toEqual(["no", "yes"]);
+  expect(checkPlan(d as never)).toEqual([]);
+  setReach(d, "port5", "vlan30", true);
+  expect(reach(d, "port5", "vlan30")).toBe("yes");
+  // A zone follows a network that gets another number.
+  setVlan(d, "vlan30", 31);
+  expect(d.zones[0].networks).toEqual(["port5", "vlan31"]);
+});
+
+it("drafts the smallest policy for a connection that was refused, and uses its lists again", () => {
+  const d = plan();
+  expect(allowRefused(d, { from: "10.10.40.9", to: "10.10.30.7", service: "tcp/554" })).toBe(0);
+  expect(allowRefused(d, { from: "10.10.40.9", to: "10.10.30.7", service: "udp/5004" })).toBe(1);
+  expect(d.rules[0]).toEqual({ name: "10.10.40.9 to 10.10.30.7 (RTSP)", from: "port5", to: "vlan30", sourceList: "Device-10-10-40-9", destinationList: "Device-10-10-30-7", protocol: "tcp", port: 554, action: "accept" });
+  expect(d.addressLists).toEqual([{ name: "Device-10-10-40-9", entries: ["10.10.40.9"] }, { name: "Device-10-10-30-7", entries: ["10.10.30.7"] }]);
+  expect(checkPlan(d as never)).toEqual([]);
+  // It has to come before the policy that blocks it, and a network that is gone can't be allowed.
+  d.rules.unshift({ from: "port5", to: "vlan30", protocol: "any", action: "drop" });
+  expect(allowRefused(d, { from: "10.10.40.8", to: "10.10.30.7", service: "tcp/80" })).toBe(0);
+  expect(allowRefused(d, { from: "10.99.0.8", to: "10.10.30.7", service: "tcp/80" })).toBeNull();
+});
+
+it("offers service groups the gateway accepts", () => {
+  const d = plan();
+  d.services = structuredClone(SERVICE_GROUPS);
+  expect(checkPlan(d as never)).toEqual([]);
 });
 
 it("turns a private network into a guest network with a sign-in page", () => {

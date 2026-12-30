@@ -4,7 +4,7 @@
 #   npx tsx test/print-enterprise.mts /tmp/ent
 #   docker run --rm --privileged -v /tmp/ent:/ent:ro -v "$PWD/test/enterprise.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh
 set -e
-command -v wg >/dev/null || { apt-get update -qq && apt-get install -y -qq nftables iproute2 python3-minimal wireguard-tools iputils-ping; } >/dev/null 2>&1
+command -v wg >/dev/null || { apt-get update -qq && apt-get install -y -qq nftables iproute2 python3-minimal wireguard-tools iputils-ping conntrack; } >/dev/null 2>&1
 . /ent/keys
 for n in wan1 wan2 guest conf staff phone gw; do ip netns add $n; ip -n $n link set lo up; done
 join() { ip link add $1 type veth peer name $3; ip link set $1 netns $2; ip link set $3 netns gw; ip -n $2 addr add $4 dev $1; ip -n $2 link set $1 up; ip -n gw addr add $5 dev $3; ip -n gw link set $3 up; }
@@ -41,7 +41,7 @@ try:
 except OSError: print("blocked")
 PY
 ip netns exec wan1 python3 /serve.py line1 25 80 81 82 443 & ip netns exec wan2 python3 /serve.py line2 25 80 81 82 443 &
-ip netns exec staff python3 /serve.py staff 443 445 & ip netns exec guest python3 /serve.py guest 443 & ip netns exec phone python3 /serve.py phone 443 &
+ip netns exec staff python3 /serve.py staff 443 445 9005 & ip netns exec guest python3 /serve.py guest 443 & ip netns exec phone python3 /serve.py phone 443 &
 sleep 1; FAILED=0
 is() { [ "$2" = "$3" ] && echo "PASS $1: $2" || { echo "FAIL $1: got $2, want $3"; FAILED=1; }; }
 ask() { ip netns exec $1 python3 /ask.py $2 $3; }
@@ -55,6 +55,7 @@ is "staff mail is blocked by policy" "$(ask staff 192.0.2.80 25)" "blocked"
 is "steered traffic for a network inside stays inside" "$(ask staff 10.30.0.50 443)" "phone 10.10.40.10"
 is "phones reach the one staff service opened" "$(ask phone 10.10.40.10 443)" "staff 10.30.0.50"
 is "phones reach nothing else there" "$(ask phone 10.10.40.10 445)" "blocked"
+is "a policy with an end date is closed until its time is known" "$($G nft list set inet hotelgw policy_4_on | grep -c elements)" "0"
 is "phones have no internet" "$(ask phone 192.0.2.80 80)" "blocked"
 is "conference guests cannot reach staff" "$(ask conf 10.10.40.10 443)" "blocked"
 is "conference guests cannot reach other guests" "$(ask conf 10.10.20.50 443)" "blocked"
@@ -103,6 +104,41 @@ is "policies that matched were counted" "$HITS" "3"
 ask staff 10.30.0.50 5060 >/dev/null; ip netns exec staff python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('10.30.0.50', 69))"; ip netns exec staff ping -c 1 -W 1 10.30.0.50 >/dev/null
 is "a wide policy notes the services it was used for" "$($G nft -j list set inet hotelgw policy_2_uses | python3 -c "import json,sys; print(sorted(e['concat'] for s in json.load(sys.stdin)['nftables'] if 'set' in s for e in s['set']['elem']))")" "[['tcp', 5060], ['udp', 69]]"
 is "and that it was pinged" "$($G nft -j list set inet hotelgw policy_2_other | grep -o '"elem": \[[^]]*\]')" '"elem": ["icmp"]'
+
+# Zones, service groups, policies that end by themselves, and what was refused. The files are what gateway.ts sends.
+is "a range of ports is sent to the same ports" "$(ask wan2 203.0.113.2 9005)" "staff 203.0.113.1"
+is "its use is counted" "$($G nft list chain inet hotelgw forward | grep -c 'counter packets [1-9].*forward 2')" "1"
+seen() { $G nft -j list set inet hotelgw $1 | python3 -c "import json,sys; print(sorted(e['elem']['val']['concat'] + [e['elem']['counter']['packets'] > 0] for s in json.load(sys.stdin)['nftables'] if 'set' in s for e in s['set'].get('elem', [])))"; }
+is "what no policy allowed is listed" "$(seen refused)" "[['10.30.0.50', '10.10.40.10', 'tcp', 445, True]]"
+$G nft -f /ent/timed-open
+is "a temporary policy for a zone opens its services" "$(ask phone 10.10.40.10 445)" "staff 10.30.0.50"
+is "ping is one of them" "$(ip netns exec phone ping -c 1 -W 1 10.10.40.10 >/dev/null && echo yes)" "yes"
+is "and nothing more" "$(ask phone 10.10.40.10 446)" "blocked"
+is "what it matched is listed" "$(seen policy_4_seen)" "[['10.30.0.50', '10.10.40.10', 'tcp', 445, True]]"
+cat > /stay.py <<'PY'
+import socket, sys, threading, time
+if sys.argv[1] == "serve":
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", int(sys.argv[2]))); s.listen()
+    while True:
+        c = s.accept()[0]
+        def go(c=c):
+            while c.recv(1): c.sendall(b"y")
+        threading.Thread(target=go).start()
+s = socket.create_connection((sys.argv[2], int(sys.argv[3])), 2); s.settimeout(2)
+for pause in (2, 0):
+    try: s.sendall(b"x"); print("works" if s.recv(1) == b"y" else "ended", end=" ", flush=True)
+    except OSError: print("ended", end=" ", flush=True)
+    time.sleep(pause)
+PY
+ip netns exec staff python3 /stay.py serve 8805 & ip netns exec phone python3 /stay.py serve 90 & sleep .5
+ip netns exec phone python3 /stay.py ask 10.10.40.10 8805 > /stay1 & ONE=$!; ip netns exec staff python3 /stay.py ask 10.30.0.50 90 > /stay2 & TWO=$!
+sleep 1; $G nft -f /ent/timed-closed; $G sh /ent/cut-timed >/dev/null 2>&1; wait $ONE $TWO
+is "when its time is up, open connections end too" "$(cat /stay1)" "works ended "
+is "and no others" "$(cat /stay2)" "works works "
+is "new ones are refused again" "$(ask phone 10.10.40.10 445)" "blocked"
+ip netns exec staff python3 /stay.py ask 10.30.0.50 90 > /stay3 & ONE=$!
+sleep 1; $G nft insert rule inet hotelgw forward iifname port5 oifname vlan130 tcp dport 90 ct state new drop; $G sh /ent/cut-block >/dev/null 2>&1; wait $ONE
+is "a new block ends connections that were open before it" "$(cat /stay3)" "works ended "
 
 # Opened connections (SSL inspection) end at the gateway and go on from it. Every rule above must still hold for them.
 cat > /open.py <<'PY'

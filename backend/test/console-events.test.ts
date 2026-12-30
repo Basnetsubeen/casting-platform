@@ -29,6 +29,15 @@ describe("which policy decides", () => {
     expect(decide(d, "port3", "port4", { protocol: "tcp", port: 554 })).toMatchObject({ allow: false, rule: 1, maybe: [0] });
     expect(decide(d, "port3", "", { protocol: "udp", port: 443 })).toMatchObject({ allow: false, rule: 2 });
   });
+  it("looks inside zones and service groups, and only counts hours as maybe", () => {
+    const z = { ...d, zones: [{ name: "Back", networks: ["port3", "port4"] }], services: [{ name: "Files", tcp: ["445", "8000-8010"] }],
+      rules: [{ from: "zone:Back", to: "zone:Back", protocol: "tcp", port: 22, action: "accept", when: "Nights" }, { from: "zone:Back", to: "zone:Back", protocol: "group", service: "Files", action: "accept" }] } as unknown as Plan;
+    expect(decide(z, "port3", "port4", { protocol: "tcp", port: 8005 })).toMatchObject({ allow: true, rule: 1 });
+    expect(decide(z, "port3", "port4", { protocol: "tcp", port: 8005, portEnd: 8020 }).allow).toBe(false);
+    expect(decide(z, "port3", "port4", { protocol: "udp", port: 445 }).allow).toBe(false);
+    expect(decide(z, "port3", "port4", { protocol: "tcp", port: 22 })).toMatchObject({ allow: false, rule: null, maybe: [0] });
+    expect(decide(z, "port3", "", { protocol: "tcp", port: 8005 })).toMatchObject({ allow: true, rule: null });
+  });
   it("falls back to what always applies", () => {
     expect(decide(d, "port3", "", { protocol: "tcp", port: 443 })).toMatchObject({ allow: true, rule: null });
     expect(decide(d, "port3", "port4", { protocol: "tcp", port: 80 }).allow).toBe(false);

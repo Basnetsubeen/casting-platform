@@ -14,13 +14,13 @@ import { useTvShowcase } from "./useTvShowcase";
 import "./tvScene.css";
 import { imageSrc, mediaUrl } from "../utils/mediaUrl";
 
-function recordSelection(feature:string){
+function recordSelection(feature:string, campaign?:string){
   try {
     if(new URLSearchParams(location.search).get("preview")==="1")return;
     const token=getToken();
     if(!token)return;
     void fetch(API_BASE+"/api/tv/launch",{method:"POST",keepalive:true,redirect:"error",
-      headers:{"X-Room-Tv":token,"Content-Type":"application/json"},body:JSON.stringify({feature})}).catch(()=>{});
+      headers:{"X-Room-Tv":token,"Content-Type":"application/json"},body:JSON.stringify({feature,campaign})}).catch(()=>{});
   } catch { /* Navigation still works if storage or reporting is unavailable. */ }
 }
 type Props = {
@@ -75,7 +75,7 @@ export function TvHomeView({
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       const row = (name: string) => Array.from(document.querySelectorAll<HTMLElement>(".tv-shell " + name));
       const tiles = row(".tv-nav-item");
-      const actions = row(".vista-tune").concat(row(".tv-cta"));
+      const actions = row(".vista-tune").concat(row(".tv-cta"), row("a.tv-announcement").reverse());
       const tile = tiles.find((t) => t.classList.contains("tv-nav-item--active"));
       const onAction = actions.includes(document.activeElement as HTMLElement);
       const items = onAction || !tiles.length ? actions : tiles;
@@ -136,7 +136,8 @@ export function TvHomeView({
   const menusTile = home.tiles.find((t) => t.type === "menus");
   const logo = imageSrc(theme.logoUrl?.trim() || data.logoUrl);
   const showBrand = logo || !home.showWelcome || headline.trim() !== data.hotelName?.trim();
-  const alerted = home.announcements.length > 0;
+  // An offer that runs all day must not keep the idle film or clock from coming on.
+  const alerted = home.announcements.some((a) => /^(high|urgent)$/i.test(a.priority));
   const media = video ? "film:" + video : image ? "photo:" + image : null;
   const source = theme.idleClock || !media ? (home.showClock ? "clock" : null) : media;
   const show = useTvShowcase(media, source, theme.idleSeconds ?? 0, theme.motion !== false, alerted);
@@ -197,15 +198,15 @@ export function TvHomeView({
 
       {home.announcements.length > 0 && (
         <div className="tv-announcements" role="status">
-          {home.announcements.map((a) => (
-            <p
-              key={a.id}
-              className="tv-announcement"
-              style={{ background: a.backgroundColor ?? undefined, color: a.textColor ?? undefined }}
-            >
-              <strong>{a.title}</strong> <span>{a.message}</span>
-            </p>
-          ))}
+          {home.announcements.map((a) => {
+            const opens = a.tile ? home.tiles.find((t) => t.type === a.tile) : undefined;
+            const image = imageSrc(a.imageUrl);
+            const look = { className: "tv-announcement", "data-priority": a.priority.toLowerCase(), style: { background: a.backgroundColor ?? undefined, color: a.textColor ?? undefined } };
+            const words = <>{image && <img src={image} alt="" onError={(e) => { e.currentTarget.hidden = true; }} />}<span><strong>{a.title}</strong> <span>{a.message}</span></span></>;
+            return opens
+              ? <a key={a.id} {...look} href={tileHref(opens, roomNumber, tv)} onClick={() => recordSelection(opens.type, a.id)}>{words}<b>{opens.label}</b></a>
+              : <p key={a.id} {...look}>{words}</p>;
+          })}
         </div>
       )}
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { firstBootPlan } from "../src/gateway.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
 import { generateNftablesRuleset } from "../src/generators/nftables.js";
+import { cuts, timedItems, timedScript } from "../src/objects.js";
 import { checkPlan } from "../src/plan.js";
 import { DEFAULT_ZONE_CONFIG as zones, type PortConfig, type PortsConfig } from "../src/types.js";
 import { lineRules } from "../src/uplinks.js";
@@ -35,7 +36,10 @@ c.rules = [
   { name: "Staff to phone settings", from: "port5", to: "vlan130", protocol: "tcp", port: 443, action: "accept" },
   { name: "Staff to all of the phones", from: "port5", to: "vlan130", protocol: "any", action: "accept" },
   { name: "No mail from staff", from: "port5", to: "port1", protocol: "tcp", port: 25, action: "drop" },
+  { name: "Files for an hour", from: "zone:Back office", to: "zone:Back office", protocol: "group", service: "Files and ping", until: 3_600_000, log: true, action: "accept" },
 ];
+c.zones = [{ name: "Back office", networks: ["port5", "vlan130"] }];
+c.services = [{ name: "Files and ping", tcp: ["445", "8800-8810"], ping: true }];
 c.nat = [{ name: "Staff", from: "port5", wan: "port1", address: "198.51.100.5" }];
 c.mappings = [{ name: "Switchboard", wan: "port1", address: "198.51.100.7", to: "10.30.0.50", tcp: ["440-443"], sources: ["198.51.100.0/28"] }, { name: "Server", wan: "port4", address: "203.0.113.7", to: "10.10.40.20", udp: ["5060"] }];
 c.steering = [
@@ -48,6 +52,7 @@ c.steering = [
 c.forwards = [
   { name: "Camera on line two", protocol: "tcp", port: 8443, to: "10.10.40.10", toPort: 443, wan: "port4" },
   { name: "Own address", protocol: "tcp", port: 22, to: "10.10.40.10", toPort: 443, wan: "port1", address: "198.51.100.6" },
+  { name: "Range", protocol: "tcp", port: 9000, portEnd: 9010, to: "10.10.40.10", toPort: 9000, wan: "port4" },
 ];
 c.vpn = { port: 51821, subnet: "10.99.0.0/24", sites: [], staff: [
   { name: "Laptop", publicKey: laptop.publicKey, address: "10.99.0.10", access: ["port5"] },
@@ -57,6 +62,11 @@ const problems = checkPlan(c);
 if (problems.length) throw Error(problems.join("\n"));
 mkdirSync(join(out, "network"), { recursive: true });
 writeFileSync(join(out, "rules.nft"), generateNftablesRuleset(c, zones));
+// What gateway.ts sends at one minute and at the hour, and the connections a new block ends.
+const cut = (all: string[][]) => all.map((a) => "conntrack -D -f ipv4 " + a.join(" ") + "\n").join("");
+for (const [name, now] of [["open", 60_000], ["closed", 3_600_000]] as const) writeFileSync(join(out, "timed-" + name), timedScript(timedItems(c, now)) + "\n");
+writeFileSync(join(out, "cut-timed"), cut(timedItems(c, 3_600_000)[0].cut));
+writeFileSync(join(out, "cut-block"), cut(cuts(c, { ...c, rules: [...c.rules, { from: "port5", to: "vlan130", protocol: "tcp", port: 90, action: "drop" }] })));
 for (const f of generateNetworkdFiles(c, zones)) writeFileSync(join(out, "network", f.filename), f.content);
 for (const [name, healthy] of [["both", ["port1", "port4"]], ["one", ["port1"]]] as const)
   writeFileSync(join(out, "lines-" + name), lineRules([...healthy], c.ports.flatMap((p) => (p.staticWan ? [{ id: p.portId, from: p.staticWan.address.split("/")[0] }] : []))).map((r) => "ip -4 rule add " + r.join(" ") + " proto 196\n").join(""));

@@ -96,7 +96,7 @@ describe("Gateway", () => {
     expect(file("20-vlan3600")).not.toContain("DHCPServer");
     expect(file("10-port4")).toContain("MultiPathRoute=10.15.0.2@port4 1\nMultiPathRoute=10.15.0.3@port4 1");
     expect(generateNftablesRuleset(c, zones)).toContain(
-      "ip daddr { 10.15.0.7, 10.15.0.16/28 } tcp dport 9000 counter accept",
+      "ip daddr { 10.15.0.7, 10.15.0.16/28 } tcp dport 9000 counter ct mark set",
     );
     for (const bad of ["10.16.0.7", "10.15.0.17", "10.15.0.7; accept", "10.15.0.14/28"]) {
       c.addressLists[0].entries[0] = bad;
@@ -109,7 +109,7 @@ describe("Gateway", () => {
   });
   let dir: string;
   const run = vi.fn(async () => ({ stdout: "", stderr: "" }));
-  const service = () =>
+  const service = (simulation = true) =>
     new Gateway(
       {
         portsConfigPath: join(dir, "ports.json"),
@@ -118,7 +118,7 @@ describe("Gateway", () => {
       },
       zones,
       { run },
-      { simulation: true, guestPath: "", timeoutMs: 120000 },
+      { simulation, guestPath: "", timeoutMs: 120000 },
     );
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "gwtest-"));
@@ -212,11 +212,14 @@ describe("Gateway", () => {
     expect((await g.state()).config).toEqual(saved.config);
     const nft = join(dir, "gateway.nft");
     const pair = [["nft", ["-c", "-f", nft + ".staged"]], ["nft", ["-f", nft]]];
-    expect(run.mock.calls).toEqual([...pair, ...pair]);
+    const loads = () => run.mock.calls.filter(([command]) => command !== "conntrack");
+    expect(loads()).toEqual([...pair, ...pair]);
+    // The connections of the policy that changed, once for the change and once for going back.
+    expect(run.mock.calls.filter(([command]) => command === "conntrack")).toHaveLength(4);
     run.mockClear();
     run.mockResolvedValueOnce({ stdout: "", stderr: "" }).mockRejectedValueOnce(Error("commit failed"));
     expect((await change()).status).toBe(500);
-    expect(run.mock.calls).toEqual([...pair, ...pair]);
+    expect(loads()).toEqual([...pair, ...pair]);
     expect((await g.state()).config).toEqual(saved.config);
     expect((await g.state()).pending).toBeNull();
     next.routes![0].metric = 31;
@@ -231,6 +234,30 @@ describe("Gateway", () => {
     expect(run).toHaveBeenCalledWith("networkctl", ["reload"]);
     expect((await g.state()).history.some((h) => h.changes.includes("Guest name servers: 9.9.9.9"))).toBe(true);
   });
+  it("ends a temporary policy on time, with the connections it had opened", async () => {
+    const g = service(), start = Date.now(), clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const next = plan();
+      next.rules![0].until = start + 3_600_000;
+      expect((await g.run({ action: "apply", actor: "admin", base: (await g.state()).base, plan: next })).status).toBe(200);
+      const opened = 'flush set inet hotelgw policy_0_on; add element inet hotelgw policy_0_on { "port5" timeout 2m }', timed = () => run.mock.calls.filter(([, args]) => String(args[0]).includes("policy_0_on") || args[0] === "-D");
+      expect(timed()).toContainEqual(["nft", [opened]]);
+      const saved = await g.state();
+      await g.run({ action: "confirm", actor: "admin", base: saved.base, changeId: saved.pending!.id });
+      const live = service(false);
+      await live.monitor();
+      run.mockClear();
+      await live.monitor();
+      expect(timed()).toEqual([]);
+      clock.mockReturnValue(start + 40_000);
+      await live.monitor();
+      expect(timed()).toEqual([["nft", [opened]]]);
+      run.mockClear();
+      clock.mockReturnValue(start + 3_600_000);
+      await live.monitor();
+      expect(timed()).toEqual([["nft", ["flush set inet hotelgw policy_0_on"]], ["conntrack", ["-D", "-f", "ipv4", "--mark", expect.stringMatching(/^0x00[0-9a-f]{6}\/0x00ffffff$/)]]]);
+    } finally { clock.mockRestore(); }
+  });
   it("emits address, routes, VLANs, DHCP ranges and ordered firewall policy", () => {
     const c = plan();
     expect(checkPlan(c)).toEqual([]);
@@ -243,7 +270,7 @@ describe("Gateway", () => {
     expect(file("20-vlan3600.network")).toContain("Address=192.168.10.1/24");
     const nft = generateNftablesRuleset(c, zones);
     expect(nft).toContain(
-      'iifname "port5" oifname "port4" ip saddr 10.10.40.0/24 ip daddr 10.15.0.0/24 tcp dport 9000 counter accept',
+      'iifname "port5" oifname "port4" ip saddr 10.10.40.0/24 ip daddr 10.15.0.0/24 tcp dport 9000 counter ct mark set',
     );
     expect(nft).toContain('iifname "port6" ip protocol igmp');
     expect(nft.indexOf("udp dport 123 counter drop")).toBeLessThan(nft.indexOf("ip saddr 172.20.0.0/22 accept"));

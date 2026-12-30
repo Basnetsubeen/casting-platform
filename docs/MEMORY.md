@@ -2,11 +2,12 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2026-12-26
+Last updated: 2026-12-30
 
 ## Current state
 
-- Branch `self-checking` (on `main` at `bc2c14c`) finds and adds [a network missing on a switch](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch) (`path-care.ts`, `device-manager/src/vlans.ts`), and says [what fills up next](CONSOLE.md#what-fills-up-next) (`capacity.ts`). No migration. It needs a new appliance image. Tried on the pretend switches and a real SNMP agent, never on a real switch.
+- Branch `policy-objects` (on `main` at `bb598ef`) adds [zones, service groups, hours and temporary access](SECURITY_GATEWAY.md#zones-hours-and-temporary-access) to firewall policies (`network-config-service/src/objects.ts`) and [offers on the TV with counts](CONSOLE.md#announcements-and-offers) (`backend/src/campaigns.ts`). Migrate first (`20270101100000_campaigns`). It needs a new appliance image. Guest details reach a campaign only through a TV's own key, because the room number in a TV's address proves nothing.
+- PR #44 (`self-checking`, merged) finds and adds [a network missing on a switch](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch) (`path-care.ts`, `device-manager/src/vlans.ts`), and says [what fills up next](CONSOLE.md#what-fills-up-next) (`capacity.ts`). No migration. It needs a new appliance image. Tried on the pretend switches and a real SNMP agent, never on a real switch.
 - PR #43 (`safe-changes`, merged) [watches every network change and can undo it](PROPERTY_NETWORK_AND_CASTING.md#watched-changes) (`change-watch.ts`), and lets the pretend guest [try to break in](PROPERTY_NETWORK_AND_CASTING.md#break-in-attempts). No migration.
 - PR #42 (`proactive-care`, merged) [lowers guest speeds while an internet line is full](CONSOLE.md#speeds-that-tune-themselves) and [counts what was fixed without anyone](CONSOLE.md#fixed-by-itself), at each hotel and across the hub. A repair counts only when its `Past` entry has `fixed`. No migration.
 - PR #41 (`next-automation`, merged) [finds a guest's own router and switches off its socket](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), [gets rooms ready for the next guest](CONSOLE.md#ready-for-guests) and [offers to switch off or limit firewall policies](SECURITY_GATEWAY.md). Everything automatic starts off. No migration. It needs a new appliance image. Not tried with a real switch, router, TV or Chromecast.

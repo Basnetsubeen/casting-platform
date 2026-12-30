@@ -147,10 +147,22 @@ body {
   margin: 0 0 8px;
   padding: 12px 20px;
   border-radius: var(--tv-tile-radius, 10px);
-  background: rgba(244, 239, 230, 0.12);
+  background: rgba(12, 22, 34, 0.62);
   border-left: 6px solid var(--tv-tertiary, var(--ec-on-night-muted));
   font-size: 1.125rem;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  color: inherit;
+  text-decoration: none;
 }
+.tv-announcement[data-priority="urgent"] { border-left-color: #ff6b6b; }
+.tv-announcement > span { flex: 1; min-width: 0; }
+.tv-announcement img { width: 128px; height: 72px; object-fit: cover; border-radius: 6px; }
+.tv-announcement img[hidden] { display: none; }
+.tv-announcement > b { padding: 8px 16px; border: 1px solid currentColor; border-radius: 999px; font-weight: 500; white-space: nowrap; }
+/* Seen from across the room: the selected offer turns solid, like the selected tile. */
+a.tv-announcement:focus-visible { background: #fff3df !important; color: #10202c !important; outline: 3px solid var(--tv-primary, #fff); outline-offset: 3px; }
 
 .tv-hint {
   margin: 24px 0 0;

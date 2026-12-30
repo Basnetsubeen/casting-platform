@@ -85,6 +85,7 @@ import { WifiReconciler } from "./wifi-reconcile.js";
 import { PrismaWifiStore } from "./wifi-store.js";
 import { PrismaTvStore } from "./tv/store.js";
 import { registerTvRoutes, seedIfEmpty } from "./tv/routes.js";
+import { registerCampaigns } from "./campaigns.js";
 import { registerLocalInfoRoutes } from "./local-info/routes.js";
 import { LocalInfo, PrismaLocalInfoStore } from "./local-info/service.js";
 import { loadAirports } from "./local-info/airports.js";
@@ -1021,63 +1022,7 @@ app.delete(
   },
 );
 
-// Announcements APIs
-const announcementSchema = z.object({
-  title: z.string(),
-  message: z.string(),
-  priority: z.string().optional(),
-  isActive: z.boolean().optional(),
-  backgroundColor: z.string().optional(),
-  textColor: z.string().optional(),
-});
-
-app.get("/api/announcements", async () => {
-  const announcements = await prisma.announcement.findMany({
-    where: { isActive: true },
-    orderBy: { createdAt: "desc" },
-  });
-  return announcements;
-});
-
-app.post(
-  "/api/announcements",
-  { preHandler: requirePermission("content.manage") },
-  async (req, reply) => {
-    const parsed = announcementSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-
-    const announcement = await prisma.announcement.create({
-      data: parsed.data,
-    });
-    return announcement;
-  },
-);
-
-app.put(
-  "/api/announcements/:id",
-  { preHandler: requirePermission("content.manage") },
-  async (req, reply) => {
-    const id = (req.params as { id: string }).id;
-    const parsed = announcementSchema.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-
-    const announcement = await prisma.announcement.update({
-      where: { id },
-      data: parsed.data,
-    });
-    return announcement;
-  },
-);
-
-app.delete(
-  "/api/announcements/:id",
-  { preHandler: requirePermission("content.manage") },
-  async (req, reply) => {
-    const id = (req.params as { id: string }).id;
-    await prisma.announcement.delete({ where: { id } });
-    return { message: "Announcement deleted" };
-  },
-);
+registerCampaigns(app, prisma);
 
 // Services APIs
 // A cleared field arrives as null. Category has no empty value, so null means General.

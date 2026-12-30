@@ -8,7 +8,7 @@ import { Panel, Table } from "../gateway/kit";
 
 type State = "good" | "part" | "bad" | "unknown";
 type Check = { id: string; area: string; name: string; state: State; now: string; fix: string; href: string; gain: number };
-export type RatingData = { score: number | null; grade: string | null; unknown: number; checks: Check[]; fix: Check[]; policies: { index: number; kind: string; text: string; fix?: { do: "off" } | { do: "limit"; days: number; services: Service[]; other: string[] } }[] };
+export type RatingData = { score: number | null; grade: string | null; unknown: number; checks: Check[]; fix: Check[]; policies: { index: number; kind: string; text: string; fix?: { do: "off" } | { do: "remove" } | { do: "limit"; days: number; services: Service[]; other: string[] } }[] };
 const STATE: Record<State, [string, string]> = { good: ["Good", "status-online"], part: ["Partly", "status-degraded"], bad: ["Fix this", "status-offline"], unknown: ["Not known", ""] };
 const still = { cursor: "default" } as const;
 export const useRating = (on = true) => usePoll<RatingData>(on ? "/api/security/rating" : null, 60_000);

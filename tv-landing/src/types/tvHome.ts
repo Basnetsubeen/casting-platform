@@ -23,7 +23,7 @@ export type PublicEvent = { id: string; title: string; description: string | nul
 export type PublicPage = { id: string; title: string; slug: string; backgroundColor: string | null; textColor: string | null; isActive: boolean; sortOrder: number };
 export type PublicMedia = { id: string; title: string; description: string | null; url: string; type: string; category: string; isActive: boolean; sortOrder: number; posterUrl: string | null };
 export type PublicPlaylist = { id: string; name: string; kind: "VIDEO" | "AUDIO"; items: PublicMedia[] };
-export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: string | null; endDate: string | null; backgroundColor: string | null; textColor: string | null };
+export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: string | null; endDate: string | null; backgroundColor: string | null; textColor: string | null; /** The kind of tile it opens. */ tile?: string | null; imageUrl?: string | null };
 
 export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
 export type TvHome = { landing?: {title:string;subtitle:string;art:'skyline'|'property'}; className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "appliance-hls" | "off"; announcements: PublicAnnouncement[]; tiles: HomeTile[] };

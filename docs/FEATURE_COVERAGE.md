@@ -1,0 +1,80 @@
+# Feature coverage
+
+What a full hotel casting, TV and firewall platform offers, checked against ours on 2026-12-30. The list comes from a platform guide and screen recordings of hotel TV systems, support consoles and a leading firewall. It names features only, never the products or companies in them.
+
+**Have** means it is in our code with tests. It does not mean it was tried on real TVs, switches or internet lines. See [TASKS.md](TASKS.md) for what still needs real hardware.
+
+## TV and guest content
+
+| Feature | Ours |
+| --- | --- |
+| Different TV screens for different rooms | Have. Classes and themes, with a draft, a preview and a way back |
+| Live TV, radio and guide, packages, PIN | Have |
+| Pause, go back, and watch earlier programmes | Have |
+| Films to rent, on the room bill | Have. Nobody can look up what a room watched |
+| Hotel information, menus and events | Have. Guests can also order to the room |
+| Offers and campaigns with dates, days and hours | Have, new. [For chosen rooms, groups, languages, VIPs or guests about to leave](CONSOLE.md#announcements-and-offers) |
+| How many people saw a campaign | Have, new. Stays that saw and opened it, the best hour, and advice. No room or guest is recorded |
+| Messages to a room, a group or everyone, with templates | Have |
+| Emergency message on every screen | Have, with sound, on room TVs, lobby screens and iPads. A Chromecast keeps playing on its own input |
+| Wake-up calls, requests, survey, weather, flights | Have |
+| Lobby screens | Have |
+| Messages in the guest's language | Partly. Offers can be aimed at a language. The TV menus are not translated |
+| Bill on the TV and express check-out | Missing. Charges post to the bill, but the guest can't see it on the TV |
+| Good-night message set by housekeeping | Missing |
+| Picture albums for a group | Missing. Galleries are for the whole hotel |
+| World clock and regional news | Missing |
+| Chat with reception | Missing. Requests and messages go one way at a time |
+| Minibar and housekeeping reports from the TV | Missing |
+| Order printer and till link | Missing |
+| Remote control battery level | Missing |
+
+## Casting
+
+| Feature | Ours |
+| --- | --- |
+| Pair with a code or QR, one room only | Have |
+| Clear the room at check-out | Have, with a check that the room is ready |
+| Live view, history and quality per room | Have |
+| Rules for who may cast, where and when | Have |
+| Tests and repair without staff | Have. Every action has a limit and a pause between tries |
+| Meeting rooms | Have. Only during an event |
+
+## Support and reports
+
+| Feature | Ours |
+| --- | --- |
+| All hotels in a tree of regions, brands and clients | Have |
+| Open a hotel's own controller from the hub | Have |
+| Device status, availability, incidents, sign-in history | Have |
+| Monthly and scheduled reports by email | Have |
+| Busy hours by day and hour | Have |
+| Picture of what a TV shows now | Partly. Android TVs only |
+| Device list with serial numbers | Have |
+| Warranty and end-of-support dates | Missing |
+| Handover document of how a hotel was built | Missing |
+| Speed test from the TV itself | Missing. The internet lines are tested, and channel quality is measured on each TV |
+
+## Firewall
+
+| Step in a leading firewall | Ours |
+| --- | --- |
+| Interfaces, VLANs, joined ports, DHCP | Have |
+| Zones | Have, new. A zone can't mix guest and hotel networks |
+| Address lists | Have |
+| Service groups | Have, new. Eleven ready-made ones, all editable |
+| Schedules | Have, new. On the hotel's own clock |
+| Policies in order, with counters | Have. Plus search, copy, and which policy decides |
+| Temporary policy | Have, new. It ends by itself, on the appliance, even without the hub or console |
+| End open connections when a policy ends | Have, new. The connections of other policies stay up |
+| Log what a policy matched | Have, new. Between hotel networks only, for a day |
+| Make a policy from blocked traffic | Have, new. One press drafts the smallest policy |
+| Unused, hidden and too wide policies | Have, with a fix for each |
+| Port forwarding, ranges, one-to-one, source NAT | Have. Ranges, end times and use counts are new |
+| Undo a change that broke something | Have. It is watched, then undone |
+| IPS, applications, websites, countries, SSL inspection | Have |
+| Site-to-site and staff VPN, SD-WAN, spare device | Have |
+| Different protection per policy | Missing. Protection is set per network |
+| Host names in an address list | Missing |
+| A VPN as a side of a policy | Missing. VPN access is chosen on the VPN |
+| OSPF, BGP, IPv6, 802.1X, unknown files in a sandbox | Missing |

@@ -82,18 +82,26 @@ export interface PortConfig {
 /** One kind of traffic. `any` has no port. */
 export interface Service { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number }
 
+/** Days are 0 (Sunday) to 6, times are HH:MM on the hotel's clock. */
+export interface Schedule { name: string; days: number[]; from: string; to: string; timeZone: string }
+
 export interface PortsConfig {
   ports: PortConfig[];
   version?: 2;
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
+  /** Networks one policy can name together, as "zone:Name". Guest networks and hotel networks never share one. */
+  zones?: { name: string; networks: string[] }[];
+  /** Several services under one name, for policies whose protocol is "group". */
+  services?: { name: string; tcp?: string[]; udp?: string[]; ping?: boolean }[];
+  schedules?: Schedule[];
   routes?: { alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
   /** Opened on an internet port, or on one of its extra addresses, and sent to one device inside. */
-  forwards?: { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string }[];
+  forwards?: { name: string; off?: boolean; protocol: "tcp" | "udp"; port: number; portEnd?: number; to: string; toPort: number; until?: number; sources?: string[]; wan?: string; address?: string }[];
   /** One device with a public address of its own, both ways. Only the ports listed answer from outside. */
   mappings?: { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] }[];
-  /** First match wins. Networks are named by interface: port4 or vlan120. */
-  rules?: (Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
+  /** First match wins. Networks are named by interface: port4 or vlan120. `until` is when it ends by itself. */
+  rules?: (Omit<Service, "protocol"> & { protocol: Service["protocol"] | "group"; service?: string; when?: string; until?: number; log?: boolean; name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
   /** Source NAT: a network that leaves with its own public address. */
   nat?: { name: string; from: string; wan: string; address: string }[];
   /** Which internet line a network or service uses. "best" is the one that suits calls best now. `only` never falls back to another line. */

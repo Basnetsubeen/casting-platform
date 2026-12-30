@@ -5,13 +5,13 @@ import { z } from "zod";
 import { requirePermission } from "./auth.js";
 import { policyUse, type LiveHits, type Use } from "./policy-use.js";
 
-export type Policy = { name?: string; off?: boolean; from: string; to: string; protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
-type Open = { name: string; sources?: string[]; tcp?: string[]; udp?: string[] };
-export type Plan = { ports: { portId: string; role: string; name?: string; subnet?: string; tags?: { id: number; subnet: string; name?: string; service?: string }[] }[]; rules: Policy[]; forwards?: Open[]; mappings?: Open[]; addressLists?: { name: string; entries: string[] }[] };
+export type Policy = { name?: string; off?: boolean; from: string; to: string; protocol: "tcp" | "udp" | "any" | "group"; service?: string; port?: number; portEnd?: number; when?: string; until?: number; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
+type Open = { name: string; off?: boolean; until?: number; sources?: string[]; tcp?: string[]; udp?: string[] };
+export type Plan = { ports: { portId: string; role: string; name?: string; subnet?: string; tags?: { id: number; subnet: string; name?: string; service?: string }[] }[]; rules: Policy[]; forwards?: Open[]; mappings?: Open[]; addressLists?: { name: string; entries: string[] }[]; zones?: { name: string; networks: string[] }[]; services?: { name: string; tcp?: string[]; udp?: string[]; ping?: boolean }[] };
 export type Hits = Record<number, { packets: number }>;
 /** What would put it right. Neither ever opens more than is open now. */
-export type Fix = { do: "off" } | { do: "limit"; days: number; services: { protocol: "tcp" | "udp"; port: number }[]; other: string[] };
-export type Review = { index: number; kind: "hidden" | "repeat" | "broad" | "unused"; text: string; fix?: Fix };
+export type Fix = { do: "off" } | { do: "remove" } | { do: "limit"; days: number; services: { protocol: "tcp" | "udp"; port: number }[]; other: string[] };
+export type Review = { index: number; kind: "hidden" | "repeat" | "broad" | "unused" | "ended"; text: string; fix?: Fix };
 /** A month covers monthly jobs. Two weeks show what a network is used for. More services than this are better chosen by a person. */
 const UNUSED_DAYS = 30, LEARN_DAYS = 14, FEW = 8;
 
@@ -29,13 +29,25 @@ function holds(lists: Plan["addressLists"], a?: string, b?: string) {
   });
 }
 
+/** The networks one side of a policy stands for. */
+export const side = (plan: Pick<Plan, "zones">, id: string) => (id.startsWith("zone:") ? (plan.zones?.find((z) => "zone:" + z.name === id)?.networks ?? []) : [id]);
+/** What a policy opens, as ranges for each protocol. Null is everything. */
+function services(plan: Pick<Plan, "services">, r: Policy): { protocol: string; from: number; to: number }[] | null {
+  if (r.protocol === "any") return null;
+  if (r.protocol !== "group") return [{ protocol: r.protocol, from: r.port ?? 1, to: r.portEnd ?? r.port ?? 65535 }];
+  const g = plan.services?.find((s) => s.name === r.service), read = (protocol: "tcp" | "udp") => (g?.[protocol] ?? []).map((v) => { const [from, to = from] = v.split("-").map(Number); return { protocol, from, to }; });
+  return [...read("tcp"), ...read("udp"), ...(g?.ping ? [{ protocol: "icmp", from: 0, to: 0 }] : [])];
+}
 /** Finds policies that do nothing, or open more than anyone needs. */
-export function reviewPolicies(plan: Pick<Plan, "ports" | "rules" | "addressLists">, hits: Hits | null, uses: (Use | null)[] | null = null): Review[] {
+export function reviewPolicies(plan: Pick<Plan, "ports" | "rules" | "addressLists" | "zones" | "services">, hits: Hits | null, uses: (Use | null)[] | null = null, now = Date.now()): Review[] {
   const wans = new Set(plan.ports.filter((p) => p.role === "WAN").map((p) => p.portId)), found: Review[] = [], title = (i: number) => plan.rules[i].name || "policy " + (i + 1);
-  const covers = (a: Policy, b: Policy) => a.from === b.from && (a.to === b.to || (wans.has(a.to) && wans.has(b.to))) && holds(plan.addressLists, a.sourceList, b.sourceList) && holds(plan.addressLists, a.destinationList, b.destinationList)
-    && (a.protocol === "any" || (a.protocol === b.protocol && (!a.port || (!!b.port && a.port <= b.port && (a.portEnd ?? a.port) >= (b.portEnd ?? b.port)))));
+  const within = (a: string, b: string) => { const outer = side(plan, a), inner = side(plan, b); return inner.length > 0 && inner.every((v) => outer.includes(v)); };
+  const serves = (a: Policy, b: Policy) => { const outer = services(plan, a), inner = services(plan, b); return !outer || (!!inner?.length && inner.every((v) => outer.some((o) => o.protocol === v.protocol && o.from <= v.from && o.to >= v.to))); };
+  // One that only counts at some hours, or ends, leaves the rest of the time to the next.
+  const covers = (a: Policy, b: Policy) => !a.when && !a.until && within(a.from, b.from) && (within(a.to, b.to) || (wans.has(a.to) && wans.has(b.to))) && holds(plan.addressLists, a.sourceList, b.sourceList) && holds(plan.addressLists, a.destinationList, b.destinationList) && serves(a, b);
   plan.rules.forEach((r, index) => {
     if (r.off) return;
+    if (r.until && r.until <= now) { found.push({ index, kind: "ended", text: `Ended on ${new Date(r.until).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. It does nothing any more.`, fix: { do: "remove" } }); return; }
     const use = uses?.[index] ?? null, idle = r.action === "accept" && use && use.idle >= UNUSED_DAYS ? `Nobody has used it for ${use.idle} days.` : null;
     const over = plan.rules.findIndex((a, i) => i < index && !a.off && covers(a, r));
     if (over >= 0) found.push(plan.rules[over].action === r.action ? { index, kind: "repeat", text: `Does nothing. “${title(over)}” already ${r.action === "accept" ? "allows" : "blocks"} this.`, fix: { do: "off" } }
@@ -82,10 +94,10 @@ export function rate(i: RatingInput) {
   add(a, "habits", 3, "Device behaviour", "/security/behaviour", "Let the gateway learn what hotel devices usually do, so it can report what doesn’t fit.", !s ? unread : p!.habits ? ["good", "Learning and watching"] : off);
 
   a = "Firewall";
-  const inward = i.plan ? [...(i.plan.forwards ?? []), ...(i.plan.mappings ?? []).filter((m) => m.tcp || m.udp)] : [], open = inward.filter((f) => !f.sources?.length), guarded = on && p!.threats === "block";
+  const inward = i.plan ? [...(i.plan.forwards ?? []), ...(i.plan.mappings ?? []).filter((m) => m.tcp || m.udp)].filter((f) => !f.off && !(f.until && f.until <= i.now)) : [], open = inward.filter((f) => !f.sources?.length), guarded = on && p!.threats === "block";
   add(a, "open", 9, "Open from the internet", "/security/nat", "Limit each port forward to the addresses that need it, or use the VPN instead.", !i.plan ? unread : !inward.length ? ["good", "Nothing"] : !open.length ? ["good", "Only for addresses you chose"] : [guarded ? "part" : "bad", `${many(open.length, "service")} open to anyone${guarded ? ", with threats blocked" : ""}`]);
   add(a, "firewall", 9, "This server’s own firewall", "/security/attacks", "Restore the firewall by restarting the server. Ask who changed it.", i.firewall === "unknown" ? ["unknown", "Not measured on this server"] : i.firewall === "drop" ? ["good", "Blocks everything that isn’t needed"] : ["bad", "Changed by something else"]);
-  const review = i.plan ? reviewPolicies(i.plan, i.hits, i.uses) : [], of = (...k: Review["kind"][]) => review.filter((r) => k.includes(r.kind)).length;
+  const review = i.plan ? reviewPolicies(i.plan, i.hits, i.uses, i.now) : [], of = (...k: Review["kind"][]) => review.filter((r) => k.includes(r.kind)).length;
   add(a, "broad", 6, "Policies that open too much", "/security/policies", "Choose a service or addresses for each wide policy.", !i.plan ? unread : of("broad") ? ["part", many(of("broad"), "policy", "policies")] : ["good", "None"]);
   add(a, "hidden", 3, "Policies that do nothing", "/security/policies", "Move the ones an earlier policy decides for, and switch off the ones nobody uses.", !i.plan ? unread : of("hidden") ? ["bad", `${many(of("hidden"), "policy is", "policies are")} never reached`] : of("repeat") ? ["part", `${many(of("repeat"), "policy repeats", "policies repeat")} an earlier one`] : review.some((r) => r.kind === "unused" && r.fix) ? ["part", `${many(review.filter((r) => r.kind === "unused" && r.fix).length, "policy hasn’t", "policies haven’t")} been used for a month`] : ["good", "None"]);
 

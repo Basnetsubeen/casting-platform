@@ -40,7 +40,7 @@ describe("networks created on VLANs", () => {
   it("keeps a private VLAN closed, with its own DHCP", () => {
     const c = plan(phones);
     expect(checkPlan(c)).toEqual([]);
-    const mine = rules(c).filter((l) => l.includes('"vlan130"'));
+    const mine = rules(c).filter((l) => l.includes('"vlan130"') && !l.includes("@refused"));
     expect(mine).toEqual(['iifname "vlan130" udp dport 67 accept']);
     expect(file(c, "20-vlan130.network")).toContain("PoolOffset=20\nPoolSize=181");
   });

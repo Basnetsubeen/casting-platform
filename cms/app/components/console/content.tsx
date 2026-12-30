@@ -83,24 +83,6 @@ export function Media({ token }: P) {
       {data.media.map((m) => <figure key={m.id}>{m.type === "IMAGE" ? <img src={m.url} alt="" loading="lazy" /> : <span aria-hidden>▶</span>}<figcaption><strong>{m.title}</strong><small>{m.category}, {m.type === "IMAGE" ? "Image" : "Video"}</small></figcaption></figure>)}</div></Panel>}</>;
 }
 
-const PRIORITY: [string, string][] = [["LOW", "Low"], ["NORMAL", "Normal"], ["HIGH", "High"], ["URGENT", "Urgent"]];
-export function Announcements({ token }: P) {
-  const data = useCmsData(token), a = data.newAnnouncement;
-  return <>
-    <Panel title="New announcement"><form className="cx-pad" onSubmit={(e) => { e.preventDefault(); void data.handleAddAnnouncement(); }}>
-      <div className="form-grid">
-        <label className="field"><span>Title</span><input className="input" required value={a.title} onChange={(e) => data.setNewAnnouncement({ ...a, title: e.target.value })} /></label>
-        <label className="field"><span>Importance</span><select className="input" value={a.priority} onChange={(e) => data.setNewAnnouncement({ ...a, priority: e.target.value })}>{PRIORITY.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
-        <label className="field span-2"><span>Message</span><textarea className="input" rows={3} value={a.message} onChange={(e) => data.setNewAnnouncement({ ...a, message: e.target.value })} /></label>
-      </div>
-      {data.announcementError && <p className="notice notice-error" role="alert">{data.announcementError}</p>}
-      <div className="cx-actions"><span className="cx-grow" /><button className="btn btn-primary">Show on TVs</button></div></form></Panel>
-    <Panel title="Showing now"><Table head={["Title", "Message", "Importance", ""]} empty="No announcements on the TVs.">
-      {data.announcements.map((v) => <tr key={v.id} style={{ cursor: "default" }}><td><strong>{v.title}</strong></td><td style={{ whiteSpace: "normal" }}>{v.message}</td><td>{PRIORITY.find(([id]) => id === v.priority)?.[1] ?? v.priority}</td>
-        <td><button type="button" className="btn btn-sm btn-danger" aria-label={"Remove " + v.title} onClick={() => { if (confirm("Remove “" + v.title + "” from every TV?")) void data.handleDeleteAnnouncement(v.id); }}>Remove</button></td></tr>)}</Table></Panel>
-  </>;
-}
-
 type Model = NonNullable<SitePayload["tvInventory"]>[number];
 export function Models({ token }: P) {
   const site = useSiteConfig(token);

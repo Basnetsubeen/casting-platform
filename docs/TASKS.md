@@ -1,10 +1,11 @@
 # Tasks
 
-Updated 2026-12-26. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2026-12-30. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-- [ ] `self-checking` (on `main` at `bc2c14c`): [networks that are missing on a switch](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch), found and added, and [what fills up next](CONSOLE.md#what-fills-up-next). No migration. Needs a new appliance image
+- [ ] `policy-objects` (on `main` at `bb598ef`): [zones, service groups, hours and temporary access](SECURITY_GATEWAY.md#zones-hours-and-temporary-access) for firewall policies, and [offers on the TV with counts](CONSOLE.md#announcements-and-offers). One migration. Needs a new appliance image
+- [x] `self-checking` (PR #44, merged): [networks that are missing on a switch](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch), found and added, and [what fills up next](CONSOLE.md#what-fills-up-next). No migration. Needs a new appliance image
 - [x] `safe-changes` (PR #43, merged; its image passed the boot test on 2026-12-26): [network changes that are watched and undone](PROPERTY_NETWORK_AND_CASTING.md#watched-changes), and [hourly break-in attempts](PROPERTY_NETWORK_AND_CASTING.md#break-in-attempts) from every guest network. No migration. The attempts need a new appliance image
 - [x] `proactive-care` (PR #42, merged): [guest speeds that follow the internet line](CONSOLE.md#speeds-that-tune-themselves), and [a count of what was fixed without anyone](CONSOLE.md#fixed-by-itself), also on the hub. No migration and no new image, but update the hub before the hotels
 - [x] `next-automation` (PR #41, merged; its image passed the boot test on 2026-12-26): [a guest's own router found and its socket switched off](PROPERTY_NETWORK_AND_CASTING.md#a-guests-own-router), [rooms got ready for the next guest](CONSOLE.md#ready-for-guests), and firewall policies that are [switched off or limited to what they are used for](SECURITY_GATEWAY.md). No migration. Needs a new appliance image
@@ -148,6 +149,8 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] End-to-end integration against a hotel PMS
 
 ## Feature gaps against other platforms
+
+[FEATURE_COVERAGE.md](FEATURE_COVERAGE.md) lists every feature we compared on 2026-12-30, including what is missing.
 
 Found on 2026-12-23 by comparing public product pages and recordings of other hotel systems. Most useful first.
 

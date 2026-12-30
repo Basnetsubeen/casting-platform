@@ -20,6 +20,7 @@ import { fetchWithTimeout } from "./utils/fetchWithTimeout";
 import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
 import { MeetingRoomView, type MeetingRoom } from "./views/MeetingRoomView";
+import { getToken } from "./guest/roomTv";
 import { useRoomState } from "./guest/useRoomState";
 import { entryFor } from "./utils/entry";
 import { RoomOverlay } from "./guest/RoomOverlay";
@@ -33,8 +34,8 @@ import "./app.css";
 import "./polish.css";
 
 /** GET JSON from the API; throws on a network error, a timeout or a non-2xx answer, so useLiveData retries. */
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetchWithTimeout(`${API_BASE}${path}`, { cache: "no-store" }, 10_000);
+async function getJson<T>(path: string, headers?: Record<string, string>): Promise<T> {
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, { cache: "no-store", headers }, 10_000);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return (await res.json()) as T;
 }
@@ -95,7 +96,7 @@ function Screen() {
   );
 
   const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
-  const live = useLiveData(wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`) : null, 30_000, [roomFromUrl, tv, preview]);
+  const live = useLiveData(wantsHome && !preview ? () => { const token = getToken(); return getJson<TvHome>(`/api/tv/home?${homeQuery}`, token ? { "X-Room-Tv": token } : undefined); } : null, 30_000, [roomFromUrl, tv, preview]);
   const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
   // The console embeds the TV in an iframe and posts the draft home to it.
   const [previewHour, setPreviewHour] = useState<number>();

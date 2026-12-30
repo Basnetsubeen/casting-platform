@@ -1,8 +1,14 @@
+import { forwardTag, kinds, pairs, tagOf, type Rule } from "../objects.js";
 import { numberOf, range } from "../plan.js";
 import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
   protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
+/** A policy's services, each for a rule of its own. A group's ports are one set. */
+const matches = (config: PortsConfig, rule: Rule) =>
+  kinds(config, rule).map(({ protocol, ports }) => (!protocol ? "" : protocol === "icmp" ? " icmp type echo-request" : ` ${protocol} dport ${rule.protocol === "group" ? `{ ${ports.join(", ")} }` : ports[0]}`));
+const SEEN = "type ipv4_addr . ipv4_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 1d;";
+const NOTE = "{ ip saddr . ip daddr . meta l4proto . th dport counter };";
 const oneOf = (ports: { interfaceName: string }[]) => `{ ${ports.map((p) => `"${p.interfaceName}"`).join(", ")} }`;
 
 /** People and sister hotels reach only the networks ticked for them. Staff-network access includes the console. */
@@ -86,9 +92,22 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   // shortcut: applying new rules empties these, and they fill again as names are looked up, within five minutes. Keep them in a table of their own if that shows.
   for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
   // Which services a policy that opens everything is used for, so the console can offer to limit it to those. Only new connections get this far.
-  const wide = (rule: NonNullable<PortsConfig["rules"]>[number]) => managed && !rule.off && rule.action === "accept" && rule.protocol === "any" && !rule.sourceList && !rule.destinationList && inside.some((n) => n.id === rule.to);
-  for (const [i, rule] of (config.rules ?? []).entries())
+  const wide = (rule: NonNullable<PortsConfig["rules"]>[number]) => managed && !rule.off && rule.action === "accept" && rule.protocol === "any" && !rule.sourceList && !rule.destinationList && pairs(config, rule).some((p) => p.to);
+  const timed = (v: { when?: string; until?: number }) => managed && !!(v.when || v.until);
+  /** Filled by objects.ts, and refreshed while it counts. Until then an allow is closed and a block holds. */
+  const onlyWhen = (what: string, ports: string[]) => lines.push(`  set ${what}_on { type ifname; flags timeout;${ports.length ? ` elements = { ${ports.map((p) => `"${p}"`).join(", ")} }` : ""} }`);
+  for (const [i, rule] of (config.rules ?? []).entries()) {
+    if (rule.off) continue;
+    if (timed(rule)) onlyWhen("policy_" + i, rule.action === "drop" ? [...new Set(pairs(config, rule).map((p) => p.from))] : []);
+    if (managed && rule.log) lines.push(`  set policy_${i}_seen { ${SEEN} size 512; }`);
     if (wide(rule)) lines.push(`  set policy_${i}_uses { type inet_proto . inet_service; size 1024; flags dynamic; }`, `  set policy_${i}_other { type inet_proto; size 256; flags dynamic; }`);
+  }
+  for (const [i, f] of (config.forwards ?? []).entries()) if (!f.off && timed(f)) onlyWhen("forward_" + i, []);
+  // What hotel networks tried between themselves and no policy allows. Never what a guest did.
+  const hotel = managed ? inside.filter((n) => n.role !== "HOTSPOT").map((n) => ({ interfaceName: n.id })) : [];
+  if (hotel.length > 1) lines.push(`  set refused { ${SEEN} size 1024; }`);
+  const verdict = (i: number, rule: Rule) => `${timed(rule) ? ` iifname @policy_${i}_on` : ""} counter ${rule.action === "accept" ? `ct mark set ct mark or ${tagOf(config, rule)} accept` : "drop"} comment "policy ${i}";`;
+  const some = (addresses: string[], listed?: string) => (listed ? `{ ${addresses.join(", ")} }` : addresses[0]);
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
@@ -176,9 +195,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push("  chain opened {");
     // Only internet connections are opened, so policies between hotel networks can't match.
     for (const [i, rule] of (config.rules ?? []).entries()) {
-      if (rule.off || inside.some((n) => n.id === rule.to)) continue;
-      const target = list(rule.destinationList);
-      lines.push(`    iifname "${rule.from}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)} counter ${rule.action} comment "policy ${i}";`);
+      if (rule.off) continue;
+      for (const p of pairs(config, rule)) if (!p.to)
+        for (const match of matches(config, rule)) lines.push(`    iifname "${p.from}" ip saddr ${some(p.sources, rule.sourceList)}${p.targets.length ? " ip daddr " + some(p.targets, "list") : ""}${match}${verdict(i, rule)}`);
     }
     for (const n of inside) if (n.internet) lines.push(`    iifname "${n.id}" ip saddr ${n.subnet} accept;`);
     lines.push("    drop;", "  }", "");
@@ -231,22 +250,25 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     }
     for (const [i, rule] of (config.rules ?? []).entries()) {
       if (rule.off) continue;
-      const to = inside.find((n) => n.id === rule.to);
-      const target = list(rule.destinationList) ?? to?.subnet;
-      // An internet policy covers every line.
-      if (wide(rule)) {
-        const match = `    iifname "${rule.from}" oifname "${to!.id}" ip saddr ${find(rule.from).subnet} ip daddr ${to!.subnet} meta l4proto`;
-        lines.push(`${match} { tcp, udp } add @policy_${i}_uses { meta l4proto . th dport };`, `${match} != { tcp, udp } add @policy_${i}_other { meta l4proto };`);
+      const on = timed(rule) ? ` iifname @policy_${i}_on` : "";
+      for (const p of pairs(config, rule)) {
+        const target = p.targets.length ? " ip daddr " + some(p.targets, rule.destinationList) : "";
+        // An internet policy covers every line.
+        for (const out of p.to ? [p.to] : wans.map((w) => w.interfaceName)) {
+          const match = `    iifname "${p.from}" oifname "${out}" ip saddr ${some(p.sources, rule.sourceList)}${target}`;
+          if (wide(rule)) lines.push(`${match}${on} meta l4proto { tcp, udp } add @policy_${i}_uses { meta l4proto . th dport };`, `${match}${on} meta l4proto != { tcp, udp } add @policy_${i}_other { meta l4proto };`);
+          for (const service of matches(config, rule)) {
+            if (rule.log) lines.push(`${match}${service}${on} meta l4proto { tcp, udp } update @policy_${i}_seen ${NOTE}`);
+            lines.push(match + service + verdict(i, rule));
+          }
+        }
       }
-      for (const out of to ? [to.id] : wans.map((w) => w.interfaceName))
-        lines.push(
-          `    iifname "${rule.from}" oifname "${out}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)} counter ${rule.action} comment "policy ${i}";`,
-        );
     }
-    for (const f of config.forwards ?? [])
-      lines.push(
-        `    iifname "${lineOf(f)}" oifname "${behind(f.to)}"${from(f)} ip daddr ${f.to} ${f.protocol} dport ${f.toPort} ct status dnat accept;`,
-      );
+    for (const [i, f] of (config.forwards ?? []).entries())
+      if (!f.off)
+        lines.push(
+          `    iifname "${lineOf(f)}"${timed(f) ? ` iifname @forward_${i}_on` : ""} oifname "${behind(f.to)}"${from(f)} ip daddr ${f.to} ${portMatch({ ...f, port: f.toPort }).trim()} ct status dnat counter ct mark set ct mark or ${forwardTag(f)} accept comment "forward ${i}";`,
+        );
     for (const m of config.mappings ?? [])
       for (const [protocol, ports] of opened(m))
         lines.push(`    iifname "${lineOf(m)}" oifname "${behind(m.to)}"${from(m)} ip daddr ${m.to} ${protocol} dport ${ports} ct status dnat accept;`);
@@ -262,6 +284,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       `    iifname "${hotspotPort!.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Guest -> internet"`,
     );
   }
+  if (hotel.length > 1) lines.push(`    iifname ${oneOf(hotel)} oifname ${oneOf(hotel)} ct state new meta l4proto { tcp, udp } update @refused ${NOTE}`);
   // Docker bridge traffic must not hit the default-drop forward policy.
   lines.push('    iifname "docker0" accept comment "Docker default bridge"');
   lines.push('    iifname "br-*" accept comment "Docker compose bridges"');
@@ -311,9 +334,10 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const m of config.mappings ?? [])
       for (const [protocol, ports] of opened(m)) lines.push(`    iifname "${lineOf(m)}" ip daddr ${m.address}${from(m)} ${protocol} dport ${ports} dnat to ${m.to};`);
     for (const f of config.forwards ?? [])
-      lines.push(
-        `    iifname "${lineOf(f)}" ${f.address ? "ip daddr " + f.address : "fib daddr type local"}${from(f)} ${f.protocol} dport ${f.port} dnat to ${f.to}:${f.toPort};`,
-      );
+      if (!f.off)
+        lines.push(
+          `    iifname "${lineOf(f)}" ${f.address ? "ip daddr " + f.address : "fib daddr type local"}${from(f)}${portMatch(f)} dnat to ${f.to}${f.portEnd ? "" : ":" + f.toPort};`,
+        );
     lines.push("  }");
   }
   lines.push("  chain postrouting {");
