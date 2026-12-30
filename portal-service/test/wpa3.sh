@@ -38,9 +38,10 @@ ok "a printer entered beforehand joins WPA3 at its first try" "$(join $PRINTER K
 ok "with a wrong password it doesn't" "$(join $PRINTER WrongWrongWrong1 SAE 24)" refused
 ok "a phone nobody has seen can't start with WPA3" "$(join $PHONE ROOM1207KEYX SAE 24)" refused
 ok "it joins WPA2 with its room's password" "$(join $PHONE ROOM1207KEYX WPA-PSK)" WPA2-PSK
+sleep 31 # hostapd remembers each answer, a refusal too, for 30 seconds
 ok "and from then on WPA3 with the same one" "$(join $PHONE ROOM1207KEYX SAE)" SAE
 ok "another room's password isn't taken for it" "$(join $PHONE ROOM1206KEYX SAE 24)" refused
-kill -USR1 $P; for _ in $(seq 40); do [ -f out ] && break; sleep .25; done
+kill -USR1 $P; for _ in $(seq 40); do [ -f out ] && break; sleep .25; done; sleep 31
 ok "after check-out it is out" "$(join $PHONE ROOM1207KEYX SAE 24)" refused
 ok "the printer isn't" "$(join $PRINTER Kd83hfKqPz72mnXa SAE)" SAE
 kill -USR2 $P; sleep .5; ok "the log says why each got in" "$(grep -cE "$PRINTER own-key" log | sed 's/[1-9].*/some/') $(grep -cx "$PHONE key" log) $(grep -c "$PHONE known-key" log | sed 's/[1-9].*/some/')" "some 1 some"; cat log
