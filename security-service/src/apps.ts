@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { ALWAYS_ALLOWED, APPS, CATALOG, LIBRARY, WEB } from "./catalog.js";
 import { INNER_PORT } from "./address.js";
 import type { ListData } from "./lists.js";
-import type { Network } from "./networks.js";
+import { homeOf, type Network } from "./networks.js";
 import type { Policy } from "./policy.js";
 
 /** Where each protocol shows the name of the service it is connecting to. */
@@ -52,7 +52,7 @@ export function appRules(policy: Policy, networks: Network[], lists: Lists = {},
   for (const [position, net] of networks.entries()) {
     const chosen = policy.networks[net.id];
     if (!chosen) continue;
-    const home = net.inner ? `[${net.subnet},${net.inner}]` : net.subnet, web = net.inner ? `[80,443,${INNER_PORT}]` : "[80,443]";
+    const home = homeOf(net), web = net.inner ? `[80,443,${INNER_PORT}]` : "[80,443]";
     const rule = (path: string, app: string, match: string) =>
       lines.push(`drop ${path} (msg:"App control"; ${match} ${LOG_ONCE} metadata:app ${app}, net ${net.id}; sid:${sid(position, app)}; rev:1;)`);
     const add = (proto: string, port: string, app: string, match: string) => rule(`${proto} ${home} any -> any ${port}`, app, match);

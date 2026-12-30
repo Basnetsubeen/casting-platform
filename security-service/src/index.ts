@@ -5,6 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { half } from "./address.js";
 import { buildApp } from "./app.js";
 import { COUNTRIES_URL, downloadRegistry } from "./countries.js";
 import { EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
@@ -59,7 +60,7 @@ function follow(onLine: (text: string) => void) {
   let child: ReturnType<typeof spawn> | null = null, stopped = false;
   const start = () => {
     if (stopped) return;
-    child = spawn("conntrack", ["-E", "-e", "DESTROY", "-f", "ipv4", "-o", "extended", "-b", "8388608"], { stdio: ["ignore", "pipe", "ignore"] });
+    child = spawn("conntrack", ["-E", "-e", "DESTROY", "-o", "extended", "-b", "8388608"], { stdio: ["ignore", "pipe", "ignore"] });
     createInterface({ input: child.stdout! }).on("line", onLine);
     child.on("error", () => undefined).on("close", () => setTimeout(start, 5_000));
   };
@@ -74,7 +75,7 @@ async function fresh(file: string) {
 
 async function main() {
   const runner = dryRun ? dry : new SystemCommandRunner();
-  const inspector = new Inspector(runner, readPorts, { between, stateDir, now: Date.now, download, cpus: os.cpus().length, own: () => Object.values(os.networkInterfaces()).flatMap((list) => list!.map((i) => i.mac.toLowerCase())), socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), list: downloadList, ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
+  const inspector = new Inspector(runner, readPorts, { between, stateDir, now: Date.now, download, cpus: os.cpus().length, six: () => Object.fromEntries(Object.entries(os.networkInterfaces()).map(([id, list]) => [id, [...new Set(list!.filter((i) => i.family === "IPv6" && !i.internal && !i.address.startsWith("fe80")).map((i) => half(i.address) + "::/64"))]])), own: () => Object.values(os.networkInterfaces()).flatMap((list) => list!.map((i) => i.mac.toLowerCase())), socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), list: downloadList, ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
 
   // The engine runs as its own user and connects here. It can write reports and nothing else.
   const events = net.createServer((client) => {

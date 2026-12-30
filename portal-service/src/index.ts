@@ -23,9 +23,10 @@ async function readPorts(): Promise<PortRoleEntry[]> {
       ports?: PortRoleEntry[];
       guestDns?: GuestDns;
       steering?: LineRule[];
+      ipv6?: { networks: { network: string }[] };
     };
-    const { ports = DEFAULT_PORTS, guestDns, steering } = config;
-    return guestEntries(ports, guestDns, steering);
+    const { ports = DEFAULT_PORTS, guestDns, steering, ipv6 } = config;
+    return guestEntries(ports, guestDns, steering, ipv6?.networks.map((n) => n.network));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_PORTS;
     throw error;

@@ -9,10 +9,13 @@ import {
   isBestEffort,
   nftRuleset,
   sitesRuleset,
+  sixKey,
   tcAddDevice,
   tcChangeDevice,
   tcDelDevice,
   tcSetupCommands,
+  tcSixAdd,
+  tcSixDel,
 } from "./generators.js";
 import { parseLeases, parseNeigh, parseTcClassStats } from "./parsers.js";
 import type { CommandRunner } from "./runner.js";
@@ -64,6 +67,8 @@ export class Enforcer implements EnforcerLike {
   }
   /** Shaped devices, by IP (a tc class belongs to an address). */
   private shaped = new Map<string, AllowEntry>();
+  /** Devices whose class also counts their IPv6, with that class. Only these may use it. */
+  private six = new Map<string, number>();
   /** Devices staff blocked. Only networks without sign-in need the list. */
   private blocked: string[] = [];
   private firstApplyDone = false;
@@ -133,6 +138,8 @@ export class Enforcer implements EnforcerLike {
 
     const next = new Set(entries.map((e) => e.ip));
     const gone = [...this.shaped.keys()].filter((ip) => !next.has(ip));
+    // Before the classes: the kernel keeps a class that a filter still points to.
+    const moved = await this.unshapeSix(entries);
     await this.runAll(gone.flatMap((ip) => tcDelDevice(this.network(ip)!, ip)), true);
     for (const ip of gone) this.shaped.delete(ip);
 
@@ -144,7 +151,11 @@ export class Enforcer implements EnforcerLike {
     }
     const add = (e: AllowEntry) => tcAddDevice(this.network(e.ip)!, e);
     const change = (e: AllowEntry) => tcChangeDevice(this.network(e.ip)!, e);
-    const remove = (e: AllowEntry) => this.runAll(tcDelDevice(this.network(e.ip)!, e.ip), true);
+    const remove = async (e: AllowEntry) => {
+      const net = this.network(e.ip)!, minor = classMinor(e.ip, net.subnet);
+      for (const [key, at] of this.six) if (at === minor && key.startsWith(net.guestIf + " ")) { await this.runAll(tcSixDel(net, minor), true); this.six.delete(key); }
+      await this.runAll(tcDelDevice(net, e.ip), true);
+    };
     // Many at once go as one batch. If the kernel refuses any of it, each device is set on its own.
     const batched = work.length > 8;
     const done = batched && (await this.runAll(work.flatMap((e) => (this.shaped.has(e.ip) ? change(e) : add(e))), false));
@@ -164,11 +175,43 @@ export class Enforcer implements EnforcerLike {
       }
     }
     const admitted = entries.filter((e) => this.shaped.has(e.ip));
-    if (failed.length || admitted.length !== open.length) await this.loadNft(net, admitted);
+    const added = await this.shapeSix(admitted);
+    if (failed.length || admitted.length !== open.length || moved || added) await this.loadNft(net, admitted);
     if (confirmed && !failed.length) this.firstApplyDone = true;
     await keep(this.savedPath, JSON.stringify({ entries: admitted, blocked: this.blocked }));
     // Retry failed clients on the next reconciliation.
     if (failed.length) throw new Error(`Speed shaping failed for ${failed.join(", ")}`);
+  }
+
+  /** Where each device's IPv6 belongs. A device with several addresses uses the class of the first. */
+  private sixPlaces(entries: AllowEntry[]) {
+    const places = new Map<string, { net: GuestNet; mac: string; minor: number }>();
+    for (const { ip, mac } of entries) {
+      const net = this.network(ip)!;
+      if (net.six && !net.open && !places.has(sixKey(net, mac))) places.set(sixKey(net, mac), { net, mac, minor: classMinor(ip, net.subnet) });
+    }
+    return places;
+  }
+  private async unshapeSix(entries: AllowEntry[]) {
+    const places = this.sixPlaces(entries), gone = [...this.six].filter(([key, minor]) => places.get(key)?.minor !== minor);
+    await this.runAll(gone.flatMap(([key, minor]) => tcSixDel(this.nets.find((n) => key.startsWith(n.guestIf + " "))!, minor)), true);
+    for (const [key] of gone) this.six.delete(key);
+    return gone.length > 0;
+  }
+  /** A device this fails for keeps its IPv4 and stays without IPv6 until the next round. */
+  private async shapeSix(entries: AllowEntry[]) {
+    const work = [...this.sixPlaces(entries)].filter(([key]) => !this.six.has(key));
+    const done = work.length > 8 && (await this.runAll(work.flatMap(([, w]) => tcSixAdd(w.net, w.mac, w.minor)), false));
+    let added = false;
+    for (const [key, { net, mac, minor }] of work) {
+      if (!done && work.length > 8) await this.runAll(tcSixDel(net, minor), true);
+      if (done || (await this.runAll(tcSixAdd(net, mac, minor), false))) { this.six.set(key, minor); added = true; }
+      else {
+        await this.runAll(tcSixDel(net, minor), true);
+        console.error("IPv6 stays off for a device: its speed limit could not be set");
+      }
+    }
+    return added;
   }
 
   async counters(): Promise<DeviceCounters[]> {
@@ -245,10 +288,11 @@ export class Enforcer implements EnforcerLike {
       }
     this.nets = net;
     this.shaped.clear();
+    this.six.clear();
   }
 
   private loadNft(net: GuestNet[], entries: AllowEntry[]): Promise<void> {
-    return this.nft(this.paths.nftPath, nftRuleset(net, entries, this.blocked));
+    return this.nft(this.paths.nftPath, nftRuleset(net, entries, this.blocked, this.six));
   }
 
   private async nft(file: string, rules: string): Promise<void> {

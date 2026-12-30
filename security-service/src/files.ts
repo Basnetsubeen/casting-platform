@@ -1,4 +1,4 @@
-import type { Network } from "./networks.js";
+import { homeOf, type Network } from "./networks.js";
 import type { Policy } from "./policy.js";
 
 /** File types staff can stop from being downloaded. Known by content where the format allows it, else by name. */
@@ -18,7 +18,7 @@ export function fileRules(policy: Policy, networks: Network[]): string {
   const lines: string[] = [];
   for (const [position, net] of networks.entries())
     for (const type of FILE_TYPES.filter((f) => policy.files[net.id]?.includes(f.id))) {
-      const home = net.inner ? `[${net.subnet},${net.inner}]` : net.subnet;
+      const home = homeOf(net);
       const matches = [...(type.starts ?? []).map((s) => `file.data; content:"${s}"; startswith;`), ...(type.names?.length ? [`file.name; pcre:"/\\.(?:${type.names.join("|")})(?:$|[?\\x3b])/i";`] : [])];
       // Two bytes start many harmless things too, so a Windows program must also carry its inner header.
       for (const proto of ["http", "http2", "ftp-data"])

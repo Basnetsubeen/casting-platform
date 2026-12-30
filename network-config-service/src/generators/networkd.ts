@@ -1,5 +1,6 @@
 import { DHCP_OPTIONS, dotted, listOf, numberOf, range, vendorFields } from "../plan.js";
 import { trunkDevice } from "../bonds.js";
+import { sixFiles } from "../ipv6.js";
 import { MANAGEMENT_SUBNET, ipsecName, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
 
 export interface NetworkdFile {
@@ -149,7 +150,7 @@ const tunnelFiles = ({ tunnels = [] }: PortsConfig): NetworkdFile[] =>
 export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
   const joinedTo = (id: string) => config.ports.find((p) => p.bond && (p.portId === id || p.bond.with.includes(id)));
   if (config.version === 2)
-    return [...config.ports.flatMap((port) => {
+    return sixFiles(config, [...config.ports.flatMap((port) => {
       const name = port.portId;
       // LLDP only listens. It tells staff which switch and socket each cable goes to.
       const lines = ["[Match]", "Name=" + name, "", "[Network]", "LLDP=yes", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];
@@ -264,7 +265,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "Metric=" + route.metric,
           );
       return [{ filename: "10-" + name + ".network", content: [...lines, ""].join("\n") }, ...files];
-    }), ...vpnFiles(config), ...tunnelFiles(config)];
+    }), ...vpnFiles(config), ...tunnelFiles(config)]);
   const files: NetworkdFile[] = [];
 
   for (const port of config.ports) {

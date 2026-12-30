@@ -67,6 +67,13 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
       "  chain givers {", "    type filter hook prerouting priority -152; policy accept;",
       `    iifname ${quoted(givers)} udp sport 67 udp dport 68 update @givers { iifname . ether saddr . ip saddr } drop`, "  }",
     );
+  if (guarded(policy) && held.length)
+    lines.push(
+      // Only the gateway leads to the internet. Speakers and hubs also announce themselves, but with a lifetime of zero: no router.
+      "  set routers {", "    type ifname . ether_addr; flags dynamic,timeout; size 1024; timeout 5m;", "  }",
+      "  chain routers {", "    type filter hook prerouting priority -152; policy accept;",
+      `    iifname ${quoted(held)} icmpv6 type nd-router-advert @th,48,16 != 0 update @routers { iifname . ether saddr } drop`, "  }",
+    );
   if (policy.visitors === "block" && wans.length)
     lines.push(
       "  set banned {", "    type ipv4_addr; flags timeout; size 65535;", ...(banned.length ? [`    elements = { ${banned.map((b) => `${b.ip} timeout ${b.seconds}s`).join(", ")} }`] : []), "  }",
@@ -77,25 +84,32 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
     );
   const guests = networks.filter((n) => n.role === "HOTSPOT").map((n) => n.id);
   const decoys = networks.filter((n) => policy.decoys[n.id]);
+  const [four, six] = [false, true].map((v6) => (all: string[]) => all.filter((a) => a.includes(":") === v6));
+  const blocks = (name: string, all: string[]) => [[name, "ipv4_addr", four(all)] as const, [name + "_six", "ipv6_addr", six(all)] as const].flatMap(([id, type, list]) =>
+    list.length || type === "ipv4_addr" ? [`  set ${id} {`, `    type ${type}; flags interval; auto-merge;`, ...(list.length ? [`    elements = { ${list.join(", ")} }`] : []), "  }"] : []);
   if (blocked.length && wans.length)
     lines.push(
-      "  set countries {", "    type ipv4_addr; flags interval; auto-merge;", `    elements = { ${blocked.join(", ")} }`, "  }",
+      ...blocks("countries", blocked),
       "  counter country_in {}", "  counter country_out {}",
       "  chain countries {",
       // Before SSL inspection takes a connection over (-140). The gateway's own connections still get their replies.
       "    type filter hook prerouting priority -148; policy accept;",
       `    iifname ${quoted(wans)} ct state new ip saddr @countries counter name country_in drop`,
       ...(all.length ? [`    iifname ${quoted(all)} ip daddr @countries counter name country_out drop`] : []),
+      // Nothing comes in over IPv6, so only the way out needs a rule.
+      ...(all.length && six(blocked).length ? [`    iifname ${quoted(all)} ip6 daddr @countries_six counter name country_out drop`] : []),
       "  }",
     );
-  const kinds = (["block", "watch"] as const).filter((k) => listed[k].length);
+  const kinds = (["block", "watch"] as const).filter((k) => listed[k].length), sixes = kinds.filter((k) => six(listed[k]).length);
   if (kinds.length && all.length && wans.length)
     lines.push(
-      ...kinds.flatMap((k) => [`  set listed_${k} {`, "    type ipv4_addr; flags interval; auto-merge;", `    elements = { ${listed[k].join(", ")} }`, "  }"]),
+      ...kinds.flatMap((k) => blocks("listed_" + k, listed[k])),
+      ...(sixes.length ? ["  set listed_six {", "    type ifname . ether_addr . ipv6_addr . inet_service; flags dynamic,timeout; size 4096; timeout 5m;", "  }"] : []),
       "  set listed_hits {", "    type ether_addr . ipv4_addr . ipv4_addr . inet_service; flags dynamic,timeout; size 4096; timeout 5m;", "  }", "  counter listed_in {}",
       "  chain listed {", "    type filter hook prerouting priority -147; policy accept;",
       ...(listed.block.length ? [`    iifname ${quoted(wans)} ct state new ip saddr @listed_block counter name listed_in drop`] : []),
       ...kinds.flatMap((k) => [`    iifname ${quoted(all)} ip daddr @listed_${k} update @listed_hits { ether saddr . ip saddr . ip daddr . th dport }${k === "block" ? " drop" : ""}`]),
+      ...sixes.map((k) => `    iifname ${quoted(all)} ip6 daddr @listed_${k}_six update @listed_six { iifname . ether saddr . ip6 daddr . th dport }${k === "block" ? " drop" : ""}`),
       "  }",
     );
   const { flood } = policy;
@@ -105,12 +119,15 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
       "  set device_rate {", "    type ether_addr; flags dynamic,timeout; size 16384; timeout 10s;", "  }",
       "  set visitor_rate {", "    type ipv4_addr; flags dynamic,timeout; size 65535; timeout 10s;", "  }",
       "  set flood_hits {", "    type ether_addr . ipv4_addr; flags dynamic,timeout; size 1024; timeout 5m;", "  }",
+      "  set flood_six {", "    type ifname . ether_addr; flags dynamic,timeout; size 1024; timeout 5m;", "  }",
       "  counter flood_in {}", "  counter odd_packets {}",
       "  chain flood {", "    type filter hook prerouting priority -147; policy accept;",
       // No honest device sends these. Scanners do, to learn what answers.
       ...["& (fin|syn) == (fin|syn)", "& (syn|rst) == (syn|rst)", "& (fin|syn|rst|psh|ack|urg) == 0"].map((flags) => `    tcp flags ${flags} counter name odd_packets${drop}`),
       `    iifname ${quoted(wans)} ct state new update @visitor_rate { ip saddr limit rate over ${flood.visitor}/second burst ${flood.visitor * 2} packets } counter name flood_in${drop}`,
-      `    iifname ${quoted(all)} ct state new update @device_rate { ether saddr limit rate over ${flood.device}/second burst ${flood.device * 2} packets } update @flood_hits { ether saddr . ip saddr }${drop}`,
+      // One limit for a device, whichever kind of address it uses.
+      ...[["ipv4", "@flood_hits { ether saddr . ip saddr }"], ["ipv6", "@flood_six { iifname . ether saddr }"]].map(([kind, hit]) =>
+        `    iifname ${quoted(all)} meta nfproto ${kind} ct state new update @device_rate { ether saddr limit rate over ${flood.device}/second burst ${flood.device * 2} packets } update ${hit}${drop}`),
       "  }",
     );
   }
@@ -170,6 +187,8 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
       const from = `iifname ${quoted(opened.map((n) => n.id))} oifname ${outside}`;
       // QUIC can't be opened. Browsers use ordinary HTTPS at once when it is refused.
       lines.push(`    ${from} udp dport 443 reject`);
+      // Only IPv4 is opened, so a device that tries IPv6 is sent back to it at once.
+      lines.push(`    ${from} meta nfproto ipv6 tcp dport ${ports} reject with tcp reset`);
       if (policy.onFailure === "stop") lines.push(`    ${from} ip daddr != { ${PRIVATE.join(", ")} } tcp dport ${ports} drop`);
     }
     for (const n of networks)
@@ -177,7 +196,7 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
         lines.push(
           `    iifname "${n.id}" oifname ${outside} tcp dport != { 53, 80, 443 } drop`,
           `    iifname "${n.id}" oifname ${outside} udp dport != { 53, 123, 443 } drop`,
-          `    iifname "${n.id}" oifname ${outside} meta l4proto != { tcp, udp, icmp } drop`,
+          `    iifname "${n.id}" oifname ${outside} meta l4proto != { tcp, udp, icmp, icmpv6 } drop`,
         );
     lines.push(
       `    ct mark and ${DONE_MARK} != 0 accept`,

@@ -79,7 +79,7 @@ export function cuts(was: Policies, now: Policies): string[][] {
   return [...gone, ...blocks.filter((x) => !x.r.when && !x.r.until).flatMap((x) => forbidden(now, x.r))];
 }
 
-const hostSet = (hosts: string[]) => "hosts_" + createHash("sha256").update([...hosts].sort().join()).digest("hex").slice(0, 10);
+export const hostSet = (hosts: string[]) => "hosts_" + createHash("sha256").update([...hosts].sort().join()).digest("hex").slice(0, 10);
 /** The names policies need addresses for, each list with its firewall set and the networks a block with it applies to. */
 export function hostLists(c: Policies): { set: string; hosts: string[]; blocked: string[] }[] {
   const used = (c.rules ?? []).filter((r) => !r.off).flatMap((r) => { const l = c.addressLists?.find((v) => v.name === r.destinationList); return l?.hosts?.length ? [{ r, hosts: l.hosts }] : []; });

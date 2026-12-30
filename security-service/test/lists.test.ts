@@ -85,7 +85,7 @@ describe("flood protection", () => {
   test("is off until chosen, and then needs no engine", () => {
     expect(table({})).not.toContain("flood");
     const text = table({ mode: "block", device: 200, visitor: 40 });
-    expect(text).toMatch(/iifname { "port2", "port5" } ct state new update @device_rate { ether saddr limit rate over 200\/second burst 400 packets } update @flood_hits { [^}]+ } drop/);
+    expect(text).toMatch(/iifname { "port2", "port5" } meta nfproto ipv4 ct state new update @device_rate { ether saddr limit rate over 200\/second burst 400 packets } update @flood_hits { [^}]+ } drop/);
     expect(text).toMatch(/iifname { "port1" } ct state new update @visitor_rate { ip saddr limit rate over 40\/second burst 80 packets } counter name flood_in drop/);
     expect(text).toContain("counter name odd_packets drop");
     expect(text).not.toContain("queue");

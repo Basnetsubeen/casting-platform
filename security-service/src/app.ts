@@ -4,7 +4,7 @@ import { z } from "zod";
 import { Invalid, NotFound, TOLD, type Inspector } from "./inspector.js";
 
 const mac = z.string().transform((m) => m.toLowerCase()).refine((m) => /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(m), "Invalid device address");
-const isolation = z.strictObject({ ip: z.ipv4().optional(), mac: mac.optional(), /** Null: until staff let it back in. */ minutes: z.number().int().min(5).max(10_080).nullable(),
+const isolation = z.strictObject({ ip: z.union([z.ipv4(), z.ipv6()]).optional(), mac: mac.optional(), /** Null: until staff let it back in. */ minutes: z.number().int().min(5).max(10_080).nullable(),
   /** Set by an automation, which leaves the decision to a person. */ automation: z.string().trim().min(1).max(120).optional() })
   .refine((b) => b.ip || b.mac, "Choose a device");
 

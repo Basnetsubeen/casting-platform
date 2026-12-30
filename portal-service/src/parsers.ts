@@ -1,3 +1,5 @@
+import { isIPv4 } from "node:net";
+
 const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
 
 /** dnsmasq lease lines: `<expiry> <mac> <ip> <hostname> <client-id>`. */
@@ -19,13 +21,13 @@ function parseJsonArray(text: string): unknown[] {
   }
 }
 
-/** `ip -j neigh show`: entries with a MAC that aren't FAILED / INCOMPLETE. */
+/** `ip -j neigh show`: IPv4 entries with a MAC that aren't FAILED / INCOMPLETE. */
 export function parseNeigh(json: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const raw of parseJsonArray(json)) {
     const e = raw as { dst?: string; lladdr?: string; state?: string[] };
     const bad = (e.state ?? []).some((s) => s === "FAILED" || s === "INCOMPLETE");
-    if (e.dst && e.lladdr && !bad) out.set(e.dst, e.lladdr.toLowerCase());
+    if (e.dst && isIPv4(e.dst) && e.lladdr && !bad) out.set(e.dst, e.lladdr.toLowerCase());
   }
   return out;
 }

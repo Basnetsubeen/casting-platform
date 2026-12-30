@@ -1,6 +1,6 @@
 import { Sampler, type Link, type Probe } from "./sampler.js";
 import type { CommandRunner } from "./apply.js";
-import { limited, LINE_MASK, lineMark, type PortConfig, type PortsConfig } from "./types.js";
+import { limited, LINE_MASK, lineMark, REFUSE_SIX, type PortConfig, type PortsConfig } from "./types.js";
 import { checkPlan } from "./plan.js";
 import type { Tally } from "./lines.js";
 
@@ -204,7 +204,7 @@ export class Uplinks {
       if ((await this.runner.run("ip", ["-4", "rule", "show", "proto", protocol])).stdout.trim().split("\n").filter(Boolean).length !== (ports.length && lines.length + ports.length + 1))
         await this.steer(lines, ports);
       for (const [chain, mark] of this.chains)
-        if ((/ct mark set (0x\w+)/.exec((await this.runner.run("nft", ["list", "chain", "inet", "hotelgw", chain])).stdout)?.[1] ?? "") !== mark) this.chains.delete(chain);
+        if ((/ct mark set (0x\w+)|reject/.exec((await this.runner.run("nft", ["list", "chain", "inet", "hotelgw", chain])).stdout)?.reduce((all, one) => one ?? all) ?? "") !== mark) this.chains.delete(chain);
       const current = (await ip("show", "default", "proto", protocol)).stdout.trim();
       const devices: string[] = current.match(/\bdev \S+/g) ?? [];
       repair =
@@ -226,10 +226,10 @@ export class Uplinks {
     if (this.steered !== keyOf(lines, ports)) await this.steer(lines, ports);
     this.state = measured;
     for (const r of measured) r.active = active.some((p) => p.portId === r.id);
-    await this.choose(c, healthy, measured);
+    await this.choose(c, healthy, measured, lines);
   }
   /** Points the line rules at the lines that suit them now. */
-  private async choose(c: PortsConfig, usable: Link[], read: Reading[]) {
+  private async choose(c: PortsConfig, usable: Link[], read: Reading[], up: Link[]) {
     const score = (id: string) => read.find((r) => r.id === id)!.score ?? 0, rules = (c.steering ?? []).filter((s) => !s.only), want = new Map<string, string>();
     if (usable.length && rules.some((s) => s.wan === "best")) {
       const top = usable.map((p) => p.portId).sort((a, b) => score(b) - score(a))[0];
@@ -238,10 +238,12 @@ export class Uplinks {
     }
     for (const { wan } of rules)
       if (wan !== "best" && limited(c.ports.find((p) => p.portId === wan))) want.set("line_" + wan, !usable.length || usable.some((p) => p.portId === wan) ? lineMark(wan) : "");
+    // Not over another line: the addresses belong to this one. Devices use IPv4 until it is back.
+    if (c.ipv6 && c.ports.filter((p) => p.role === "WAN").length > 1) want.set("six_line", up.some((p) => p.portId === c.ipv6!.wan) ? "" : "reject");
     for (const [chain, mark] of want) {
       if (this.chains.get(chain) === mark) continue;
       const at = "chain inet hotelgw " + chain;
-      await this.runner.run("nft", [`flush ${at}; ` + (mark ? `add rule inet hotelgw ${chain} ct mark set ${mark} meta mark set ${mark} accept` : "")]);
+      await this.runner.run("nft", [`flush ${at}; ` + (mark === "reject" ? REFUSE_SIX.map((r) => `add rule inet hotelgw ${chain} ${r}`).join("; ") : mark ? `add rule inet hotelgw ${chain} ct mark set ${mark} meta mark set ${mark} accept` : "")]);
       this.chains.set(chain, mark);
     }
   }
