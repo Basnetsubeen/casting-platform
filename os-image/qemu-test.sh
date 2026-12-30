@@ -397,10 +397,11 @@ ssh "${SSH_OPTS[@]}" root@localhost 'set -e
   test "$(cat /sys/class/net/port7/address)"; readlink -f /sys/class/net/port7/device | grep -q /usb
   test -z "$(ip -o addr show port7)"; if nft list table inet hotelgw | grep -q port7; then exit 1; fi
   command -v usb_modeswitch; for m in rndis_host cdc_ether cdc_ncm; do modinfo -n $m; done
-  printf "[Match]\nName=port7\n\n[Network]\nDHCP=ipv4\n\n[DHCPv4]\nRouteTable=12407\n" > /run/systemd/network/05-usb-test.network
+  printf "[Match]\nName=port7\n\n[Network]\nDHCP=ipv4\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[DHCPv4]\nRouteTable=12407\n" > /run/systemd/network/05-usb-test.network
   networkctl reload; for i in $(seq 20); do ip -4 -br addr show port7 | grep -q 192.168.42.20 && break; sleep 1; done
   ip -4 -br addr show port7 | grep -q 192.168.42.20; ip route show table 12407 | grep -q 192.168.42.0/24
-  rm /run/systemd/network/05-usb-test.network; networkctl reload; sleep 3; test -z "$(ip -o addr show port7)"' \
+  printf "[Match]\nName=port7\n\n[Network]\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n" > /run/systemd/network/05-usb-test.network; networkctl reload; sleep 3; test -z "$(ip -o addr show port7)"
+  rm /run/systemd/network/05-usb-test.network; networkctl reload' \
   && echo "PASS: a USB network adapter is named port7, closed by default, and gets an address when it is used" \
   || { echo "FAIL: the USB network adapter is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "ip -br addr; networkctl status port7 --no-pager; dmesg | grep -iE 'usb|cdc|rndis' | tail -20" >&2 || true; exit 1; }
 
@@ -789,6 +790,9 @@ SSH_OPTS[3]=2223
 start_machine
 for i in $(seq 1 72); do ssh "${SSH_OPTS[@]}" root@localhost true 2>/dev/null && break; [ "$i" -lt 72 ] || { echo "FAIL: a new device with three ports can't be managed on its staff port" >&2; read_disk >&2 || true; exit 1; }; sleep 5; done
 echo "PASS: a new device with three ports sets itself up, with management on the staff port"
+ssh "${SSH_OPTS[@]}" root@localhost 'networkctl status port7 --no-pager | grep -q "/etc/systemd/network/10-port7.network" && test -z "$(ip -o addr show port7)"' \
+  && echo "PASS: a new device holds the adapter on USB closed" \
+  || { echo "FAIL: a new device does not hold the adapter on USB closed:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "ip -br addr; networkctl status port7 --no-pager; ls /etc/systemd/network" >&2 || true; exit 1; }
 
 echo "==> Checking settings survive a power cut and a planned shutdown (network, security, database)"
 power() {
