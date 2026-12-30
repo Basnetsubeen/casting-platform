@@ -1,0 +1,10 @@
+name: usb-dhcp experiment
+on: { push: { branches: ["experiment/**"] } }
+permissions: { contents: read }
+jobs:
+  vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash run.sh
