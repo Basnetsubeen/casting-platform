@@ -158,6 +158,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 - Many devices ignore an ICMP refusal for TCP and wait. Refuse IPv6 with a TCP reset first (`REFUSE_SIX`), so they go back to IPv4 at once.
 - A counter in an nftables `inet` table counts both families, but `ip saddr` in the same rule matches IPv4 only. Name the family with `meta nfproto`.
+- hostapd 2.12 takes a WPA3 password from RADIUS only without hash-to-element (`sae_pwe=0`). With it, sign-in fails with "No PT available". So 6 GHz doesn't work there.
 - GitHub's kernel has no simulated Wi-Fi radios. `portal-service/test/wpa3.sh` runs as the first program of a small virtual machine.
 
 ## Change log

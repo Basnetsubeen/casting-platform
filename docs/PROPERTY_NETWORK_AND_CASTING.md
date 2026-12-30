@@ -230,7 +230,7 @@ Enable **Share a bandwidth budget** to set total signed-in download and upload l
 2. On the page, enter the same Wi-Fi name and a plan, then add each access point. The secret is shown once.
 3. **Latest answers** says why a device got in, or didn’t.
 
-**WPA3** asks for the password before a device has shown anything, so the gateway has to know the device first. It does after the device joined once over WPA2, or when its MAC address was entered under **Devices that sign in with a name**. Use one Wi-Fi name, with WPA2 on 2.4 GHz and WPA3 on the faster bands, because phones show another address to each name. The access point must take WPA3 passwords from RADIUS, and not every brand does.
+**WPA3** asks for the password before a device has shown anything, so the gateway has to know the device first. It does after the device joined once over WPA2, or when its MAC address was entered under **Devices that sign in with a name**. Use one Wi-Fi name, with WPA2 on 2.4 GHz and WPA3 on 5 GHz, because phones show another address to each name. The access point must take WPA3 passwords from RADIUS, and not every brand does. 6 GHz allows only the newer WPA3 method (hash-to-element). Access points built on hostapd can't use that with a password from RADIUS, so test 6 GHz before you promise it. `portal-service/test/wpa3.sh` tests 5 GHz with hostapd 2.12 on simulated radios.
 
 Limits: a new phone can't start with WPA3. On WPA2 it needs access points that pass on its first handshake. A device already on Wi-Fi stays until it next joins. Tested against FreeRADIUS tools, not with real access points.
 

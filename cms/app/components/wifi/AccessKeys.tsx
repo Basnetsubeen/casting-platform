@@ -107,7 +107,7 @@ export default function AccessKeys() {
           <td>{last ? new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : <span className="muted">None since the last restart</span>}</td></tr>; })}
       </Table>
       <p className="cx-hint cx-pad">On the access point, choose WPA2 with an external key for each user (often called PPSK, iPSK or DPSK) and RADIUS on ports 1812 and 1813.</p>
-      <p className="cx-hint cx-pad">WPA3 asks for the password before a device has shown anything, so it works for devices the hotel already knows: those that joined once over WPA2 under the same Wi-Fi name, and those with a MAC address below. Keep WPA2 on 2.4 GHz and use WPA3 on the faster bands. The access point has to take WPA3 passwords from RADIUS; check its manual.</p>
+      <p className="cx-hint cx-pad">WPA3 asks for the password before a device has shown anything, so it works for devices the hotel already knows: those that joined once over WPA2 under the same Wi-Fi name, and those with a MAC address below. Keep WPA2 on 2.4 GHz and use WPA3 on 5 GHz. Many access points can’t do this on 6 GHz. The access point has to take WPA3 passwords from RADIUS; check its manual.</p>
     </Panel>
     <Panel title="Devices that sign in with a name" note="For tills, office computers and staff phones. Each has a name and password of its own (802.1X), so losing one never means changing the Wi-Fi password for all. With a MAC address, the same password is also its own Wi-Fi password, for printers and other devices that can’t sign in with a name."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => setWho({ at: saved.accounts.length, account: { name: "", vlan: null } })}>Add</button>}>

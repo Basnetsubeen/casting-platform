@@ -21,10 +21,10 @@ process.on("SIGUSR1", async () => { await a.apply({ ...setup, keys: setup.keys.s
 process.on("SIGUSR2", async () => writeFileSync("/tmp/log", (await a.read()).answers.map((x) => `${x.mac} ${x.why}`).join("\n") + "\n"));
 JS
 node serve.mjs > ready 2>&1 & P=$!; for _ in $(seq 40); do [ -s ready ] && break; sleep .25; done; cat ready
-# The same Wi-Fi name twice: WPA2 on 2.4 GHz, WPA3 on 5 GHz.
+# The same Wi-Fi name twice: WPA2 on 2.4 GHz, WPA3 on 5 GHz. sae_pwe=0, because hostapd can't use a password from RADIUS with hash-to-element ("No PT available").
 ap() { printf 'interface=%s\ndriver=nl80211\nssid=Hotel Guest\nwpa=2\nrsn_pairwise=CCMP\nauth_server_addr=127.0.0.1\nauth_server_port=18120\nauth_server_shared_secret=an-access-point-secret\nnas_identifier=ap\n%b' "$1" "$2" > $1.conf; }
 ap $AP2 'hw_mode=g\nchannel=1\nwpa_key_mgmt=WPA-PSK\nwpa_psk_radius=3\n'
-ap $AP3 'hw_mode=a\nchannel=36\nwpa_key_mgmt=SAE\nieee80211w=2\nsae_pwe=2\nmacaddr_acl=2\nwpa_psk_radius=2\n'
+ap $AP3 'hw_mode=a\nchannel=36\nwpa_key_mgmt=SAE\nieee80211w=2\nsae_pwe=0\nmacaddr_acl=2\nwpa_psk_radius=2\n'
 hostapd -v 2>&1 | head -1; iw reg set US; hostapd -d $AP2.conf $AP3.conf > ap.log 2>&1 & H=$!; for _ in $(seq 40); do [ "$(grep -c AP-ENABLED ap.log)" = 2 ] && break; sleep .25; done; grep -E "AP-ENABLED|AP-DISABLED|rror" ap.log | head
 # join <address> <password> <WPA-PSK or SAE>
 join() {
