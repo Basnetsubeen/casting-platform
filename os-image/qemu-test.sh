@@ -184,12 +184,6 @@ ssh "${SSH_OPTS[@]}" root@localhost "test ! -e /etc/sudoers.d/live" \
   && echo "PASS: /etc/sudoers.d/live grant file does not exist" \
   || { echo "FAIL: /etc/sudoers.d/live still exists" >&2; exit 1; }
 
-# NOTE: is-enabled only proves the unit is configured to start, not that it
-# stayed running — a unit whose ExecStart dies instantly (e.g. a missing
-# runtime dependency) still reports "enabled" while Restart=on-failure
-# crash-loops it forever. is-active plus a real request against the
-# service's own health endpoint (over its Unix socket) is what actually
-# proves it's alive.
 # systemd breaks a loop by leaving out a service, and not the same one on every boot.
 check_start_order() {
   local loops; loops=$(ssh "${SSH_OPTS[@]}" root@localhost 'journalctl -b --no-pager -o cat > /tmp/boot.log && [ -s /tmp/boot.log ] && { grep -i "ordering cycle" /tmp/boot.log || true; }; r=$?; rm -f /tmp/boot.log; exit $r' 2>/dev/null) || { echo "FAIL: could not read the start-up log ($1)" >&2; exit 1; }
@@ -197,6 +191,12 @@ check_start_order() {
 }
 check_start_order "first boot"
 
+# NOTE: is-enabled only proves the unit is configured to start, not that it
+# stayed running — a unit whose ExecStart dies instantly (e.g. a missing
+# runtime dependency) still reports "enabled" while Restart=on-failure
+# crash-loops it forever. is-active plus a real request against the
+# service's own health endpoint (over its Unix socket) is what actually
+# proves it's alive.
 echo "==> Checking network-config-service is active and serving"
 ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service" | grep -q "^active$" \
   && echo "PASS: network-config-service active" \
