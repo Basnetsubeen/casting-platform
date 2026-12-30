@@ -190,6 +190,13 @@ ssh "${SSH_OPTS[@]}" root@localhost "test ! -e /etc/sudoers.d/live" \
 # crash-loops it forever. is-active plus a real request against the
 # service's own health endpoint (over its Unix socket) is what actually
 # proves it's alive.
+# systemd breaks a loop by leaving out a service, and not the same one on every boot.
+check_start_order() {
+  local loops; loops=$(ssh "${SSH_OPTS[@]}" root@localhost 'journalctl -b --no-pager -o cat > /tmp/boot.log && [ -s /tmp/boot.log ] && { grep -i "ordering cycle" /tmp/boot.log || true; }; r=$?; rm -f /tmp/boot.log; exit $r' 2>/dev/null) || { echo "FAIL: could not read the start-up log ($1)" >&2; exit 1; }
+  [ -z "$loops" ] && echo "PASS: no service waits for itself ($1)" || { echo "FAIL: start-up loop ($1): $loops" >&2; exit 1; }
+}
+check_start_order "first boot"
+
 echo "==> Checking network-config-service is active and serving"
 ssh "${SSH_OPTS[@]}" root@localhost "systemctl is-active network-config-service" | grep -q "^active$" \
   && echo "PASS: network-config-service active" \
@@ -662,6 +669,7 @@ ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "pe
 
 echo "==> Checking grow-persistence is a no-op on the second boot"
 check_grow_persistence "second boot" nochange
+check_start_order "second boot"
 
 echo "==> Checking the status light service, console port, management page and reset button"
 DS_SOCK=/run/device-status/status.sock
