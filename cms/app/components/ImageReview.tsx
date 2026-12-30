@@ -12,7 +12,50 @@ const images="/api/ops/workloads/images", gateway="/api/network/gateway";
 type Ticket={id:string;name:string;size:number;cpu:number;memory:number;uid:number;zone:Zone|null;rules:ServiceRule[];
   publisher?:string;keyHash?:string;scan?:{passed:boolean;unsupported:boolean;database:number;scanned:number;counts:Record<string,number>;findings:string[]};
   expires:number;submittedBy:string;mine:boolean;sha256:string|null};
-type Queue={publishers:Record<string,string>;database:number|null;uplinks:{parent:string;trunk:string;first:number;last:number;pool:string}[];zones:Zone[];pending:Ticket[]};
+type ImageHealth = {
+  image:string; names:string[]; state:"pending"|"queued"|"scanning"|"clear"|"review"|"failed"|"stale";
+  error:string|null; scanned:number|null; database:number|null; counts:Record<string,number>|null;
+  unsupported:boolean; findings:string[];
+};
+const states = {pending:"Due",queued:"Queued",scanning:"Scanning",clear:"No blocking findings",
+  review:"Review needed",failed:"Scan failed",stale:"Feed unavailable"};
+function ImageMonitor({queue,busy,rescan}:{queue:Queue;busy:boolean;rescan:(image:string)=>void}){
+  const flagged=queue.monitored.filter(row=>row.state==="review"||row.state==="failed"||row.state==="stale"||row.findings.length);
+  return <section className={s.monitor} aria-label="Image monitoring">
+    <div className={s.monitorTitle}>
+      <h2>Image monitoring</h2>
+      <span data-warn={flagged.length>0}>{flagged.length} need attention</span>
+    </div>
+    <p>Checks every 24 hours and after feed updates. Findings do not stop running containers.</p>
+    {!queue.monitored.length&&<p>No approved images to monitor.</p>}
+    {queue.monitored.map(row=><div className={s.scanRow} key={row.image}>
+      <div className={s.monitorTitle}>
+        <strong>{row.names.join(" / ")}</strong>
+        <span data-warn={flagged.includes(row)}>{states[row.state]}</span>
+      </div>
+      {row.error&&<p role="alert">{row.error}</p>}
+      {row.scanned&&row.database&&row.counts&&<>
+        <p>Last result · {new Date(row.scanned*1000).toLocaleString()} · Feed {new Date(row.database*1000).toLocaleDateString()}</p>
+        <div className={s.counts}>{Object.entries(row.counts).map(([level,n])=>
+          <span key={level} data-warn={n>0&&["HIGH","CRITICAL","UNKNOWN"].includes(level)}>{level} {n}</span>)}</div>
+      </>}
+      {row.unsupported&&<p role="alert">The image operating system is out of support.</p>}
+      <details>
+        <summary>Image ID and findings</summary>
+        <code>{row.image}</code>
+        {row.findings.length>0&&<>
+          <p>First blocking findings · ID, package and fixed version</p>
+          <ul>{row.findings.map((text,i)=><li key={i}>{text}</li>)}</ul>
+          <p>Obtain a patched, signed image and submit it for independent approval.</p>
+        </>}
+      </details>
+      <button type="button" disabled={busy||!queue.database||["scanning","queued"].includes(row.state)}
+        onClick={()=>rescan(row.image)}>Scan again</button>
+    </div>)}
+  </section>
+}
+
+type Queue={monitored:ImageHealth[];publishers:Record<string,string>;database:number|null;uplinks:{parent:string;trunk:string;first:number;last:number;pool:string}[];zones:Zone[];pending:Ticket[]};
 function description(z:Zone){return "VLAN "+z.vlan+" · "+z.trunk+" · "+z.address+" · "+z.network}
 function Rules({rules}:{rules:ServiceRule[]}){
   return <ol>{rules.map((r,i)=><li key={i}>{r.action.toUpperCase()} · {r.via} · {r.source} → {r.action==="forward"?r.host+" → ":""}{r.target}/{r.protocol}</li>)}</ol>
@@ -95,8 +138,21 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
   useEffect(()=>{
     if(!token||busy)return;
     const controller=new AbortController();
-    api<Queue>(token,images,{signal:controller.signal}).then(update).catch(()=>{if(!controller.signal.aborted)update(undefined)});
-    return ()=>controller.abort();
+    let timer:ReturnType<typeof setTimeout>;
+    async function load(){
+      try{
+        const data=await api<Queue>(token!,images,{signal:controller.signal});
+        if(controller.signal.aborted)return;
+        update(data);
+        timer=setTimeout(load,data.monitored.some(r=>["queued","scanning","pending"].includes(r.state))?4000:30000);
+      }catch{
+        if(controller.signal.aborted)return;
+        update(undefined);
+        timer=setTimeout(load,30000);
+      }
+    }
+    void load();
+    return ()=>{controller.abort();clearTimeout(timer)};
   },[token,version,busy]);
   async function submit(body:object,archive?:File,signature?:File){
     if(!token||busy)return;
@@ -118,7 +174,7 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
         tell("Verifying publisher signature and scanning packages…");
         const {passed}=await api<{passed:boolean}>(token,images,{method:"POST",body:{id,action:"finish"}});
         show(false);select("");edit([]);tell(!passed?"Approval blocked. Review the findings below.":"Uploaded. A different administrator must approve this image.");
-      }else tell("parent" in body?"Service VLAN provisioned. Select it during import.":"sha256" in body?"Template approved. Create a stopped container when ready.":"Request discarded.");
+      }else tell("image" in body?"Scan requested. Results refresh automatically.":"parent" in body?"Service VLAN provisioned. Select it during import.":"sha256" in body?"Template approved. Create a stopped container when ready.":"Request discarded.");
       refresh();
     }catch(e){tell("");warn((e as Error).message)}finally{lock(false);report(0)}
   }
@@ -173,6 +229,7 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
       <footer><button className={s.apply} disabled={busy}>Submit for review</button>{busy&&<progress value={progress} max={1}/>}</footer>
     </form>}
     {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
+    {queue&&<ImageMonitor queue={queue} busy={busy} rescan={image=>submit({action:"rescan",image})}/>}
     {queue?.pending.map(t=><form className={s.policy} key={t.id} onSubmit={e=>{
       e.preventDefault();
       if(t.scan?.passed&&t.sha256&&!t.mine)void submit({action:"approve",id:t.id,sha256:String(new FormData(e.currentTarget).get("digest")).trim().toLowerCase()});

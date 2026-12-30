@@ -135,7 +135,9 @@ const scan = z.object({
   image:z.string().max(71), scanner:z.string().max(71), findings:z.array(z.string().max(140)).max(8),
   counts:z.record(z.string(),z.number().int().nonnegative()),
 });
+const imageId = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const reviewAction = z.discriminatedUnion("action",[
+  z.object({action:z.literal("rescan"),image:imageId}).strict(),
   z.object({action:z.literal("provision"),parent,vlan:zone.shape.vlan,address:z.string().max(18).regex(/^[0-9.]+\/[0-9]{1,2}$/)}).strict(),
   props.extend({action:z.literal("begin"),publisher:workloadName,signature:z.string().min(44).max(1368).regex(/^[a-zA-Z0-9+/]+={0,2}$/),vlan:zone.shape.vlan.nullable()}).strict(),
   z.object({action:z.literal("finish"),id:requestId}).strict(),
@@ -144,6 +146,12 @@ const reviewAction = z.discriminatedUnion("action",[
 ]);
 const chunk = z.object({id:requestId,offset:z.number().int().nonnegative(),data:z.string().min(4).max(699052)}).strict();
 const reviewList = z.object({
+  monitored:z.array(z.object({
+    image:imageId,names:z.array(z.string().max(60)).max(128),
+    state:z.enum(["clear","review","stale","scanning","pending","queued","failed"]),
+    error:z.string().max(160).nullable(),scanned:z.number().int().nullable(),database:z.number().int().nullable(),
+    counts:scan.shape.counts.nullable(),unsupported:z.boolean(),findings:scan.shape.findings,
+  })).max(128),
   zones:z.array(zone).max(64), publishers:z.record(z.string(),digest), database:z.number().nullable(),
   uplinks:z.array(z.object({parent,trunk:zone.shape.trunk,first:zone.shape.vlan,last:zone.shape.vlan,pool:z.string().max(18)})).max(16),
   pending:z.array(props.extend({
@@ -163,7 +171,7 @@ function review(input:Review) {
       headers:{"Content-Type":"application/json","Content-Length":Buffer.byteLength(payload)},
     },res=>{
       let data="";
-      res.on("data",part=>{data+=part; if(data.length>131072)req.destroy(Error("Oversized response"));});
+      res.on("data",part=>{data+=part; if(data.length>250000)req.destroy(Error("Oversized response"));});
       res.on("error",reject);
       res.on("end",()=>{
         try {
@@ -199,13 +207,13 @@ export function registerReviews(app:FastifyInstance, send=review) {
         const parsed=reviewAction.safeParse(req.body);
         if(!parsed.success) return reply.badRequest("Check the image name, resource limits and network rules.");
         const cmd=parsed.data;
-        const ref=cmd.action==="begin"?cmd.name+"/"+cmd.publisher:cmd.action==="provision"?cmd.parent+"/"+cmd.vlan+"/"+cmd.address:cmd.id;
+        const ref=cmd.action==="rescan"?cmd.image:cmd.action==="begin"?cmd.name+"/"+cmd.publisher:cmd.action==="provision"?cmd.parent+"/"+cmd.vlan+"/"+cmd.address:cmd.id;
         const target="images/"+cmd.action+"/"+ref+(cmd.action==="approve"?"/"+cmd.sha256:"");
         req.auditTarget=target;
         await app.users.addAudit({username:user.username,method:"CONTROL",route:req.routeOptions.url!,target,status:202});
         const result=z.object({id:requestId.optional(),sha256:digest.optional(),name:workloadName.optional(),
           passed:z.boolean().optional(),network:z.string().max(64).optional(),image:z.string().max(71).nullish()}).parse(await send({...cmd,actor}));
-        req.auditTarget=target+"/"+(result.image||result.sha256||result.network||result.id)+(result.passed===undefined?"":result.passed?"/passed":"/blocked");
+        req.auditTarget=cmd.action==="rescan"?target:target+"/"+(result.image||result.sha256||result.network||result.id)+(result.passed===undefined?"":result.passed?"/passed":"/blocked");
         return result;
       } catch(e) {
         if(e instanceof WorkloadConflict)return reply.conflict(e.message);
@@ -229,7 +237,7 @@ const workload = z.object({
   persistent: z.boolean(),
 });
 const template = workload.pick({ serviceZone:true, name:true, image:true, cpu:true, memory:true, persistent:true }).extend({
-  revision: create.shape.revision, networks: z.array(create.shape.network).max(12),
+  blocked:z.boolean().optional(), revision: create.shape.revision, networks: z.array(create.shape.network).max(12),
   bindings: z.array(forward.shape.bind).max(8),
   services: z.array(forward.pick({ target:true, protocol:true }).extend({ label:z.string().max(40) })).max(16),
 });

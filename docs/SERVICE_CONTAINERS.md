@@ -52,7 +52,29 @@ openssl dgst -sha256 -verify publisher.pem -signature release.sig release.tar
 
 Install OpenSSL and preload a verified Trivy image of the appliance architecture. Store its full local Docker image ID in `security/trivy.id`. On a connected staging machine, use the same approved Trivy release to download its feed with `trivy image --cache-dir /path/to/staging --download-db-only`. Transfer `db/trivy.db` and `db/metadata.json` together, readable by UID 65534. Verify provenance and test the new feed before replacing the previous directory between scans. Refresh daily. The scanner runs offline without a Docker socket, with one CPU, 640 MiB and a 192 MiB temporary filesystem. Allow this headroom and storage for the feed separately. Large or unsupported images can fail to scan. The feed and scanner are site prerequisites and are not embedded in Aurora OS.
 
-At upload completion the manager verifies the signature with OpenSSL, checks the image layers and scans an untagged archive using Trivy. Approval blocks on a missing or stale feed (72 hours), unrecognised inventory, unsupported OS, unknown severity, high or critical findings, an unverifiable signature or failed scan. Check the first eight blocking findings under Image approval. Approval rechecks the signature, scan freshness, image identity, key and scanner/feed identity. Discard and resubmit after key rotation, scanner changes or database refresh. Scans cover newly imported GUI images. Existing containers, host-supplied templates and running processes are outside this gate. Package vulnerability analysis does not establish that software is malware-free.
+At upload completion the manager verifies the signature with OpenSSL, checks the image layers and scans an untagged archive using Trivy. Approval blocks on a missing or stale feed (72 hours), unrecognised inventory, unsupported OS, unknown severity, high or critical findings, an unverifiable signature or failed scan. Check the first eight blocking findings under Image approval. Approval rechecks the signature, scan freshness, image identity, key and scanner/feed identity. Discard and resubmit after key rotation, scanner changes or database refresh. The signature gate applies to new GUI imports. The separate image monitor covers approved templates and configured profiles. Package vulnerability analysis does not establish that software is malware-free.
+
+#### Continuous image monitoring
+
+In **System → Services → Image monitoring**, a named property administrator can review the affected templates and profiles, latest assessment time, severity totals and the first three blocking findings for each local image ID. **Scan again** queues an audited request for that exact ID. Check the property audit history for the requester and the workload journal for the result. The monitor does not inspect process memory, writable layers, volumes, unrelated Docker containers or the controller's own services.
+
+The worker checks for new or due images at least once a minute while idle. It scans one immutable image at a time on discovery, every 24 hours and when the scanner ID or feed timestamp changes. Images shared by templates and instances are scanned once per cycle. Results and queued requests persist in `/srv/casting/workloads/monitor/images.json`. Failed scans keep the last result visible and retry after an hour. Missing or stale feeds suspend scanning. A failed scan or unavailable feed does not count as a clean scan.
+
+A confirmed blocking result prevents fresh container creation and deployment for that image. Pending or failed rescans do not clear a previous hold. Existing instances can still stop, restart and recover. The monitor never kills or patches a running service. Follow up with the vendor, submit a patched signed archive for independent approval, test it and schedule any migration separately. Delete obsolete templates only after checking dependencies. A new clean assessment of the same image removes its hold.
+
+Allow space for a temporary image export plus scanner headroom. Images over 1 GiB, low disk space or a timed-out export produce a failed result. The scanner and import checks share a single scan slot.
+
+#### Feed refresh on a connected staging host
+
+Keep network access outside the workload manager. With Docker available, a pinned local scanner ID and a trusted, non-sensitive sample archive readable by UID 65534, run the following on the staging host. The sample must contain a supported package inventory.
+
+```sh
+python3 -B os-image/workloads/refresh_feed.py /absolute/path/to/security /absolute/path/to/sample.tar
+```
+
+Add `--watch` for 12-hour refreshes with hourly retries on failure. With the Mac test launcher, set `WORKLOAD_FEED_PROBE` to the absolute sample path before launching to run this watcher for the guest lifetime. Check `vm/run.*/feed.log` in the private lab directory. The watcher requires the launcher to be running. There is no global startup job.
+
+Only the download step has network access. It mounts an empty staging directory. The database probe uses a separate offline container with read-only mounts. The updater checks freshness and rejects older releases before atomically switching the `active-feed` marker to a versioned database directory. A failed download or probe leaves the active database unchanged. Keep the previous feed available for recovery. For an air-gapped site, transfer the verified feed directory before the marker, preserving permissions. The updater requires at least 5 GiB free space and retains the previous version. Allow extra space for the original database and recently staged releases.
 
 #### Delegate an uplink for GUI provisioning
 

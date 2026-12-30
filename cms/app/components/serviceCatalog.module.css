@@ -149,6 +149,16 @@
 }
 .details > div { overflow-wrap: anywhere; min-width: 0; }
 .root .editor { margin: 16px 0; padding: clamp(16px, 3vw, 28px); border: 1px solid var(--line); background: white; border-radius: 16px; }
+.monitor { margin:20px 0; border:1px solid #c7d8df; padding:18px; border-radius:14px; min-width:0; }
+.monitorTitle,.counts {display:flex; gap:8px; flex-wrap:wrap; align-items:center}
+.monitorTitle {justify-content:space-between;overflow-wrap:anywhere}
+.monitorTitle span,.counts span {font-size:12px;font-weight:600;background:#edf5f6;color:#315562;border-radius:7px;padding:6px 10px}
+.monitor span[data-warn=true] {background:#fff0d9;color:#87400a}
+.scanRow {margin-top:16px;padding-top:16px;border-top:1px solid #cfdee3;overflow-wrap:anywhere}
+.scanRow details {margin:14px 0}
+.scanRow summary {font-weight:600;color:#006b63;cursor:pointer}
+.scanRow code {display:block;margin-top:10px}
+.scanRow ul {padding-left:18px}
 .policy { margin:16px 0; padding:16px; background:#f1f7f8; border-radius:12px; border:1px solid #cfdee3; overflow-wrap:anywhere; }
 .policy ol, .policy ul { padding-left:22px; line-height:1.7; }
 .policy fieldset { background:white; border-radius:9px; }

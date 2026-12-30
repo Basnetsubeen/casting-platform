@@ -9,6 +9,8 @@ import os
 import re
 from image_review import handle, zones, authorize, check_policy
 import socketserver
+import threading
+import image_monitor
 import subprocess
 import sys
 import tempfile
@@ -281,6 +283,7 @@ def apply(items, found, name, action):
         if "serviceZone" in p:
             check_policy(p["serviceZone"])
     if action == "deploy":
+        image_monitor.guard(sys.modules[__name__], p["image"])
         cid = docker(*create_args(p))
         require(re.fullmatch("[0-9a-f]{64}", cid), "Invalid container ID")
         start_checked(cid, p)
@@ -314,13 +317,15 @@ def manage(action="list", name=None, profile=None):
         items = profiles()
         found = inventory(items)
         if action == "templates":
-            return [dict(name=k, revision=identity(t), image=t["profile"]["image"],
+            blocked = image_monitor.blocked(sys.modules[__name__])
+            return [dict(name=k, revision=identity(t), blocked=t["profile"]["image"] in blocked, image=t["profile"]["image"],
                          memory=t["profile"]["memory"], cpu=t["profile"]["cpu"],
                          persistent="data" in t["profile"], serviceZone=t["profile"].get("serviceZone"), networks=t["networks"],
                          bindings=t["bindings"], services=t["services"]) for k, t in catalog().items()]
         if action in ("approve", "create"):
             if action == "create":
                 profile = instantiate(profile)
+                image_monitor.guard(sys.modules[__name__], profile["image"])
                 name = profile["name"]
                 if "data" in profile:
                     require(not docker("volume", "ls", "-q", "--filter", "name=^" + PREFIX + name + "-data$"),
@@ -410,6 +415,7 @@ def main():
     if args.action == "serve":
         SOCKET.unlink(missing_ok=True)
         with socketserver.UnixStreamServer(str(SOCKET), Control) as service:
+            threading.Thread(target=image_monitor.run, args=(sys.modules[__name__],), daemon=True).start()
             service.serve_forever()
     elif args.action == "approve":
         require(args.value and Path(args.value).stat().st_size <= 65536, "Supply a bounded JSON file")

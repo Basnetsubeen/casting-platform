@@ -85,7 +85,11 @@ it("uses named administrator identities for imports and keeps archive bytes out 
     expect((await app.inject({url,method:"POST",headers:tech,payload})).statusCode).toBe(403);
     for (const extra of [{signature:""}, {publisher:"../key"}, {scan:{passed:true}}, {uid:0}, {actor:{id:"other"}}, {command:"override"}, {size:536870913}])
       expect((await submit({...payload,...extra})).statusCode).toBe(400);
+    const rescan = {action:"rescan",image:"sha256:"+"a".repeat(64)};
+    expect((await app.inject({url,method:"POST",headers:tech,payload:rescan})).statusCode).toBe(403);
+    expect((await submit({...rescan,image:"latest"})).statusCode).toBe(400);
     expect(send).not.toHaveBeenCalled();
+    expect((await submit(rescan)).statusCode).toBe(200);
     expect((await submit(payload)).statusCode).toBe(200);
     expect(send).toHaveBeenCalledWith({...payload,actor:{id:admin.user.id,name:admin.user.username}});
     const data = "QUJD";

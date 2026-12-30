@@ -9,6 +9,9 @@ import re
 import subprocess
 import tempfile
 import time
+import threading
+
+SCAN_SLOT = threading.Lock()
 
 ROOT = Path("/srv/casting/workloads/security")
 MAX_AGE = 72 * 3600
@@ -25,12 +28,35 @@ def publishers():
             if re.fullmatch("[a-z][a-z0-9-]{0,39}", p.stem) and p.is_file() and not p.is_symlink()}
 
 
-def scanner():
+def engine_id():
     image = (ROOT / "trivy.id").read_text().strip()
     require(re.fullmatch("sha256:[a-f0-9]{64}", image), "Invalid scanner identity")
-    meta = json.loads((ROOT / "db/metadata.json").read_bytes())
-    stamp = int(datetime.fromisoformat(meta["UpdatedAt"].replace("Z", "+00:00")).timestamp())
-    require((ROOT / "db/trivy.db").is_file() and -300 <= time.time() - stamp <= MAX_AGE,
+    return image
+
+
+def database():
+    pointer = ROOT / "active-feed"
+    if not pointer.exists():
+        return ROOT / "db"
+    name = pointer.read_text().strip()
+    require(re.fullmatch(r"feed-[0-9]{10}", name), "Invalid database release")
+    return ROOT / name
+
+
+def timestamp(directory):
+    require((directory / "trivy.db").is_file(), "Missing vulnerability database")
+    meta = json.loads((directory / "metadata.json").read_bytes())
+    # Trivy uses nanosecond timestamps. Python 3.9 accepts only 3 or 6 fractional digits.
+    value = re.sub(r"\.\d+(?=Z$|[+-]\d\d:\d\d$)", "", meta["UpdatedAt"])
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(parsed.tzinfo is not None, "Missing database timezone")
+    return int(parsed.timestamp())
+
+
+def scanner(directory=None):
+    image = engine_id()
+    stamp = timestamp(directory or database())
+    require(-300 <= time.time() - stamp <= MAX_AGE,
             "Refresh the vulnerability database (maximum age 72 hours)")
     return image, stamp
 
@@ -78,13 +104,19 @@ def evaluate(report, image, stamp, engine):
 
 
 def scan(manager, archive, image):
-    engine, stamp = scanner()
+    with SCAN_SLOT:
+        return _scan(manager, archive, image)
+
+
+def _scan(manager, archive, image):
+    directory = database()
+    engine, stamp = scanner(directory)
     os.chmod(archive, 0o444)  # File stays in a 0700 directory. Only the scanner gets this bind.
     try:
         raw = manager.docker("run", "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
                              "--security-opt=no-new-privileges", "--user=65534:65534", "--memory=640m",
                              "--cpus=1", "--pids-limit=96", "--tmpfs=/tmp:mode=1777,size=192m",
-                             "--volume", str(ROOT / "db") + ":/cache/db:ro",
+                             "--volume", str(directory) + ":/cache/db:ro",
                              "--volume", str(archive) + ":/scan.tar:ro", engine,
                              "image", "--input", "/scan.tar", "--cache-dir", "/cache",
                              "--cache-backend", "memory", "--offline-scan", "--skip-db-update",

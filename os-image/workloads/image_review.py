@@ -1,6 +1,7 @@
 """Offline, two-person approval for single-image docker save archives."""
 import base64
 import image_security as security
+import image_monitor as monitor
 import hashlib
 import io
 import ipaddress
@@ -216,9 +217,11 @@ def handle(manager, req):
     policies = zones(store)
     if action == "list":
         return dict(zones=list(policies.values()), uplinks=uplinks(store), publishers=security.publishers(),
-                    database=security.status(), pending=[
+                    database=security.status(), monitored=monitor.overview(manager), pending=[
             {**{k:v for k,v in item.items() if k not in ("owner","signature")}, "mine":item["owner"] == uid}
             for item in records.values()])
+    if action == "rescan":
+        return monitor.queue(manager, req["image"])
     if action == "provision":
         return provision(manager, req, policies)
     if action == "begin":
@@ -304,6 +307,7 @@ def handle(manager, req):
         manager.check_image({**profile, "network":network})
         template = dict(profile=profile, networks=[network], bindings=[], services=[])
         manager.save(store / "templates" / (name + ".json"), template)
+        monitor.wake.set()
         print("approved", key, image, name, flush=True)
     else:
         check(action == "reject", "Invalid review action")

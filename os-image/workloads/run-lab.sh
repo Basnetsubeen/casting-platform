@@ -42,7 +42,7 @@ if [[ $fresh == 1 ]]; then
   unlink blank.raw
   touch ../.lab-disk boot/new-disk
 fi
-cp "$here"/{local,manager,transport,image_review,image_security}.py boot/
+cp "$here"/{local,manager,transport,image_review,image_security,image_monitor}.py boot/
 cp "$here/lab-start.sh" boot/start.sh
 if [[ ${SERVICE_VLAN_TEST:-0} == 1 ]]; then
   node --experimental-strip-types "$here/../tests/service-policy.mjs" >boot/service-rules.nft
@@ -57,5 +57,11 @@ cp -c "$fixture/root.ext4" boot.raw
 printf '%s\n' '<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>' > vz.plist
 swiftc -module-cache-path "$base/swift-cache" "$here/WorkloadLab.swift" -o Guest
 codesign -s - --entitlements vz.plist Guest
+if [[ -n ${WORKLOAD_FEED_PROBE:-} ]]; then
+  test -f "$WORKLOAD_FEED_PROBE"
+  python3 -B "$here/refresh_feed.py" --watch "$base/security" "$WORKLOAD_FEED_PROBE" >feed.log 2>&1 &
+  updater=$!
+  trap 'kill "$updater" 2>/dev/null || true; rm -f "$scratch"/{boot.raw,test.tar,Guest,vz.plist,kernel,initrd-apple}' EXIT
+fi
 echo "Guest log: $scratch/serial.log"
 ./Guest

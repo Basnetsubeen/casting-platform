@@ -198,7 +198,7 @@ const customEndpoint = "/api/ops/workloads";
 
 type Forward = {bind:string; host:number; target:number; protocol:"tcp"|"udp"};
 type Template = Pick<Workload,"name"|"memory"|"cpu"|"persistent"|"image"> & {
-  serviceZone?: ServiceZone|null; revision:string; networks:string[]; bindings:string[];
+  blocked?:boolean; serviceZone?: ServiceZone|null; revision:string; networks:string[]; bindings:string[];
   services: {label:string; target:number; protocol:Forward["protocol"]}[];
 };
 function ContainerForm({templates, busy, cancel, create}: {
@@ -216,7 +216,7 @@ function ContainerForm({templates, busy, cancel, create}: {
   return <form className={s.editor} onSubmit={event=>{
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    if (busy || conflict) return;
+    if (busy || conflict || base.blocked) return;
     create({template:base.name, revision:base.revision, name:data.get("name"),
       cpu:Number(data.get("cpu")), memory:Number(data.get("memory")), network,
       ip:connected ? String(data.get("ip") || "").trim() : "", forwards});
@@ -249,10 +249,11 @@ function ContainerForm({templates, busy, cancel, create}: {
       {base.bindings.length>0 && <input aria-label={svc.label+" host port"} type="number" min={20000} max={29999} placeholder="Host port 20000–29999" value={ports[i]||""}
         onChange={e=>setPorts({...ports,[i]:e.target.value})}/>}
     </label>)}</fieldset>}
+    {base.blocked&&<p role="alert">New containers from this image are blocked. Review image monitoring for package findings.</p>}
     {conflict && <p role="alert">Use a different host port for each service on this protocol.</p>}
     {forwards.map((f,i)=><p key={i}>{f.bind}:{f.host} → {f.target}/{f.protocol} on the appliance</p>)}
     <footer><button type="button" disabled={busy} onClick={cancel}>Cancel</button>
-      <button disabled={busy||conflict} className={s.apply}>Create stopped container</button></footer>
+      <button disabled={busy||conflict||base.blocked} className={s.apply}>Create stopped container</button></footer>
   </form>;
 }
 function CustomContainers() {
