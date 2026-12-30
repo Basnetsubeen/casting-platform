@@ -143,6 +143,18 @@ it.skipIf(!url)("deletes only an empty part that no account depends on", async (
   const mine = (await h.get("/portfolio/tree", h.admin)).json().units.find((u: Unit) => u.id === child.id);
   expect(mine.accounts).toBe(1);
   await h.limit([region.id]);
+  // Even disabled rules must be moved or deleted explicitly.
+  const rule = await db.fleetAlertRule.create({ data: {
+    name: "Disabled rule", enabled: false, unitId: child.id, topics: ["tv"],
+    urgentOnly: false, channel: "chat", target: "unused", since: new Date(),
+    nextAt: new Date(), updatedBy: "test",
+  } });
+  try {
+    expect((await remove(child)).statusCode).toBe(409);
+    expect(await db.fleetAlertRule.count({ where: { id: rule.id } })).toBe(1);
+  } finally {
+    await db.fleetAlertRule.deleteMany({ where: { id: rule.id } });
+  }
   expect((await remove(child)).statusCode).toBe(200);
   expect((await remove(child)).statusCode).toBe(404);
 });

@@ -174,9 +174,17 @@ describe.skipIf(!url)("on the hub", () => {
     expect((await put(region, { settings: EMPTY, seen: null }, viewer)).statusCode).toBe(403);
     expect((await call("GET", "standards", undefined, viewer)).statusCode).toBe(403);
   });
-  it("goes with the part it belongs to", async () => {
+  it("keeps the part and its standard until an administrator clears the current revision", async () => {
     const region = await unit("Short", "REGION", null);
-    await call("PUT", "standards/" + region, { settings: set({ threats: "block" }), seen: null });
+    const settings = set({ threats: "block" });
+    const saved = await call("PUT", "standards/" + region, { settings, seen: null });
+    expect(saved.statusCode).toBe(200);
+    expect((await call("POST", `hotels/portfolio/units/${region}/delete`, {})).statusCode).toBe(409);
+    expect(await db.fleetStandard.findUnique({ where: { unitId: region } })).toMatchObject({
+      settings: { threats: "block" },
+    });
+    const clear = await call("PUT", "standards/" + region, { settings: EMPTY, seen: saved.json().updatedAt });
+    expect(clear.statusCode).toBe(200);
     expect((await call("POST", `hotels/portfolio/units/${region}/delete`, {})).statusCode).toBe(200);
     expect(await db.fleetStandard.findUnique({ where: { unitId: region } })).toBeNull();
   });

@@ -13,10 +13,12 @@ const kind = z.enum(["REGION", "CLIENT", "BRAND", "GROUP"]);
 const name = z.string().max(200).transform((v) => v.normalize("NFC").trim().replace(/\s+/g, " ")).pipe(z.string().min(1).max(64).regex(/^[^\x00-\x1f]+$/));
 export const unitId = z.string().min(1).max(64);
 
+export const lockOrganisation = (tx: Tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(813382561)`;
+
 /** One change to the organisation at a time, so two moves can never make a loop. */
 export const locked = <T>(db: PrismaClient, work: (tx: Tx, units: Map<string, FleetUnit>) => Promise<T>) =>
   db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(813382561)`;
+    await lockOrganisation(tx);
     return work(tx, new Map((await tx.fleetUnit.findMany()).map((u) => [u.id, u])));
   }, { timeout: 30_000 });
 
@@ -107,13 +109,16 @@ export function registerUnits(app: FastifyInstance, db: PrismaClient, manage: Ch
     if (people) throw new Refused(409, `${people} ${people === 1 ? "account is" : "accounts are"} limited to it. Change ${people === 1 ? "that account" : "those accounts"} first.`);
     if (await tx.fleetDevicePolicy.count({ where:{scope:id,enabled:true} }))
       throw new Refused(409, "Retire the device policy before removing the unit.");
+    if (await tx.fleetAlertRule.count({ where: { unitId: id } }))
+      throw new Refused(409, "Move or delete this group’s alert rules first, including disabled rules.");
     const equipment={id:{in:ruleKeys(id)}};
     if(await tx.fleetPolicy.count({where:{...equipment,settings:{path:["enabled"],equals:true}}}))
       throw new Refused(409,"Retire equipment policies before removing the unit.");
+    if (await tx.fleetStandard.count({ where: { unitId: id } }))
+      throw new Refused(409, "Clear this group’s standards before removing it.");
     await tx.fleetPolicy.deleteMany({where:equipment});
     await tx.fleetDevicePolicy.deleteMany({where:{scope:id}});
-    await tx.fleetStandard.deleteMany({ where: { unitId: id } });
-    await tx.fleetAlertRule.deleteMany({ where: { unitId: id } });
+
     await tx.fleetUnit.delete({ where: { id } });
     return { id };
   })));

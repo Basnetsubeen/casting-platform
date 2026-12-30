@@ -6,6 +6,7 @@ import { smtp, type Send } from "../alerts/email.js";
 import { mfaKey, seal, unseal } from "../mfa.js";
 import { publicPost } from "../public-post.js";
 import { smtpTransport } from "./notifications.js";
+import { lockOrganisation } from "./units.js";
 import { EVERYONE } from "./standards.js";
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -115,7 +116,6 @@ export function registerAlertRules(app: FastifyInstance, db: PrismaClient, manag
     const body = ruleBody.safeParse(req.body);
     if (!body.success) return reply.badRequest("Give the rule a name, and choose what it is about.");
     const { target, ...b } = body.data, ruleId = old?.id ?? randomUUID(), same = old?.channel === b.channel && !target;
-    if (b.unitId !== EVERYONE && !(await db.fleetUnit.count({ where: { id: b.unitId } }))) return reply.badRequest("That part of the organisation no longer exists.");
     let kept = old?.target ?? "";
     if (!same && b.channel === "email") {
       if (!mailReady(d)) return reply.badRequest("Email isn’t set up on this hub. Choose a chat channel, or set up email first.");
@@ -129,7 +129,18 @@ export function registerAlertRules(app: FastifyInstance, db: PrismaClient, manag
     // What was already going on when the rule started, or was turned back on, is not news.
     const now = new Date(), since = old?.enabled || !b.enabled ? old?.since ?? now : now;
     const data = { ...b, topics: [...new Set(b.topics)], target: kept, since, nextAt: now, failures: 0, error: null, updatedBy: req.account!.username };
-    return shown(old ? await db.fleetAlertRule.update({ where: { id: old.id }, data }) : await db.fleetAlertRule.create({ data: { id: ruleId, ...data } }));
+    // FleetAlertRule.unitId can also denote every hotel. Serialise the
+    // reference check with unit deletion in lieu of a foreign key.
+    const result = await db.$transaction(async tx => {
+      await lockOrganisation(tx);
+      if (b.unitId !== EVERYONE && !(await tx.fleetUnit.count({ where: { id: b.unitId } }))) return null;
+      if (!old) return tx.fleetAlertRule.create({data:{id:ruleId,...data}});
+      const updated = await tx.fleetAlertRule.updateMany({where:{id:old.id,updatedAt:old.updatedAt},data});
+      return updated.count ? tx.fleetAlertRule.findUniqueOrThrow({where:{id:old.id}}) : false;
+    });
+    if (result === null) return reply.badRequest("That part of the organisation no longer exists.");
+    if (!result) return reply.conflict("This rule changed. Reopen it to see the latest settings.");
+    return shown(result);
   };
   const found = async (req: FastifyRequest, reply: FastifyReply) => (await db.fleetAlertRule.findUnique({ where: { id: id(req) } })) ?? (reply.notFound("That rule no longer exists."), null);
   app.post(root, admin, async (req, reply) => ((await db.fleetAlertRule.count()) >= 500 ? reply.badRequest("Use at most 500 rules.") : save(req, reply, null)));

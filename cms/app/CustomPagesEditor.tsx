@@ -3,10 +3,12 @@
 import { useCallback, useState } from "react";
 import { Panel, Table, Text } from "./components/gateway/kit";
 import { tvAppOrigin } from "./lib/cms-config";
+import { revision } from "./hooks/useCmsData";
 import { api } from "./lib/api";
 
 export type CustomPageRow = {
   id: string;
+  updatedAt: string;
   title: string;
   slug: string;
   content: string;
@@ -31,6 +33,7 @@ export default function CustomPagesEditor({
   pages,
   onRefresh,
 }: Props) {
+  const [visible,setVisible] = useState(true);
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [content, setContent] = useState("");
@@ -41,6 +44,8 @@ export default function CustomPagesEditor({
   const [message, setMessage] = useState<string | null>(null);
 
   const resetForm = useCallback(() => {
+    setVisible(true);
+    setMessage(null);
     setTitle("");
     setSlug("");
     setContent("");
@@ -51,6 +56,8 @@ export default function CustomPagesEditor({
 
   const startEdit = (p: CustomPageRow) => {
     setEditing(p);
+    setMessage(null);
+    setVisible(p.isActive !== false);
     setTitle(p.title);
     setSlug(p.slug);
     setContent(p.content);
@@ -82,13 +89,13 @@ export default function CustomPagesEditor({
         content,
         backgroundColor: bg,
         textColor: fg,
-        isActive: true,
+        isActive: visible,
         sortOrder: editing?.sortOrder ?? pages.length,
       };
 
-      await api(token, editing ? `/api/pages/${editing.id}` : "/api/pages", { method: editing ? "PUT" : "POST", body });
+      await api(token, editing ? `/api/pages/${editing.id}${revision(editing)}` : "/api/pages", { method: editing ? "PUT" : "POST", body });
       resetForm();
-      onRefresh();
+      await onRefresh();
       setMessage("Saved.");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Save failed");
@@ -97,13 +104,15 @@ export default function CustomPagesEditor({
     }
   };
 
-  const remove = async (id: string) => {
+  const remove = async (page: CustomPageRow) => {
+    const id = page.id;
     if (!confirm("Delete this custom page?")) return;
     setBusy(true);
     try {
-      await api(token, `/api/pages/${id}`, { method: "DELETE" });
+      await api(token, `/api/pages/${id}${revision(page)}`, { method: "DELETE" });
       if (editing?.id === id) resetForm();
-      onRefresh();
+      setMessage(null);
+      await onRefresh();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Could not delete.");
       onRefresh();
@@ -124,13 +133,14 @@ export default function CustomPagesEditor({
           <label className="field span-2"><span>Text</span><textarea className="input" rows={8} value={content} onChange={(e) => setContent(e.target.value)} /></label>
           <label className="field"><span>Background</span><input type="color" value={bg} onChange={(e) => setBg(e.target.value)} /></label>
           <label className="field"><span>Text colour</span><input type="color" value={fg} onChange={(e) => setFg(e.target.value)} /></label>
+          <label className="toggle"><input type="checkbox" disabled={busy} checked={visible} onChange={e=>setVisible(e.target.checked)}/> Show to guests</label>
         </div>
         {message && <p className={"notice " + (message === "Saved." ? "notice-ok" : "notice-error")} role={message === "Saved." ? "status" : "alert"}>{message}</p>}
         <div className="cx-actions"><span className="cx-grow" />{editing && <button type="button" className="btn" onClick={resetForm}>Cancel</button>}<button className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : editing ? "Save" : "Add page"}</button></div>
       </form>
     </Panel>
     <Panel title="Pages"><Table head={["Title", "Address", "Text", ""]} empty="No pages yet.">
-      {pages.map((p) => <tr key={p.id} style={{ cursor: "default" }}><td><strong>{p.title}</strong></td><td><a href={guestUrl(p.slug)} target="_blank" rel="noreferrer">{p.slug}</a></td><td className="cx-clip">{p.content}</td>
-        <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={"Edit " + p.title} onClick={() => startEdit(p)}>Edit</button><button type="button" className="btn btn-sm btn-danger" aria-label={"Delete " + p.title} onClick={() => remove(p.id)}>Delete</button></div></td></tr>)}</Table></Panel>
+      {pages.map((p) => <tr key={p.id} style={{ cursor: "default" }}><td><strong>{p.title}</strong></td><td>{p.isActive===false ? <span className="status status-degraded">Hidden · {p.slug}</span> : <a className="btn btn-sm" href={guestUrl(p.slug)} target="_blank" rel="noreferrer">{p.slug} ↗</a>}</td><td className="cx-clip">{p.content}</td>
+        <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={"Edit " + p.title} disabled={busy} onClick={() => startEdit(p)}>Edit</button><button type="button" className="btn btn-sm btn-danger" aria-label={"Delete " + p.title} disabled={busy} onClick={() => remove(p)}>Delete</button></div></td></tr>)}</Table></Panel>
   </>;
 }

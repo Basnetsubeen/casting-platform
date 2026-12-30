@@ -1,0 +1,54 @@
+services:
+  iptv-local:
+    image: ${IPTV_IMAGE:?}
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${QA_PG}
+    volumes: [dbdata:/var/lib/postgresql/data]
+    networks: [isolated]
+  gateway-simulator:
+    image: ${GATEWAY_IMAGE:?}
+  appliance-local:
+    image: ${RECEIVER_IMAGE:?}
+  backend:
+    image: ${BACKEND_IMAGE:?}
+    networks: [isolated]
+    environment:
+      DATABASE_URL: "postgresql://postgres:${QA_PG}@db:5432/controller_test"
+      JWT_SECRET: ${QA_JWT}
+      ADMIN_USERNAME: reviewer
+      ADMIN_PASSWORD: ${QA_CTRL}
+      PROXY_SHARED_SECRET: ${QA_PROXY}
+      NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock
+      CHECKPOINT_DISABLE: "1"
+    volumes:
+      - media:/data/media
+  fleet-api:
+    image: ${BACKEND_IMAGE:?}
+    command: ["sh","-ec","node node_modules/prisma/build/index.js migrate deploy && exec node dist/fleet/server.js"]
+    networks: [isolated]
+    environment:
+      DATABASE_URL: "postgresql://postgres:${QA_PG}@db:5432/fleet_test"
+      FLEET_ADMIN_USERNAME: reviewer
+      FLEET_ADMIN_PASSWORD: ${QA_FLEET}
+      FLEET_MFA_KEY: ${QA_MFA}
+      FLEET_JWT_SECRET: ${QA_FJWT}
+      FLEET_PUBLIC_URL: http://localhost:37282
+      FLEET_BIND: 0.0.0.0
+      CHECKPOINT_DISABLE: "1"
+  cms:
+    image: ${CMS_IMAGE:?}
+    networks: [isolated,console]
+    ports: ["127.0.0.1:37281:3000"]
+  fleet:
+    image: ${FLEET_IMAGE:?}
+    networks: [isolated,console]
+    ports: ["127.0.0.1:37282:3000"]
+networks:
+  isolated:
+    internal: true
+  console: {}
+volumes:
+  dbdata: {}
+  media: {}

@@ -1,3 +1,4 @@
+import { changeContent } from "./content-write.js";
 import { registerCapacityPlan } from "./capacity-plan.js";
 import { guardCastTests, safeToTest, currentReceivers, sharedTestFailures } from "./cast-safety.js";
 import { registerAnnouncements } from "./announcements.js";
@@ -876,7 +877,7 @@ app.delete(
 
 // Hotel Menus APIs
 const menuSchema = z.object({
-  name: z.string(),
+  name: z.string().trim().min(1).max(160),
   description: z.string().optional(),
   category: z.string().optional(),
   sortOrder: z.number().optional(),
@@ -888,7 +889,7 @@ const menuSchema = z.object({
 });
 
 const menuItemSchema = z.object({
-  name: z.string(),
+  name: z.string().trim().min(1).max(160),
   description: z.string().optional(),
   price: z.string().optional(),
   priceCents: z.number().int().min(0).max(10_000_000).nullable().optional(),
@@ -930,11 +931,10 @@ app.put("/api/menus/:id", { preHandler: requirePermission("content.manage") }, a
   const parsed = menuSchema.partial().safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const menu = await prisma.hotelMenu.update({
-    where: { id },
-    data: parsed.data,
-  });
-  return menu;
+  return changeContent(req, reply, match => prisma.hotelMenu.update({
+      where: { id, ...match },
+      data: parsed.data,
+    }));
 });
 
 app.delete(
@@ -942,8 +942,10 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.hotelMenu.delete({ where: { id } });
-    return { message: "Menu deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.hotelMenu.delete({ where: { id, ...match } });
+      return { message: "Menu deleted" };
+    });
   },
 );
 
@@ -955,10 +957,9 @@ app.post(
     const parsed = menuItemSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    const item = await prisma.menuItemEntry.create({
+    return changeContent(req, reply, () => prisma.menuItemEntry.create({
       data: { ...parsed.data, menuId },
-    });
-    return item;
+    }));
   },
 );
 
@@ -970,11 +971,10 @@ app.put(
     const parsed = menuItemSchema.partial().safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    const item = await prisma.menuItemEntry.update({
-      where: { id: itemId },
-      data: parsed.data,
-    });
-    return item;
+    return changeContent(req, reply, match => prisma.menuItemEntry.update({
+        where: { id: itemId, ...match },
+        data: parsed.data,
+      }));
   },
 );
 
@@ -983,8 +983,10 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const itemId = (req.params as { itemId: string }).itemId;
-    await prisma.menuItemEntry.delete({ where: { id: itemId } });
-    return { message: "Menu item deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.menuItemEntry.delete({ where: { id: itemId, ...match } });
+      return { message: "Menu item deleted" };
+    });
   },
 );
 
@@ -1000,7 +1002,13 @@ const serviceSchema = z.object({
   email: z.string().email().nullish(),
   hours: z.string().max(120).nullish(),
   iconUrl: z.string().url().optional(),
+  isActive: z.boolean().optional(),
   sortOrder: z.number().optional(),
+});
+
+app.get("/api/admin/services", { preHandler: requirePermission("content.manage") }, async (_req, reply) => {
+  reply.header("Cache-Control", "private, no-store");
+  return prisma.hotelService.findMany({ orderBy: { sortOrder: "asc" } });
 });
 
 app.get("/api/services", async () => {
@@ -1027,11 +1035,10 @@ app.put(
     const parsed = serviceSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    const service = await prisma.hotelService.update({
-      where: { id },
-      data: parsed.data,
-    });
-    return service;
+    return changeContent(req, reply, match => prisma.hotelService.update({
+        where: { id, ...match },
+        data: parsed.data,
+      }));
   },
 );
 
@@ -1040,15 +1047,17 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.hotelService.delete({ where: { id } });
-    return { message: "Service deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.hotelService.delete({ where: { id, ...match } });
+      return { message: "Service deleted" };
+    });
   },
 );
 
 // Custom Pages APIs
 const pageSchema = z.object({
-  title: z.string(),
-  slug: z.string(),
+  title: z.string().trim().min(1).max(160),
+  slug: z.string().trim().min(1).max(160).regex(/^[a-z0-9-]+$/),
   content: z.string(),
   backgroundColor: z.string().optional(),
   textColor: z.string().optional(),
@@ -1070,8 +1079,7 @@ app.post("/api/pages", { preHandler: requirePermission("content.manage") }, asyn
   const parsed = pageSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const page = await prisma.customPage.create({ data: parsed.data });
-  return page;
+  return changeContent(req, reply, () => prisma.customPage.create({ data: parsed.data }));
 });
 
 app.put("/api/pages/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
@@ -1079,11 +1087,10 @@ app.put("/api/pages/:id", { preHandler: requirePermission("content.manage") }, a
   const parsed = pageSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const page = await prisma.customPage.update({
-    where: { id },
-    data: parsed.data,
-  });
-  return page;
+  return changeContent(req, reply, match => prisma.customPage.update({
+      where: { id, ...match },
+      data: parsed.data,
+    }));
 });
 
 app.delete(
@@ -1091,8 +1098,10 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.customPage.delete({ where: { id } });
-    return { message: "Page deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.customPage.delete({ where: { id, ...match } });
+      return { message: "Page deleted" };
+    });
   },
 );
 
@@ -1107,6 +1116,12 @@ const scheduleSchema = z.object({
   date: time.optional(),
   location: z.string().max(120).nullish(),
   isActive: z.boolean().optional(),
+}).refine(row => !row.endTime || Date.parse(row.endTime) > Date.parse(row.startTime),
+  "The event must end after it starts.");
+
+app.get("/api/admin/schedules", { preHandler: requirePermission("content.manage") }, async (_req, reply) => {
+  reply.header("Cache-Control", "private, no-store");
+  return prisma.schedule.findMany({ orderBy: { startTime: "asc" } });
 });
 
 app.get("/api/schedules", async () => {
@@ -1140,16 +1155,15 @@ app.put(
     const parsed = scheduleSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    const schedule = await prisma.schedule.update({
-      where: { id },
-      data: {
-        ...parsed.data,
-        startTime: new Date(parsed.data.startTime),
-        endTime: parsed.data.endTime && new Date(parsed.data.endTime),
-        date: parsed.data.date ? new Date(parsed.data.date) : undefined,
-      },
-    });
-    return schedule;
+    return changeContent(req, reply, match => prisma.schedule.update({
+        where: { id, ...match },
+        data: {
+          ...parsed.data,
+          startTime: new Date(parsed.data.startTime),
+          endTime: parsed.data.endTime && new Date(parsed.data.endTime),
+          date: parsed.data.date ? new Date(parsed.data.date) : undefined,
+        },
+      }));
   },
 );
 
@@ -1158,23 +1172,31 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.schedule.delete({ where: { id } });
-    return { message: "Schedule deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.schedule.delete({ where: { id, ...match } });
+      return { message: "Schedule deleted" };
+    });
   },
 );
 
 // Media Gallery APIs
 const mediaSchema = z.object({
-  title: z.string(),
+  title: z.string().trim().min(1).max(160),
   description: z.string().optional(),
-  url: z.string().url(),
-  type: z.string().optional(),
-  category: z.string().optional(),
+  url: z.url({ protocol: /^https?$/ }),
+  type: z.enum(["IMAGE","VIDEO","AUDIO","DOCUMENT"]).optional(),
+  isActive: z.boolean().optional(),
+  category: z.string().trim().min(1).max(100).optional(),
   sortOrder: z.number().optional(),
 });
 
 // Every column but the BIGINT bytes, which JSON can't carry.
 const linkSelect = { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, fileName: true, mime: true, posterId: true, createdAt: true, updatedAt: true } as const;
+
+app.get("/api/admin/media", { preHandler: requirePermission("content.manage") }, async (_req, reply) => {
+  reply.header("Cache-Control", "private, no-store");
+  return prisma.mediaGallery.findMany({ where: { uploaded: false }, select: linkSelect, orderBy: { sortOrder: "asc" } });
+});
 
 app.get("/api/media", async () => {
   // Link rows only: uploads belong to /api/library, and their BIGINT bytes can't be sent as JSON.
@@ -1190,7 +1212,7 @@ app.post("/api/media", { preHandler: requirePermission("content.manage") }, asyn
   const parsed = mediaSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const media = await prisma.mediaGallery.create({ data: parsed.data });
+  const media = await prisma.mediaGallery.create({ data: parsed.data, select: linkSelect });
   return media;
 });
 
@@ -1200,9 +1222,9 @@ app.put("/api/media/:id", { preHandler: requirePermission("content.manage") }, a
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   // Link rows only: uploaded files are managed through /api/library.
-  const { count } = await prisma.mediaGallery.updateMany({ where: { id, uploaded: false }, data: parsed.data });
-  if (!count) return reply.notFound("This item no longer exists. Reload to see the latest.");
-  return prisma.mediaGallery.findUnique({ where: { id }, select: linkSelect });
+  return changeContent(req, reply, match => prisma.mediaGallery.update({
+    where: { id, uploaded: false, ...match }, data: parsed.data, select: linkSelect,
+  }));
 });
 
 app.delete(
@@ -1210,9 +1232,10 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    const { count } = await prisma.mediaGallery.deleteMany({ where: { id, uploaded: false } });
-    if (!count) return reply.notFound("This item no longer exists. Reload to see the latest.");
-    return { message: "Media deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.mediaGallery.delete({ where: { id, uploaded: false, ...match } });
+      return { message: "Media deleted" };
+    });
   },
 );
 
