@@ -31,6 +31,21 @@ describe("gateway report", () => {
   const security = { state: "running", policy: { threats: "block" }, infected: 1, isolated: [{ mac: "aa:bb:cc:00:00:01", ip: "10.10.20.9" }] };
   const read = async (s: string) => ({ device, network, security })[s];
 
+  it("reports relay outages separately from healthy ISP probes without sharing path data", async () => {
+    const sample = (relay?: unknown) => gatewaySample(async s => s === "network"
+      ? {...network, relayExpected: true, relay} : read(s), () => now);
+    const pair = {at:now, active:0, ready:true, paths:[true,true,false,false].map(healthy => ({healthy, address:"secret"}))};
+    const partial = await sample(pair);
+    expect(partial?.relayCheck).toBe("degraded");
+    expect(partial?.wanCheck).toBeUndefined();
+    expect(JSON.stringify(partial)).not.toContain("secret");
+    expect(keys(site("a",partial))).toContain("relay-risk");
+    expect(keys(site("a",await sample({...pair,ready:false})))).toContain("relay-down");
+    expect((await sample())?.relayCheck).toBe("stale");
+    expect((await sample({...pair,at:now-3001}))?.relayCheck).toBe("stale");
+    expect((await sample({...pair,paths:Array(4).fill({healthy:true})}))?.relayCheck).toBeUndefined();
+  });
+
   it("carries numbers and fixed words only, never addresses, switch names or staff names", async () => {
     const made = await gatewaySample(read, () => now);
     expect(made).toMatchObject({ light: "fault", problems: [{ id: "port:port3", level: "fault" }], hours: [{ checks: 30, failed: 1, ms: 20 }],
@@ -150,6 +165,12 @@ it.skipIf(!url)("stores a gateway report and shows it only on the engineer’s l
     expect((await send({ ...report, note: "hi" })).statusCode).toBe(400);
     expect((await list(tech.token)).rows[0]).toMatchObject({ id, state: "offline", findings: [{ key: "internet-down" }] });
     expect((await app.inject({ url: "/api/fleet/hotels/" + id, headers: bearer(admin.token) })).json().healthReport).not.toHaveProperty("gateway");
+    expect(res.headers["x-fleet-relay"]).toBe("1");
+    const paired = { ...good, at:Date.now(), hours:[], relayCheck:"offline" };
+    expect((await send(paired)).statusCode).toBe(204);
+    expect((await list(tech.token)).rows[0].findings).toContainEqual(
+      expect.objectContaining({ key:"relay-down", level:"urgent" }));
+    expect((await send({...paired,relayCheck:"arbitrary"})).statusCode).toBe(400);
     await store.update(tech.user.id, { fleetBrands: ["Mantra"] });
     expect(await list(tech.token)).toMatchObject({ total: 0, rows: [] });
   } finally {

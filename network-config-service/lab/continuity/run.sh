@@ -45,11 +45,17 @@ KEY
 if [[ ${CONTINUITY_RELAY:-0} == 1 ]]; then
   cp "$lab/../deploy/aurora-continuity" "$lab/continuity/providers.sh" "$scratch/boot/"
   mkdir "$scratch/boot"/{edge,hub}
+  if [[ ${RELAY_PAIR:-0} == 1 ]]; then
+    cp "$lab/../deploy/relay_pair.py" "$scratch/boot/"
+    cp "${RELAY_ARP:?provide Linux iputils-arping tar}" "$scratch/boot/arp.tar"
+  fi
   node --input-type=module <<'KEY'
 import {newKeys} from './network-config-service/dist/vpn.js'
 import {writeFileSync} from 'node:fs'
-for (const dev of ["au-path1", "au-path2", "au-relay"]) {
+const paired = process.env.RELAY_PAIR === "1";
+for (const dev of paired ? ["leg0","leg1","leg2","leg3","au-relay"] : ["au-path1", "au-path2", "au-relay"]) {
   for (const [local,remote] of [["edge","hub"],["hub","edge"]]) {
+    if (paired && (dev === "au-relay") !== (local === "edge")) continue;
     const pair = newKeys();
     writeFileSync(process.env.T+"/boot/"+local+"/"+dev+".key", pair.privateKey+"\n",{mode:0o600});
     writeFileSync(process.env.T+"/boot/"+remote+"/"+dev+".peer", pair.publicKey+"\n");
@@ -64,4 +70,8 @@ network-config-service/node_modules/.bin/esbuild "$lab/traffic.mjs" --platform=n
 cp "$lab"/continuity/{check.mjs,flows.mjs,start.sh} os-image/tests/gateway/clients.mjs "$scratch/boot/"
 cd "$scratch"
 COPYFILE_DISABLE=1 tar --no-xattrs -cf test.tar -C boot .
-caffeinate -i bash "$lab/native.sh" --dual
+if [[ -f boot/relay_pair.py ]]; then
+  caffeinate -i bash "$lab/native.sh" --dual --pair
+else
+  caffeinate -i bash "$lab/native.sh" --dual
+fi

@@ -72,6 +72,12 @@ export type State = {
   routingPeers?:{protocol?:string;bfd?:"up"|"down"|"unknown";bfdDetectMs?:number;bfdMismatch?:boolean;endpoint:string;authenticated:boolean;active:boolean;established?:boolean}[];
   routing?: "off"|"simulation"|"waiting"|"learned";
   sampledAt: number;
+  relayExpected?: boolean;
+  relay?: {
+    at: number; active: number | null; stale: boolean; ready: boolean;
+    paths: { line: string; relay: number; healthy: boolean; upstreamDown?: boolean; latencyMs: number | null }[];
+    events: { at: number; previous: number | null; current: number | null }[];
+  } | null;
   uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; jitter?: number | null; loss?: number | null; score?: number | null; stabilizing?: number; forecast?: { delay: number; risk: boolean } | null; preferred?: boolean; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
   /** What the lines without a fixed address have now. `clash` is a hotel network that uses the same addresses. */
   given?: { id: string; address: string | null; router: string | null; clash: string | null; trouble: "password" | "silent" | null }[];

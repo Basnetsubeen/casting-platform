@@ -142,6 +142,40 @@ function ConnectionTest({ token }: { token: string }) {
     </form>
   );
 }
+function RelayPaths({current, stale}: { current: State; stale: boolean }) {
+  const pair = current.relay;
+  if (!pair && !current.relayExpected) return null;
+  if (!pair || stale || pair.stale) return <p className={s.warn} role="alert">
+    Encrypted relay status unavailable. Check the continuity service before relying on failover.
+  </p>;
+  const describePath = (i: number | null) => {
+    if (i === null) return "No path";
+    const p = pair.paths[i];
+    return "Relay " + p.relay + " · Port " + portNumber(p.line);
+  };
+  const count = pair.paths.filter(p => p.healthy).length;
+  return <Panel title="Encrypted relays" note="One path carries traffic. Standby paths exchange health checks.">
+    <div className={s.relay}>
+      <strong role="status">{pair.ready ? describePath(pair.active) + " in use" : "Waiting for a confirmed return path"}</strong>
+      <span> · {count} of 4 paths responding</span>
+      <div className={s.grid}>
+        {pair.paths.map((p,i) => {
+          const selected = pair.ready && pair.active === i;
+          return <div key={i} data-state={selected ? "active" : p.healthy ? "standby" : "lost"}>
+            <strong>{describePath(i)}</strong>
+            <div>{selected ? "Active" : p.healthy ? "Standby" : p.upstreamDown ? "Upstream down" : "No reply"}{p.healthy && p.latencyMs !== null && " · " + p.latencyMs + " ms"}</div>
+          </div>;
+        })}
+      </div>
+      {pair.events.length > 0 && <details className="cx-details"><summary>Recent path changes</summary>
+        {pair.events.slice().reverse().map((event,i) => <p key={i}>
+          {new Date(event.at).toLocaleString()} · {describePath(event.previous)} → {describePath(event.current)}
+        </p>)}
+      </details>}
+    </div>
+  </Panel>;
+}
+
 function Topology({ current, previous, stale, open }: { current: State; previous?: State; stale: boolean; open: () => void }) {
   const branch = (p: Port) => {
     const port = current.ports.find((v) => v.portId === p.portId);
@@ -232,6 +266,7 @@ function Topology({ current, previous, stale, open }: { current: State; previous
             : current.timeSynchronized === "yes" ? "System clock synchronized" : "System clock unsynchronized. Check the NTP service and upstream access."}
         </p>
       )}
+      <RelayPaths current={current} stale={stale} />
       {current.uplinks?.error && <p role="alert">{current.uplinks.error}</p>}
       {current.uplinks &&
         current.uplinks.links.length > 0 &&

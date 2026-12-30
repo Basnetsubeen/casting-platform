@@ -4,6 +4,11 @@ import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { run, log, until, state, change, addr, curl, tcp } from "./clients.mjs";
 const relay = process.env.CONTINUITY_RELAY === "1";
+const paired = process.env.RELAY_PAIR === "1";
+const allReady = () => {
+  const pair = state().relay;
+  return pair?.ready && pair.paths.every(p => p.healthy) && pair;
+};
 const read = (f) => readFileSync(f, "utf8").trim();
 const init = await until(state, 60);
 assert.equal(init.simulation, false);
@@ -59,7 +64,8 @@ if (relay) {
   run("ip -4 rule del priority 12250 protocol 242");
   await until(() => run("ip -4 rule show").includes("12250:"));
   log("relay policy restored");
-  await until(() => ["au-path1","au-path2","au-relay"].every(dev => Number(run("wg show " + dev + " latest-handshakes").split("\t").pop()) > 0));
+  if (paired) await until(allReady);
+  else await until(() => ["au-path1","au-path2","au-relay"].every(dev => Number(run("wg show " + dev + " latest-handshakes").split("\t").pop()) > 0));
   const enable = change(state(), "apply", c);
   await until(() => active("port1") && state().uplinks.links.every(l => l.healthy));
   change(enable, "confirm");
@@ -85,6 +91,30 @@ await until(() => {
   return true;
 }, 16);
 log("guest and VPN connected");
+if (relay) {
+  // Compare the same 8 MiB in each direction including transport headers,
+  // retransmits and health traffic. Counters are IP bytes on both uplinks.
+  run("nft -f -", `table ip overhead {
+    chain outbound { type filter hook postrouting priority 120; oifname { "port1", "port6" } udp dport { 51901, 51902 } counter; }
+    chain inbound { type filter hook prerouting priority -200; iifname { "port1", "port6" } udp sport { 51901, 51902 } counter; }
+  }\n`);
+  run("ip netns exec room2 python3 -", `
+import socket, threading
+s = socket.create_connection(("203.0.113.9",9700), 10)
+payload = bytes(range(256))*32768
+sender = threading.Thread(target=s.sendall,args=(payload,))
+sender.start()
+assert s.makefile('rb').read(len(payload)) == payload
+sender.join()
+s.close()
+`);
+  const wire = [...run("nft list table ip overhead").matchAll(/bytes (\d+)/g)].map(m => +m[1]);
+  assert.equal(wire.length, 2);
+  assert.ok(wire.every(n => n >= 8388608));
+  if (paired) assert.ok(wire[0]+wire[1] < 16777216 * 1.30, "Encrypted wire budget");
+  log("wire IP bytes", wire, "total", wire[0]+wire[1], "payload", 16777216);
+  run("nft delete table ip overhead");
+}
 // Model the casting proxy's published port on a separate container interface.
 run("ip netns add proxy");
 run("ip link add docker0 type veth peer name veth0 netns proxy");
@@ -142,8 +172,35 @@ const before = cpu();
 for (let i = 0; i < 2; i++) child("sha256sum", "/dev/zero");
 const cycle = async (label, cmd, target) => {
   const start = performance.now();
-  run(cmd);
+  if (label === "relay upstream loss") {
+    const pair = await until(allReady);
+    const lost = pair.paths[pair.active].relay;
+    run("python3 -", `import socket
+s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"port1")
+s.sendto(b"${lost}", ("203.0.113.65",9451))`);
+    await until(() => {
+      const r = state().relay;
+      return r?.ready && r.paths[r.active].relay !== lost && r.paths.filter(p => p.relay === lost).every(p => p.upstreamDown);
+    }, 3);
+    assert.ok(state().uplinks.links.every(l => l.healthy));
+  } else run(cmd);
+  if (label.startsWith("poweroff ")) {
+    log(label);
+    const old = label.endsWith("alpha") ? 1 : 2;
+    await until(() => {
+      const pair = state().relay;
+      return pair?.ready && pair.paths[pair.active].relay !== old &&
+        pair.paths.filter(p => p.relay === old).every(p => !p.healthy);
+    }, 6);
+  }
   if (relay) log("fault", label, Date.now());
+  if (paired && (label.startsWith("cut ") || label === "backup loss")) {
+    await until(() => {
+      const pair = state().relay;
+      return pair?.ready && pair.paths[pair.active].line === target;
+    }, 5);
+  }
   await until(() => active(target), 30);
   const moved = performance.now();
   // Check all original sockets, even the slowest. The minimum across the
@@ -170,6 +227,18 @@ const cycle = async (label, cmd, target) => {
   assert.equal(active(target), true);
   log("all original flows advanced", Math.round(performance.now() - start), JSON.stringify(counts()));
 };
+if (paired) {
+  for (let i = 0; i < 2; i++) {
+    const pair = await until(allReady);
+    const current = pair.paths[pair.active].relay;
+    await cycle(current === 1 ? "poweroff alpha" : "poweroff beta", "true", "port1");
+    const restored = await until(allReady, 45);
+    assert.notEqual(restored.paths[restored.active].relay, current);
+    log("relay recovered", JSON.stringify(restored));
+  }
+  await cycle("relay upstream loss", "", "port1");
+  await until(allReady);
+}
 for (let i = 0; i < 4; i++) {
   const silent = i % 2 === 0;
   await cycle(
@@ -217,7 +286,30 @@ log("portal isolation and wrong-room denial verified");
 if (relay) {
   const udp = result("datagrams");
   log("UDP echo", JSON.stringify(udp));
-  assert.ok(udp.sent > 1000 && udp.received >= 0.999 * udp.sent && udp.maxGap < 500);
+  if (paired) assert.ok(udp.sent > 1000 && udp.received >= 0.97 * udp.sent && udp.maxGap < 500);
+  else assert.ok(udp.sent > 1000 && udp.received >= 0.999 * udp.sent && udp.maxGap < 500);
+  if (paired) {
+    run("nft -f -", `table ip disconnect {
+      chain output { type filter hook output priority -50; udp dport { 51901, 51902 } drop; }
+      chain leak { type filter hook postrouting priority 120; iifname "port2" oifname { "port1", "port6" } ip daddr 203.0.113.9 tcp dport 9400 counter; }
+    }\n`);
+    await until(() => {
+      const r = state().relay;
+      return r && r.active === null && !r.ready && r.paths.every(p => !p.healthy);
+    });
+    run("ip netns exec room2 python3 -", `
+import socket, errno
+with socket.socket() as s:
+    s.settimeout(2)
+    error = s.connect_ex(("203.0.113.9", 9400))
+    assert error in (errno.EHOSTUNREACH, errno.ETIMEDOUT, errno.EAGAIN), error
+`);
+    assert.match(run("nft list chain ip disconnect leak"), /counter packets 0 bytes 0/);
+    run("nft delete table ip disconnect");
+    await until(allReady);
+    tcp("room2", "203.0.113.9", 9400, true);
+    log("both relays unreachable, direct fallback blocked, service restored");
+  }
   // Removing the relay must never fall through to direct NAT.
   run("systemctl stop aurora-continuity");
   assert.ok(!run("ip -4 rule show").includes("lookup 12250"));

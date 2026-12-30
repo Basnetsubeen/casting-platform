@@ -30,6 +30,7 @@ def reconcile(rules):
 
 
 def down():
+    Path("/run/aurora-continuity/status.json").unlink(missing_ok=True)
     for p in range(12240, 12260):
         run("ip", "-4", "rule", "del", "priority", p, "protocol", RULE_PROTOCOL, check=False)
     for dev in reversed(DEVICES):
@@ -56,6 +57,9 @@ def install_guard(args):
         # On carrier loss the main default can disappear before the WAN
         # monitor runs. Validate the reverse path against the relay table.
         mark = 'iifname "au-relay" meta mark set 0x08000000'
+        if args.secondary:
+            source = f'oifname "au-relay" ip daddr != 10.254.246.0/29 snat to {args.egress}'
+            forward += '\n  oifname "au-relay" ip daddr 10.254.246.0/29 drop'
         if args.bridge:
             forward += f'\n  iifname "{args.bridge}" oifname {{ "{args.lines[0]}", "{args.lines[1]}" }} ct direction original drop'
         if args.site:
@@ -145,6 +149,21 @@ def setup(args, keys):
     if not edge:
         return
     run("ip", "-4", "route", "add", "default", "dev", "au-relay", "table", 12250)
+    select_rules(args, rules)
+
+    while True:
+        reconcile(rules)
+        if not run("ip", "-4", "route", "show", "table", 12250, "default", check=False):
+            run("ip", "-4", "route", "replace", "default", "dev", "au-relay", "table", 12250)
+        if not args.watch:
+            return
+        time.sleep(2)
+
+
+def select_rules(args, rules):
+    def rule(priority, *values):
+        rules[priority] = values
+
     selectors = [["fwmark", MARK]]
     if args.bridge:
         selectors.append(["iif", args.bridge])
@@ -157,14 +176,6 @@ def setup(args, keys):
         rule(12250+i, *selector, "lookup", 12250)
         rule(12255+i, *selector, "prohibit")
 
-    while True:
-        reconcile(rules)
-        if not run("ip", "-4", "route", "show", "table", 12250, "default", check=False):
-            run("ip", "-4", "route", "replace", "default", "dev", "au-relay", "table", 12250)
-        if not args.watch:
-            return
-        time.sleep(2)
-
 
 def main():
     p = argparse.ArgumentParser()
@@ -176,6 +187,11 @@ def main():
     p.add_argument("--bridge")
     p.add_argument("--site")
     p.add_argument("--watch", action="store_true")
+    p.add_argument("--secondary", type=ipaddress.IPv4Address)
+    p.add_argument("--egress", type=ipaddress.IPv4Address)
+    p.add_argument("--probe", action="append", default=[], metavar="IP:PORT")
+    p.add_argument("--node", type=int, choices=(1, 2))
+    p.add_argument("--next-hop", type=ipaddress.IPv4Address)
     args = p.parse_args()
     if args.role == "down":
         down()
@@ -192,13 +208,43 @@ def main():
     for dev in [args.bridge, args.internet]:
         if dev and not re.fullmatch("[a-zA-Z0-9_.-]{1,15}", dev):
             p.error("Invalid interface")
-    keys = [(args.keys/(name+".peer")).read_text().strip() for name in DEVICES]
-    if len(set(keys)) != 3 or any((args.keys/(name+".key")).stat().st_mode & 0o077 for name in DEVICES):
-        p.error("Use distinct peers and private key files with mode 0600")
     if args.role == "edge" and args.bridge and args.bridge in args.lines:
         p.error("A service bridge cannot be an ISP port")
     if any(Path("/sys/class/net", name).exists() for name in DEVICES):
         p.error("Reserved device in use")
+    if args.probe and not args.node:
+        p.error("Use --probe on paired hubs")
+    if any([args.secondary, args.egress, args.node, args.next_hop]):
+        edge = args.role == "edge"
+        addresses = [args.egress, args.relay, args.secondary] if edge else [args.egress, args.next_hop]
+        if not all(addresses) or len(set(addresses)) != len(addresses) or any(
+                ip.is_multicast or ip.is_unspecified or ip.is_loopback or ip.is_link_local or
+                ip.is_reserved or ip in ipaddress.ip_network("10.254.246.0/29") for ip in addresses):
+            p.error("Specify distinct usable relay addresses and --egress")
+        if (edge and (args.node or args.next_hop)) or (not edge and (not args.node or args.secondary)):
+            p.error("Use --secondary on edge or --node and --next-hop on hub")
+        if not edge:
+            if not 1 <= len(args.probe) <= 2:
+                p.error("Specify one or two operator-controlled upstream TCP endpoints with --probe IP:PORT")
+            def target(value):
+                addr, port = value.split(":")
+                if not 1 <= int(port) <= 65535:
+                    p.error("Invalid upstream TCP port")
+                return str(ipaddress.IPv4Address(addr)), int(port)
+            args.probe = list(map(target, args.probe))
+        import relay_pair
+        try:
+            if edge:
+                install_guard(args)
+                relay_pair.edge(args, run, reconcile, select_rules)
+            else:
+                relay_pair.hub(args, run)
+        finally:
+            down()
+        return
+    keys = [(args.keys/(name+".peer")).read_text().strip() for name in DEVICES]
+    if len(set(keys)) != 3 or any((args.keys/(name+".key")).stat().st_mode & 0o077 for name in DEVICES):
+        p.error("Use distinct peers and private key files with mode 0600")
     try:
         setup(args, keys)
     except BaseException:

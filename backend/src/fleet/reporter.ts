@@ -265,7 +265,7 @@ export function startReporter(
     return (inFlight = heartbeat());
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
-  let includeProfiles=false, includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false;
+  let includeProfiles=false, includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false, includeRelay = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
     includeDisplays = false, includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
@@ -337,6 +337,7 @@ export function startReporter(
         devices: managed,
         security,
         gateway: !gate ? gate : { ...gate,
+          relayCheck: includeRelay ? gate.relayCheck : undefined,
           wanCheck: includeChecks ? gate.wanCheck : undefined,
           ruleCheck: includeChecks && (includeEngine || ["clock","stale","missing"].includes(ruleCheck ?? "")) ? ruleCheck : undefined,
         },
@@ -415,6 +416,7 @@ export function startReporter(
       includeCauses = res.headers.get("x-fleet-causes") === "1";
       includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
+      includeRelay = res.headers.get("x-fleet-relay") === "1";
       includeRuleCount = res.headers.get("x-fleet-rule-count") === "1";
       includeEngine = res.headers.get("x-fleet-engine") === "1";
       includeChecks = res.headers.get("x-fleet-checks") === "1";

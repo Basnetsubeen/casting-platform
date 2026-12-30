@@ -26,6 +26,28 @@ import { dial, trouble, type Trouble } from "./pppoe.js";
 import { ensureVpnKey } from "./vpn.js";
 import { forget, keep, kept } from "./kept.js";
 
+const pathIndex = z.number().int().min(0).max(3).nullable();
+const relayReading = z.object({
+  at: z.number().int().positive(), active: pathIndex, ready: z.boolean(),
+  paths: z.array(z.object({
+    relay: z.union([z.literal(1), z.literal(2)]), line: z.string().regex(/^port[1-6]$/),
+    healthy: z.boolean(), upstreamDown: z.boolean().optional(), latencyMs: z.number().nonnegative().nullable(),
+  })).length(4),
+  events: z.array(z.object({ at: z.number().int().positive(), previous: pathIndex, current: pathIndex })).max(12),
+});
+export function parseRelay(text: string, now = Date.now()) {
+  try {
+    const data = relayReading.parse(JSON.parse(text));
+    const paths = data.paths;
+    if (paths[0].line === paths[1].line || paths.some((p,i) =>
+      p.relay !== 1 + Math.floor(i/2) || p.line !== paths[i%2].line)) return null;
+    const stale = data.at > now || now - data.at > 3000;
+    const ready = !stale && data.ready && data.active !== null && paths[data.active].healthy;
+    return { ...data, stale, ready };
+  } catch { return null; }
+}
+const relayStatus = () => fs.readFile("/run/aurora-continuity/status.json", "utf8").then(text => parseRelay(text), () => null);
+
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
 type Pending = { id: string; deadline: number; previous: PortsConfig; attempted?: PortsConfig; restarting?: boolean; actor: string; firewallOnly?: boolean; guestsUntouched?: boolean };
@@ -318,6 +340,9 @@ export class Gateway {
       routingPeers:transit?.peers,
       routingWatch:this.routeWatch.snapshot(),
       uplinks: this.uplinks.snapshot(),
+      relay: this.options.simulation ? null : await relayStatus(),
+      relayExpected: !this.options.simulation && await fs.readFile("/etc/aurora-continuity/edge.env", "utf8")
+        .then(text => /^OPTIONS=.*--secondary\b/m.test(text), () => false),
       given: await this.given(live),
       joined: this.options.simulation ? [] : await joinedLinks(live),
       multicast: !live.multicast ? "off" : this.options.simulation || await this.multicast() ? "running" : "stopped",
@@ -587,12 +612,17 @@ export class Gateway {
     const added = next.nat?.filter(n => n.wan === "relay" && !previous.nat?.some(r => r.from === n.from && r.wan === "relay"));
     if (added?.length && !this.options.simulation) {
       const sessions = await this.runner.run("wg", ["show", "all", "latest-handshakes"], 1500).catch(() => null);
-      const recent = new Set((sessions?.stdout ?? "").trim().split("\n").flatMap(row => {
+      const recent = (sessions?.stdout ?? "").trim().split("\n").flatMap(row => {
         const [dev, , stamp] = row.split(/\s+/);
         const age = Date.now() / 1000 - Number(stamp);
         return age >= 0 && age < 180 ? [dev] : [];
-      }));
-      if (!["au-path1", "au-path2", "au-relay"].every(dev => recent.has(dev)))
+      });
+      const pair = await relayStatus();
+      const commissioned = pair?.ready && recent.filter(dev => dev === "au-relay").length === 4 &&
+        pair.paths.every(path => path.healthy && next.ports.some(p =>
+          p.interfaceName === path.line && p.role === "WAN" && p.uplink));
+      const mirrored = !pair && ["au-path1", "au-path2", "au-relay"].every(dev => recent.includes(dev));
+      if (!commissioned && !mirrored)
         return error("Connect the encrypted relay and verify both internet lines before enabling it.", 409);
       if (networks(next).some(n => n.role === "HOTSPOT" && added.some(r => r.from === n.id))) {
         const portal = await this.runner.run("nft", ["list", "chain", "inet", "hotelgw_portal", "forward"], 1500).catch(() => null);

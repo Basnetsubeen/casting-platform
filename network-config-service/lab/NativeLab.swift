@@ -13,8 +13,10 @@ func cable() throws -> [FileHandle] {
 let primary = try cable(), spare = try cable()
 // A shared upstream VM can keep the very same sockets open across both WANs.
 let dual = CommandLine.arguments.contains("--dual")
-let roles = dual ? ["peer", "edge"] : ["peer", "backup", "edge"]
-let cables = dual ? [[primary[0], spare[0]], [primary[1], spare[1]]] :
+let paired = CommandLine.arguments.contains("--pair")
+let a = try cable(), b = try cable()
+let roles = paired ? ["peer", "alpha", "beta", "edge"] : dual ? ["peer", "edge"] : ["peer", "backup", "edge"]
+let cables = paired ? [[primary[0], spare[0], a[0], b[0]], [a[1]], [b[1]], [primary[1], spare[1]]] : dual ? [[primary[0], spare[0]], [primary[1], spare[1]]] :
     [[primary[0]], [spare[0]], [primary[1], spare[1]]]
 let scratch = file(CommandLine.arguments[1])
 var guests: [VZVirtualMachine] = []
@@ -37,7 +39,7 @@ for (i, role) in roles.enumerated() {
     config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     config.networkDevices = cables[i].enumerated().map { j, handle in
         let nic = VZVirtioNetworkDeviceConfiguration()
-        nic.macAddress = VZMACAddress(string: "52:54:00:00:01:0\((dual ? i*2 : i)+j+1)")!
+        nic.macAddress = VZMACAddress(string: paired ? String(format: "52:54:00:00:01:%02x", i*5+j+1) : "52:54:00:00:01:0\((dual ? i*2 : i)+j+1)")!
         nic.attachment = VZFileHandleNetworkDeviceAttachment(fileHandle: handle)
         return nic
     }
@@ -50,9 +52,26 @@ for guest in guests {
     }
 }
 let watchdog = DispatchSource.makeTimerSource(queue: .main)
-watchdog.schedule(deadline: .now() + 2, repeating: 1)
+watchdog.schedule(deadline: .now() + 2, repeating: paired ? 0.1 : 1)
+var cut = Set<Int>()
 watchdog.setEventHandler {
     if let log=try? Data(contentsOf: file("edge.log")),String(decoding:log,as:UTF8.self).components(separatedBy:"Lab boot").count>2 {print("Repeated boot");exit(1)}
+    // A console marker requests abrupt virtual power loss, never guest shutdown.
+    if paired, let data = try? Data(contentsOf: file("edge.log")) {
+        let events = String(decoding: data, as: UTF8.self)
+        for index in [1, 2] where !cut.contains(index) && events.contains("LAB poweroff " + roles[index]) {
+            cut.insert(index)
+            let vm = guests[index]
+            vm.stop { error in
+                if let error = error { print(error); exit(1) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    vm.start { result in
+                        if case let .failure(error) = result { print(error); exit(1) }
+                    }
+                }
+            }
+        }
+    }
     if guests.contains(where: { $0.state == .error }) { print("VM error"); exit(1) }
     if guests.last?.state == .stopped {
         let text = (try? Data(contentsOf: file("edge.log"))) ?? Data()

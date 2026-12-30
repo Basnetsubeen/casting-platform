@@ -37,6 +37,7 @@ export const gateway = z.strictObject({
   heat: z.array(heat).max(2), uptimeSeconds: int(2_147_483_647),
   release: z.string().regex(/^\d{1,9}\.\d{1,9}\.\d{1,9}$/).nullable(),
   changedAt: z.number().int().positive().nullable(), pendingChange: z.boolean(),
+  relayCheck: z.enum(["stale", "offline", "degraded"]).optional(),
   wanCheck: z.enum(["stale", "routing", "inactive", "limits"]).optional(),
   ruleCheck: z.enum(["clock", "stale", "missing", "rejected", "reload", "empty", "partial"]).optional(),
   inspection: inspection.nullable(), simulated: z.literal(true).optional(),
@@ -72,7 +73,14 @@ export async function gatewaySample(read: (service: "device" | "network" | "secu
   const wanCheck = network?.simulation ? undefined : incomplete ? "stale" : network?.uplinks?.error ? "routing"
     : !links.length || links.some(l => l.healthy && l.active) ? undefined
     : links.some(l => l.active) ? "limits" : "inactive";
+  const pair = network?.relay;
+  const relayCheck = network?.simulation || (!pair && !network?.relayExpected) ? undefined
+    : !pair || pair.stale || !Number.isInteger(pair.at) || pair.at > now || now - pair.at > 3000
+      || !Array.isArray(pair.paths) || pair.paths.length !== 4 ? "stale"
+    : !pair.ready || !pair.paths[pair.active]?.healthy ? "offline"
+    : pair.paths.every((p: Loose) => p?.healthy === true) ? undefined : "degraded";
   const parsed = gateway.safeParse({
+    relayCheck,
     wanCheck, ruleCheck: security?.state === "running" ? ruleProblem(security, now) : undefined,
     at: device.checkedAt, light: device.light?.state, internet: device.internet?.state, latencyMs: device.internet?.latencyMs ?? null,
     hours: [...hours.values()].slice(-25).map(({ at, checks, failed, sum, n }) => ({ at, checks, failed, ms: n ? Math.round(sum / n) : null })),

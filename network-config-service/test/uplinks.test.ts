@@ -4,10 +4,27 @@ import { checkPlan, upgrade } from "../src/plan.js";
 import { defaultPortsConfig, DEFAULT_ZONE_CONFIG as z } from "../src/types.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
 import { generateNftablesRuleset } from "../src/generators/nftables.js";
-import { Gateway } from "../src/gateway.js";
+import { Gateway, parseRelay } from "../src/gateway.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+it("requires fresh authenticated relay status and four distinct paths", () => {
+  const paths = [1,1,2,2].map((relay,i) => ({ relay, line: i%2 ? "port6" : "port1", healthy: true, latencyMs: 15 }));
+  const read = (extra: object, now = 10000) => parseRelay(JSON.stringify({
+    paths, active: 0, ready: true, at: 10000, events: [], secret: "private", ...extra
+  }), now);
+  expect(read({})?.ready).toBe(true);
+  expect(read({})).not.toHaveProperty("secret");
+  expect(read({}, 13001)).toMatchObject({ready:false, stale:true});
+  expect(read({}, 9999)?.ready).toBe(false);
+  expect(read({active:null})?.ready).toBe(false);
+  expect(read({ready:false})?.ready).toBe(false);
+  expect(read({paths: [...paths.slice(0,3), paths[2]]})).toBeNull();
+  paths[0].healthy = false;
+  expect(read({})?.ready).toBe(false);
+  expect(parseRelay("bad data")).toBeNull();
+});
 
 function dual() {
   const c = upgrade(defaultPortsConfig(), z);

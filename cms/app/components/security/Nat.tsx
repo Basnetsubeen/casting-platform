@@ -106,8 +106,8 @@ function Outgoing() {
       })} />
       {n.wan === "relay" ? <div className="notice span-2">
         <strong>Keep sessions across two providers</strong>
-        <p>Both lines carry a full encrypted copy. Internet services see the relay’s public address. Provision the relay and monitor both lines before applying.</p>
-        <p>If the relay is unreachable, this network’s internet access stops to prevent a direct connection. Test with new connections before confirming.</p>
+        <p>A relay pair sends one encrypted copy and switches paths automatically. A single relay mirrors traffic over both lines. Set up the relay service and check both lines before applying.</p>
+        <p>If all relay paths fail, this network’s internet access stops to prevent a direct connection. Test with new connections before confirming.</p>
       </div> : <Text label="Leaves as" mono value={n.address} hint={n.wan === "routed" ? "Use a dedicated IPv4 address outside your WAN subnets. Your provider must reroute all replies during failover. A line-specific IP can break connectivity." : "An address inside " + (fixed.find((p) => p.portId === n.wan)?.staticWan?.address ?? "the line’s block") + "."} onChange={(v) => set((x) => { x.address = v.trim(); })} />}
     </Editor>}
   </>;

@@ -4,6 +4,22 @@ grep -qw aurora_wire_test /proc/cmdline
 grep -qw role=peer /proc/cmdline
 test "$PWD" = /lab && test "$(cat /sys/block/vdb/ro)" = 1 || exit 1
 # Each ISP sees only its customer line, with independent NAT state and public addresses.
+relays=203.0.113.80
+originVia=203.0.113.77
+if [[ ${RELAY_PAIR:-0} == 1 ]]; then
+  relays='{ 203.0.113.140, 203.0.113.141 }'
+  originVia=203.0.113.10
+  ip link add brrelay type bridge
+  for dev in eth2 eth3; do
+    ip link set "$dev" master brrelay
+    ip link set "$dev" up
+  done
+  ip link set brrelay up
+  ip addr add 203.0.113.139/26 dev brrelay
+  ip route add 203.0.113.77/32 via 203.0.113.138
+else
+  ip addr add 203.0.113.80/32 dev lo
+fi
 for i in 0 1; do
   ns=isp$i
   ip netns add "$ns"
@@ -24,23 +40,23 @@ table ip provider {
  chain post { type nat hook postrouting priority srcnat; oifname "outside" masquerade; }
  chain forward { type filter hook forward priority filter; policy drop;
   ct state established,related accept
-  iifname "eth$i" ip daddr 203.0.113.80 udp dport $((51901+i)) counter accept
+  iifname "eth$i" ip daddr 203.0.113.65 udp dport 9451 accept
+  iifname "eth$i" ip daddr $relays udp dport $((51901+i)) counter accept
   iifname "eth$i" ip daddr 203.0.113.9 tcp dport 9400 counter accept
  }
 }
 EOF
 done
-ip addr add 203.0.113.80/32 dev lo
 ip netns add content
 ip link add public type veth peer name origin netns content
-ip addr add 203.0.113.77/32 peer 203.0.113.9/32 dev public
+ip addr add "$originVia/32" peer 203.0.113.9/32 dev public
 ip link set public up
 ip -n content link set lo up
-ip -n content addr add 203.0.113.9/32 peer 203.0.113.77/32 dev origin
+ip -n content addr add 203.0.113.9/32 peer "$originVia/32" dev origin
 ip -n content link set origin up
-ip -n content route add default via 203.0.113.77
+ip -n content route add default via "$originVia"
 sysctl -qw net.ipv4.ip_forward=1
-python3 aurora-continuity hub --internet public --keys hub
+if [[ ${RELAY_PAIR:-0} != 1 ]]; then python3 aurora-continuity hub --internet public --keys hub; fi
 ip netns exec content bash -e <<'OFFICE' &
   ip link add vpn-hub type wireguard
   wg set vpn-hub listen-port 51831 private-key hub.key peer "$(cat hotel.pub)" allowed-ips 10.45.0.0/24
@@ -50,6 +66,34 @@ ip netns exec content bash -e <<'OFFICE' &
   node traffic.cjs hub
 OFFICE
 nice -n 5 yes >/dev/null &
+if [[ ${RELAY_PAIR:-0} == 1 ]]; then
+  # Disposable lab only. The edge signals which relay to disconnect from
+  # the content origin. Leave both WireGuard transports and ISP probes up.
+  python3 -u - <<'FAULT'
+import socket, subprocess, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("203.0.113.65",9451))
+while True:
+    msg, sender = s.recvfrom(32)
+    if sender[0] != "203.0.113.66" or msg not in (b"1", b"2"):
+        continue
+    mac = "52:54:00:00:01:06" if msg == b"1" else "52:54:00:00:01:0b"
+    subprocess.run(["nft","-f","-"], check=True, text=True, input=f"""
+table ip outage {{
+  chain forward {{
+    type filter hook forward priority -10; policy accept;
+    iifname "brrelay" ether saddr {mac} ip daddr 203.0.113.9 counter drop
+  }}
+}}
+""")
+    time.sleep(4)
+    subprocess.run(["nft","list","table","ip","outage"], check=True)
+    subprocess.run(["nft","delete","table","ip","outage"], check=True)
+    break
+FAULT
+  wait
+  exit
+fi
 while sleep 4; do
   wg show all transfer | cut -f1,3,4
   wg show all endpoints | cut -f1,3

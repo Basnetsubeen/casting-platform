@@ -3,10 +3,27 @@ set -euo pipefail
 exec >/dev/hvc0 2>&1
 grep -qw aurora_wire_test /proc/cmdline
 test "$PWD" = /lab
-grep -Eq 'role=(edge|peer)( |$)' /proc/cmdline
+grep -Eq 'role=(edge|peer|alpha|beta)( |$)' /proc/cmdline
 test "$(cat /sys/block/vdb/ro)" = 1
 export NO_COLOR=1 WAN_LAB=dual
 trap 'echo LAB failure "$LINENO"; if [[ -f aurora-continuity ]];then journalctl --no-pager -n 15 -u aurora-continuity; wg show all latest-handshakes; ip -s link show au-path1; ip route show table 12250; tc -s filter show dev au-path1 egress; fi; ip -br addr; ip route; ip rule; wg show all transfer; journalctl --no-pager -n 14 -u network-config-service -u portal-service' ERR
+if [[ -f relay_pair.py ]]; then
+  export RELAY_PAIR=1
+  if grep -Eq 'role=(alpha|beta)( |$)' /proc/cmdline; then
+    # Older routing fixtures create /lab unconditionally and exit on reboot.
+    sed -i 's|mkdir /lab |mkdir -p /lab |' /etc/systemd/system/probe.service
+    sync
+    node=1
+    if grep -qw role=beta /proc/cmdline; then node=2; fi
+    tar --keep-directory-symlink -xf arp.tar -C /
+    ip link set eth0 up
+    ip addr add 203.0.113.$((139+node))/26 dev eth0
+    ip route add default via 203.0.113.139
+    sysctl -qw net.ipv4.ip_forward=1
+    nice -n 5 yes >/dev/null &
+    exec python3 -u aurora-continuity hub --node "$node" --probe 203.0.113.9:9400 --keys hub --internet eth0 --egress 203.0.113.77 --next-hop 203.0.113.138
+  fi
+fi
 mkdir -p /run/lab
 cp *.mjs /run/lab/
 if [[ -f aurora-continuity ]]; then
@@ -91,7 +108,12 @@ if [[ -f aurora-continuity ]]; then
   install -m 755 aurora-continuity /usr/local/sbin/aurora-continuity
   install -d -m 700 /etc/aurora-continuity
   install -m 600 edge/* /etc/aurora-continuity/
-  echo 'OPTIONS=--relay 203.0.113.80 --lines port1 port6 --site 203.0.113.9:51831 --bridge docker0' >/etc/aurora-continuity/edge.env
+  endpoints=203.0.113.80
+  if [[ -f relay_pair.py ]]; then
+    install -m 644 relay_pair.py /usr/local/sbin/
+    endpoints='203.0.113.140 --secondary 203.0.113.141 --egress 203.0.113.77'
+  fi
+  echo "OPTIONS=--relay $endpoints --lines port1 port6 --site 203.0.113.9:51831 --bridge docker0" >/etc/aurora-continuity/edge.env
 fi
 node /run/lab/check.mjs
 echo LAB PASS

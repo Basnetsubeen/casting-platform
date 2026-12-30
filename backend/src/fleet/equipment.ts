@@ -160,6 +160,9 @@ function assess(
         fault.push("WAN unavailable");
       if (r?.redundancy && g.uplinks.filter((l) => l.healthy).length < 2)
         fault.push("Insufficient healthy uplinks");
+      if (g.relayCheck === "stale") missing.push("Relay status unverified");
+      if (g.relayCheck === "offline") fault.push("Encrypted relay unavailable");
+      if (g.relayCheck === "degraded" && r?.redundancy) fault.push("Relay redundancy reduced");
       if (g.ruleCheck) fault.push("Inspection rules need review");
     }
     if (!fresh || !sec.success || !recent(sec.data.at, now, age) || sec.data.firewall === "unknown")
