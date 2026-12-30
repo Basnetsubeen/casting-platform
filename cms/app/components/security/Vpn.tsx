@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Download, Plus } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "../../lib/api";
-import { address, bytes, freeVpnAddress, lines, nameOf, networksOf, portableProfile, SUBNET, type Net, type Vpn as VpnPlan } from "../../lib/gateway";
+import { address, bytes, freeVpnAddress, lines, nameOf, networksOf, portableProfile, rename, SUBNET, usedBy, type Net, type Vpn as VpnPlan } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import Drawer from "../Drawer";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
@@ -19,7 +19,7 @@ export default function Vpn() {
   return <WithPlan>{() => <><VpnPage /><Tunnels /></>}</WithPlan>;
 }
 export function Access({ nets, value, onChange }: { nets: Net[]; value: string[]; onChange: (v: string[]) => void }) {
-  return <fieldset className="span-2 cx-plain"><legend className="cx-label">Can reach</legend>
+  return <fieldset className="span-2 cx-plain"><legend className="cx-label">Can reach everything on</legend><p className="cx-hint">For one service only, leave the network unticked and add a policy that starts from this VPN.</p>
     {nets.map((n) => <Tick key={n.id} label={n.name + ", " + n.subnet} checked={value.includes(n.id)} onChange={(on) => onChange(on ? [...value, n.id] : value.filter((v) => v !== n.id))} />)}</fieldset>;
 }
 function VpnPage() {
@@ -56,21 +56,21 @@ function VpnPage() {
       </Table>
     </Panel>
     <Panel title="This gateway" action={<div className="cx-buttons"><button type="button" className="btn btn-sm" disabled={locked} onClick={() => setup.open(true)}>Edit</button>
-      <button type="button" className="btn btn-sm btn-danger" disabled={locked} onClick={() => { if (confirm("Turn the VPN off and remove every profile? People will need new ones.")) update((x) => { delete x.vpn; }); }}>Turn off</button></div>}>
+      <button type="button" className="btn btn-sm btn-danger" disabled={locked} onClick={() => { if (confirm("Turn the VPN off and remove every profile? People will need new ones. Policies for the VPN are removed too.")) update((x) => { delete x.vpn; x.rules = x.rules.filter((r) => ![r.from, r.to].some((s) => /^vpn($|:)/.test(s))); }); }}>Turn off</button></div>}>
       <dl className="facts cx-pad"><dt>Port</dt><dd>UDP {vpn.port}</dd><dt>VPN addresses</dt><dd className="mono">{vpn.subnet}</dd><dt>This gateway’s key</dt>
         <dd>{gatewayKey ? <span className="mono cx-key">{gatewayKey}</span> : <button type="button" className="btn btn-sm" onClick={() => { setError(""); api<Keys>(token!, GATEWAY + "/vpn-key", { method: "POST", body: {} }).then((k) => setGatewayKey(k.gatewayKey), (e: Error) => setError(e.message)); }}>Show key</button>}{error && <span className="cx-bar-error" role="alert"> {error}</span>}</dd></dl>
     </Panel>
     {setup.key && <Editor title="VPN settings" edit={setup}>
       <Num label="Port" value={vpn.port} min={1024} max={65535} hint="Profiles already given out stop working when this changes." onChange={(v) => update((x) => { x.vpn!.port = v; })} />
       <Text label="VPN addresses" mono value={vpn.subnet} onChange={(v) => update((x) => { x.vpn!.subnet = v.trim(); })} /></Editor>}
-    {person && <Editor title={person.name} edit={staff} onRemove={() => update((x) => { x.vpn!.staff.splice(staff.key!, 1); })}>
-      <Text label="Name" value={person.name} onChange={(v) => update((x) => { x.vpn!.staff[staff.key!].name = v; })} />
+    {person && <Editor title={person.name} edit={staff} blocked={usedBy(d, "vpn:" + person.name)} onRemove={() => update((x) => { x.vpn!.staff.splice(staff.key!, 1); })}>
+      <Text label="Name" value={person.name} onChange={(v) => update((x) => { rename(x, "vpn:" + person.name, "vpn:" + v); x.vpn!.staff[staff.key!].name = v; })} />
       <Text label="Address" mono value={person.address} onChange={(v) => update((x) => { x.vpn!.staff[staff.key!].address = v.trim(); })} />
       <Access nets={nets} value={person.access} onChange={(v) => update((x) => { x.vpn!.staff[staff.key!].access = v; })} />
       <p className="cx-hint span-2">Their profile can’t be shown again. If a device is lost, remove this person and add them again. After changing what they can reach, give them a new profile.</p>
     </Editor>}
-    {hotel && <Editor title={hotel.name || "New site"} edit={sites} onRemove={() => update((x) => { x.vpn!.sites.splice(sites.key!, 1); })}>
-      <Text label="Name" wide value={hotel.name} placeholder="Head office" onChange={(v) => update((x) => { x.vpn!.sites[sites.key!].name = v; })} />
+    {hotel && <Editor title={hotel.name || "New site"} edit={sites} blocked={hotel.name ? usedBy(d, "vpn:" + hotel.name) : undefined} onRemove={() => update((x) => { x.vpn!.sites.splice(sites.key!, 1); })}>
+      <Text label="Name" wide value={hotel.name} placeholder="Head office" onChange={(v) => update((x) => { rename(x, "vpn:" + hotel.name, "vpn:" + v); x.vpn!.sites[sites.key!].name = v; })} />
       <Text label="Their key" wide mono value={hotel.publicKey} onChange={(v) => update((x) => { x.vpn!.sites[sites.key!].publicKey = v.trim(); })} />
       <Text label="Their address and port" wide mono value={hotel.endpoint ?? ""} placeholder="vpn.example.com:51821" hint="Leave empty when the other side connects to this hotel." onChange={(v) => update((x) => { const s = x.vpn!.sites[sites.key!]; if (v.trim()) s.endpoint = v.trim().toLowerCase(); else delete s.endpoint; })} />
       <List label="Their networks" wide mono value={hotel.networks} placeholder="172.20.0.0/16" onChange={(v) => update((x) => { x.vpn!.sites[sites.key!].networks = v; })} />

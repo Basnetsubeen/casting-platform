@@ -1,6 +1,6 @@
-import { forwardTag, kinds, pairs, tagOf, type Rule } from "../objects.js";
+import { forwardTag, hostLists, kinds, pairs, tagOf, type Rule } from "../objects.js";
 import { numberOf, range } from "../plan.js";
-import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
+import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, PROTECTION_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
   protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
@@ -91,6 +91,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("  set guest_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
   // shortcut: applying new rules empties these, and they fill again as names are looked up, within five minutes. Keep them in a table of their own if that shows.
   for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
+  if (managed) for (const { set } of hostLists(config)) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1h; size 4096; }`);
   // Which services a policy that opens everything is used for, so the console can offer to limit it to those. Only new connections get this far.
   const wide = (rule: NonNullable<PortsConfig["rules"]>[number]) => managed && !rule.off && rule.action === "accept" && rule.protocol === "any" && !rule.sourceList && !rule.destinationList && pairs(config, rule).some((p) => p.to);
   const timed = (v: { when?: string; until?: number }) => managed && !!(v.when || v.until);
@@ -106,8 +107,12 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   // What hotel networks tried between themselves and no policy allows. Never what a guest did.
   const hotel = managed ? inside.filter((n) => n.role !== "HOTSPOT").map((n) => ({ interfaceName: n.id })) : [];
   if (hotel.length > 1) lines.push(`  set refused { ${SEEN} size 1024; }`);
-  const verdict = (i: number, rule: Rule) => `${timed(rule) ? ` iifname @policy_${i}_on` : ""} counter ${rule.action === "accept" ? `ct mark set ct mark or ${tagOf(config, rule)} accept` : "drop"} comment "policy ${i}";`;
+  const marked = (rule: Rule) => "0x" + (Number(tagOf(config, rule)) + Number(rule.protection ? PROTECTION_MARK[rule.protection] : 0)).toString(16).padStart(8, "0");
+  const verdict = (i: number, rule: Rule) => `${timed(rule) ? ` iifname @policy_${i}_on` : ""} counter ${rule.action === "accept" ? `ct mark set ct mark or ${marked(rule)} accept` : "drop"} comment "policy ${i}";`;
   const some = (addresses: string[], listed?: string) => (listed ? `{ ${addresses.join(", ")} }` : addresses[0]);
+  /** Where one pair goes: its addresses and its names each need a rule of their own. A list with neither matches nothing. */
+  const targets = (p: ReturnType<typeof pairs>[number], listed?: string) =>
+    [...(p.targets.length ? [" ip daddr " + some(p.targets, listed)] : []), ...(p.hosts ? [" ip daddr @" + p.hosts] : []), ...(listed ? [] : p.targets.length ? [] : [""])];
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
@@ -196,8 +201,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     // Only internet connections are opened, so policies between hotel networks can't match.
     for (const [i, rule] of (config.rules ?? []).entries()) {
       if (rule.off) continue;
-      for (const p of pairs(config, rule)) if (!p.to)
-        for (const match of matches(config, rule)) lines.push(`    iifname "${p.from}" ip saddr ${some(p.sources, rule.sourceList)}${p.targets.length ? " ip daddr " + some(p.targets, "list") : ""}${match}${verdict(i, rule)}`);
+      for (const p of pairs(config, rule)) if (!p.to) for (const target of targets(p, rule.destinationList))
+        for (const match of matches(config, rule)) lines.push(`    iifname "${p.from}" ip saddr ${some(p.sources, rule.sourceList)}${target}${match}${verdict(i, rule)}`);
     }
     for (const n of inside) if (n.internet) lines.push(`    iifname "${n.id}" ip saddr ${n.subnet} accept;`);
     lines.push("    drop;", "  }", "");
@@ -251,8 +256,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const [i, rule] of (config.rules ?? []).entries()) {
       if (rule.off) continue;
       const on = timed(rule) ? ` iifname @policy_${i}_on` : "";
-      for (const p of pairs(config, rule)) {
-        const target = p.targets.length ? " ip daddr " + some(p.targets, rule.destinationList) : "";
+      for (const p of pairs(config, rule)) for (const target of targets(p, rule.destinationList)) {
         // An internet policy covers every line.
         for (const out of p.to ? [p.to] : wans.map((w) => w.interfaceName)) {
           const match = `    iifname "${p.from}" oifname "${out}" ip saddr ${some(p.sources, rule.sourceList)}${target}`;

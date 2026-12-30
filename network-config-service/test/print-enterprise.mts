@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { firstBootPlan } from "../src/gateway.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
 import { generateNftablesRuleset } from "../src/generators/nftables.js";
-import { cuts, timedItems, timedScript } from "../src/objects.js";
+import { cuts, hostLists, hostsScript, timedItems, timedScript } from "../src/objects.js";
 import { checkPlan } from "../src/plan.js";
 import { DEFAULT_ZONE_CONFIG as zones, type PortConfig, type PortsConfig } from "../src/types.js";
 import { lineRules } from "../src/uplinks.js";
@@ -34,10 +34,13 @@ c.ports[2].tags = [
 c.rules = [
   { name: "Phones to staff web", from: "vlan130", to: "port5", protocol: "tcp", port: 443, action: "accept" },
   { name: "Staff to phone settings", from: "port5", to: "vlan130", protocol: "tcp", port: 443, action: "accept" },
-  { name: "Staff to all of the phones", from: "port5", to: "vlan130", protocol: "any", action: "accept" },
+  { name: "Staff to all of the phones", from: "port5", to: "vlan130", protocol: "any", action: "accept", protection: "inspect" },
   { name: "No mail from staff", from: "port5", to: "port1", protocol: "tcp", port: 25, action: "drop" },
   { name: "Files for an hour", from: "zone:Back office", to: "zone:Back office", protocol: "group", service: "Files and ping", until: 3_600_000, log: true, action: "accept" },
+  { name: "Laptop to one phone page", from: "vpn:Laptop", to: "vlan130", protocol: "tcp", port: 447, action: "accept" },
+  { name: "No shop", from: "port5", to: "port1", protocol: "tcp", port: 82, destinationList: "Shop", action: "drop" },
 ];
+c.addressLists = [{ name: "Shop", entries: ["192.0.2.99"], hosts: ["shop.example.com"] }];
 c.zones = [{ name: "Back office", networks: ["port5", "vlan130"] }];
 c.services = [{ name: "Files and ping", tcp: ["445", "8800-8810"], ping: true }];
 c.nat = [{ name: "Staff", from: "port5", wan: "port1", address: "198.51.100.5" }];
@@ -65,6 +68,7 @@ writeFileSync(join(out, "rules.nft"), generateNftablesRuleset(c, zones));
 // What gateway.ts sends at one minute and at the hour, and the connections a new block ends.
 const cut = (all: string[][]) => all.map((a) => "conntrack -D -f ipv4 " + a.join(" ") + "\n").join("");
 for (const [name, now] of [["open", 60_000], ["closed", 3_600_000]] as const) writeFileSync(join(out, "timed-" + name), timedScript(timedItems(c, now)) + "\n");
+writeFileSync(join(out, "names"), hostsScript(hostLists(c)[0].set, ["192.0.2.80"]) + "\n");
 writeFileSync(join(out, "cut-timed"), cut(timedItems(c, 3_600_000)[0].cut));
 writeFileSync(join(out, "cut-block"), cut(cuts(c, { ...c, rules: [...c.rules, { from: "port5", to: "vlan130", protocol: "tcp", port: 90, action: "drop" }] })));
 for (const f of generateNetworkdFiles(c, zones)) writeFileSync(join(out, "network", f.filename), f.content);

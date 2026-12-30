@@ -89,7 +89,8 @@ export interface PortsConfig {
   ports: PortConfig[];
   version?: 2;
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
-  addressLists?: { name: string; entries: string[] }[];
+  /** `hosts` are names on the internet. The gateway looks up their addresses itself. */
+  addressLists?: { name: string; entries: string[]; hosts?: string[] }[];
   /** Networks one policy can name together, as "zone:Name". Guest networks and hotel networks never share one. */
   zones?: { name: string; networks: string[] }[];
   /** Several services under one name, for policies whose protocol is "group". */
@@ -101,7 +102,7 @@ export interface PortsConfig {
   /** One device with a public address of its own, both ways. Only the ports listed answer from outside. */
   mappings?: { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] }[];
   /** First match wins. Networks are named by interface: port4 or vlan120. `until` is when it ends by itself. */
-  rules?: (Omit<Service, "protocol"> & { protocol: Service["protocol"] | "group"; service?: string; when?: string; until?: number; log?: boolean; name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
+  rules?: (Omit<Service, "protocol"> & { protocol: Service["protocol"] | "group"; service?: string; when?: string; until?: number; log?: boolean; protection?: "inspect" | "skip"; name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
   /** Source NAT: a network that leaves with its own public address. */
   nat?: { name: string; from: string; wan: string; address: string }[];
   /** Which internet line a network or service uses. "best" is the one that suits calls best now. `only` never falls back to another line. */
@@ -151,6 +152,8 @@ export const nameSet = (sites: string[]) => "names_" + createHash("sha256").upda
 /** Lines with a limit, whose own rules step aside while it is over that limit. */
 export const limited = (p?: PortConfig) => !!(p?.uplink?.maxMs || p?.uplink?.maxJitter || p?.uplink?.maxLoss);
 export const LINE_MASK = "0x07000000";
+/** What a policy asks of security-service for the connections it lets through (its own nft.ts). */
+export const PROTECTION_MARK = { inspect: "0x08000000", skip: "0x10000000" } as const;
 /** security-service puts this on connections it opens to read (its own nft.ts and `ip rule`). Only this computer can set it. */
 export const OPENED_MARK = "0x20000000";
 export const lineMark = (portId: string) => "0x0" + portId.slice(4) + "000000";

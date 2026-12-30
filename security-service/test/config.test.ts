@@ -60,6 +60,14 @@ describe("firewall table", () => {
     expect(text).toContain('iifname { "port1" } oifname { "port2", "vlan30", "port5" } queue flags bypass to 0-1');
     expect(text).toContain("ct mark and 0x80000000 != 0 accept");
   });
+  test("follows what a firewall policy asks for its own connections", () => {
+    const text = nftRuleset({ ...input, policy: policy({ threats: "watch", networks: { port2: { mode: "allow", apps: ["netflix"], sites: [] } } }) }), chain = text.slice(text.indexOf("chain inspect {"));
+    // Trusted first, or an allow list would still stop it. Asked for last, after everything already finished with.
+    expect(chain.indexOf("ct mark and 0x10000000 != 0 accept")).toBeLessThan(chain.indexOf("drop"));
+    expect(chain.indexOf("ct mark and 0x08000000 != 0 queue flags bypass to 0-1")).toBeGreaterThan(chain.indexOf("ct mark and 0x80000000 != 0 accept"));
+    expect(engineConfig(networks, policy({ threats: "watch" }))).toContain('EXTERNAL_NET: "!$HOME_NET"');
+    expect(engineConfig(networks, policy({ threats: "watch" }), undefined, undefined, true)).toContain('EXTERNAL_NET: "any"');
+  });
   test("stops traffic when the engine is down only if the hotel chose that", () => {
     expect(nftRuleset({ ...input, policy: policy({ threats: "block", onFailure: "stop" }) })).not.toContain("bypass");
   });

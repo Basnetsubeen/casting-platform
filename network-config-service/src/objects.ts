@@ -1,14 +1,21 @@
 import { createHash } from "node:crypto";
-import { networks, type PortsConfig, type Schedule } from "./types.js";
+import { ipsecName, networks, VPN_INTERFACE, type PortsConfig, type Schedule } from "./types.js";
 
 export type Rule = NonNullable<PortsConfig["rules"]>[number];
 type Forward = NonNullable<PortsConfig["forwards"]>[number];
-type Policies = Pick<PortsConfig, "ports" | "rules" | "forwards" | "zones" | "services" | "schedules" | "addressLists">;
+type Policies = Pick<PortsConfig, "ports" | "rules" | "forwards" | "zones" | "services" | "schedules" | "addressLists" | "vpn" | "tunnels">;
 export const TAG_MASK = "0x00ffffff";
 
 /** The networks a policy side stands for. A line or a network is itself, "zone:Name" is every network in that zone. */
 export const members = (c: Pick<PortsConfig, "zones">, side: string) =>
   side.startsWith("zone:") ? (c.zones?.find((z) => "zone:" + z.name === side)?.networks ?? []) : [side];
+
+/** Who a VPN side stands for: "vpn" is everyone who works from outside, "vpn:Name" one person or linked hotel, "ipsec3" one IPsec link. Null for anything else. */
+export function remote(c: Pick<PortsConfig, "vpn" | "tunnels">, side: string): { id: string; subnet: string }[] | null {
+  const people = (c.vpn?.staff ?? []).filter((p) => side === "vpn" || side === "vpn:" + p.name), hotels = (c.vpn?.sites ?? []).filter((s) => side === "vpn:" + s.name);
+  if (side === "vpn" || side.startsWith("vpn:")) return [...people.map((p) => p.address + "/32"), ...hotels.flatMap((s) => s.networks)].map((subnet) => ({ id: VPN_INTERFACE, subnet }));
+  return side.startsWith("ipsec") ? (c.tunnels?.find((t) => ipsecName(t.id) === side)?.networks ?? []).map((subnet) => ({ id: side, subnet })) : null;
+}
 
 const number = (ip: string) => ip.split(".").reduce((n, p) => n * 256 + Number(p), 0);
 const inside = (entry: string, subnet: string) => {
@@ -17,14 +24,14 @@ const inside = (entry: string, subnet: string) => {
 };
 /** What one policy means for each pair of networks. Without `to` it is the internet. An address list counts only where its addresses live. */
 export function pairs(c: Policies, r: Pick<Rule, "from" | "to" | "sourceList" | "destinationList">) {
-  const all = networks(c), get = (side: string) => members(c, side).flatMap((id) => all.find((n) => n.id === id) ?? []);
-  const list = (name?: string) => c.addressLists?.find((l) => l.name === name)?.entries ?? [];
+  const all = networks(c), get = (side: string): { id: string; subnet: string }[] => remote(c, side) ?? members(c, side).flatMap((id) => all.find((n) => n.id === id) ?? []);
+  const find = (name?: string) => c.addressLists?.find((l) => l.name === name), list = (name?: string) => find(name)?.entries ?? [], hosts = find(r.destinationList)?.hosts;
   const at = (name: string | undefined, subnet: string) => (name ? list(name).filter((e) => inside(e, subnet)) : [subnet]);
   const to = get(r.to);
   return get(r.from).flatMap((from) =>
     (to.length ? to : [undefined]).flatMap((n) => {
       const sources = at(r.sourceList, from.subnet), targets = n ? at(r.destinationList, n.subnet) : list(r.destinationList);
-      return n === from || !sources.length || (n && !targets.length) ? [] : [{ from: from.id, to: n?.id, sources, targets }];
+      return n === from || !sources.length || (n && !targets.length) ? [] : [{ from: from.id, to: n?.id, sources, targets, ...(!n && hosts?.length ? { hosts: hostSet(hosts) } : {}) }];
     }),
   );
 }
@@ -41,7 +48,7 @@ const hash = (v: unknown) => {
   return "0x00" + (tag === "000000" ? "000001" : tag);
 };
 /** Put on every connection a policy lets through, so the ones it opened can be found again. Follows what it matches, not its name or place. */
-export const tagOf = (c: Policies, r: Rule) => hash([pairs(c, r), kinds(c, r)]);
+export const tagOf = (c: Policies, r: Rule) => hash([pairs(c, r), kinds(c, r), ...(r.protection ? [r.protection] : [])]);
 export const forwardTag = (f: Forward) => hash(["forward", f.wan, f.address, f.protocol, f.port, f.portEnd, f.to, f.toPort, f.sources]);
 const byTag = (tag: string) => ["--mark", tag + "/" + TAG_MASK];
 
@@ -54,7 +61,8 @@ function forbidden(c: Policies, r: Rule): string[][] {
     // One of these too many only means the connection is looked at again, and carries on when a policy allows it.
     return each.length && !each.includes(0) && each.length <= FEW ? each.map((port) => [...p, "--dport", String(port)]) : [p];
   });
-  return pairs(c, r).flatMap(({ sources, targets }) => sources.flatMap((s) => (targets.length ? targets : [null]).flatMap((t) => services.map((v) => ["-s", s, ...(t ? ["-d", t] : []), ...v]))));
+  // A name's addresses are ended as they are found.
+  return pairs(c, r).flatMap(({ sources, targets, hosts }) => sources.flatMap((s) => (targets.length ? targets : hosts ? [] : [null]).flatMap((t) => services.map((v) => ["-s", s, ...(t ? ["-d", t] : []), ...v]))));
 }
 /** Which connections to end after a change. The firewall lets a connection that is already open carry on, so without this a block would only count for new ones. */
 export function cuts(was: Policies, now: Policies): string[][] {
@@ -70,6 +78,17 @@ export function cuts(was: Policies, now: Policies): string[][] {
   });
   return [...gone, ...blocks.filter((x) => !x.r.when && !x.r.until).flatMap((x) => forbidden(now, x.r))];
 }
+
+const hostSet = (hosts: string[]) => "hosts_" + createHash("sha256").update([...hosts].sort().join()).digest("hex").slice(0, 10);
+/** The names policies need addresses for, each list with its firewall set and the networks a block with it applies to. */
+export function hostLists(c: Policies): { set: string; hosts: string[]; blocked: string[] }[] {
+  const used = (c.rules ?? []).filter((r) => !r.off).flatMap((r) => { const l = c.addressLists?.find((v) => v.name === r.destinationList); return l?.hosts?.length ? [{ r, hosts: l.hosts }] : []; });
+  return [...new Set(used.map((u) => hostSet(u.hosts)))].map((set) => {
+    const mine = used.filter((u) => hostSet(u.hosts) === set);
+    return { set, hosts: mine[0].hosts, blocked: [...new Set(mine.filter((u) => u.r.action === "drop").flatMap((u) => pairs(c, u.r).flatMap((p) => p.sources)))] };
+  });
+}
+export const hostsScript = (set: string, found: string[]) => `flush set inet hotelgw ${set}` + (found.length ? `; add element inet hotelgw ${set} { ${found.map((a) => a + " timeout 1h").join(", ")} }` : "");
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** On the hotel's own clock. Hours that pass midnight belong to the day they began. The same time twice is the whole day. */

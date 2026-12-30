@@ -41,7 +41,7 @@ try:
 except OSError: print("blocked")
 PY
 ip netns exec wan1 python3 /serve.py line1 25 80 81 82 443 & ip netns exec wan2 python3 /serve.py line2 25 80 81 82 443 &
-ip netns exec staff python3 /serve.py staff 443 445 9005 & ip netns exec guest python3 /serve.py guest 443 & ip netns exec phone python3 /serve.py phone 443 &
+ip netns exec staff python3 /serve.py staff 443 445 9005 & ip netns exec guest python3 /serve.py guest 443 & ip netns exec phone python3 /serve.py phone 443 447 &
 sleep 1; FAILED=0
 is() { [ "$2" = "$3" ] && echo "PASS $1: $2" || { echo "FAIL $1: got $2, want $3"; FAILED=1; }; }
 ask() { ip netns exec $1 python3 /ask.py $2 $3; }
@@ -175,6 +175,22 @@ ip -n wan1 addr add 10.99.0.10/24 dev wg0; ip -n wan1 link set wg0 up; for r in 
 is "VPN laptop reaches the staff network" "$(ask wan1 10.10.40.10 443)" "staff 10.99.0.10"
 is "VPN laptop cannot reach guests" "$(ask wan1 10.10.20.50 443)" "blocked"
 is "VPN laptop cannot reach a network not ticked" "$(ask wan1 10.30.0.50 443)" "blocked"
+is "but a policy opens one service there for it" "$(ask wan1 10.30.0.50 447)" "phone 10.99.0.10"
+
+# What security-service sees, at the place in the chain where it hands packets to the engine.
+$G nft -f - <<'NFT'
+table inet engine { chain inspect { type filter hook forward priority 10; ct mark and 0x08000000 != 0 counter; ct mark and 0x10000000 != 0 counter; }; }
+NFT
+ask wan1 10.10.40.10 443 >/dev/null
+is "nothing is handed over unless a policy asks" "$($G nft list table inet engine | grep -c 'packets 0 ')" "2"
+ask staff 10.30.0.50 447 >/dev/null
+is "a policy hands over both ways, from the first packet" "$($G nft list table inet engine | grep '0x08000000' | grep -oE 'packets [0-9]+' | awk '{print ($2 >= 6) ? "yes" : "only " $2}')" "yes"
+
+# Names in an address list. The file is what gateway.ts sends after looking them up.
+is "a name nobody has looked up blocks nothing yet" "$(ask staff 192.0.2.80 82)" "line2 203.0.113.2"
+$G nft -f /ent/names
+is "once it is known, its address is blocked" "$(ask staff 192.0.2.80 82)" "blocked"
+is "and only for the service in the policy" "$(ask staff 192.0.2.80 81)" "line2 203.0.113.2"
 
 # Line two fails: its rule goes, and the same traffic uses line one. A network kept to one line never moves.
 $G ip -4 rule flush proto 196; $G sh /ent/lines-one

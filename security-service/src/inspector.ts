@@ -132,7 +132,10 @@ export class Inspector {
     own?: () => string[];
     /** Fetches one of the hotel's lists. */
     list?: (url: string) => Promise<string>;
+    /** Whether a firewall policy has traffic between hotel networks inspected. */
+    between?: () => Promise<boolean>;
   }) {
+
     this.opener = new Opener(runner, path.join(opts.stateDir, "tls"), opts.now);
     this.countries = new Countries(countriesFile(opts.stateDir), opts.now, opts.registry ?? (async () => { throw Error("no address is set for it"); }), opts.leastBlocks);
     this.lists = new Lists(path.join(opts.stateDir, "lists"), opts.now, opts.list ?? (async () => { throw Error("lists can’t be downloaded here"); }));
@@ -183,13 +186,13 @@ export class Inspector {
   /** The gateway's networks now, with a place on the loopback interface for those whose connections are opened. */
   private async plan() {
     const { networks, wans } = networksOf(await this.readPorts());
-    return { wans, networks: networks.map((n, i) => (mayOpen(n) && this.policy.tls.networks.includes(n.id) ? { ...n, inner: innerNet(i) } : n)) };
+    return { between: await this.opts.between?.() ?? false, wans, networks: networks.map((n, i) => (mayOpen(n) && this.policy.tls.networks.includes(n.id) ? { ...n, inner: innerNet(i) } : n)) };
   }
 
   /** Makes the engine and the firewall match the policy. Runs inside serial(). */
   private async apply() {
     try {
-      ({ networks: this.networks, wans: this.wans } = await this.plan());
+      ({ networks: this.networks, wans: this.wans, between: this.between } = await this.plan());
       await this.placeDecoys();
       await this.safeSearch.apply(this.networks.some((n) => n.role === "HOTSPOT") ? this.policy.safeSearch : { search: false, youtube: "off" });
       const opens = this.networks.some((n) => n.inner);
@@ -230,7 +233,7 @@ export class Inspector {
     for (const [name, content] of Object.entries(listFiles(policy, held, lists)))
       for (const dir of [check, live]) if ((await fs.readFile(path.join(dir, name), "utf8").catch(() => null)) !== content) await fs.writeFile(path.join(dir, name), content);
     const next = {
-      "suricata.yaml": engineConfig(this.networks, policy, live, this.opts.socket ?? EVENTS_SOCKET_DEFAULT),
+      "suricata.yaml": engineConfig(this.networks, policy, live, this.opts.socket ?? EVENTS_SOCKET_DEFAULT, this.between),
       "apps.rules": appRules(policy, this.networks, lists, held),
       "threats.rules": threats,
       "files.rules": fileRules(policy, this.networks),
@@ -295,6 +298,7 @@ export class Inspector {
     this.decoys = wanted;
   }
   private decoys: { dev: string; ip: string }[] = [];
+  private between = false;
 
   /** What the firewall counted by itself since the last look. */
   private async collect() {
@@ -460,7 +464,7 @@ export class Inspector {
   private async tryOwn(own: Own) {
     const at = this.file("try");
     await fs.mkdir(at, { recursive: true });
-    await fs.writeFile(path.join(at, "suricata.yaml"), engineConfig(this.networks, this.policy, this.file("engine"), this.opts.socket ?? EVENTS_SOCKET_DEFAULT));
+    await fs.writeFile(path.join(at, "suricata.yaml"), engineConfig(this.networks, this.policy, this.file("engine"), this.opts.socket ?? EVENTS_SOCKET_DEFAULT, this.between));
     await fs.writeFile(path.join(at, "own.rules"), ownRules(own));
     const result = await this.runner.run(ENGINE, ["-T", "-c", path.join(at, "suricata.yaml"), "-S", path.join(at, "own.rules")], { timeoutMs: 60_000 });
     if (result.code !== 0) throw new Invalid(engineSays(result.stderr || text(result), own));
@@ -525,8 +529,8 @@ export class Inspector {
   /** Every 30 seconds: follow port changes, put back a removed table and refresh old rules. */
   async tick() {
     await this.serial(async () => {
-      const { networks, wans } = await this.plan();
-      const moved = JSON.stringify([networks, wans]) !== JSON.stringify([this.networks, this.wans]);
+      const { networks, wans, between } = await this.plan();
+      const moved = JSON.stringify([networks, wans, between]) !== JSON.stringify([this.networks, this.wans, this.between]);
       // systemd restarts a crashed engine five times. After that, one try every ten minutes.
       const now = this.opts.now();
       const revive = (this.opener.state === "down" || (this.status().state === "down" && !(await this.engineUp()))) && now - this.revived >= 10 * 60_000;

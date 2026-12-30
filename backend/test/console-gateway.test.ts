@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addNetwork, address, allowRefused, assign, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, SERVICE_GROUPS, serviceText, setReach, setLine, settingsOf, setVlan, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
+import { addNetwork, address, allowRefused, assign, decide, remotes, usedBy, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, SERVICE_GROUPS, serviceText, setReach, setLine, settingsOf, setVlan, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
 import { checkPlan } from "../../network-config-service/src/plan.js";
 import { defaultPortsConfig } from "../../network-config-service/src/types.js";
 
@@ -198,4 +198,25 @@ it("limits a wide policy to the services it was used for, in the same place", ()
     { name: "Everything from the front office (HTTPS)", from: "vlan30", to: "port4", action: "accept", protocol: "tcp", port: 443 },
     { name: "Everything from the front off (UDP 5353)", from: "vlan30", to: "port4", action: "accept", protocol: "udp", port: 5353 }, last]);
   expect(d.rules.every((r) => (r.name ?? "").length <= 40)).toBe(true);
+});
+
+it("names a VPN in a policy, gives its people the way there, and follows a new name", () => {
+  const d = plan(), KEY = "A".repeat(42) + "A=", KEY2 = "B".repeat(42) + "A=";
+  addNetwork(d, { kind: "LAN", name: "Cameras", on: "port4", subnet: "10.10.60.0/24" });
+  d.vpn = { port: 51821, subnet: "10.99.0.0/24", staff: [{ name: "Engineer", publicKey: KEY, address: "10.99.0.2", access: ["port5"] }], sites: [{ name: "Sister hotel", publicKey: KEY2, networks: ["172.20.0.0/24"], access: ["port5"] }] };
+  d.rules.push({ name: "Repairs", from: "vpn:Engineer", to: "port4", protocol: "tcp", port: 22, action: "accept" });
+  expect(checkPlan(d as never)).toEqual([]);
+  expect(remotes(d).map((r) => r.id)).toEqual(["vpn", "vpn:Engineer", "vpn:Sister hotel"]);
+  expect(portableProfile(d, 0, { privateKey: "p", gatewayKey: "g" }, "vpn.example.com")).toContain("AllowedIPs = 10.10.40.0/24, 10.10.60.0/24");
+  const ask = (from: string, to: string, port: number) => decide(d, from, to, { protocol: "tcp", port }).allow;
+  expect([ask("vpn:Engineer", "port4", 22), ask("vpn:Engineer", "port4", 80), ask("vpn:Engineer", "port5", 80)]).toEqual([true, false, true]);
+  // Staff outside only call in. A linked hotel is open both ways.
+  expect([ask("port5", "vpn:Engineer", 80), ask("port5", "vpn:Sister hotel", 80)]).toEqual([false, true]);
+  rename(d, "vpn:Engineer", "vpn:Repairs desk"); d.vpn.staff[0].name = "Repairs desk";
+  expect(usedBy(d, "vpn:Repairs desk")).toEqual(["Policy “Repairs”"]);
+  expect(nameOf(d, d.rules[0].from)).toBe("Repairs desk");
+  // Everyone outside is one side too.
+  d.rules[0].from = "vpn";
+  expect(ask("vpn:Repairs desk", "port4", 22)).toBe(true);
+  expect(checkPlan(d as never)).toEqual([]);
 });

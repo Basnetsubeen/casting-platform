@@ -6,15 +6,16 @@ import { DONE_MARK } from "./nft.js";
 export const ENGINE_DIR_DEFAULT = "/var/lib/security-service/engine";
 export const EVENTS_SOCKET_DEFAULT = "/run/security-engine/events.sock";
 
-/** Settings for the inspection engine (Suricata). Only alerts and counters leave it, never content. The name a device looked up comes along only while threats are checked (dns-watch.ts). */
-export function engineConfig(networks: Network[], policy: Policy, dir = ENGINE_DIR_DEFAULT, socket = EVENTS_SOCKET_DEFAULT): string {
+/** `between` is set while a policy has traffic between hotel networks inspected: most signatures only look at what comes from outside, so then every network counts as outside too.
+ * Settings for the inspection engine (Suricata). Only alerts and counters leave it, never content. The name a device looked up comes along only while threats are checked (dns-watch.ts). */
+export function engineConfig(networks: Network[], policy: Policy, dir = ENGINE_DIR_DEFAULT, socket = EVENTS_SOCKET_DEFAULT, between = false): string {
   const pass = policy.onFailure === "continue", opens = networks.some((n) => n.inner);
   return `%YAML 1.1
 ---
 vars:
   address-groups:
     HOME_NET: "[${[...networks.map((n) => n.subnet), ...(opens ? [INNER_NET] : [])].join(",")}]"
-    EXTERNAL_NET: "!$HOME_NET"
+    EXTERNAL_NET: "${between ? "any" : "!$HOME_NET"}"
     HTTP_SERVERS: "$HOME_NET"
     SMTP_SERVERS: "$HOME_NET"
     SQL_SERVERS: "$HOME_NET"

@@ -1,4 +1,4 @@
-import { gatewayOf, INNER_NET, INNER_PORT, OPENED_MARK, OPENER_PORT, PRIVATE, TLS_PORTS } from "./address.js";
+import { gatewayOf, INNER_NET, INNER_PORT, OPENED_MARK, OPENER_PORT, POLICY_MARK, PRIVATE, TLS_PORTS } from "./address.js";
 import { approvable, holdable } from "./holds.js";
 import type { Network } from "./networks.js";
 import { inspects, type Policy } from "./policy.js";
@@ -155,6 +155,7 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
         `    iifname != "lo" accept`,
         `    ip saddr != ${INNER_NET} ip daddr != ${INNER_NET} accept`,
         `    ct mark and ${DONE_MARK} != 0 accept`,
+        `    ct mark and ${POLICY_MARK.skip} != 0 accept`,
         `    tcp dport ${INNER_PORT} ${queue}`,
         `    tcp sport ${INNER_PORT} ${queue}`,
         "  }",
@@ -163,7 +164,8 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
         `    iifname "lo" meta mark and ${DONE_MARK} != 0 ct mark set ct mark or ${DONE_MARK}`,
         "  }",
       );
-    lines.push("  chain inspect {", "    type filter hook forward priority 10; policy accept;");
+    // A policy that trusts what it lets through comes before everything the engine or an allow list would stop.
+    lines.push("  chain inspect {", "    type filter hook forward priority 10; policy accept;", `    ct mark and ${POLICY_MARK.skip} != 0 accept`);
     if (opened.length) {
       const from = `iifname ${quoted(opened.map((n) => n.id))} oifname ${outside}`;
       // QUIC can't be opened. Browsers use ordinary HTTPS at once when it is refused.
@@ -181,6 +183,7 @@ export function nftRuleset({ networks, wans, queues, policy, isolated, blocked =
       `    ct mark and ${DONE_MARK} != 0 accept`,
       `    iifname ${inside} oifname ${outside} ${queue}`,
       `    iifname ${outside} oifname ${inside} ${queue}`,
+      `    ct mark and ${POLICY_MARK.inspect} != 0 ${queue}`,
       "  }",
       // Guests look names up at the gateway itself, so those never reach the forward hook.
       "  chain names {",

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Copy, Plus } from "lucide-react";
 import { api } from "../../lib/api";
-import { bytes, lines, nameOf, networksOf, TUNNEL_WHY, tunnelSheet, type Tunnel } from "../../lib/gateway";
+import { bytes, lines, nameOf, networksOf, TUNNEL_WHY, usedBy, tunnelSheet, type Tunnel } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, List, Open, Panel, Table, Text, useEditing } from "../gateway/kit";
@@ -33,7 +33,7 @@ export default function Tunnels() {
       {all.map((v, k) => <tr key={v.id} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New link"}</Open></td><td className="mono">{v.remote ?? "They connect to us"}</td><td className="mono">{v.networks.join(", ") || "—"}</td>
         <td style={{ whiteSpace: "normal" }}>{v.access.map((id) => nameOf(d, id)).join(", ") || "Nothing yet"}</td><td style={{ whiteSpace: "normal" }}>{status(v)}</td><td>{traffic(v)}</td></tr>)}
     </Table>
-    {t && <Editor title={t.name || "New link"} edit={edit} onRemove={() => update((x) => { x.tunnels!.splice(edit.key!, 1); if (!x.tunnels!.length) delete x.tunnels; })}>
+    {t && <Editor title={t.name || "New link"} edit={edit} blocked={usedBy(d, "ipsec" + t.id)} onRemove={() => update((x) => { x.tunnels!.splice(edit.key!, 1); if (!x.tunnels!.length) delete x.tunnels; })}>
       <Text label="Name" wide value={t.name} placeholder="Head office" onChange={(v) => set((o) => { o.name = v; })} />
       <Text label="Their address" wide mono value={t.remote ?? ""} placeholder="vpn.example.com" hint="Leave empty when their address changes. They then connect to this hotel, and need an ID." onChange={(v) => set((o) => { if (v.trim()) o.remote = v.trim().toLowerCase(); else delete o.remote; })} />
       <Text label="Their ID" mono value={t.theirId ?? ""} placeholder={t.remote ?? "office.example.com"} hint="Usually their address." onChange={(v) => set((o) => { if (v.trim()) o.theirId = v.trim(); else delete o.theirId; })} />

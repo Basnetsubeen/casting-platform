@@ -73,7 +73,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   const before = nets(was), after = nets(now), out: string[] = [];
   const place = (n: Net) => " (" + (n.vlan === undefined ? "port " + n.port.slice(4) : "VLAN " + n.vlan) + ", " + n.settings.subnet + ")";
   const lines = now.ports.filter((p) => p.role === "WAN");
-  const named = (id: string) => after.find((n) => n.id === id)?.name ?? before.find((n) => n.id === id)?.name ?? (id.startsWith("zone:") ? id.slice(5) : lines.find((p) => p.interfaceName === id || p.portId === id) ? "internet" : id);
+  const named = (id: string) => after.find((n) => n.id === id)?.name ?? before.find((n) => n.id === id)?.name ?? (id.startsWith("zone:") ? id.slice(5) : id === "vpn" ? "everyone on the VPN" : id.startsWith("vpn:") ? id.slice(4) : id.startsWith("ipsec") ? [...(now.tunnels ?? []), ...(was.tunnels ?? [])].find((t) => "ipsec" + t.id === id)?.name ?? id : lines.find((p) => p.interfaceName === id || p.portId === id) ? "internet" : id);
   const ports = (v: { tcp?: string[]; udp?: string[]; ping?: boolean }) => [...(v.tcp ?? []).map((p) => "TCP " + p), ...(v.udp ?? []).map((p) => "UDP " + p), ...(v.ping ? ["ping"] : [])];
   // The gateway doesn't know the hotel's time zone, so the end says which clock it means.
   const ends = (v: { when?: string; until?: number }) => (v.when ? ", " + v.when + " only" : "") + (v.until ? ", until " + new Date(v.until).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
@@ -100,8 +100,8 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
     ...listed("zone", "zones", was.zones, now.zones, (z) => quoted(z.name), (z) => ": " + list(z.networks.map(named))),
     ...listed("service group", "service groups", was.services, now.services, (s) => quoted(s.name), (s) => ": " + list(ports(s))),
     ...listed("hours", "hours", was.schedules, now.schedules, (s) => quoted(s.name), (s) => ": " + (s.days.length === 7 ? "every day" : [...s.days].sort().map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ")) + (s.from === s.to ? ", all day" : " " + s.from + "–" + s.to)),
-    ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r) + ends(r) + (r.log ? ", lists what it matches" : ""))),
-    ...listed("address list", "address lists", was.addressLists, now.addressLists, (l) => quoted(l.name), (l) => ": " + list(l.entries)),
+    ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r) + ends(r) + (r.log ? ", lists what it matches" : "") + (r.protection === "inspect" ? ", inspected" : r.protection ? ", not inspected" : ""))),
+    ...listed("address list", "address lists", was.addressLists, now.addressLists, (l) => quoted(l.name), (l) => ": " + list([...l.entries, ...(l.hosts ?? [])])),
     ...listed("source address", "source addresses", was.nat, now.nat, (n) => quoted(n.name), (n) => ": " + named(n.from) + " leaves as " + n.address),
     ...listed("one-to-one address", "one-to-one addresses", was.mappings, now.mappings, (m) => quoted(m.name), (m) => {
       const open = ports(m);

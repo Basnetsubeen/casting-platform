@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { lineName, lines, groupText, listOf, networksOf, SERVICE_GROUPS, SERVICES, serviceName, type Net, type Plan, type Rule, type Service, type ServiceGroup } from "../../lib/gateway";
+import { lineName, lines, groupText, listOf, networksOf, remotes, SERVICE_GROUPS, SERVICES, serviceName, type Net, type Plan, type Rule, type Service, type ServiceGroup } from "../../lib/gateway";
 import Drawer from "../Drawer";
 import { useGateway } from "./GatewayProvider";
 
@@ -75,7 +75,9 @@ export function Ends({ value, onChange }: { value?: number; onChange: (v?: numbe
 export const zoneOptions = (d: Plan, keep: (n: Net) => boolean = () => true): [string, string][] => (d.zones ?? []).filter((z) => z.name && z.networks.length && z.networks.every((id) => networksOf(d).some((n) => n.id === id && keep(n)))).map((z) => ["zone:" + z.name, "Zone: " + z.name]);
 export const netOptions = (d: Plan, keep: (n: Net) => boolean = () => true): [string, string][] => networksOf(d).filter(keep).map((n) => [n.id, n.name + ", " + n.subnet]);
 export const lineOptions = (d: Plan): [string, string][] => lines(d).map((p) => [p.portId, lineName(p)]);
-export const listOptions = (d: Plan): [string, string][] => (d.addressLists ?? []).filter((l) => l.name).map((l) => [l.name, l.name]);
+export const remoteOptions = (d: Plan, keep: (id: string) => boolean = () => true): [string, string][] => remotes(d).filter((r) => keep(r.id)).map((r) => [r.id, (r.id === "vpn" ? "" : r.id.startsWith("vpn") ? "VPN: " : "IPsec: ") + r.name]);
+/** Lists with names only fit where traffic goes to the internet. */
+export const listOptions = (d: Plan, names = false): [string, string][] => (d.addressLists ?? []).filter((l) => l.name && (names || !l.hosts?.length)).map((l) => [l.name, l.name]);
 
 /** What is open in the side panel, and the plan from before it opened. */
 export function useEditing<K>() {
