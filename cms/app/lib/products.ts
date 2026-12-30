@@ -81,6 +81,7 @@ export const PRODUCTS: Product[] = [
     groups: [
       { pages: [
         { id: "", label: "Overview", note: "Rooms, in-room iPads and guest requests.", perm: [GUESTS, SEE, CONTENT] },
+        { id: "troubleshoot", label: "Guest troubleshooting", note: "Trace Wi-Fi, casting, IPTV and room controls for the current stay.", perm: "system.view", words: "troubleshooting centre root cause diagnosis failures recovery timeline" },
         { id: "board", label: "Room board", note: "Every room at a glance: guests, TVs, casting, orders and requests.", perm: "system.view", words: "grid status live occupancy" },
         { id: "ready", label: "Ready for guests", note: "What the next guest would find in every empty room.", perm: SEE, words: "turnover checkout check-out arrival prepare vacant clean room readiness next guest" },
         { id: "floors", label: "Rooms by floor", note: "Every device in every room.", perm: SEE, words: "tree" },

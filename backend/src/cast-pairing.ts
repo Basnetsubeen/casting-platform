@@ -152,7 +152,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
     const expiresAt = new Date(Date.now() + options.sessionTtlMinutes * 60_000);
     // In a meeting room the session follows the event, which can still run late. The phone's own token has the usual limit.
     await db.castSession.create({ data: { ...binding, receiver: room.chromecastIp, guestDeviceId, guestSessionId, roomId: room.id, stayId: room.stayId, expiresAt: gate ? gate.until : expiresAt } });
-    app.experience?.begin("cast",guestSessionId,undefined,roomNumber);
+    app.experience?.begin("cast",guestSessionId,undefined,roomNumber,undefined,room.stayId);
     try {
       // The proxy registration is a stateless readiness check. The two
       // attempts share one deadline and the same session and stay checks.
@@ -202,7 +202,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       sid: guestSessionId, gdid: guestDeviceId, roomNumber, scope: "cast:proxy", stay: room.stayId, receiver: room.chromecastIp,
       receipt: parsed.data.discoveryReceipt,
     } satisfies GuestProxyJwtPayload, { expiresIn: options.sessionTtlMinutes * 60 });
-    app.experience?.begin("launch",guestSessionId,undefined,roomNumber);
+    app.experience?.begin("launch",guestSessionId,undefined,roomNumber,undefined,room.stayId);
     return reply.code(201).send({ message: "Pairing successful", guestSessionId, guestDeviceId,
       proxyToken, roomNumber, discoveryReceipt: parsed.data.discoveryReceipt, recovery: app.experience?.canRetry("cast"), chromecastIp: room.chromecastIp, expiresAt, websiteUrl: await hotelWebsite(db) });
   });

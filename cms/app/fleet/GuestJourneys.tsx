@@ -141,7 +141,7 @@ export function useJourneyData<T>(key: string) {
   return { data, error, fail, refresh };
 }
 
-export function GuestJourneys({ open }: { open: Open }) {
+export function GuestJourneys({ open, troubleshoot }: { open: Open; troubleshoot?: boolean }) {
   const [q, search] = useState(""),
     [service, choose] = useState("all"),
     [source, scope] = useState("all"),
@@ -434,6 +434,8 @@ export function GuestJourneys({ open }: { open: Open }) {
                       : nextSteps[e.path]}
                 </span>
                 {e.room && (
+                  <div className="fl-actions">
+                  {troubleshoot && !sample?.simulated && <a className="fl-btn" target="_blank" rel="opener" href={"/fleet/open?" + new URLSearchParams({hotel:id,room:e.room})}>Diagnose <ArrowUpRight size={14}/></a>}
                   <button
                     className="fl-link"
                     aria-label={"Devices in room " + e.room}
@@ -441,6 +443,7 @@ export function GuestJourneys({ open }: { open: Open }) {
                   >
                     Devices <ArrowUpRight size={14} />
                   </button>
+                  </div>
                 )}
               </div>
             ))}

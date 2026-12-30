@@ -20,6 +20,7 @@ import { registerProtection, registerShield } from "./shield.js";
 import { signingKey } from "./signing-key.js";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
+import { registerGuestCare } from "./alerts/guest-care.js";
 import { Experience } from "./alerts/experience.js";
 import { registerMonitor } from "./alerts/monitor.js";
 import { collect } from "./alerts/checks.js";
@@ -535,6 +536,7 @@ const monitor = registerMonitor(app, prisma, async now => { const [snapshot, wai
   channels:await diagnoseChannels(snapshot,prisma,iptvHealth,playerReports,now),
   journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
 }));
+registerGuestCare(app, prisma, experience, monitor.readings, roomDevices.observations);
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 hlsRoutes.catchUp.start(app);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });

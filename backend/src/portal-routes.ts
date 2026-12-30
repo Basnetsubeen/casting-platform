@@ -352,7 +352,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
       throw error;
     });
     if (!session) return fail("Access has ended. Please sign in again.");
-    app.experience?.begin("wifi",session.id,undefined,code.roomNumber);
+    app.experience?.begin("wifi",session.id,undefined,code.roomNumber,undefined,stayId ?? code.stayId);
     app.reconciler.kick();
     return {
       online: true, planName: plan.name, expiresAt: check.expiresAt,

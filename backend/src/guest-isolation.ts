@@ -17,7 +17,7 @@ const reasons = {
 type Reason = keyof typeof reasons;
 const prefix = "/isolation/";
 const label = (room: string) => room.replace(/[^a-zA-Z0-9 ._-]/g, "").slice(0, 48) || "Shared network";
-function address(ip: string) {
+export function receiverAddress(ip: string) {
   if (!ip.includes(":")) return ip;
   const value = `http://[${ip}]/`;
   return URL.canParse(value) ? new URL(value).hostname : ip;
@@ -52,7 +52,7 @@ export class GuestIsolation {
   async unique(room: string, ip: string) {
     const other = await this.db.room.findMany({ where: { isActive: true, roomNumber: { not: room },
       chromecastIp: ip.includes(":") ? { contains: ":" } : ip }, select: { chromecastIp: true } });
-    if (!other.some(r => address(ip) === address(r.chromecastIp))) return true;
+    if (!other.some(r => receiverAddress(ip) === receiverAddress(r.chromecastIp))) return true;
     await this.record("receiver", room);
     return false;
   }
@@ -120,7 +120,7 @@ export class GuestIsolation {
     const receivers = new Map<string, string>();
     const ambiguous = new Set<string>();
     for (const r of active) {
-      const ip = address(r.chromecastIp);
+      const ip = receiverAddress(r.chromecastIp);
       const prior = receivers.get(ip);
       if (prior) {
         ambiguous.add(ip);
@@ -168,7 +168,7 @@ export class GuestIsolation {
       const r = byId.get(s.roomId);
       const assigned = s.wifiSessionId ? live.get(s.wifiSessionId) : "";
       if (!r || r.stayId !== s.stayId || (s.receiver && s.receiver !== r.chromecastIp) ||
-          ambiguous.has(address(r.chromecastIp)) || assigned === undefined ||
+          ambiguous.has(receiverAddress(r.chromecastIp)) || assigned === undefined ||
           (!r.meeting && assigned && assigned !== r.roomNumber)) {
         ended.push(s.id);
         if (r && assigned !== undefined) report("session", r.roomNumber);

@@ -24,7 +24,7 @@ function Connect() {
         setName(hotel);
         // The hotel notices within a few seconds. Waiting here means its pages open filled in.
         await api(token, `/api/fleet/remote/${session}/api/auth/me`);
-        if (on) enterRemote({ id: session, hotel, hotelId });
+        if (on) enterRemote({ id: session, hotel, hotelId }, new URLSearchParams(window.location.search).get("room"));
       } catch (e) { if (on) setError((e as Error).message); }
     })();
     return () => { on = false; };

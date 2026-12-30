@@ -7,10 +7,10 @@ export const remote: Remote | null = (() => {
 /** On a hub "/" leads to /fleet. This cookie lets it lead to the hotel's first page instead (next.config.js). */
 const REMOTE_COOKIE = "cx-remote";
 export const isHubTab = () => !remote && document.cookie.split("; ").includes(REMOTE_COOKIE + "=1");
-export function enterRemote(r: Remote) {
+export function enterRemote(r: Remote, room?: string | null) {
   sessionStorage.setItem(REMOTE_KEY, JSON.stringify(r));
   document.cookie = REMOTE_COOKIE + "=1; path=/; SameSite=Strict";
-  window.location.replace("/");
+  window.location.replace(room && room.length <= 128 ? "/rooms/troubleshoot?room=" + encodeURIComponent(room) : "/");
 }
 export const hub = process.env.NEXT_PUBLIC_BACKEND_URL?.trim().replace(/\/$/, "") || "/casting-api";
 export function leaveRemote(token: string | null, to = "/fleet") {

@@ -281,7 +281,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, currency
                 return reply.badRequest("Channel unavailable.");
               }
             }
-            if (!await controls.send(room.roomNumber, command)) return reply.conflict("Control unavailable in this room.");
+            if (!await controls.send(room.roomNumber, command, room.stayId)) return reply.conflict("Control unavailable in this room.");
         }
         return { ok: true };
       });

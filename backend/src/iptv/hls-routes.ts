@@ -118,7 +118,7 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     const trace = JSON.stringify([channel.id,req.ip,traceId]);
     if (traceId) {
       // Never take a room from the request body, query or network address.
-      app.experience!.begin("iptv",trace,undefined,tv?.room.isActive ? tv.room.roomNumber : null);
+      app.experience!.begin("iptv",trace,undefined,tv?.room.isActive ? tv.room.roomNumber : null,undefined,tv?.room.stayId);
     }
     const start = () => hls.start({ id: channel.id, kind: channel.kind }, plan.order, plan.aac, settings, plan.convert, plan.tracks);
     let result = await start();

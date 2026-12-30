@@ -42,7 +42,8 @@ const paths = {
 } as const;
 type Path = keyof typeof paths;
 type Operation = Exclude<Path, "launch">;
-type Evidence = { room?: string; retried?: boolean };
+export type RoomEvent = {path:Path; at:number; ms:number; slow:boolean; retried:boolean; result:"pending"|"ok"|"failed"|"timeout"|"missing"};
+type Evidence = { scope?:string; room?: string; retried?: boolean };
 type Point = Evidence & {
   at: number;
   result: "ok" | "failed" | "missing" | "timeout" | "restored" | "retryFailed";
@@ -51,6 +52,7 @@ type Point = Evidence & {
 type Pending = Evidence & {
   at: number;
   checked?: boolean;
+  retryAt?: number;
   recheck?: () => Promise<boolean>;
   matches?: (state: string, attributes: Record<string, unknown>) => boolean;
 };
@@ -80,7 +82,7 @@ class Track {
       if (this.retryFailures>1) this.retryAfter=Math.min(this.retryAfter,at+30000);
       this.retryFailures=0;
     }
-    this.points[this.cursor] = { at, result, ms, room: evidence?.room, retried: evidence?.retried };
+    this.points[this.cursor] = { at, result, ms, scope:evidence?.scope, room: evidence?.room, retried: evidence?.retried };
     this.cursor = (this.cursor + 1) % 12000;
     // Count outcomes at completion. Replaying the rolling window on each
     // heartbeat would inflate the totals. Retry attempts are not journeys.
@@ -143,6 +145,35 @@ export class Experience {
       events: sample.events.map((e) => ({ ...e, room: e.room ? (labels.get(e.room) ?? null) : null })),
     };
   }
+  // Resolve only current stays. Neither receipt IDs nor stay identifiers leave this process.
+  evidence(rooms: { roomNumber: string; stayId: string }[]) {
+    const now = this.clock();
+    const labels = new Map(rooms.map(r => [this.key(JSON.stringify([r.roomNumber,r.stayId])),r.roomNumber]));
+    const events = new Map<string, RoomEvent[]>();
+    for (const [path, track] of this.tracks) {
+      const add = (p: Evidence & {at:number}, result:RoomEvent["result"], ms:number) => {
+        if (!p.scope || p.at <= now-windowMs || p.at > now) return;
+        const number=labels.get(p.scope);
+        if (!number) return;
+        const rows=events.get(number) ?? [];
+        rows.push({path, at:p.at, result, ms, slow:result==="ok" && ms>=track.slowLimit, retried:!!p.retried});
+        events.set(number,rows);
+      };
+      // Iterate the ring oldest first so simultaneous completions retain their order.
+      for (let i=0; i<track.points.length; i++) {
+        const p=track.points[(track.cursor+i)%track.points.length];
+        if (p.result!=="retryFailed" && p.result!=="restored") add(p,p.result,p.ms);
+      }
+      for (const p of track.pending.values()) {
+        const age=now-p.at;
+        const limit=paths[path][2]*1000;
+        if (age>limit) add({...p, at:p.at+limit},"timeout",limit);
+        else add(p,"pending",age);
+      }
+    }
+    for (const rows of events.values()) rows.reverse().sort((a,b)=>b.at-a.at);
+    return events;
+  }
   canRetry(id?: Operation) {
     if (!this.allowed()) return false;
     const track=id && this.tracks.get(id);
@@ -152,7 +183,7 @@ export class Experience {
     const entry = this.tracks.get(id)?.pending.get(this.key(key));
     if (entry) entry.retried = true;
   }
-  begin(id: Path, key: string, matches?: Pending["matches"], room?: string | null, recheck?:Pending["recheck"]) {
+  begin(id: Path, key: string, matches?: Pending["matches"], room?: string | null, recheck?:Pending["recheck"], stayId?:string|null) {
     const track = this.tracks.get(id);
     if (!track) return;
     const digest = this.key(key),
@@ -167,7 +198,8 @@ export class Experience {
       track.record(at, at-old.at>paths[id][2]*1000?"timeout":"missing", 0, old);
       track.pending.delete(prior);
     }
-    track.pending.set(digest, { at, matches, recheck, room: room ? this.key(room) : undefined });
+    track.pending.set(digest, { at, matches, recheck,
+      scope:room && stayId ? this.key(JSON.stringify([room,stayId])) : undefined, room: room ? this.key(room) : undefined });
   }
   finish(id: Path, key: string, ok = true) {
     const track = this.tracks.get(id);
@@ -223,23 +255,28 @@ export class Experience {
       const items=[];
       for (const [key,p] of this.tracks.get(id)!.pending) {
         if(now-p.at<(this.profile==="early-"+id?10000:15000)) break;
-        if(p.checked || p.retried || now-p.at>paths[id][2]*1000-4000 || (id==="room" && !p.recheck)) continue;
+        if((p.checked && (!p.retryAt || now<p.retryAt)) || p.retried || now-p.at>paths[id][2]*1000-4000 || (id==="room" && !p.recheck)) continue;
         items.push({key,p});
-        if(id==="room" && items.length===8) break;
       }
-      return items;
+      // First checks take priority. Allow one final check after a transient
+      // failure, only while the original operation is still pending.
+      return id==="room" ? items.sort((a,b)=>Number(!!a.p.checked)-Number(!!b.p.checked)).slice(0,8) : items;
     };
     const wifi=due("wifi"),room=due("room");
     await Promise.all([
       syncWifi && wifi.length && this.retry("wifi",async()=>{
-        for(const {p} of wifi) p.checked=true;
+        for(const {p} of wifi) {
+          p.retryAt=p.checked ? undefined : now+30000;
+          p.checked=true;
+        }
         return syncWifi();
       }),
       room.length && this.retry("room",async()=>{
         const results=await Promise.all(room.map(async({key,p})=>{
           if(this.tracks.get("room")!.pending.get(key)!==p)return true;
+          p.retryAt=p.checked ? undefined : now+30000;
           p.checked=true;
-          return p.recheck!();
+          try { return await p.recheck!(); } catch { return false; }
         }));
         return results.every(Boolean);
       })
