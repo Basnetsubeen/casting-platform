@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactN
 import { QRCodeSVG } from "qrcode.react";
 import { isBack } from "../utils/mediaUrl";
 import { TileFrame, type TileViewProps } from "../components/TileFrame";
+import { Bill } from "./Bill";
 import type { RoomCommand, RoomState } from "./roomTv";
 import { SetupTvView } from "./SetupTvView";
 import { useRemoteRows } from "./useRemoteRows";
@@ -96,13 +97,14 @@ export function GuestServicesView(p: TileViewProps) {
   return <Screen key={room.state?.stay ?? ""} {...p} {...room} />;
 }
 
-function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & ReturnType<typeof useRoomState>) {
+function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewProps & ReturnType<typeof useRoomState>) {
   const call = state?.wakeUp && (state.wakeUp.state === "upcoming" || state.wakeUp.state === "ringing") ? state.wakeUp : null;
   const callAt = call ? new Date(call.snoozedUntil ?? call.at) : null;
   const [setup, setSetup] = useState(false);
   const [confirm, setConfirm] = useState<{ id: string; title: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [thanked, setThanked] = useState(false);
+  const [bill, setBill] = useState<"closed" | "open" | "asking">("closed");
   const [hour, setHour] = useState(callAt?.getHours() ?? 7);
   const [minute, setMinute] = useState(callAt?.getMinutes() ?? 0);
   const root = useRef<HTMLDivElement>(null);
@@ -118,7 +120,10 @@ function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & Ret
     else onOk?.();
   };
 
-  useRemoteRows(root, () => { if (!confirm) return false; setConfirm(null); return true; }, () => setError(null));
+  useRemoteRows(root, () => {
+    if (confirm) setConfirm(null); else if (bill !== "closed") setBill(bill === "asking" ? "open" : "closed"); else return false;
+    return true;
+  }, () => setError(null));
 
   if (setup) return <SetupTvView onDone={() => setSetup(false)} onCancel={() => setSetup(false)} />;
 
@@ -134,6 +139,9 @@ function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & Ret
     body = <p className="gs-copy" role="status">Loading…</p>;
   } else if (!state.occupied) {
     body = <p className="gs-copy">Guest services open when you check in.</p>;
+  } else if (bill !== "closed") {
+    body = <Bill asking={bill === "asking"} setAsking={(v) => setBill(v ? "asking" : "open")} onClose={() => setBill("closed")} refresh={refresh}
+      leaving={state.checkOut && !["refused", "unsent"].includes(state.checkOut.state) ? state.checkOut.text : null} />;
   } else if (confirm) {
     body = (
       <div className="gs-confirm">
@@ -150,6 +158,14 @@ function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & Ret
     const requests = [...state.requests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     body = (
       <>
+        {state.bill && state.bill !== "off" && (
+          <section className="gs-section" aria-label="Your bill">
+            <h2 className="gs-heading">Your bill</h2>
+            {state.checkOut && <p className="gs-copy" role="status">{state.checkOut.text}</p>}
+            <div className="gs-row"><button type="button" className="gs-button" data-row="bill" onClick={() => setBill("open")}>See your bill</button>
+              {state.bill === "checkout" && <p className="gs-note">You can check out here on your last day.</p>}</div>
+          </section>
+        )}
         {state.wifi && <OwnWifi name={state.wifi.name} password={state.wifi.key} />}
         <section className="gs-section" aria-label="Requests">
           <h2 className="gs-heading">Requests</h2>

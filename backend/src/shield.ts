@@ -48,7 +48,7 @@ export const DEVICE_ROUTES = new Set([
   "GET /api/rooms/:roomNumber/pairing-code", "GET /api/rooms/:roomNumber/meeting", "GET /api/rooms/:roomNumber/guest-experience", "POST /api/pair",
   "GET /api/sessions/:guestSessionId", "GET /api/sessions/:guestSessionId/authorize-proxy", "POST /api/sessions/:guestSessionId/end",
   "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
-  "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch",
+  "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "GET /api/tv/room/bill", "POST /api/tv/room/check-out", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch",
   "GET /api/tv/films", "POST /api/tv/films/:id/watch", "PUT /api/tv/films/:id/position", "GET /api/tv/films/stream/:ticket",
   "GET /api/iptv/signal/:id", "GET /api/iptv/channels", "GET /api/iptv/guide", "GET /api/iptv/hls/channels", "GET /api/iptv/hls/guide", "GET /api/iptv/hls/earlier",
   "POST /api/iptv/watch", "POST /api/iptv/unlock", "POST /api/iptv/playback", "GET /live/:ticket/:file", "GET /media/files/:id",

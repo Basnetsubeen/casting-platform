@@ -361,7 +361,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
           <div>
             <h3>{o.lines.map((l) => (l.qty > 1 ? l.qty + " × " : "") + l.name).join(", ")}</h3>
             <p>
-              {ORDER_STATE[o.state]}
+              {o.minibar ? "On your room bill" : ORDER_STATE[o.state]}
               {["NEW", "PREPARING"].includes(o.state) && ", ready about " + timeLabel(o.dueAt)}. {money(o.totalCents, o.currency)}
               {o.state === "CANCELLED" ? ", not charged." : " on the room bill."}
             </p>

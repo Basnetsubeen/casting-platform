@@ -28,6 +28,15 @@ function FlightRow({ f }: { f: Flight }) {
   );
 }
 
+/** "America/New_York" is "New York". A TV that doesn't know a zone leaves it out. */
+function WorldClock({ zones, now }: { zones: string[]; now: number }) {
+  const rows = zones.flatMap((timeZone) => {
+    try { return [{ city: timeZone.split("/").pop()!.replace(/_/g, " "), time: new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone }).format(now), day: new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone }).format(now) }]; }
+    catch { return []; }
+  });
+  return rows.length ? <section aria-label="World clock"><ul className="tv-wx-days">{rows.map((r) => <li key={r.city}><strong>{r.city}</strong><span>{r.time}</span><span className="tv-sub-meta">{r.day}</span></li>)}</ul></section> : null;
+}
+
 export function WeatherView(p: TileViewProps & { info: LocalInfo | null }) {
   const [dir, setDir] = useState<"departures" | "arrivals">("departures");
   // Re-check data age every 30 s even when no new data arrives.
@@ -63,6 +72,8 @@ export function WeatherView(p: TileViewProps & { info: LocalInfo | null }) {
           <p className="tv-sub-empty">Weather isn't available right now.</p>
         )}
       </section>
+
+      <WorldClock zones={info?.clocks ?? []} now={now} />
 
       {info?.airport && (
         <section className="tv-fl" aria-label="Flights">

@@ -16,10 +16,13 @@ type Settings = {
   airportIata: string | null;
   airport: Airport | null;
   flightsVia: Via;
+  clocks: string[];
   weatherKeySet: boolean;
   flightsKeySet: boolean;
 };
 
+const ZONES = Intl.supportedValuesOf("timeZone").filter((z) => z.includes("/"));
+const city = (z: string) => z.split("/").pop()!.replace(/_/g, " ");
 const num = (s: string) => (s.trim() === "" ? null : Number(s));
 
 /** System → Hotel settings → Location, time and weather. Keys are write-only: the backend only says whether one is set. */
@@ -31,6 +34,7 @@ export default function LocalInfoPanel() {
   const [units, setUnits] = useState<Units>("celsius");
   const [iata, setIata] = useState("");
   const [via, setVia] = useState<Via>("rapidapi");
+  const [clocks, setClocks] = useState<string[]>([]);
   const [flightsKey, setFlightsKey] = useState("");
   const [weatherKey, setWeatherKey] = useState("");
   const [nearby, setNearby] = useState<Airport[] | null>(null);
@@ -44,6 +48,7 @@ export default function LocalInfoPanel() {
     setUnits(s.units);
     setIata(s.airportIata ?? "");
     setVia(s.flightsVia);
+    setClocks(s.clocks ?? []);
     setFlightsKey("");
     setWeatherKey("");
   };
@@ -82,6 +87,7 @@ export default function LocalInfoPanel() {
         units,
         airportIata: iata.trim() || null,
         flightsVia: via,
+        clocks,
         ...(flightsKey.trim() && { flightsKey: flightsKey.trim() }),
         ...(weatherKey.trim() && { weatherKey: weatherKey.trim() }),
         ...(clear && { [clear]: null }),
@@ -99,7 +105,7 @@ export default function LocalInfoPanel() {
   if (!saved) return <p style={{ color: "var(--muted)" }}>{msg?.text ?? "Loading…"}</p>;
   const dirty =
     lat !== (saved.latitude?.toString() ?? "") || lon !== (saved.longitude?.toString() ?? "") || units !== saved.units ||
-    iata.trim().toUpperCase() !== (saved.airportIata ?? "") || via !== saved.flightsVia || Boolean(flightsKey.trim() || weatherKey.trim());
+    iata.trim().toUpperCase() !== (saved.airportIata ?? "") || via !== saved.flightsVia || clocks.join() !== (saved.clocks ?? []).join() || Boolean(flightsKey.trim() || weatherKey.trim());
 
   return (
     <div style={{ maxWidth: 1200, display: "grid", gap: 20 }}>
@@ -150,6 +156,14 @@ export default function LocalInfoPanel() {
             ))}
           </fieldset>
         )}
+      </section>
+
+      <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
+        <h2 className="panel-title">World clock</h2>
+        <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>The time in up to six cities, on the same TV screen as the weather.</p>
+        {clocks.length > 0 && <div className="cx-buttons">{clocks.map((z) => <button key={z} type="button" className="btn btn-sm" aria-label={`Remove ${city(z)}`} onClick={() => setClocks(clocks.filter((c) => c !== z))}>{city(z)} ×</button>)}</div>}
+        <label className="field"><span>Add a city</span><select className="input" value="" disabled={clocks.length >= 6} onChange={(e) => setClocks([...clocks, e.target.value])}>
+          <option value="">Choose a city</option>{ZONES.filter((z) => !clocks.includes(z)).map((z) => <option key={z} value={z}>{city(z)} ({z.split("/")[0]})</option>)}</select></label>
       </section>
 
       <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>

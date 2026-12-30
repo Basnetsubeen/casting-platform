@@ -26,6 +26,17 @@ it("orders what was chosen at the price shown", async () => {
   expect(sent).toHaveBeenCalledWith({ type: "order", lines: [{ id: "a", qty: 1 }, { id: "b", qty: 2 }], totalCents: 7200 });
 });
 
+it("puts what was taken from the minibar on the bill, without a kitchen", async () => {
+  view(); cleanup();
+  const menu = (tile.items as { minibar?: boolean; ordering: boolean }[])[0];
+  Object.assign(menu, { minibar: true, ordering: false });
+  view();
+  await press(/Toast/); await press(/Review/); await press(/^Put \$16/);
+  expect(sent).toHaveBeenCalledWith({ type: "order", lines: [{ id: "a", qty: 1 }], totalCents: 1600 });
+  expect(screen.getByText(/refill the minibar/)).toBeTruthy();
+  Object.assign(menu, { minibar: undefined, ordering: true });
+});
+
 it("cancels only on a second press, since OK is often pressed twice", async () => {
   state.orders = [{ id: "o", number: 4, lines: [{ name: "Toast", qty: 1 }], totalCents: 1600, currency: "USD", state: "NEW", createdAt: "2026-12-24T01:00:00Z", dueAt: "2026-12-24T01:30:00Z" }];
   view();

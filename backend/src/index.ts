@@ -33,6 +33,7 @@ import { observe, JourneyMeter } from "./alerts/quality.js";
 import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
+import { registerAssets } from "./assets.js";
 import { registerKnownDevices } from "./known-devices.js";
 import { gatewayOrder, registerNetworkRoutes } from "./network-routes.js";
 import { registerChangeWatch, type ChangeHands, type GuestReport } from "./change-watch.js";
@@ -71,7 +72,9 @@ import { registerMeetingCasting } from "./meeting-casting.js";
 import { registerEmergency } from "./emergency.js";
 import { registerScreens, showMedia } from "./screens.js";
 import { registerGuestMessages } from "./guest-services/messages.js";
+import { registerBill } from "./guest-services/bill.js";
 import { registerOrders } from "./guest-services/orders.js";
+import { registerStayMessages } from "./guest-services/stay-messages.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
 import { registerConnectivity } from "./connectivity.js";
@@ -433,6 +436,7 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 
 registerNetworkRoutes(app, networkConfigSocketPath);
 registerKnownDevices(app, prisma);
+const assets = registerAssets(app, prisma);
 registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 const deviceManagerCall = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
 // Every casting test passes here, so a failed one is looked after whoever started it.
@@ -475,16 +479,18 @@ registerScreens(app, prisma);
 registerEmergency(app, prisma);
 registerMeetings(app, prisma, async () => ((await askGateway("/lines")) as { lines: { tests: { down: number | null }[] }[] }).lines, undefined, () => meetingRooms.sync());
 const currency = async () => (await portalSettings(app)).currency;
-const roomDevices = registerTablets(app, prisma, currency);
-registerTvPairing(app, prisma);
-registerTvRoom(app, prisma, currency, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null));
-registerGuestStaffRoutes(app, prisma);
-registerGuestMessages(app, prisma);
 const money = async () => {
   const [{ adapter }, code] = await Promise.all([app.pmsStore.settings(), currency()]);
   return { currency: code, posts: adapter === "fias" || adapter === "ohip" };
 };
+const roomDevices = registerTablets(app, prisma, money);
+registerTvPairing(app, prisma);
+registerTvRoom(app, prisma, money, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null));
+registerGuestStaffRoutes(app, prisma);
+registerGuestMessages(app, prisma);
 registerOrders(app, prisma, money);
+registerBill(app, prisma, currency);
+registerStayMessages(app, prisma);
 
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });
@@ -556,7 +562,7 @@ const review = registerReview(app, [
     const [named, devices] = await Promise.all([prisma.knownDevice.findMany(), callDevices("GET", "devices").then(({ body }) => (Array.isArray(body) ? body as { mac?: string; name: string }[] : []), () => [])]);
     return new Map([...devices.flatMap((d) => (d.mac ? [[d.mac.toLowerCase(), d.name] as const] : [])), ...named.map((d) => [d.mac.toLowerCase(), d.name] as const)]);
   }),
-  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review,
+  signIns.review(), castCare.review, channelCare.review, routerCare.review, pathCare.review, autoShare.review, capacity.review, changeWatch.review, assets.review,
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
@@ -919,6 +925,7 @@ const menuSchema = z.object({
   opensAt: z.number().int().min(0).max(1439).nullable().optional(),
   closesAt: z.number().int().min(0).max(1439).nullable().optional(),
   readyMinutes: z.number().int().min(5).max(240).optional(),
+  minibar: z.boolean().optional(),
 });
 
 const menuItemSchema = z.object({

@@ -33,6 +33,13 @@ const info: LocalInfo = {
   attribution: ["Weather data by Open-Meteo.com", "Flight data by AeroDataBox"],
 };
 
+it("shows the time in the cities the hotel chose, and skips one the TV doesn't know", () => {
+  render(<WeatherView {...props} info={{ ...info, clocks: ["America/New_York", "Mars/Base"] }} />);
+  const clocks = screen.getByRole("region", { name: "World clock" });
+  expect(clocks.textContent).toContain("New York" + new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }).format(Date.now()));
+  expect(clocks.textContent).not.toContain("Base");
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

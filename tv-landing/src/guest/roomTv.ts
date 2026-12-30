@@ -10,14 +10,17 @@ export type RoomState = {
   options: { id: string; title: string }[];
   requests: { id: string; title: string; createdAt: string; doneAt: string | null; source: string }[];
   /** Unread only, newest first. */
-  messages: { id: string; title: string; body: string; sentAt: string }[];
+  messages: { id: string; title: string; body: string; sentAt: string; choices?: string[] }[];
   wakeUp: { at: string; snoozedUntil: string | null; answeredAt: string | null; state: "upcoming" | "ringing" | "answered" | "missed" } | null;
   survey: { id: string; title: string; questions: string[] } | null;
   /** This stay's orders, newest first. Missing from a backend that hasn't been upgraded. */
-  orders?: { id: string; number: number; lines: { name: string; qty: number }[]; totalCents: number; currency: string; state: "NEW" | "PREPARING" | "ON_THE_WAY" | "DELIVERED" | "CANCELLED"; createdAt: string; dueAt: string }[];
+  orders?: { id: string; number: number; lines: { name: string; qty: number }[]; totalCents: number; currency: string; state: "NEW" | "PREPARING" | "ON_THE_WAY" | "DELIVERED" | "CANCELLED"; createdAt: string; dueAt: string; minibar?: boolean }[];
   currency?: string | null;
   /** The room's own Wi-Fi password. Null or missing where the hotel doesn't use them. */
   wifi?: { name: string; key: string } | null;
+  bill?: "off" | "view" | "checkout";
+  /** A check-out asked for in this stay. */
+  checkOut?: { state: string; text: string } | null;
 };
 
 /** Mirrors the command union POST /api/tv/room/actions accepts. */
@@ -26,7 +29,7 @@ export type RoomCommand =
   | { type: "cancel-order"; id: string }
   | { type: "request"; optionId: string }
   | { type: "cancel"; id: string }
-  | { type: "read"; id: string }
+  | { type: "read"; id: string; reply?: string }
   | { type: "wake"; at: string | null }
   | { type: "snooze" }
   | { type: "answer" }
@@ -64,13 +67,13 @@ export async function pair(code: string): Promise<{ room: string; label: string 
 }
 
 /** Fetch as this room TV; a 401 means staff removed the TV, so the token is dropped. */
-export async function roomFetch(path: string, init: RequestInit = {}): Promise<Response> {
+export async function roomFetch(path: string, init: RequestInit = {}, timeoutMs = 10_000): Promise<Response> {
   const token = getToken();
   const res = await fetchWithTimeout(`${API_BASE}${path}`, {
     cache: "no-store",
     ...init,
     headers: { ...(init.headers as Record<string, string> | undefined), "X-Room-Tv": token ?? "" },
-  }, 10_000);
+  }, timeoutMs);
   if (res.status === 401 && token === getToken()) forget();
   return res;
 }

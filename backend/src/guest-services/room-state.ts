@@ -5,7 +5,8 @@ import { z } from "zod";
 import { AttemptLimiter } from "../attempt-limiter.js";
 import { fromGuestWifi } from "../guest-network.js";
 import { occupied } from "./occupied.js";
-import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack } from "./orders.js";
+import { billState } from "./bill.js";
+import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack, type Money } from "./orders.js";
 import { roomTvFor } from "./token.js";
 import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
 
@@ -15,7 +16,7 @@ const command = z.discriminatedUnion("type", [
   cancelOrder,
   z.object({ type: z.literal("request"), optionId: id }).strict(),
   z.object({ type: z.literal("cancel"), id }).strict(),
-  z.object({ type: z.literal("read"), id }).strict(),
+  z.object({ type: z.literal("read"), id, reply: z.string().min(1).max(24).optional() }).strict(),
   z.object({ type: z.literal("wake"), at: z.string().datetime().nullable() }).strict(),
   z.object({ type: z.literal("snooze") }).strict(),
   z.object({ type: z.literal("answer") }).strict(),
@@ -25,7 +26,7 @@ const action = z.object({ stay: id, command }).strict();
 const stayKey = (surveyId: string, stayId: string) => createHash("sha256").update(surveyId + ":" + stayId).digest("hex");
 
 /** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
-export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency: () => Promise<string> = async () => "USD", wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null) {
+export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null) {
   const commands = new AttemptLimiter(60, 60_000);
 
   app.get("/api/tv/room", async (req, reply) => {
@@ -37,26 +38,28 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
     const now = new Date();
     const vacant = { room: room.roomNumber, now, occupied: false, stay: null, options: [], requests: [], messages: [], orders: [],
       currency: null as string | null,
-      wifi: null, wakeUp: null, survey: null };
+      wifi: null, wakeUp: null, survey: null, bill: "off", checkOut: null };
     if (!occupied(room)) return vacant;
-    const [options, requests, messages, call, survey, orders, money, ownWifi] = await Promise.all([
+    const [options, requests, messages, call, survey, orders, cash, ownWifi, bill] = await Promise.all([
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
       db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },
         orderBy: { createdAt: "desc" }, take: 30, select: { id: true, title: true, createdAt: true, doneAt: true, source: true } }),
       db.roomMessage.findMany({ where: { roomId: room.id, readAt: null }, orderBy: { sentAt: "desc" },
-        select: { id: true, title: true, body: true, sentAt: true } }),
+        select: { id: true, title: true, body: true, sentAt: true, choices: true } }),
       db.wakeUpCall.findUnique({ where: { roomId: room.id } }),
       db.survey.findFirst({ where: { isActive: true }, orderBy: { createdAt: "desc" } }),
-      roomOrders(db, room, now), currency(),
+      roomOrders(db, room, now), money(),
       // The TV works without it.
       wifi(room.roomNumber).catch(() => null),
+      // Orders, messages and wake-up calls work without the bill.
+      billState(app, db, room, now).catch(() => ({ bill: "off" as const, checkOut: null })),
     ]);
     const answered = survey && await db.surveyResponse.findUnique({
       where: { surveyId_stayKey: { surveyId: survey.id, stayKey: stayKey(survey.id, room.stayId) } } });
     const state = wakeState(call, now);
     const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
     const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
-    return { ...vacant, occupied: true, stay: room.stayId, options, requests, messages, orders, currency: money, wifi: ownWifi,
+    return { ...vacant, occupied: true, stay: room.stayId, options, requests, messages, orders, currency: cash.currency, wifi: ownWifi, ...bill,
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
   });
@@ -72,7 +75,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
     commands.fail(found.tv.id);
     const { stay, command } = parsed.data;
     const roomId = found.room.id;
-    const money = command.type === "order" ? await currency() : "";
+    const cash = command.type === "order" ? await money() : null;
     try {
       return await db.$transaction(async tx => {
       // Serialize with checkout (which rotates stayId) and with other TVs in the room.
@@ -98,7 +101,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
           break;
         }
         case "order": {
-          const refused = await placeOrder(tx, room, "tv", command, money, now);
+          const refused = await placeOrder(tx, room, "tv", command, cash!, now);
           if (refused) return reply.conflict(refused);
           break;
         }
@@ -108,7 +111,8 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
         case "read": {
           const message = await tx.roomMessage.findFirst({ where: { id: command.id, roomId } });
           if (!message) return reply.notFound("Message not found.");
-          if (!message.readAt) await tx.roomMessage.update({ where: { id: message.id }, data: { readAt: now } });
+          if (command.reply && !message.choices.includes(command.reply)) return reply.badRequest("Choose one of the answers.");
+          if (!message.readAt) await tx.roomMessage.update({ where: { id: message.id }, data: { readAt: now, ...(command.reply && { reply: command.reply }) } });
           break;
         }
         case "wake": {

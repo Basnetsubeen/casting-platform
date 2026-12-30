@@ -9,11 +9,13 @@ export type LocalInfoSettings = {
   units: Units;
   airportIata: string | null;
   flightsVia: FlightsVia;
+  /** Time zones for the world clock, such as "Asia/Tokyo". */
+  clocks: string[];
   weatherKey?: string;
   flightsKey?: string;
 };
 
-export const DEFAULT_LOCAL_INFO: LocalInfoSettings = { latitude: null, longitude: null, units: "celsius", airportIata: null, flightsVia: "rapidapi" };
+export const DEFAULT_LOCAL_INFO: LocalInfoSettings = { latitude: null, longitude: null, units: "celsius", airportIata: null, flightsVia: "rapidapi", clocks: [] };
 
 export type LocalInfoSnapshot = {
   units: Units;
@@ -21,6 +23,7 @@ export type LocalInfoSnapshot = {
   airport: { iata: string; name: string; city: string } | null;
   flights: (Board & { updatedAt: string }) | null;
   attribution: string[];
+  clocks: string[];
 };
 
 export interface LocalInfoStore {
@@ -124,6 +127,7 @@ export class LocalInfo {
     const a = this.airport(s.airportIata);
     return {
       units: s.units,
+      clocks: s.clocks,
       weather: w,
       // An airport missing from the list still gets its flights, under its code.
       airport: a ? { iata: a.iata, name: a.name, city: a.city } : s.airportIata ? { iata: s.airportIata, name: s.airportIata, city: "" } : null,

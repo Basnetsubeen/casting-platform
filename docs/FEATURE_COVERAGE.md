@@ -20,12 +20,14 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Wake-up calls, requests, survey, weather, flights | Have |
 | Lobby screens | Have |
 | Messages in the guest's language | Partly. Offers can be aimed at a language. The TV menus are not translated |
-| Bill on the TV and express check-out | Missing. Charges post to the bill, but the guest can't see it on the TV |
-| Good-night message set by housekeeping | Missing |
+| Bill on the TV and express check-out | Have, new. [FIAS and Oracle Hospitality](GUEST_SERVICES.md#the-bill-and-check-out-on-the-tv). Not tried with a real hotel's property system |
+| Good-night message set by housekeeping | Have, new. [Sent by itself](GUEST_SERVICES.md#questions-and-automatic-messages) each evening, the day before leaving or on the last day |
 | Picture albums for a group | Missing. Galleries are for the whole hotel |
-| World clock and regional news | Missing |
-| Chat with reception | Missing. Requests and messages go one way at a time |
-| Minibar and housekeeping reports from the TV | Missing |
+| World clock | Have, new. Up to six cities on the weather screen |
+| Regional news | Missing |
+| Chat with reception | Partly, new. Staff ask, and the guest picks an answer with the remote. There is no free typing |
+| Minibar on the TV | Have, new. [Billed at once, with a refill list](GUEST_SERVICES.md#minibar) |
+| Housekeeping reports typed on the TV | Missing. Housekeeping records the minibar in the console |
 | Order printer and till link | Missing |
 | Remote control battery level | Missing |
 
@@ -51,8 +53,8 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Busy hours by day and hour | Have |
 | Picture of what a TV shows now | Partly. Android TVs only |
 | Device list with serial numbers | Have |
-| Warranty and end-of-support dates | Missing |
-| Handover document of how a hotel was built | Missing |
+| Warranty and end-of-support dates | Have, new. With a reminder 60 days before |
+| Handover document of how a hotel was built | Have, new. Read from the live system |
 | Speed test from the TV itself | Missing. The internet lines are tested, and channel quality is measured on each TV |
 
 ## Firewall

@@ -36,6 +36,16 @@ describe("RoomOverlay", () => {
     expect(screen.getByText("I'm up")).toBeTruthy();
   });
 
+  it("sends the answer the guest picks, and none when they press Back", async () => {
+    room.messages = [{ id: "m1", title: "Your car", body: "Bring it now?", sentAt: "2026-12-13T04:00:00Z", choices: ["Yes", "Later"] }];
+    render(<RoomOverlay />);
+    await flush();
+    await act(async () => { fireEvent.keyDown(window, { key: "ArrowRight" }); fireEvent.keyDown(window, { key: "Enter" }); });
+    await flush();
+    await act(async () => { fireEvent.keyDown(window, { key: "Escape" }); });
+    expect(posts).toEqual([{ stay: "stay1", command: { type: "read", id: "m1", reply: "Later" } }, { stay: "stay1", command: { type: "read", id: "m1" } }]);
+  });
+
   it("OK on a message posts read for the oldest unread message", async () => {
     room.messages = [
       { id: "m2", title: "Spa", body: "Newer", sentAt: "2026-12-13T05:00:00Z" },

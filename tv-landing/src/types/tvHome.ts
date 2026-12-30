@@ -17,7 +17,7 @@ export type ThemeJson = {
 };
 
 export type PublicMenuItem = { id: string; menuId: string; name: string; description: string | null; price: string | null; priceCents?: number | null; imageUrl: string | null; sortOrder: number; isAvailable: boolean };
-export type PublicMenu = { id: string; name: string; description: string | null; category: string; isActive: boolean; sortOrder: number; ordering?: boolean; open?: boolean; opensAt?: number | null; closesAt?: number | null; readyMinutes?: number; items: PublicMenuItem[] };
+export type PublicMenu = { id: string; name: string; description: string | null; category: string; isActive: boolean; sortOrder: number; ordering?: boolean; minibar?: boolean; open?: boolean; opensAt?: number | null; closesAt?: number | null; readyMinutes?: number; items: PublicMenuItem[] };
 export type PublicService = { id: string; name: string; description: string | null; category: string; phoneNumber: string | null; email: string | null; hours: string | null; iconUrl: string | null; isActive: boolean; sortOrder: number };
 export type PublicEvent = { id: string; title: string; description: string | null; type: string; startTime: string; endTime: string | null; date: string | null; location: string | null; isActive: boolean };
 export type PublicPage = { id: string; title: string; slug: string; backgroundColor: string | null; textColor: string | null; isActive: boolean; sortOrder: number };

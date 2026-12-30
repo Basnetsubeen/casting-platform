@@ -44,6 +44,7 @@ model Room {
   filmRentals      FilmRental[]
   /// A meeting room: phones can only pair during an event in it.
   meeting          Boolean       @default(false)
+  checkOuts        RoomCheckOut[]
 }
 
 model TvTheme {
@@ -174,6 +175,8 @@ model HotelMenu {
   opensAt      Int?
   closesAt     Int?
   readyMinutes Int     @default(30)
+  /// Taken from the fridge in the room: billed at once, and listed for refilling.
+  minibar      Boolean @default(false)
 }
 
 model MenuItemEntry {
@@ -685,6 +688,24 @@ model WifiDeviceRule {
 }
 
 /// Equipment staff recognise on the hotel's own networks. Never a guest's device.
+/// What the hotel bought. Dates are calendar days, YYYY-MM-DD.
+model Asset {
+  id            String    @id @default(cuid())
+  name          String
+  quantity      Int       @default(1)
+  place         String    @default("")
+  serials       String    @default("")
+  supplier      String    @default("")
+  warrantyUntil String?
+  supportUntil  String?
+  note          String    @default("")
+  updatedBy     String
+  updatedAt     DateTime  @updatedAt
+  settledBy     String?
+  settledAt     DateTime?
+  settledNote   String?
+}
+
 model KnownDevice {
   mac       String   @id
   name      String
@@ -830,6 +851,9 @@ model RoomMessage {
   readAt DateTime?
 
   @@index([roomId, sentAt])
+  /// Answers the guest can pick. Empty: only OK.
+  choices String[] @default([])
+  reply   String?
 }
 
 model WakeUpCall {
@@ -1223,6 +1247,8 @@ model RoomOrder {
 
   @@index([state, createdAt])
   @@index([roomId, createdAt])
+  minibar       Boolean   @default(false)
+  refilledAt    DateTime?
 }
 
 /// What a lobby screen plays: pictures and videos in order.
@@ -1276,6 +1302,7 @@ model MessageTemplate {
   name  String @unique
   title String
   body  String
+  choices String[] @default([])
 }
 
 /// Guests who travel together. Holds stays, not rooms, so the next guest in a room is never in it.
@@ -1365,4 +1392,47 @@ model FleetSample {
 
   @@id([hotelId, hour])
   @@index([hour])
+}
+
+/// A guest who asked to check out on the TV. Gone after 30 days.
+model RoomCheckOut {
+  id            String    @id @default(cuid())
+  roomId        String
+  room          Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  stayId        String
+  reservationId String
+  balanceCents  BigInt
+  currency      String
+  /// ASKED, ACCEPTED, REFUSED, UNSENT or UNSURE. Done is read from the room: its stay has changed.
+  state         String    @default("ASKED")
+  message       String?
+  askedAt       DateTime  @default(now())
+  handledAt     DateTime?
+  handledBy     String?
+
+  @@index([roomId, stayId])
+  @@index([askedAt])
+}
+
+/// A message every guest gets at one point of the stay.
+model StayMessage {
+  id       String            @id @default(cuid())
+  name     String
+  /// EVENING, BEFORE_LEAVING or LEAVING_DAY
+  moment   String
+  atMinute Int
+  title    String
+  body     String
+  isActive Boolean           @default(true)
+  sent     StayMessageSent[]
+}
+
+model StayMessageSent {
+  messageId String
+  message   StayMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  stayId    String
+  day       String
+  sentAt    DateTime    @default(now())
+
+  @@id([messageId, stayId, day])
 }

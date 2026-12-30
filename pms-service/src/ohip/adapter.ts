@@ -1,4 +1,4 @@
-import type { Adapter, Charge, ChargeResult, Emit, LinkState, PmsEventBody, PmsGuest, PmsStatus } from "../types.js";
+import type { Adapter, BillItem, BillResult, Charge, CheckOutResult, Stay, ChargeResult, Emit, LinkState, PmsEventBody, PmsGuest, PmsStatus } from "../types.js";
 
 export type OhipConfig = { gatewayUrl: string; clientId: string; clientSecret: string; appKey: string; hotelId: string; pollSec: number; transactionCode?: string; cashierId?: string };
 
@@ -7,6 +7,10 @@ export const endpoints = {
   token: (c: OhipConfig) => `${base(c)}/oauth/v1/tokens`,
   charges: (c: OhipConfig, reservationId: string) =>
     `${base(c)}/csh/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations/${encodeURIComponent(reservationId)}/charges`,
+  folios: (c: OhipConfig, reservationId: string) =>
+    `${base(c)}/csh/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations/${encodeURIComponent(reservationId)}/folios?guestPayOnly=true&fetchInstructions=Postings&fetchInstructions=Windowbalances&limit=500`,
+  checkOut: (c: OhipConfig, reservationId: string) =>
+    `${base(c)}/csh/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations/${encodeURIComponent(reservationId)}/checkOuts`,
   inHouse: (c: OhipConfig, offset: number) =>
     `${base(c)}/rsv/v1/hotels/${encodeURIComponent(c.hotelId)}/reservations?reservationStatus=InHouse&limit=${PAGE}&offset=${offset}`,
 };
@@ -35,6 +39,34 @@ export function mapReservations(body: any, offset: number): Page {
   }
   const more = typeof body?.hasMore === "boolean" ? body.hasMore : typeof body?.totalResults === "number" ? offset + list.length < body.totalResults : list.length >= PAGE;
   return { guests, count: list.length, more: more && list.length > 0 };
+}
+
+const cents = (a: any) => (typeof a?.amount === "number" && Number.isFinite(a.amount) ? Math.round(a.amount * 100) : null);
+
+/** The guest's own part of the bill. Anything unexpected means no bill, never a wrong one. */
+export function mapBill(body: any): BillResult & { mayLeave?: boolean } {
+  const info = body?.reservationFolioInformation, windows = info?.folioWindows;
+  if (info?.reservationInfo?.allowMobileViewFolio === false) return { result: "refused", message: "The PMS doesn't let this guest see the bill" };
+  const unclear = { result: "refused" as const, message: "The PMS sent a bill that can't be read safely" };
+  if (!Array.isArray(windows)) return unclear;
+  const items: BillItem[] = [];
+  let balanceCents = 0, currency: string | null = null, more = false;
+  for (const w of windows) {
+    if (w?.confidential === true) continue;
+    const balance = cents(w?.balance);
+    if (balance === null) { if (w?.emptyWindow === true) continue; return unclear; }
+    const code = w.balance.currencyCode;
+    if (typeof code === "string" && currency && code !== currency) return unclear;
+    currency = typeof code === "string" ? code : currency;
+    balanceCents += balance;
+    more ||= w.hasMore === true;
+    for (const f of w.folios ?? []) for (const p of f?.postings ?? []) {
+      const debit = cents(p?.debitAmount), credit = cents(p?.creditAmount);
+      if (debit === null && credit === null) return unclear;
+      items.push({ day: typeof p.transactionDate === "string" ? p.transactionDate.slice(0, 10) : null, text: String(p.transactionDescription ?? p.remark ?? "Other").slice(0, 120), amountCents: (debit ?? 0) - (credit ?? 0) });
+    }
+  }
+  return { result: "ok", items, balanceCents, currency, more, mayLeave: info.reservationInfo?.allowMobileCheckout !== false };
 }
 
 class OhipError extends Error {}
@@ -93,6 +125,40 @@ class Client {
     }
   }
 
+  private readonly headers = (t: string) => ({ Authorization: `Bearer ${t}`, "x-app-key": this.cfg.appKey, "x-hotelid": this.cfg.hotelId });
+
+  async bill(s: Stay): Promise<ReturnType<typeof mapBill>> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const t = await this.token();
+        const r = await this.call(endpoints.folios(this.cfg, s.reservationId), { headers: this.headers(t) }, "bill");
+        return mapBill(await r.json().catch(() => null));
+      } catch (e) {
+        const status = (e as { status?: number }).status ?? 0;
+        if (status === 401 && attempt === 0) { this.tok = null; continue; }
+        return { result: status >= 400 && status < 500 && status !== 401 && status !== 429 ? "refused" : "unsent", message: e instanceof OhipError ? e.message : "OHIP did not answer" };
+      }
+    }
+  }
+
+  /** Opera settles nothing here, so only a bill with nothing left to pay can be closed. */
+  async checkOut(s: Stay & { balanceCents: number }): Promise<CheckOutResult> {
+    const now = await this.bill(s);
+    if (now.result !== "ok") return now.result === "unsent" ? { result: "unsent", message: now.message } : { result: "refused", reason: "other", message: now.message };
+    if (!now.mayLeave) return { result: "refused", reason: "other", message: "The PMS doesn't let this guest check out alone" };
+    if (now.balanceCents !== s.balanceCents) return { result: "refused", reason: "balance" };
+    if (now.balanceCents !== 0) return { result: "refused", reason: "unpaid" };
+    try {
+      const t = await this.token();
+      await this.call(endpoints.checkOut(this.cfg, s.reservationId), { method: "POST", headers: { ...this.headers(t), "Content-Type": "application/json" }, body: JSON.stringify({
+        reservation: { hotelId: this.cfg.hotelId, reservationIdList: [{ type: "Reservation", id: s.reservationId }], mobileCheckout: true, checkoutInstr: { ignoreWarnings: false }, ...cashier(this.cfg) }, verificationOnly: false }) }, "check-out");
+      return { result: "accepted" };
+    } catch (e) {
+      const status = (e as { status?: number }).status ?? 0, message = (e as Error).message;
+      return status === 401 || status === 429 ? { result: "unsent", message } : status >= 400 && status < 500 ? { result: "refused", reason: "other", message } : { result: "unsure", message };
+    }
+  }
+
   async page(offset: number, abort?: AbortSignal): Promise<Page> {
     for (let attempt = 0; ; attempt++) {
       const t = await this.token(abort);
@@ -107,12 +173,13 @@ class Client {
   }
 }
 
+const cashier = (cfg: OhipConfig) => (cfg.cashierId ? { cashierId: Number(cfg.cashierId) || cfg.cashierId } : {});
 const chargeBody = (cfg: OhipConfig, c: Charge) => ({
   criteria: {
     hotelId: cfg.hotelId,
     reservationId: { type: "Reservation", id: c.reservationId },
     charges: [{ transactionCode: cfg.transactionCode, price: { amount: c.amountCents / 100, currencyCode: c.currency }, postingQuantity: 1, postingRemark: c.text, postingReference: `WIFI-${c.number}` }],
-    ...(cfg.cashierId ? { cashierId: Number(cfg.cashierId) || cfg.cashierId } : {}),
+    ...cashier(cfg),
   },
 });
 
@@ -160,6 +227,13 @@ export class OhipAdapter implements Adapter {
 
   charge(c: Charge): Promise<ChargeResult> {
     return this.client.charge(c);
+  }
+  async bill(s: Stay): Promise<BillResult> {
+    const { mayLeave: _, ...bill } = await this.client.bill(s) as BillResult & { mayLeave?: boolean };
+    return bill as BillResult;
+  }
+  checkOut(s: Stay & { balanceCents: number }): Promise<CheckOutResult> {
+    return this.client.checkOut(s);
   }
 
   resync(): void {
