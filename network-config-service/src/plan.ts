@@ -2,18 +2,18 @@ import { z } from "zod";
 import { behind, members, remote } from "./objects.js";
 import { checkSix } from "./ipv6.js";
 import { OURS, sideOf } from "./routing.js";
-import { ipsecName, MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
+import { ipsecName, MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, USB_PORT, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
 const net = z.string().regex(/^[0-9.]{7,15}\/(?:[1-9]|[12]\d|3[012])$/);
-const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
+const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6", USB_PORT]);
 const vid = z.number().int().min(1).max(4094);
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39}$/, "Use letters, numbers and spaces for the name");
 const network = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/, "Choose a network");
 /** Where another router can be: a network or an IPsec link. */
 const routed = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3}|ipsec[1-9]\d?)$/, "Choose a network");
 /** A network, a zone of them, or a VPN. */
-const side = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3}|ipsec[1-9]\d?|vpn|(zone|vpn):[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39})$/, "Choose a network or a zone");
+const side = z.string().regex(/^(port[1-7]|vlan[1-9]\d{0,3}|ipsec[1-9]\d?|vpn|(zone|vpn):[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39})$/, "Choose a network or a zone");
 const sharedKey = z.string().regex(/^[a-f0-9]{32}$/, "Enter or create a shared key");
 const asNumber = z.number().int().min(1, "Enter an AS number").max(4294967294);
 const until = z.number().int().positive().optional();
@@ -102,7 +102,7 @@ const schema = z
         z
           .object({
             portId: id,
-            interfaceName: z.string().regex(/^(port|pppoe)[1-6]$/),
+            interfaceName: z.string().regex(/^(port[1-7]|pppoe[1-6])$/),
             role: z.enum(PORT_ROLES),
             mode: z.enum(["ACCESS", "TRUNK"]),
             vlanIds: z.array(vid).max(64),
@@ -150,7 +150,7 @@ const schema = z
           .strict(),
       )
       .min(3)
-      .max(PHYSICAL_PORTS.length),
+      .max(PHYSICAL_PORTS.length + 1),
     guestDns: z
       .object({
         servers: z.array(ip).max(3).optional(),
@@ -396,6 +396,7 @@ export function checkPlan(c: PortsConfig): string[] {
     once(name);
     const reject = (msg: string) => errors.push(name + " · " + msg);
     if (p.interfaceName !== (p.pppoe ? "pppoe" + name.slice(4) : name)) reject("Invalid interface");
+    if (name === USB_PORT && (role !== "WAN" || p.staticWan || p.pppoe)) reject("USB only takes an internet line with an automatic address");
     if (p.qos && role !== "HOTSPOT") reject("QoS requires a guest interface");
     if (p.uplink && (role !== "WAN" || wans.length === 1)) reject("Uplink probes require multiple WANs");
     if (role === "WAN" && wans.length > 1 && !p.uplink) reject("Set an address to check for each internet line");

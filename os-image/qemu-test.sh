@@ -41,6 +41,7 @@ start_machine() { qemu-system-x86_64 \
   -device virtio-net-pci,netdev=net0 \
   -netdev "$GUEST_NET" \
   -device virtio-net-pci,netdev=net1 \
+  -device qemu-xhci -netdev user,id=usb0,restrict=on,net=192.168.42.0/24,dhcpstart=192.168.42.20 -device usb-net,netdev=usb0 \
   "${STAFF_PORT[@]}" \
   -serial file:"$SERIAL_LOG" \
   -display none \
@@ -390,6 +391,18 @@ echo "==> Checking hotel-guest-check runs and reports"
 ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 50); do systemctl is-active --quiet hotel-guest-check && grep -q "\"networks\"" /run/hotel-guest-check/status.json && exit 0; sleep 5; done; exit 1' \
   && echo "PASS: hotel-guest-check is active and writes its report" \
   || { echo "FAIL: hotel-guest-check is not running:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "cat /run/hotel-guest-check/status.json; journalctl -u hotel-guest-check --no-pager -l | tail -30" >&2 || true; exit 1; }
+
+echo "==> Checking a network adapter on USB is port7, stays closed until it is chosen, and can carry a line"
+ssh "${SSH_OPTS[@]}" root@localhost 'set -e
+  test "$(cat /sys/class/net/port7/address)"; readlink -f /sys/class/net/port7/device | grep -q /usb
+  test -z "$(ip -4 -br addr show port7 | grep -o "[0-9.]*/[0-9]*" || true)"; if nft list table inet hotelgw | grep -q port7; then exit 1; fi
+  command -v usb_modeswitch; for m in rndis_host cdc_ether cdc_ncm; do modinfo -n $m; done
+  printf "[Match]\nName=port7\n\n[Network]\nDHCP=ipv4\n\n[DHCPv4]\nRouteTable=12407\n" > /run/systemd/network/05-usb-test.network
+  networkctl reload; networkctl reconfigure port7; for i in $(seq 20); do ip -4 -br addr show port7 | grep -q 192.168.42.20 && break; sleep 1; done
+  ip -4 -br addr show port7 | grep -q 192.168.42.20; ip route show table 12407 | grep -q default
+  rm /run/systemd/network/05-usb-test.network; networkctl reload; networkctl reconfigure port7; sleep 3; ip -4 -br addr show port7' \
+  && echo "PASS: a USB network adapter is named port7, closed by default, and gets an address when it is used" \
+  || { echo "FAIL: the USB network adapter is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "ip -br addr; networkctl status port7 --no-pager; dmesg | grep -iE 'usb|cdc|rndis' | tail -20" >&2 || true; exit 1; }
 
 echo "==> Checking FreeRADIUS is ready for device sign-in and off until it is needed"
 ssh "${SSH_OPTS[@]}" root@localhost 'set -e
@@ -766,6 +779,7 @@ fi
 echo "==> Starting once more as a new device with three ports"
 PLAN=$(ssh "${SSH_OPTS[@]}" root@localhost "rm -f /etc/network-config-service/ports.json*; systemctl reset-failed network-config-service; systemctl restart network-config-service
   for i in \$(seq 30); do [ -s /etc/network-config-service/ports.json ] && break; sleep 1; done; sleep 2; cat /etc/network-config-service/ports.json; poweroff" || true)
+# The adapter on USB is plugged in all along, and must not be counted as a third port.
 echo "$PLAN" | grep -q '"port6"' \
   || { echo "FAIL: a new device with two ports did not start on the usual layout" >&2; exit 1; }
 machine_off

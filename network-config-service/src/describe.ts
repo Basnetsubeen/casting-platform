@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { networks, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
+import { networks, USB_PORT, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
 
 type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp">;
 type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
@@ -8,7 +8,7 @@ const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "sta
 const BECOMES: Record<string, string> = { WAN: "an internet line", VLAN_TRUNK: "a port for VLANs", SPARE: "unused", MGMT: "the management port", PAIR: "the cable to the spare device" };
 const quoted = (v: string) => "“" + v + "”";
 const same = isDeepStrictEqual;
-const portNo = (p: PortConfig) => "port " + p.portId.slice(4);
+const portNo = (p: PortConfig) => p.portId === USB_PORT ? "USB" : "port " + p.portId.slice(4);
 
 /** Every hotel network with the name staff see, matching cms/app/lib/gateway.ts. */
 const nets = (d: PortsConfig): Net[] => networks(d).map((n) => {
@@ -79,10 +79,11 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   const ends = (v: { when?: string; until?: number }) => (v.when ? ", " + v.when + " only" : "") + (v.until ? ", until " + new Date(v.until).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
   const service = (r: { protocol?: string; service?: string; port?: number; portEnd?: number }) => r.protocol === "group" ? ", " + r.service : !r.protocol || r.protocol === "any" ? "" : ", " + r.protocol.toUpperCase() + (r.port ? " " + r.port + (r.portEnd ? "–" + r.portEnd : "") : "");
 
-  now.ports.forEach((p, i) => {
-    const o = was.ports[i], roleChanged = p.role !== o?.role;
-    if (roleChanged && BECOMES[p.role]) { const extra = p.role === "WAN" ? line(p) : []; out.push("Port " + p.portId.slice(4) + " becomes " + BECOMES[p.role] + (extra.length ? ". " + (extra.join(", ")[0].toUpperCase() + extra.join(", ").slice(1)) : "")); }
-    else if (p.role === "WAN" && !same(p, o)) out.push("Change " + lineName(p) + " (" + portNo(p) + "): " + ([...(lineName(p) === lineName(o) ? [] : ["name was " + lineName(o)]), ...line(p, o)].join(", ") || "settings"));
+  now.ports.forEach((p) => {
+    const o = was.ports.find((v) => v.portId === p.portId), roleChanged = p.role !== o?.role;
+    if (p.portId === USB_PORT && !o) out.push("Add backup internet over USB. Address from the provider" + (p.uplink ? ", priority " + p.uplink.tier : ""));
+    else if (roleChanged && BECOMES[p.role]) { const extra = p.role === "WAN" ? line(p) : []; out.push("Port " + p.portId.slice(4) + " becomes " + BECOMES[p.role] + (extra.length ? ". " + (extra.join(", ")[0].toUpperCase() + extra.join(", ").slice(1)) : "")); }
+    else if (p.role === "WAN" && !same(p, o)) out.push("Change " + lineName(p) + " (" + portNo(p) + "): " + ([...(lineName(p) === lineName(o!) ? [] : ["name was " + lineName(o!)]), ...line(p, o)].join(", ") || "settings"));
     for (const n of after.filter((v) => v.port === p.portId)) {
       const m = before.find((v) => v.id === n.id);
       if (!m) { const d = dhcp(n.settings.pool); out.push("Add " + n.kind + " " + n.name + place(n) + (d.length ? ". " + d.join(", ") : "")); }
@@ -93,8 +94,9 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
       const all = [p.portId, ...(p.bond?.with ?? [])].map((v) => v.slice(4)).sort();
       out.push(p.bond ? "Join ports " + all.slice(0, -1).join(", ") + " and " + all.at(-1) + " as one link (" + (p.bond.mode === "LACP" ? "LACP" : "one at a time") + ")" : "Port " + p.portId.slice(4) + " is no longer joined with another port");
     }
-    if (!roleChanged && !same(p, o) && ["MGMT", "SPARE", "PAIR", "VLAN_TRUNK"].includes(p.role) && p.name !== o.name) out.push("Rename port " + p.portId.slice(4) + (p.name ? " to " + p.name : ""));
+    if (!roleChanged && !same(p, o) && ["MGMT", "SPARE", "PAIR", "VLAN_TRUNK"].includes(p.role) && p.name !== o!.name) out.push("Rename port " + p.portId.slice(4) + (p.name ? " to " + p.name : ""));
   });
+  if (was.ports.some((p) => p.portId === USB_PORT) && !now.ports.some((p) => p.portId === USB_PORT)) out.push("Remove backup internet over USB");
   out.push(
     ...listed("route", "routes", was.routes, now.routes, (r) => r.destination, (r) => " through " + r.gateway),
     ...listed("zone", "zones", was.zones, now.zones, (z) => quoted(z.name), (z) => ": " + list(z.networks.map(named))),
@@ -107,7 +109,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
       const open = ports(m);
       return ": " + m.to + " is " + m.address + " on the internet, " + (!open.length ? "nothing open from outside" : list(open) + " " + (m.sources?.length ? "only from " + list(m.sources) : "open to the whole internet"));
     }),
-    ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : r.sites ? " to " + (r.sites.length > 3 ? r.sites.length + " websites" : list(r.sites)) : "") + service(r) + " uses " + (r.wan === "best" ? "the best line for calls" : now.ports.find((p) => p.portId === r.wan)?.name || "Internet (port " + r.wan.slice(4) + ")") + (r.only ? " only" : "")),
+    ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : r.sites ? " to " + (r.sites.length > 3 ? r.sites.length + " websites" : list(r.sites)) : "") + service(r) + " uses " + (r.wan === "best" ? "the best line for calls" : now.ports.find((p) => p.portId === r.wan)?.name || "Internet (" + (r.wan === USB_PORT ? "USB" : "port " + r.wan.slice(4)) + ")") + (r.only ? " only" : "")),
     ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + (f.off ? "off, " : "") + f.protocol.toUpperCase() + " " + f.port + (f.portEnd ? "–" + f.portEnd : "") + " → " + f.to + (f.portEnd ? "" : ":" + f.toPort) + ", " + (f.sources?.length ? "only from " + list(f.sources) : "open to the whole internet") + ends(f)),
   );
   if (!same(now.vpn, was.vpn)) {

@@ -1,10 +1,13 @@
 """A replacement device gets the settings and keys that live outside the database."""
 import importlib.machinery
 import importlib.util
+import json
 import os
+import shutil
 import stat
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -85,6 +88,19 @@ class BackupSettings(unittest.TestCase):
         (root / VPN).symlink_to(root / "secret")
         with self.assertRaises(backup.BackupError):
             backup.read_settings(root)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_accepts_every_kind_of_internet_line_and_no_foreign_port(self):
+        self.put(self.dir / "dist", {
+            "validate.js": "export const validatePortsConfig = () => {}, validateZoneCompatibility = () => {};",
+            "types.js": "export const PHYSICAL_PORTS = [{ portId: 'port1', interfaceName: 'port1' }], USB_PORT = 'port7', DEFAULT_ZONE_CONFIG = {}, defaultPortsConfig = () => ({ ports: [] });"})
+        (self.dir / "package.json").write_text('{"type":"module"}')
+        check = lambda **port: backup.gateway_defaults(SimpleNamespace(gateway_tools=self.dir), json.dumps({"ports": [port]}).encode())
+        for port in ({"portId": "port1", "interfaceName": "port1"}, {"portId": "port1", "interfaceName": "pppoe1", "pppoe": {}}, {"portId": "port7", "interfaceName": "port7"}):
+            self.assertEqual(check(**port), {"ports": []})
+        for port in ({"portId": "port1", "interfaceName": "eth0"}, {"portId": "port1", "interfaceName": "pppoe1"}, {"portId": "eth0", "interfaceName": "eth0"}):
+            with self.assertRaises(Exception):
+                check(**port)
 
 
 if __name__ == "__main__":

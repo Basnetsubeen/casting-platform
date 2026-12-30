@@ -76,7 +76,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Port forwarding, ranges, one-to-one, source NAT | Have. Ranges, end times and use counts are new |
 | Undo a change that broke something | Have. It is watched, then undone |
 | IPS, applications, websites, countries, SSL inspection | Have |
-| Site-to-site and staff VPN, SD-WAN, spare device | Have |
+| Site-to-site and staff VPN, SD-WAN, backup internet over USB, spare device | Have |
 | Different protection per policy | Have, new. Look for threats, or don't inspect |
 | Host names in an address list | Have, new. Looked up every minute, for policies to the internet |
 | A VPN as a side of a policy | Have, new. Staff VPN and links to other hotels |

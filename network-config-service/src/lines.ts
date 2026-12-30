@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import type { PortsConfig } from "./types.js";
+import { USB_PORT, type PortsConfig } from "./types.js";
 import { keep, kept } from "./kept.js";
 
 /** [start, average delay in ms, share of checks lost in %, bytes in, bytes out]. Null means not checked. */
@@ -75,13 +75,13 @@ export class LineLog {
     if (s.nightly) this.night(config, at);
   }
 
-  /** Once a night, at a minute of its own between 2 and 5, so thousands of hotels don't test together. */
+  /** Once a night, at a minute of its own between 2 and 5, so thousands of hotels don't test together. Never over USB, where it would use up mobile data. */
   private night(config: PortsConfig, at: number) {
     const d = new Date(at), day = d.toDateString();
     if (this.quiet?.day !== day) this.quiet = { day, at: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 2, randomInt(180)).getTime() };
     if (at < this.quiet.at || at > this.quiet.at + 30 * 60_000 || this.testing) return;
     this.quiet.at = 0;
-    void (async () => { for (const p of config.ports) if (p.role === "WAN") await this.run(config, p.portId).catch(() => {}); })();
+    void (async () => { for (const p of config.ports) if (p.role === "WAN" && p.portId !== USB_PORT) await this.run(config, p.portId).catch(() => {}); })();
   }
 
   /** Null when it may start. */

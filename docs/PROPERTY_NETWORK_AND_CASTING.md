@@ -61,9 +61,29 @@ Give each line a trusted TCP address to check through that provider. Choose a ta
 - Aurora checks both the source IP and interface using a resident Python 3 sampler. Allow about four TCP connections per second per WAN to a nearby, stable endpoint. A round targets 250 ms between starts with a shared 350 ms timeout. Slow rounds finish before another starts. Scheduling, route updates and concurrent gateway edits can add delay.
 - One successful check activates a new link. Loss of carrier or the configured source address withdraws it on the next sample. Two consecutive TCP failures withdraw an unresponsive path. Three consecutive successes readmit it. A sampler error keeps the last installed routes and triggers a retry. When every path fails, Aurora removes its managed default and keeps checking each provider.
 - Changing the default route leaves local DHCP leases, Wi-Fi grants, casting sessions and local IPTV feeds in place. Existing Internet streams can reconnect if the public address changes. Services hosted upstream still require a working provider.
-- Reserve IPv4 routing tables and rule priorities 12401 through 12406 and the main-table default with protocol 196 and metric 42 for Aurora. Avoid competing default routes. Preserve the management network. Use upstream-independent DNS reachable through both paths.
+- Reserve IPv4 routing tables and rule priorities 12401 through 12407 and the main-table default with protocol 196 and metric 42 for Aurora. Avoid competing default routes. Preserve the management network. Use upstream-independent DNS reachable through both paths.
 - Verify **Live topology** during the trial and confirm only after testing guest traffic. The map reads active interface state, negotiated speeds, counters, VLANs, DHCP scopes and WAN checks every four seconds. Rates are differences between samples. Counter resets and missing telemetry show a dash. Traffic drops are cumulative. The simulator displays configured connections only. History records changes to the set of routing paths.
 - A new WAN or guest role now adds a segment. To move the only uplink, review addressing and all rules or routes referencing the old port before removing it. Internet block rules follow every provider.
+
+### Backup internet over USB
+
+An Android phone or a USB modem can stand in when every other line is down.
+
+1. Connect the phone to a USB port on the device and turn on **USB tethering** on the phone. For a modem, just connect it.
+2. **Network → Interfaces and IPs** says that something is connected. Choose **Use as backup internet**. You can also add the line first, under **Security → SD-WAN**.
+3. Review, apply, and keep the change.
+
+The line stays in the settings while nothing is plugged in, and is used again by itself when the phone or modem returns. An unplugged backup shows as a problem under **Device and ports**. Until somebody chooses it, a USB adapter gets no address and nothing passes through it.
+
+- It starts after every other line. Change **Priority** to use it sooner.
+- While it waits, it is checked every ten seconds, which uses less than 100 MB of mobile data a month. In use, it is checked four times a second like any line.
+- The nightly speed test skips it. A test you start yourself runs, and can use several hundred MB.
+- One at a time. A second USB adapter stays closed.
+- iPhones don't work, nor do modems that need commands to connect (QMI or MBIM), nor a phone's Wi-Fi hotspot. Use a 4G or 5G router on a port instead.
+- Mobile providers rarely give a public address, so port forwards and VPN connections from outside usually can't come in over this line.
+- With a [spare device](SITE_CONTINUITY.md#a-spare-device), the phone or modem has to be moved to the device that took over.
+
+Checked with a simulated phone that is plugged in and out. Not yet tried with a real phone, modem or mobile network.
 
 ## Watched changes
 

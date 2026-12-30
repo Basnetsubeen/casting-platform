@@ -86,6 +86,20 @@ jobs:
           node-version: 22
       - run: npm ci && npx tsx test/print-routing.mts /tmp/routing
       - run: docker run --init --rm --privileged -v /tmp/routing:/x:ro -v "$PWD/../os-image/live-build-config/config/includes.chroot/etc/frr/daemons:/daemons:ro" -v "$PWD/test/routing.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh
+  lines:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: network-config-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npx tsc --outDir /tmp/auto/dist && cp src/probe.py /tmp/auto/dist/ && npx tsx test/print-auto-lines.mts /tmp/auto
+      - run: sudo modprobe pppoe || { sudo apt-get update -qq && sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" && sudo modprobe pppoe; }
+      - run: docker run --rm --privileged -v /tmp/auto:/auto:ro -v "$PWD/node_modules:/auto-deps/node_modules:ro" -v "$PWD/test/auto-lines.sh:/t.sh:ro" node:22-bookworm-slim timeout 300 bash /t.sh
   vpn-routes:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

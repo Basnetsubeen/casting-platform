@@ -49,7 +49,7 @@ describe("management port", () => {
   });
 
   it("listens for the name of the switch on every port", () => {
-    const files = generateNetworkdFiles(fresh(), zones).filter((f) => f.filename.startsWith("10-"));
+    const files = generateNetworkdFiles(fresh(), zones).filter((f) => f.filename !== "10-port7.network" && f.filename.startsWith("10-"));
     expect(files).toHaveLength(6);
     for (const f of files) expect(f.content).toContain("[Network]\nLLDP=yes\n");
   });

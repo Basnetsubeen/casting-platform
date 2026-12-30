@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "../../lib/api";
-import { assign, address, freePorts, joinedTo, lineNow, lines, networksOf, portNumber, setLine, ROLES, usedBy, type Port, type Role, type State } from "../../lib/gateway";
+import { addUsb, assign, address, freePorts, joinedTo, lineNow, lines, networksOf, portNumber, removeUsb, setLine, ROLES, usedBy, USB_PORT, type Port, type Role, type State } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
@@ -13,7 +13,7 @@ const where = (p: Port, given: State["given"]) => p.subnet ? address(p.subnet, 1
 export const portName = (p: Port, whole?: Port) => whole ? "With port " + portNumber(whole.portId) : p.name || (p.role === "SPARE" ? "Port " + portNumber(p.portId) : ROLES[p.role]);
 function link(live: State["ports"][number] | undefined, simulation: boolean): [string, string] {
   if (simulation) return ["", "Simulated"];
-  if (!live?.present) return ["status-offline", "Not detected"];
+  if (!live?.present) return ["status-offline", live?.portId === USB_PORT ? "Nothing connected" : "Not detected"];
   return live.state === "up" ? ["status-online", "Up"] : ["", "No link"];
 }
 
@@ -34,14 +34,17 @@ function Ports() {
   /** What the link itself says about one of its ports. */
   const part = (id: string) => (current ?? state!).joined?.flatMap((l) => l.ports ?? []).find((v) => v.portId === id)?.state;
   // The staff, property system and management ports exist once, so choosing one on another port moves it.
+  const usb = p?.portId === USB_PORT;
   const role = (r: Role) => { update((d) => assign(d, d.ports.find((v) => v.portId === edit.key)!, r)); };
   return <>
+    {live(USB_PORT)?.present && !plan!.ports.some((v) => v.portId === USB_PORT) && <div className="notice" role="status">A phone or modem is connected over USB. It stays closed until you use it.{" "}
+      <button type="button" className="btn btn-sm" disabled={locked} onClick={() => edit.add(addUsb, USB_PORT)}>Use as backup internet</button></div>}
     <section className="panel cx-face" aria-label="Front panel">
-      {plan!.ports.map((v) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`Port ${portNumber(v.portId)}, ${named(v)}, ${text}`}>
+      {plan!.ports.map((v) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`${v.portId === USB_PORT ? "" : "Port "}${portNumber(v.portId)}, ${named(v)}, ${text}`}>
         <small>{portNumber(v.portId)}</small>
-        <svg viewBox="0 0 88 44" width="64" aria-hidden><path fill="#0b1622" stroke="#7496a9" strokeWidth="2" d="M10 5h68v27H60v7H28v-7H10Z" />
-          {Array.from({ length: 8 }, (_, n) => <path key={n} stroke="#d5ae66" strokeWidth="3" d={"M" + (23 + n * 6) + " 7v10"} />)}
-          <circle cx="17" cy="26" r="3" fill={tone === "status-online" ? "#4bd4a6" : "#8f9aaa"} /></svg>
+        <svg viewBox="0 0 88 44" width="64" aria-hidden><path fill="#0b1622" stroke="#7496a9" strokeWidth="2" d={v.portId === USB_PORT ? "M20 11h48v20H20Zm6 10h36" : "M10 5h68v27H60v7H28v-7H10Z"} />
+          {v.portId !== USB_PORT && Array.from({ length: 8 }, (_, n) => <path key={n} stroke="#d5ae66" strokeWidth="3" d={"M" + (23 + n * 6) + " 7v10"} />)}
+          <circle cx={v.portId === USB_PORT ? 78 : 17} cy="26" r="3" fill={tone === "status-online" ? "#4bd4a6" : "#8f9aaa"} /></svg>
         <strong>{named(v)}</strong></button>; })}
     </section>
     <Panel title="Ports">
@@ -51,12 +54,12 @@ function Ports() {
           <td><span className={"status " + (part(v.portId) ? JOINED[part(v.portId)!][0] : tone)}>{part(v.portId) ? JOINED[part(v.portId)!][1] : text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>; })}
       </Table>
     </Panel>
-    {p && <Editor title={"Port " + portNumber(p.portId)} edit={edit}>
-      <Pick label="Used for" wide value={p.role} options={Object.entries(ROLES)} onChange={(v) => {
+    {p && <Editor title={usb ? "Backup over USB" : "Port " + portNumber(p.portId)} edit={edit} {...(usb && { onRemove: () => update(removeUsb), blocked: usedBy(plan!, USB_PORT) })}>
+      {usb ? <p className="cx-hint span-2">For an Android phone with USB tethering on, or a USB modem that works as a network adapter. iPhones can’t be used. While it waits it uses about 100 MB of mobile data a month for its checks.</p> : <Pick label="Used for" wide value={p.role} options={Object.entries(ROLES)} onChange={(v) => {
         const users = usedBy(plan!, p.portId).concat((p.tags ?? []).flatMap((t) => usedBy(plan!, "vlan" + t.id)));
         if (!["CORPORATE", "PMS", "MGMT", "PAIR"].includes(v) && users.length && !confirm("These use this port and need changing afterwards: " + users.join(", ") + ". Continue?")) return;
         role(v as Role);
-      }} hint={{ MGMT: "For a laptop at the device. It opens http://10.254.254.1 and this console, and nothing else.", PAIR: "One cable straight to a second device that takes over when this one stops. Pair the two under Spare device.", PMS: "A private link to the property system. Set its address under Property system.", SPARE: joinedTo(plan!, p.portId) ? "It works as one link with port " + portNumber(joinedTo(plan!, p.portId)!.portId) + ". Choosing another job takes it out of that link." : "Nothing connects through this port.", VLAN_TRUNK: "Carries several networks to a switch, each on its own VLAN." }[p.role as string]} />
+      }} hint={{ MGMT: "For a laptop at the device. It opens http://10.254.254.1 and this console, and nothing else.", PAIR: "One cable straight to a second device that takes over when this one stops. Pair the two under Spare device.", PMS: "A private link to the property system. Set its address under Property system.", SPARE: joinedTo(plan!, p.portId) ? "It works as one link with port " + portNumber(joinedTo(plan!, p.portId)!.portId) + ". Choosing another job takes it out of that link." : "Nothing connects through this port.", VLAN_TRUNK: "Carries several networks to a switch, each on its own VLAN." }[p.role as string]} />}
       {p.role !== "SPARE" && <Text label="Name" wide value={p.name ?? ""} placeholder={ROLES[p.role]} onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />}
       {p.role === "WAN" && <Wan p={p} set={set} many={lines(plan!).length > 1} problem={state!.config.ports.some((v) => v.portId === p.portId && v.role === "WAN") ? lineNow(p, (current ?? state!).given).problem : undefined} />}
       {p.subnet !== undefined && <>
@@ -88,9 +91,9 @@ function Join({ p, free, set }: { p: Port; free: Port[]; set: (change: (v: Port)
 function Wan({ p, set, many, problem }: { p: Port; set: (change: (v: Port) => void) => void; many: boolean; problem?: string }) {
   return <>
     {problem && <p className="notice notice-error span-2" role="status">{problem}</p>}
-    <Pick label="Address" wide value={p.staticWan ? "static" : p.pppoe ? "pppoe" : "dhcp"} options={[["dhcp", "Automatic from the provider (DHCP)"], ["pppoe", "Username and password (PPPoE)"], ["static", "Fixed address"]]}
+    {p.portId !== USB_PORT && <Pick label="Address" wide value={p.staticWan ? "static" : p.pppoe ? "pppoe" : "dhcp"} options={[["dhcp", "Automatic from the provider (DHCP)"], ["pppoe", "Username and password (PPPoE)"], ["static", "Fixed address"]]}
       hint={p.staticWan || p.pppoe ? undefined : many ? "Works with a cable modem or a 4G or 5G router, so either can be a backup." : undefined}
-      onChange={(v) => set((x) => setLine(x, v as "dhcp"))} />
+      onChange={(v) => set((x) => setLine(x, v as "dhcp"))} />}
     {p.pppoe && <>
       <Text label="Username" mono value={p.pppoe.user} placeholder="hotel@provider.example" onChange={(v) => set((x) => { x.pppoe!.user = v.trim(); })} />
       <Password key={p.portId} saved={!!p.pppoe.key} onKey={(key) => set((x) => { x.pppoe!.key = key; })} />

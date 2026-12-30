@@ -1,3 +1,7 @@
 # Name the appliance's physical ports port1..port6 from their PCI address (see hotelgw-port-name),
 # so network-config-service's port model doesn't depend on kernel probe order.
 SUBSYSTEM=="net", ACTION=="add", KERNEL=="eth*", SUBSYSTEMS=="pci", PROGRAM="/usr/local/sbin/hotelgw-port-name %k", NAME="%c"
+# A phone that shares its internet over USB, or a USB modem that acts as a network adapter, is port7. A second one fails
+# to take the name and stays closed. Modems that need commands to connect (cdc_mbim, qmi_wwan) are left alone.
+SUBSYSTEM=="net", ACTION=="add", KERNEL=="eth*|usb*", SUBSYSTEMS=="usb", NAME="port7"
+SUBSYSTEM=="net", ACTION=="add", KERNEL=="wwan*", SUBSYSTEMS=="usb", DRIVERS=="cdc_ether|rndis_host", NAME="port7"

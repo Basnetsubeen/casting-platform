@@ -182,6 +182,12 @@ export const PHYSICAL_PORTS: { portId: string; interfaceName: string }[] = [
   { portId: "port6", interfaceName: "port6" },
 ];
 
+/**
+ * A phone or modem on USB, as a backup line. It comes and goes, so it is never counted with the jacks above, and it is
+ * in the plan only while the hotel wants it. The name comes from 70-hotelgw-ports.rules.
+ */
+export const USB_PORT = "port7";
+
 /** Fixed, so it can be printed on the box and still works when every other setting is wrong. */
 export const MANAGEMENT_SUBNET = "10.254.254.0/24";
 

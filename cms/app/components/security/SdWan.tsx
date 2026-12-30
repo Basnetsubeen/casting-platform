@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Plus } from "lucide-react";
-import { lineName, lines, nameOf, networksOf, portNumber, serviceText, type LineRule, type State } from "../../lib/gateway";
+import { addUsb, lineName, lines, nameOf, networksOf, portNumber, serviceText, USB_PORT, type LineRule, type State } from "../../lib/gateway";
 import { appsIn, LINE_APPS, namesText, withApp } from "../../lib/line-apps";
 import { LineHealth } from "../gateway/Interfaces";
 import { useGateway, useLive } from "../gateway/GatewayProvider";
@@ -16,7 +16,7 @@ export function lineState(state: State | undefined, stale: boolean, id: string):
   if (!port?.present || port.state !== "up") return ["status-offline", "No link"];
   if (!state.config.ports.find((p) => p.portId === id)?.uplink) return ["", "Connected, not checked"];
   if (state.uplinks?.error) return ["status-offline", "Routing problem"];
-  if (!link || state.sampledAt - link.checked > 10_000) return ["", "Waiting for a check"];
+  if (!link || state.sampledAt - link.checked > 15_000) return ["", "Waiting for a check"];
   if (link.active && !link.healthy) return ["status-degraded", "In use, over its limits"];
   if (link.active) return link.failures ? ["status-degraded", "In use, unstable"] : ["status-online", "In use"];
   if (link.healthy) return ["status-online", "Ready"];
@@ -33,11 +33,11 @@ export function InternetLines() {
   const { plan } = useGateway();
   const live = useLive();
   const edit = useEditing<string>();
-  const { update } = useGateway();
+  const { update, locked } = useGateway();
   const wans = lines(plan!), p = wans.find((v) => v.portId === edit.key && v.uplink);
   return <>
-    <Panel title="Internet lines" note={wans.length > 1 ? "Two failed checks take a line out of use. Three good ones bring it back." : "Add a second internet port to get failover and line rules."}
-      action={<Link className="btn btn-sm" href="/network/interfaces">Edit ports</Link>}>
+    <Panel title="Internet lines" note={wans.length > 1 ? "Two failed checks take a line out of use. Three good ones bring it back." : "Add a second internet port, or a phone or modem over USB, to get failover and line rules."}
+      action={<>{!wans.some((v) => v.portId === USB_PORT) && <button type="button" className="btn btn-sm" disabled={locked} onClick={() => edit.add(addUsb, USB_PORT)}><Plus size={15} /> Add backup over USB</button>}<Link className="btn btn-sm" href="/network/interfaces">Edit ports</Link></>}>
       <Table head={["Line", "Port", "State", "Delay", "Jitter", "Loss", "Calls", "Priority", "Share", "Limits"]} empty="No internet port yet. Set one under Interfaces and IPs.">
         {wans.map((v) => { const [tone, text] = lineState(live.current, live.stale, v.portId), link = live.current?.uplinks?.links.find((l) => l.id === v.portId); return <tr key={v.portId} onClick={v.uplink ? () => edit.open(v.portId) : undefined} style={v.uplink ? undefined : { cursor: "default" }}>
           <td>{v.uplink ? <Open onClick={() => edit.open(v.portId)}>{lineName(v)}</Open> : lineName(v)}</td><td>{portNumber(v.portId)}</td><td><span className={"status " + tone}>{text}</span></td>
