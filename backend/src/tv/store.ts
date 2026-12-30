@@ -202,7 +202,7 @@ export class PrismaTvStore implements TvStore {
       this.db.hotelService.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }),
       this.db.schedule.findMany({ where: { isActive: true }, orderBy: { startTime: "asc" } }),
       this.db.customPage.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, slug: true, backgroundColor: true, textColor: true, isActive: true, sortOrder: true } }),
-      this.db.mediaGallery.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, posterId: true } }),
+      this.db.mediaGallery.findMany({ where: { isActive: true, groupOnly: false }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, posterId: true } }),
       this.db.announcement.findMany({ where: { isActive: true }, include: { image: { select: { url: true } } } }),
       this.db.mediaPlaylist.findMany({ orderBy: { name: "asc" } }),
     ]);
@@ -221,7 +221,7 @@ export class PrismaTvStore implements TvStore {
     const sel = { select: { id: true } };
     const [menus, services, events, pages, gallery, playlists, documents] = await Promise.all([
       ids(this.db.hotelMenu.findMany(sel)), ids(this.db.hotelService.findMany(sel)), ids(this.db.schedule.findMany(sel)),
-      ids(this.db.customPage.findMany(sel)), ids(this.db.mediaGallery.findMany({ ...sel, where: { type: "IMAGE" } })),
+      ids(this.db.customPage.findMany(sel)), ids(this.db.mediaGallery.findMany({ ...sel, where: { type: "IMAGE", groupOnly: false } })),
       ids(this.db.mediaPlaylist.findMany(sel)), ids(this.db.mediaGallery.findMany({ ...sel, where: { type: "PDF" } })),
     ]);
     return { menus, services, events, pages, gallery, playlists, documents };

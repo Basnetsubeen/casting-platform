@@ -23,3 +23,6 @@
 .pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 4px 12px; max-height: 260px; overflow: auto; }
 @media (max-width: 900px) { .lane { grid-template-columns: minmax(0, 1fr); } }
 .plain { margin: 0 0 16px; padding: 0; list-style: none; line-height: 1.7; }
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; max-height: 360px; overflow: auto; }
+.photos label { display: grid; gap: 6px; font-size: 13px; }
+.photos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: var(--bg); }

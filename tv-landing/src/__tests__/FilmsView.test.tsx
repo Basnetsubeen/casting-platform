@@ -67,7 +67,7 @@ it("says why a film couldn't be rented, and a locked one asks for the PIN first"
   expect(rents()).toEqual([]);
   refuse = "That PIN isn’t right.";
   for (const k of ["2", "4", "6", "8"]) await press(k);
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "OK" })); });
+  await press("Enter"); // by remote: the page behind the pad must not take the focus back
   expect(rents()[0].body).toEqual({ stay: "s1", pin: "2468", priceCents: 1299 });
   expect(screen.getByText("That PIN isn’t right.")).toBeTruthy();
   expect(document.querySelector("video")).toBeNull();

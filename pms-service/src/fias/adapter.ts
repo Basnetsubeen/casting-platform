@@ -1,8 +1,8 @@
 import net from "node:net";
-import type { Adapter, BillItem, BillResult, Charge, CheckOutResult, Stay, ChargeResult, Emit, LinkState, PmsGuest, PmsStatus } from "../types.js";
+import type { Adapter, BillItem, BillResult, Charge, CheckOutResult, RoomStatus, Stay, ChargeResult, Emit, LinkState, PmsGuest, PmsStatus } from "../types.js";
 import { encode, FiasDecoder, fiasDate, type FiasRecord } from "./codec.js";
 
-export type FiasConfig = { mode: "connect" | "listen"; host: string; port: number; keepAliveSec: number; charset: "utf-8" | "windows-1252"; guestBill?: boolean };
+export type FiasConfig = { mode: "connect" | "listen"; host: string; port: number; keepAliveSec: number; charset: "utf-8" | "windows-1252"; guestBill?: boolean; roomStatus?: boolean };
 
 // Exact IFC8 link-description values are confirmed on site; keep them here.
 const LD = { V: "1.0", IF: "TV" };
@@ -22,7 +22,7 @@ const stamp = (d = new Date()) => {
 const bare = (room: string) => room.trim().replace(/^0+(?=.)/, "");
 const rec = (type: string, fields: Record<string, string> = {}): FiasRecord => ({ type, fields });
 
-function handshake({ charset, guestBill }: FiasConfig): Buffer {
+function handshake({ charset, guestBill, roomStatus }: FiasConfig): Buffer {
   const records = [
     rec("LD", { ...stamp(), "V#": LD.V, IF: LD.IF }),
     rec("LR", { RI: "GI", FL: GUEST_FIELDS }),
@@ -31,6 +31,7 @@ function handshake({ charset, guestBill }: FiasConfig): Buffer {
     rec("LR", { RI: "PS", FL: POSTING }),
     rec("LR", { RI: "PA", FL: ANSWER }),
     ...(guestBill ? Object.entries(BILL).map(([RI, FL]) => rec("LR", { RI, FL })) : []),
+    ...(roomStatus ? [rec("LR", { RI: "RE", FL: "RNRSID" })] : []),
     rec("LA", { DA: "", TI: "" }),
   ];
   return Buffer.concat(records.map((r) => encode(r, charset)));
@@ -131,6 +132,12 @@ export class FiasAdapter implements Adapter {
     if (!this.cfg.guestBill || this.state !== "connected" || !this.sock) return Promise.resolve({ result: "unsent", message: "The PMS is not connected" });
     return this.ask(this.leaving, reservationId, {}, { result: "unsure", message: "The PMS did not answer" } as CheckOutResult,
       rec("XC", { RN: this.rooms.get(bare(room)) ?? room, "G#": reservationId, BA: String(balanceCents), ...stamp() }));
+  }
+
+  roomStatus({ room, code, by }: RoomStatus): boolean {
+    if (!this.cfg.roomStatus || this.state !== "connected" || !this.sock) return false;
+    this.sock.write(encode(rec("RE", { RN: this.rooms.get(bare(room)) ?? room, RS: String(code), ID: by }), this.cfg.charset));
+    return true;
   }
 
   private target(): string {

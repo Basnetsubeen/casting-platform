@@ -149,7 +149,7 @@ describe("local info service", () => {
     await svc.refreshWeather();
     await svc.refreshFlights();
     expect(calls).toEqual([]);
-    expect(await svc.snapshot()).toEqual({ units: "celsius", clocks: [], weather: null, airport: null, flights: null, attribution: [] });
+    expect(await svc.snapshot()).toEqual({ units: "celsius", clocks: [], news: [], weather: null, airport: null, flights: null, attribution: [] });
   });
 
   it("keeps the last good reading when the provider fails, and withholds it once too old", async () => {
@@ -309,7 +309,7 @@ describe("local info routes", () => {
   it("refreshes on demand and reports each source", async () => {
     const { app, h } = await setupRoutes(settings({ flightsKey: "abc" }));
     const res = await app.inject({ method: "POST", url: "/api/local-info/refresh", headers: h, payload: {} });
-    expect(res.json()).toEqual({ weather: "ok", flights: "ok" });
+    expect(res.json()).toEqual({ weather: "ok", flights: "ok", news: "not set up" });
   });
 
   it("serves the TV a public snapshot without keys", async () => {

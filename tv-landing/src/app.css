@@ -901,6 +901,9 @@ a.tv-announcement:focus-visible { background: #fff3df !important; color: #10202c
 .tv-fl-tabs button[aria-pressed="true"] { background: var(--tv-primary, var(--ec-gold)); color: #fff; }
 .tv-fl-tabs button:focus-visible { outline: 3px solid var(--tv-primary, var(--ec-gold)); outline-offset: 3px; }
 .tv-fl-list { max-height: 48vh; gap: 6px; }
+.tv-news h2 { margin: 0 0 16px; }
+.tv-news .tv-sub-list { max-height: 40vh; }
+.tv-news li { display: grid; gap: 4px; }
 .tv-flight { display: grid; grid-template-columns: 7rem 7rem 1fr 9rem 9rem; align-items: baseline; gap: 16px; padding: 12px 20px; border-radius: var(--tv-tile-radius, 10px); background: rgba(244, 239, 230, 0.06); font-size: 1.2rem; }
 .tv-flight-time small { display: block; font-size: 0.9rem; color: var(--ec-on-night-muted); }
 .tv-flight-where, .tv-flight-no { color: var(--ec-on-night-muted); }

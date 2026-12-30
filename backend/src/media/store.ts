@@ -6,10 +6,12 @@ import type { Kind } from "./sniff.js";
 export type MediaItem = {
   id: string; title: string; description: string | null; url: string; type: Kind; category: string;
   isActive: boolean; sortOrder: number; uploaded: boolean; fileName: string | null; mime: string | null; bytes: number | null; posterId: string | null;
+  /** Only guest groups it was chosen for see it. */
+  groupOnly?: boolean;
 };
 export type Playlist = { id: string; name: string; kind: "VIDEO" | "AUDIO"; itemIds: string[] };
 type Uploaded = { id: string; title: string; type: Kind; fileName: string; mime: string; bytes: number };
-type ItemPatch = Partial<Pick<MediaItem, "title" | "description" | "posterId">>;
+type ItemPatch = Partial<Pick<MediaItem, "title" | "description" | "posterId" | "groupOnly">>;
 type PlaylistPatch = Partial<Omit<Playlist, "id" | "kind">>;
 
 export interface MediaStore {

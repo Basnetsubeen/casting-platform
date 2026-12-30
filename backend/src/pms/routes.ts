@@ -49,6 +49,7 @@ const common = {
   welcomeSentence: z.string().trim().min(1).max(200).optional(),
   ignoreZeros: z.boolean().optional(),
   guestBill: z.enum(["off", "view", "checkout"]).optional(),
+  roomStatus: z.boolean().optional(),
 };
 const configBody = z.discriminatedUnion("adapter", [
   z.object({ adapter: z.literal("manual"), ...common }),
@@ -84,6 +85,7 @@ function merge(stored: PmsSettingsRecord, b: ConfigBody): PmsSettingsRecord | nu
     welcomeSentence: b.welcomeSentence ?? stored.welcomeSentence,
     ignoreZeros: b.ignoreZeros ?? stored.ignoreZeros,
     guestBill: b.guestBill ?? stored.guestBill,
+    roomStatus: b.roomStatus ?? stored.roomStatus,
   };
   if (b.adapter === "fias") next.fias = b.fias;
   if (b.adapter === "ohip") {
@@ -109,6 +111,7 @@ function publicView(s: PmsSettingsRecord) {
     welcomeSentence: s.welcomeSentence,
     ignoreZeros: s.ignoreZeros,
     guestBill: s.guestBill ?? "off",
+    roomStatus: s.roomStatus ?? false,
   };
 }
 

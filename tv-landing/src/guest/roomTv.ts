@@ -21,6 +21,10 @@ export type RoomState = {
   bill?: "off" | "view" | "checkout";
   /** A check-out asked for in this stay. */
   checkOut?: { state: string; text: string } | null;
+  /** Pictures for this guest's group, such as a wedding. */
+  album?: { name: string; pictures: { id: string; url: string; title: string }[] } | null;
+  /** The hotel gave staff codes for this screen. */
+  staff?: boolean;
 };
 
 /** Mirrors the command union POST /api/tv/room/actions accepts. */

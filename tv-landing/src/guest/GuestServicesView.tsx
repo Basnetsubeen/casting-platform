@@ -1,12 +1,16 @@
-import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { isBack } from "../utils/mediaUrl";
+import { isBack, mediaUrl } from "../utils/mediaUrl";
+import { usePinPad } from "../views/usePin";
 import { TileFrame, type TileViewProps } from "../components/TileFrame";
 import { Bill } from "./Bill";
+import { Dial } from "./Dial";
+import { enterStaff, Housekeeping, type Inside } from "./Housekeeping";
 import type { RoomCommand, RoomState } from "./roomTv";
 import { SetupTvView } from "./SetupTvView";
 import { useRemoteRows } from "./useRemoteRows";
 import { useRoomState } from "./useRoomState";
+import "../views/schedule.css";
 import "./guest.css";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -18,36 +22,6 @@ export function nextWakeAt(h: number, m: number, serverNow: number): string {
   d.setHours(h, m, 0, 0);
   if (d.getTime() <= serverNow) d.setDate(d.getDate() + 1);
   return d.toISOString();
-}
-
-/**
- * A remote-controlled value: `inc`/`dec` keys step it; other keys fall through to the row navigation.
- * With `edit`, it changes only after OK (so Up/Down still move between rows); OK or Back leaves edit mode.
- */
-function Dial({ role, label, value, min, max, row, inc, dec, step, text, edit, children }: {
-  role: "spinbutton" | "slider"; label: string; value: number; min: number; max: number; row: string;
-  inc: string; dec: string; step(d: 1 | -1): void; text: string; edit?: boolean; children: ReactNode;
-}) {
-  const [editing, setEditing] = useState(false);
-  const live = !edit || editing;
-  const onKeyDown = (e: ReactKeyboardEvent) => {
-    const d = e.key === inc ? 1 : e.key === dec ? -1 : 0;
-    if (edit && (["Enter", "Select", "OK"].includes(e.key) || (editing && (isBack(e.key) || e.key === "Back")))) {
-      e.preventDefault();
-      if (!e.repeat) setEditing(!editing && ["Enter", "Select", "OK"].includes(e.key));
-    } else if (d && live) {
-      e.preventDefault();
-      step(d);
-    }
-  };
-  return (
-    <div role={role} aria-label={label} aria-valuenow={value} aria-valuemin={min} aria-valuemax={max} aria-valuetext={text}
-      tabIndex={0} data-row={row} className={`gs-dial${editing ? " is-editing" : ""}`} onKeyDown={onKeyDown} onBlur={() => setEditing(false)}>
-      {editing && <span className="gs-dial__arrow" aria-hidden>▲</span>}
-      {children}
-      {editing && <span className="gs-dial__arrow" aria-hidden>▼</span>}
-    </div>
-  );
 }
 
 function Survey({ survey, send }: { survey: NonNullable<RoomState["survey"]>; send(answers: number[]): void }) {
@@ -107,6 +81,27 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
   const [bill, setBill] = useState<"closed" | "open" | "asking">("closed");
   const [hour, setHour] = useState(callAt?.getHours() ?? 7);
   const [minute, setMinute] = useState(callAt?.getMinutes() ?? 0);
+  const [inside, setInside] = useState<Inside | null>(null);
+  const [photo, setPhoto] = useState<number | null>(null);
+  const album = state?.album?.pictures ?? [], shown = photo === null ? undefined : album[Math.min(photo, album.length - 1)];
+  const staffPin = usePinPad<{ title: string }>(async (_, pin, wanted) => {
+    const r = await enterStaff(pin);
+    return !wanted() ? null : typeof r === "string" ? r : () => setInside(r);
+  }, () => "Hotel staff", "Enter your own staff code. Press Back to cancel.");
+  // Before the row navigation sees the key.
+  const keys = useRef<(key: string) => boolean>(() => false);
+  keys.current = (key) => {
+    if (staffPin.key(key)) return true;
+    if (!shown) return false;
+    if (key === "ArrowRight" || key === "ArrowLeft") setPhoto((photo! + (key === "ArrowRight" ? 1 : album.length - 1)) % album.length);
+    else if (isBack(key) || ["Back", "Enter", "Select", "OK"].includes(key)) setPhoto(null);
+    return true;
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => { if (keys.current(e.key)) { e.preventDefault(); e.stopPropagation(); } };
+    window.addEventListener("keydown", on, true);
+    return () => window.removeEventListener("keydown", on, true);
+  }, []);
   const root = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
 
@@ -121,7 +116,7 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
   };
 
   useRemoteRows(root, () => {
-    if (confirm) setConfirm(null); else if (bill !== "closed") setBill(bill === "asking" ? "open" : "closed"); else return false;
+    if (inside) setInside(null); else if (confirm) setConfirm(null); else if (bill !== "closed") setBill(bill === "asking" ? "open" : "closed"); else return false;
     return true;
   }, () => setError(null));
 
@@ -137,6 +132,8 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
     );
   } else if (!state) {
     body = <p className="gs-copy" role="status">Loading…</p>;
+  } else if (inside) {
+    body = <Housekeeping first={inside} onClose={() => setInside(null)} />;
   } else if (!state.occupied) {
     body = <p className="gs-copy">Guest services open when you check in.</p>;
   } else if (bill !== "closed") {
@@ -167,6 +164,12 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
           </section>
         )}
         {state.wifi && <OwnWifi name={state.wifi.name} password={state.wifi.key} />}
+        {state.album && (
+          <section className="gs-section" aria-label="Photos">
+            <h2 className="gs-heading">{state.album.name}</h2>
+            <div className="gs-row"><button type="button" className="gs-button" data-row="photos" onClick={() => setPhoto(0)}>See the photos ({album.length})</button></div>
+          </section>
+        )}
         <section className="gs-section" aria-label="Requests">
           <h2 className="gs-heading">Requests</h2>
           {state.options.length === 0 ? <p className="gs-note">No requests are available right now.</p> : (
@@ -233,7 +236,15 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
       <div ref={root} className="gs">
         {error && <p className="room-overlay__error gs-error" role="alert">{error}</p>}
         {body}
+        {state?.staff && !inside && bill === "closed" && !confirm && (
+          <div className="gs-row"><button type="button" className="gs-button gs-button--small" data-row="staff" onClick={() => staffPin.ask({ title: "staff" })}>Hotel staff</button></div>
+        )}
       </div>
+      {staffPin.panel}
+      {shown && <figure className="gs-photo" role="dialog" aria-label={`Photo ${album.indexOf(shown) + 1} of ${album.length}`}>
+        <img src={mediaUrl(shown.url)} alt={shown.title} />
+        <figcaption>{album.indexOf(shown) + 1} of {album.length}. Left and right for more, Back to close.</figcaption>
+      </figure>}
     </TileFrame>
   );
 }

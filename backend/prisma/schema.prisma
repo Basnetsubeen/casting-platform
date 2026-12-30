@@ -45,6 +45,13 @@ model Room {
   /// A meeting room: phones can only pair during an event in it.
   meeting          Boolean       @default(false)
   checkOuts        RoomCheckOut[]
+  /// CLEAN, INSPECTED or DIRTY, as housekeeping last said, and the stay it was said in.
+  cleaning         String?
+  cleaningAt       DateTime?
+  cleaningBy       String?
+  cleaningStay     String?
+  /// The property system was told.
+  cleaningTold     Boolean       @default(false)
 }
 
 model TvTheme {
@@ -327,6 +334,8 @@ model MediaGallery {
   isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)
   uploaded    Boolean  @default(false)
+  /// Was chosen for a guest group, so it never shows in the gallery every room has.
+  groupOnly   Boolean  @default(false)
   fileName    String?
   mime        String?
   bytes       BigInt?
@@ -829,6 +838,9 @@ model RoomTv {
   pairedAt  DateTime?
   lastSeen  DateTime?
   createdAt DateTime  @default(now())
+  /// The last speed test on this TV.
+  speedMbps Float?
+  speedAt   DateTime?
 
   @@index([roomId])
 }
@@ -1312,6 +1324,16 @@ model GuestGroup {
   id    String   @id @default(cuid())
   name  String   @unique
   stays String[] @default([])
+  /// Pictures only this group's rooms see.
+  pictures String[] @default([])
+}
+
+/// Someone who can sign in on a room TV to say what was done in the room.
+model Housekeeper {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  pinHash   String
+  createdAt DateTime @default(now())
 }
 
 /// What was going on in the hotel, every five minutes. The numbers follow METRICS in src/trends.ts.

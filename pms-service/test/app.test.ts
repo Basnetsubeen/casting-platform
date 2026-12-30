@@ -19,6 +19,8 @@ class Fake implements Adapter {
   resync() { this.resyncs++; }
   charges: unknown[] = [];
   async bill() { return { result: "ok" as const, items: [], balanceCents: 0, currency: null, more: false }; }
+  told: unknown[] = [];
+  roomStatus(s: unknown) { this.told.push(s); return this.state === "connected"; }
   left: unknown[] = [];
   async checkOut(s: unknown) { this.left.push(s); return { result: "accepted" as const }; }
   async charge(c: unknown) { this.charges.push(c); return { result: "posted" as const }; }

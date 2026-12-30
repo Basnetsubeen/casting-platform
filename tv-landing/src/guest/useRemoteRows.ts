@@ -36,6 +36,7 @@ export function useRemoteRows(root: RefObject<HTMLElement | null>, onBack: () =>
   }, [root]);
   // Keep the remote's focus inside the screen as sections appear and disappear.
   useEffect(() => {
-    if (root.current && !root.current.contains(document.activeElement)) (root.current.querySelector<HTMLElement>("[data-autofocus]") ?? root.current.querySelector<HTMLElement>("[data-row]"))?.focus();
+    // A PIN pad or photo over the screen keeps it.
+    if (root.current && !root.current.contains(document.activeElement) && !document.activeElement?.closest("[role=dialog]")) (root.current.querySelector<HTMLElement>("[data-autofocus]") ?? root.current.querySelector<HTMLElement>("[data-row]"))?.focus();
   });
 }

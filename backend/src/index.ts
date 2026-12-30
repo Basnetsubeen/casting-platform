@@ -75,6 +75,7 @@ import { registerGuestMessages } from "./guest-services/messages.js";
 import { registerBill } from "./guest-services/bill.js";
 import { registerOrders } from "./guest-services/orders.js";
 import { registerKitchen } from "./guest-services/kitchen.js";
+import { registerHousekeeping } from "./guest-services/housekeeping.js";
 import { registerStayMessages } from "./guest-services/stay-messages.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
@@ -492,6 +493,8 @@ registerGuestMessages(app, prisma);
 registerOrders(app, prisma, money);
 const kitchen = registerKitchen(app, prisma);
 kitchen.start();
+// Null when the hotel doesn't have its property system told.
+registerHousekeeping(app, prisma, money, async (s) => { const c = await app.pmsStore.settings(); return c.adapter === "fias" && c.roomStatus ? app.pmsClient.roomStatus(s) : null; }).start();
 registerBill(app, prisma, currency);
 registerStayMessages(app, prisma);
 

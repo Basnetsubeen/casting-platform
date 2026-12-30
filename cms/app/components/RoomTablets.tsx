@@ -7,7 +7,7 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 type Room = {
   roomNumber: string;
   tablet: { lastSeen: string | null; codeUntil: string | null; privacy: boolean; wakeAt: string | null } | null;
-  tvs: { id: string; label: string; pairedAt: string | null; lastSeen: string | null; pending: boolean }[];
+  tvs: { id: string; label: string; pairedAt: string | null; lastSeen: string | null; pending: boolean; speedMbps?: number | null; speedAt?: string | null }[];
   requests: { id: string; title: string; createdAt: string }[];
 };
 
@@ -117,7 +117,7 @@ export default function RoomTablets({ token }: { token: string }) {
         <tr key={roomNumber} style={{ cursor: "default" }}>
           <td><strong>{roomNumber}</strong>{tablet?.privacy && <p>Do not disturb</p>}</td>
           <td>{tablet?.lastSeen ? !stale && now - Date.parse(tablet.lastSeen) < 100000 ? "Online" : "Last seen " + new Date(tablet.lastSeen).toLocaleString() : "Unassigned"}</td>
-          <td>{tvs.map(tv => <p key={tv.id}><strong>{tv.label}</strong>, {tv.pending ? "Waiting for code" : tv.lastSeen ? "Last seen " + new Date(tv.lastSeen).toLocaleString() : "Not seen yet"}
+          <td>{tvs.map(tv => <p key={tv.id}><strong>{tv.label}</strong>, {tv.pending ? "Waiting for code" : tv.lastSeen ? "Last seen " + new Date(tv.lastSeen).toLocaleString() : "Not seen yet"}{tv.speedAt && `. ${tv.speedMbps} Mbps on ${new Date(tv.speedAt).toLocaleDateString()}${tv.speedMbps! < 10 ? ", too slow for smooth TV" : ""}`}
             {can("tablets.manage") && <>{" "}<button className="btn btn-sm" disabled={locked} onClick={() => removeTv(tv.id, tv.label)}>Remove</button></>}</p>)}
             {can("tablets.manage") && <button className="btn btn-sm" disabled={locked} onClick={() => pairTv(roomNumber)}>Pair a TV</button>}</td>
           <td>{requests.map(r => <p key={r.id}>{r.title}, {new Date(r.createdAt).toLocaleTimeString()} <button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "complete", r.id)}>Complete</button></p>)}</td>

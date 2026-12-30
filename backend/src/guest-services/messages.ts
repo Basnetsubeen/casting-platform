@@ -49,7 +49,7 @@ export function registerGuestMessages(app: FastifyInstance, db: PrismaClient) {
   app.get("/api/ops/guest-groups", desk, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     const [groups, rooms] = await Promise.all([db.guestGroup.findMany({ orderBy: { name: "asc" } }), inHouse()]);
-    return { groups: groups.map((g) => ({ id: g.id, name: g.name, rooms: rooms.filter((r) => g.stays.includes(r.stayId)).map((r) => r.roomNumber), left: g.stays.length - rooms.filter((r) => g.stays.includes(r.stayId)).length })), rooms: rooms.map((r) => r.roomNumber) };
+    return { groups: groups.map((g) => ({ id: g.id, name: g.name, pictures: g.pictures, rooms: rooms.filter((r) => g.stays.includes(r.stayId)).map((r) => r.roomNumber), left: g.stays.length - rooms.filter((r) => g.stays.includes(r.stayId)).length })), rooms: rooms.map((r) => r.roomNumber) };
   });
   app.post("/api/ops/guest-groups", desk, async (req, reply) => {
     const b = group.safeParse(req.body);
@@ -64,6 +64,22 @@ export function registerGuestMessages(app: FastifyInstance, db: PrismaClient) {
     const ids = await stays(b.data.rooms);
     if (ids.length !== new Set(b.data.rooms).size) return reply.badRequest("A group can only hold rooms with a guest checked in.");
     return saving(reply, async () => ({ id: (await db.guestGroup.update({ where: { id: key(req) }, data: { name: b.data.name, stays: ids } })).id }));
+  });
+  app.put("/api/ops/guest-groups/:id/pictures", desk, async (req, reply) => {
+    const b = z.strictObject({ pictures: z.array(z.string().min(1).max(80)).max(60, "Sixty pictures is the most.") }).safeParse(req.body);
+    if (!b.success) return reply.badRequest(zodMessage(b.error));
+    const pictures = [...new Set(b.data.pictures)];
+    return saving(reply, () => db.$transaction(async (tx) => {
+      if (await tx.mediaGallery.count({ where: { id: { in: pictures }, type: "IMAGE", uploaded: true, isActive: true } }) !== pictures.length) return reply.badRequest("A picture was removed from the media library. Reload the page.");
+      const g = await tx.guestGroup.update({ where: { id: key(req) }, data: { pictures } });
+      // It stays out of the gallery even when the group is deleted: a wedding's pictures aren't for the next guests.
+      await tx.mediaGallery.updateMany({ where: { id: { in: pictures } }, data: { groupOnly: true } });
+      return { id: g.id };
+    }));
+  });
+  app.get("/api/ops/guest-groups/library", desk, async (_req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return db.mediaGallery.findMany({ where: { type: "IMAGE", uploaded: true, isActive: true }, orderBy: { createdAt: "desc" }, take: 500, select: { id: true, title: true, url: true, groupOnly: true } });
   });
   app.delete("/api/ops/guest-groups/:id", desk, async (req, reply) => {
     await db.guestGroup.deleteMany({ where: { id: key(req) } });

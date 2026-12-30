@@ -1,5 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { nearestAirports, type Airport } from "./airports.js";
+import { download } from "../iptv/guide-source.js";
+import { parseNews, type Headline } from "./news.js";
 import { flightsRequest, parseFlights, parseWeather, weatherUrl, type Board, type FlightsVia, type Units, type Weather } from "./providers.js";
 
 /** SiteConfig id "local-info". Keys (weatherKey, flightsKey) never leave the backend. */
@@ -11,11 +13,13 @@ export type LocalInfoSettings = {
   flightsVia: FlightsVia;
   /** Time zones for the world clock, such as "Asia/Tokyo". */
   clocks: string[];
+  /** Public news feeds (RSS or Atom) the hotel chose. */
+  news: string[];
   weatherKey?: string;
   flightsKey?: string;
 };
 
-export const DEFAULT_LOCAL_INFO: LocalInfoSettings = { latitude: null, longitude: null, units: "celsius", airportIata: null, flightsVia: "rapidapi", clocks: [] };
+export const DEFAULT_LOCAL_INFO: LocalInfoSettings = { latitude: null, longitude: null, units: "celsius", airportIata: null, flightsVia: "rapidapi", clocks: [], news: [] };
 
 export type LocalInfoSnapshot = {
   units: Units;
@@ -24,6 +28,7 @@ export type LocalInfoSnapshot = {
   flights: (Board & { updatedAt: string }) | null;
   attribution: string[];
   clocks: string[];
+  news: Headline[];
 };
 
 export interface LocalInfoStore {
@@ -55,6 +60,8 @@ export type FetchFn = (url: string, init?: { headers?: Record<string, string>; s
 // Older than this, a reading is withheld rather than shown as current.
 const WEATHER_MAX_AGE = 3 * 60 * 60_000;
 const FLIGHTS_MAX_AGE = 60 * 60_000;
+const NEWS_MAX_AGE = 6 * 60 * 60_000;
+const NEWS_EVERY = 20 * 60_000;
 // Flights every 20 min ≈ 2,200 AeroDataBox calls a month (inside the Pro plan).
 const WEATHER_EVERY = 15 * 60_000;
 const FLIGHTS_EVERY = 20 * 60_000;
@@ -69,6 +76,7 @@ async function getJson(fetchFn: FetchFn, url: string, headers: Record<string, st
 export class LocalInfo {
   private weather: { data: Weather; at: number } | null = null;
   private flights: { data: Board; at: number } | null = null;
+  private readonly news = new Map<string, { data: Headline[]; at: number }>();
   private timers: NodeJS.Timeout[] = [];
   // Bumped on every save; a fetch started under older settings is thrown away.
   private generation = 0;
@@ -78,6 +86,7 @@ export class LocalInfo {
     private fetchFn: FetchFn,
     private airports: Airport[],
     private now: () => number = Date.now,
+    private feed: (url: string) => Promise<Buffer> = download,
   ) {}
 
   settings() { return this.store.settings(); }
@@ -119,6 +128,21 @@ export class LocalInfo {
     return true;
   }
 
+  /** Returns false without feeds. One that fails doesn't stop the others. */
+  async refreshNews(): Promise<boolean> {
+    const { news } = await this.store.settings(), failed: string[] = [];
+    for (const url of this.news.keys()) if (!news.includes(url)) this.news.delete(url);
+    await Promise.all(news.map(async (url) => {
+      try {
+        const data = parseNews(await this.feed(url), this.now());
+        if (!data.length) throw new Error();
+        this.news.set(url, { data, at: this.now() });
+      } catch { failed.push(new URL(url).hostname); }
+    }));
+    if (failed.length) throw new Error("no headlines from " + failed.join(", "));
+    return news.length > 0;
+  }
+
   async snapshot(): Promise<LocalInfoSnapshot> {
     const s = await this.store.settings();
     const now = this.now();
@@ -128,6 +152,7 @@ export class LocalInfo {
     return {
       units: s.units,
       clocks: s.clocks,
+      news: s.news.flatMap((url) => { const n = this.news.get(url); return n && now - n.at <= NEWS_MAX_AGE ? n.data.slice(0, 6) : []; }),
       weather: w,
       // An airport missing from the list still gets its flights, under its code.
       airport: a ? { iata: a.iata, name: a.name, city: a.city } : s.airportIata ? { iata: s.airportIata, name: s.airportIata, city: "" } : null,
@@ -144,6 +169,7 @@ export class LocalInfo {
     const warn = (what: string) => (err: Error) => log?.warn({ err: err.message }, `${what} refresh failed`);
     if (!this.weather) this.refreshWeather().catch(warn("Weather"));
     if (!this.flights) this.refreshFlights().catch(warn("Flights"));
+    this.refreshNews().catch(warn("News"));
   }
 
   /** Background refresh; failures are logged (never the key) and the last good copy stays. */
@@ -153,9 +179,11 @@ export class LocalInfo {
     };
     const weather = run(() => this.refreshWeather(), "Weather");
     const flights = run(() => this.refreshFlights(), "Flights");
+    const news = run(() => this.refreshNews(), "News");
     weather();
     flights();
-    this.timers = [setInterval(weather, WEATHER_EVERY), setInterval(flights, FLIGHTS_EVERY)];
+    news();
+    this.timers = [setInterval(weather, WEATHER_EVERY), setInterval(flights, FLIGHTS_EVERY), setInterval(news, NEWS_EVERY)];
     for (const t of this.timers) t.unref();
   }
 

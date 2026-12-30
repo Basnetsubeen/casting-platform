@@ -14,6 +14,7 @@ export type PmsConfig = {
   welcomeSentence: string;
   ignoreZeros: boolean;
   guestBill: "off" | "view" | "checkout";
+  roomStatus?: boolean;
   warning?: string;
 };
 

@@ -24,7 +24,7 @@ export function usePin(open: (channel: IptvChannel, token: string) => void) {
 }
 
 /** `check` answers what was wrong, or what to do next. Null when the guest closed the pad meanwhile. */
-export function usePinPad<T extends { name?: string; title?: string }>(check: (item: T, pin: string, wanted: () => boolean) => Promise<string | (() => void) | null>, label: (item: T) => string) {
+export function usePinPad<T extends { name?: string; title?: string }>(check: (item: T, pin: string, wanted: () => boolean) => Promise<string | (() => void) | null>, label: (item: T) => string, help = "Reception has the PIN. Press Back to cancel.") {
   const [asking, ask] = useState<T | null>(null);
   const [pin, setPin] = useState(""), [problem, say] = useState(""), [busy, setBusy] = useState(false);
   const pad = useRef<HTMLDivElement>(null), wanted = useRef<T | null>(null);
@@ -71,7 +71,7 @@ export function usePinPad<T extends { name?: string; title?: string }>(check: (i
     <strong>Enter the PIN</strong>
     <output aria-label={pin.length + " digits entered"}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <i key={i} data-on={i < pin.length} />)}</output>
     <div ref={pad}>{KEYS.map((k) => <button key={k} aria-disabled={busy} onClick={() => press(k)}>{k}</button>)}</div>
-    <p role="alert">{problem || (busy ? "Checking…" : "Reception has the PIN. Press Back to cancel.")}</p>
+    <p role="alert">{problem || (busy ? "Checking…" : help)}</p>
   </div>;
   return { asking, ask, key, panel };
 }

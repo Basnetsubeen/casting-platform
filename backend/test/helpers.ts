@@ -72,6 +72,8 @@ export class FakePmsClient implements PmsClient {
     this.tested.push(c);
     return { ok: true, message: "Connected" };
   }
+  told: { room: string; code: number; by: string }[] = [];
+  async roomStatus(s: { room: string; code: number; by: string }) { this.up(); this.told.push(s); return true; }
   bills: BillResult[] = [];
   leaving: (Stay & { balanceCents: number })[] = [];
   leave: CheckOutResult | Promise<CheckOutResult> = { result: "accepted" };
