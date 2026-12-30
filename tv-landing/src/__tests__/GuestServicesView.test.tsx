@@ -113,6 +113,15 @@ describe("GuestServicesView", () => {
     expect(at.getTime() - Date.now()).toBeLessThanOrEqual(26 * 3600_000);
   });
 
+  it("after a message, stays where the guest reads that it arrived", async () => {
+    render(<GuestServicesView {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Write to reception" }));
+    await press("h");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Reception has your message.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Write to reception" }));
+  });
+
   it("Down moves past the time dials without changing them; OK, Up, OK changes the hour", async () => {
     room.survey = { id: "s1", title: "Your stay", questions: ["How was your room?"] };
     render(<GuestServicesView {...props} />);

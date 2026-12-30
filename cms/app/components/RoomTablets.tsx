@@ -130,6 +130,6 @@ export default function RoomTablets({ token }: { token: string }) {
     {lastSync && rooms.length > 0 && !visible.length && <p className="cx-pad">No rooms match this filter.</p>}
     {!lastSync && !stale && <p className="cx-pad">Loading rooms…</p>}
     {lastSync && !rooms.length && <p className="cx-pad">Add an active room under Guests and rooms to begin.</p>}
-    {answer && <MessageDialog heading={`Answer room ${answer}`} onClose={() => setAnswer(null)} onSend={async (title, body) => { await api(token, `/api/ops/rooms/${encodeURIComponent(answer)}/messages`, { method: "POST", body: JSON.stringify({ title, body }) }); }} />}
+    {answer && <MessageDialog heading={`Answer room ${answer}`} onClose={() => setAnswer(null)} onSend={async (title, body) => { await api(token, `/api/ops/rooms/${encodeURIComponent(answer)}/messages`, { method: "POST", body: { title, body } }); }} />}
   </section>;
 }

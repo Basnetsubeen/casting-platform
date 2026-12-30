@@ -63,8 +63,8 @@ export function SharedKey({ set, onKey, path = "/tunnel-key", min = 16, max }: {
   };
   return <fieldset className="span-2 cx-plain"><legend className="cx-label">Shared key</legend>
     {made ? <><p className="notice">Give this to the other side now. It isn’t shown again.</p><p className="mono cx-key">{made}</p><Copied label="Copy key" text={made} /></>
-      : <><p className="cx-hint">{set ? "A key is saved. Enter another one only to replace it." : "Both sides need the same key."}</p>
-        <div className="cx-buttons"><input className="input mono" type="password" autoComplete="new-password" aria-label="Key from the other side" placeholder={max ? `Key from the other side, ${min} to ${max} characters` : "Key from the other side"} maxLength={max} value={typed} onChange={(e) => setTyped(e.target.value)} />
+      : <><p className="cx-hint">{set ? "A key is saved. Enter another one only to replace it." : "Both sides need the same key."}{max && ` It has ${min} to ${max} characters.`}</p>
+        <div className="cx-buttons"><input className="input mono" type="password" autoComplete="new-password" aria-label="Key from the other side" placeholder="Key from the other side" maxLength={max} value={typed} onChange={(e) => setTyped(e.target.value)} />
           <button type="button" className="btn btn-sm" disabled={busy || typed.length < min} onClick={() => void save(typed)}>Save key</button>
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save()}>Create a strong key</button></div></>}
     {error && <p className="notice notice-error" role="alert">{error}</p>}

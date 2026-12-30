@@ -189,7 +189,7 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
             </div>
           )}
           {/* A hotel that takes no requests has nobody reading messages either. */}
-          {state.options.length > 0 && <div className="gs-row"><button type="button" className="gs-button" data-row="write" onClick={() => { setWrote(false); setWriting(true); }}>{t("Write to reception")}</button>
+          {state.options.length > 0 && <div className="gs-row"><button type="button" className="gs-button" data-row="write" data-autofocus={wrote ? "" : undefined} onClick={() => { setWrote(false); setWriting(true); }}>{t("Write to reception")}</button>
             {wrote && <p className="gs-copy" role="status">{t("Reception has your message.")}</p>}</div>}
           {requests.length > 0 && (
             <>

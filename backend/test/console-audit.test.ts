@@ -30,3 +30,8 @@ it("says what was changed and where", () => {
   expect(describeChange("POST", "/api/new-thing", "/api/new-thing")).toBeUndefined();
   expect(describeChange("PUT", "/api/rooms/:roomNumber/guest", "/api/rooms/%zz/guest")).toBe("Changed the guest in room %zz");
 });
+it("never encodes a request twice: api() already turns the body into JSON", () => {
+  const app = new URL("../../cms/app/", import.meta.url), pages = readdirSync(app, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !/ 2\.tsx?$/.test(f));
+  expect(pages.length).toBeGreaterThan(50);
+  expect(pages.filter((f) => /\bapi(<[^(]*>)?\([^;]*?body: JSON\.stringify/.test(readFileSync(new URL(encodeURI(f), app), "utf8")))).toEqual([]);
+});

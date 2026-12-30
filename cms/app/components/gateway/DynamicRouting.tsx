@@ -8,7 +8,7 @@ import { useGateway } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing } from "./kit";
 
 const KIND = { ospf: "OSPF", bgp: "BGP" };
-const ago = (s: number | null) => s === null ? "—" : s < 3600 ? Math.floor(s / 60) + " min" : s < 86400 ? Math.floor(s / 3600) + " h" : Math.floor(s / 86400) + " days";
+const ago = (s: number | null) => s === null ? "—" : s < 3600 ? Math.floor(s / 60) + " min" : s < 86400 ? Math.floor(s / 3600) + " h" : Math.floor(s / 86400) + (s < 172800 ? " day" : " days");
 
 function Ticks({ legend, hint, nets, value, onChange }: { legend: string; hint: string; nets: Net[]; value: string[]; onChange: (v: string[]) => void }) {
   return <fieldset className="cx-plain"><legend className="cx-label">{legend}</legend><p className="cx-hint">{hint}</p>
@@ -20,8 +20,9 @@ export default function DynamicRouting({ plan }: { plan: Plan }) {
   const { update, locked, state } = useGateway(), live = useLiveSecurity(), edit = useEditing<number>();
   const r = plan.routing, nets = networksOf(plan).filter((n) => n.role !== "HOTSPOT");
   const set = (change: (v: Routing) => void) => update((d) => { change(d.routing!); if (!d.routing!.ospf && !d.routing!.bgp) delete d.routing; });
+  const home = nets.find((n) => n.role === "CORPORATE") ?? nets[0];
   const start = (change: (v: Routing) => void) => update((d) => { d.routing = { share: [], accept: [] }; change(d.routing); });
-  const ospf = (v: Routing) => { v.ospf = { networks: nets[0] ? [nets[0].id] : [], area: 0, key: "" }; }, bgp = (v: Routing) => { v.bgp = { as: 65000, peers: [] }; };
+  const ospf = (v: Routing) => { v.ospf = { networks: home ? [home.id] : [], area: 0, key: "" }; }, bgp = (v: Routing) => { v.bgp = { as: 65000, peers: [] }; };
   if (!r) return <Panel title="Routes from other routers"><div className="empty"><p>This gateway can learn the way to other networks from a head office, provider or core router, and tell them about the hotel’s networks.</p>
     <div className="cx-buttons" style={{ justifyContent: "center" }}><button type="button" className="btn" disabled={locked || !nets.length} onClick={() => start(ospf)}>Set up OSPF</button><button type="button" className="btn" disabled={locked} onClick={() => start(bgp)}>Set up BGP</button></div></div></Panel>;
 
@@ -38,8 +39,8 @@ export default function DynamicRouting({ plan }: { plan: Plan }) {
     <Panel title="Routes from other routers" note="Other routers can never move the hotel’s own networks, the guests’ network or the way to the internet."
       action={<button type="button" className="btn btn-sm" disabled={locked} onClick={() => update((d) => { delete d.routing; })}>Stop using this</button>}>
       <fieldset className="cx-plain cx-pad" disabled={locked}><div className="form-grid">
-        <Ticks legend="They hear about" hint="Guest networks are never shared." nets={nets} value={r.share} onChange={(v) => set((x) => { x.share = v; })} />
-        <List label="They may tell us about" mono value={r.accept} placeholder="172.20.0.0/16" hint="Anything outside these networks is refused. Smaller parts of them are fine." onChange={(v) => set((x) => { x.accept = v; })} />
+        <Ticks legend="Other routers hear about" hint="Guest networks are never shared." nets={nets} value={r.share} onChange={(v) => set((x) => { x.share = v; })} />
+        <List label="Other routers may tell us about" mono value={r.accept} placeholder="172.20.0.0/16" hint="Anything outside these networks is refused. Smaller parts of them are fine." onChange={(v) => set((x) => { x.accept = v; })} />
         <Tick label="Use OSPF" checked={!!r.ospf} onChange={(on) => set((x) => { if (on) ospf(x); else delete x.ospf; })} hint="For routers inside the hotel or company." />
         <Tick label="Use BGP" checked={!!r.bgp} onChange={(on) => set((x) => { if (on) bgp(x); else delete x.bgp; })} hint="For a provider, a data centre or a cloud." />
       </div></fieldset>
@@ -54,7 +55,7 @@ export default function DynamicRouting({ plan }: { plan: Plan }) {
         {near.map((n) => <tr key={n.address} style={{ cursor: "default" }}><td className="mono">{n.address}</td><td><span className={"status " + (n.up ? "status-online" : "status-offline")}>{n.up ? "Connected" : "Connecting"}</span></td><td>{ago(n.seconds)}</td></tr>)}
       </Table>
     </Panel>}
-    {r.bgp && <Panel title="BGP" action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || peers.length >= 16 || !sides.length} onClick={() => edit.add((d) => { d.routing!.bgp!.peers.push({ name: "", network: sides[0][0], address: "", as: 65001 }); }, peers.length)}><Plus size={15} /> Add router</button>}>
+    {r.bgp && <Panel title="BGP" action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || peers.length >= 16 || !sides.length} onClick={() => edit.add((d) => { d.routing!.bgp!.peers.push({ name: "", network: home?.id ?? sides[0][0], address: "", as: 65001 }); }, peers.length)}><Plus size={15} /> Add router</button>}>
       <fieldset className="cx-plain cx-pad" disabled={locked}><div className="form-grid"><Num label="This hotel’s AS number" min={1} max={4294967294} value={r.bgp.as} hint="64512 to 65534 are free for private use." onChange={(v) => set((x) => { x.bgp!.as = v; })} /></div></fieldset>
       <Table head={["Name", "Address", "AS", "On", "Status", "Routes heard"]} empty="No routers yet.">
         {peers.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New router"}</Open></td><td className="mono">{v.address}</td><td>{v.as}</td><td>{nameOf(plan, v.network)}</td><td>{status(v)}</td>

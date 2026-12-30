@@ -119,6 +119,7 @@ describe("devices that sign in with a name", () => {
   });
   it("need a plain name of their own", async () => {
     for (const accounts of [[{ name: 'a" b', vlan: null }], [{ name: "Till", vlan: null }, { name: "till", vlan: null }], [{ name: "x", vlan: 5000 }]]) expect((await save({ accounts })).statusCode).toBe(400);
+    expect((await save({ accounts: [{ name: "a b", vlan: null }] })).json().message).toMatch(/^Use letters/);
   });
   it("are named in the log", async () => {
     const [till] = (await save({ accounts: [{ name: "till-1", vlan: 30 }] })).json().settings.accounts;

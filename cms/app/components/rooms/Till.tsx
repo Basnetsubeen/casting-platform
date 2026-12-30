@@ -21,7 +21,7 @@ export default function Till() {
     setSaving(true); setError("");
     try {
       const { on, address, bills, newSecret } = form!;
-      const r = await api<{ secret: string | null }>(token!, "/api/ops/till", { method: "PUT", body: JSON.stringify({ on, bills, ...(address.trim() && { address: address.trim() }), ...(newSecret && { newSecret }) }) });
+      const r = await api<{ secret: string | null }>(token!, "/api/ops/till", { method: "PUT", body: { on, bills, ...(address.trim() && { address: address.trim() }), ...(newSecret && { newSecret }) } });
       setSecret(r.secret); setTurn((n) => n + 1); setForm(null);
     } catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }

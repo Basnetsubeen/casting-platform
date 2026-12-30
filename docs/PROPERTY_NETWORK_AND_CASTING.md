@@ -184,7 +184,7 @@ The key is kept on the device, outside the settings file, and is only shown when
 
 ## Routes from other routers (OSPF and BGP)
 
-**Management → Routes** can learn the way to other networks from a head office, a provider or a core router, and tell them about the hotel's networks. FRR does the talking. It is off until it is set up.
+**Network → Routes** can learn the way to other networks from a head office, a provider or a core router, and tell them about the hotel's networks. FRR does the talking. It is off until it is set up.
 
 1. Choose OSPF for routers inside the hotel or company, or BGP for a provider, a data centre or a cloud.
 2. Tick the networks the others hear about. Guest networks can't be chosen.

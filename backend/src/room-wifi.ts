@@ -145,7 +145,7 @@ export function registerRoomWifi(app: FastifyInstance, devices: () => Promise<{ 
   app.get("/api/wifi/join", { preHandler: requirePermission("guests.manage") }, async () => { const s = await keys.settings(); return { name: s.on ? s.ssid : null }; });
   app.put("/api/wifi/access", it, async (req, reply) => {
     const parsed = settingsBody.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error).replace(/^(accounts|clients)\.\d+\.\w+: /, ""));
     const next = parsed.data;
     if (next.planId && !(await app.wifi.getPlan(next.planId))?.active) return reply.badRequest("Choose a plan that is on");
     if (new Set(next.clients.map((c) => c.address)).size !== next.clients.length) return reply.badRequest("Each address can be listed once");

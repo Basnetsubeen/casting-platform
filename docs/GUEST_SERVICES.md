@@ -27,7 +27,7 @@ Under **Room orders → Kitchen printers**, add a receipt printer by its address
 
 ### A till
 
-**Rooms and devices → Room orders → Till** sends every new order to the restaurant's till, and every cancellation. The till's supplier has to accept the format below, or put a small converter in between.
+**Rooms and devices → Orders and bills → Till** sends every new order to the restaurant's till, and every cancellation. The till's supplier has to accept the format below, or put a small converter in between.
 
 1. Enter the address the supplier gives you. It must be on the internet and start with `https://`.
 2. Choose who puts orders on the room bill, this system or the till. If both do, guests pay twice.
