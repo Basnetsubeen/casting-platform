@@ -405,6 +405,16 @@ ssh "${SSH_OPTS[@]}" root@localhost 'set -e
   && echo "PASS: IPsec works on this kernel and is off without a link" \
   || { echo "FAIL: IPsec is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u strongswan --no-pager -l | tail -30; dmesg | grep -i apparmor | tail -5" >&2 || true; exit 1; }
 
+echo "==> Checking OSPF and BGP can start, read the gateway's settings and stay off until there is another router"
+ssh "${SSH_OPTS[@]}" root@localhost 'set -e
+  test "$(systemctl is-enabled frr)" = enabled && ! systemctl is-active --quiet frr
+  printf "router ospf\n ospf router-id 192.0.2.7\n passive-interface default\nexit\nrouter bgp 65010\n bgp router-id 192.0.2.7\nexit\n" > /etc/network-config-service/frr.conf; chmod 600 /etc/network-config-service/frr.conf
+  systemctl restart frr; vtysh -c "show ip ospf" | grep -q 192.0.2.7; vtysh -c "show running-config" | grep -q "router bgp 65010"
+  ! ss -Hltn | grep -E ":26[0-9][0-9]" | grep -qv 127.0.0.1
+  rm /etc/network-config-service/frr.conf; systemctl stop frr; ! pgrep -x zebra' \
+  && echo "PASS: OSPF and BGP start with the gateway's settings and are off without another router" \
+  || { echo "FAIL: dynamic routing is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "ls -la /etc/frr; journalctl -u frr --no-pager -l | tail -30" >&2 || true; exit 1; }
+
 echo "==> Checking iptv-hls falls back to software conversion (no render node in QEMU) and vainfo runs"
 HLS_ENC=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status" 2>/dev/null || true)
 if echo "$HLS_ENC" | grep -q '"encoder":"software"' && echo "$HLS_ENC" | grep -qE '"encoderReason":"[^"]+"' \

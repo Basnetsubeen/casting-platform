@@ -1,6 +1,7 @@
 import { forwardTag, hostLists, kinds, pairs, tagOf, type Rule } from "../objects.js";
 import { numberOf, range } from "../plan.js";
 import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, PROTECTION_MARK, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
+import { sideOf } from "../routing.js";
 
 const portMatch = ({ protocol = "any", port, portEnd }: Partial<Service>) =>
   protocol === "any" ? "" : ` ${protocol} dport ${port}${portEnd ? "-" + portEnd : ""}`;
@@ -177,6 +178,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}"${known} udp dport { 500, 4500 } accept comment "IPsec";`, `    iifname "${wan.interfaceName}"${known} ip protocol esp accept comment "IPsec";`);
       lines.push('    iifname "ipsec*" icmp type echo-request accept;');
     }
+    for (const id of config.routing?.ospf?.networks ?? []) lines.push(`    iifname "${id}" ip saddr ${sideOf(config, id)!.subnet} ip protocol 89 accept comment "OSPF";`);
+    for (const p of config.routing?.bgp?.peers ?? []) lines.push(`    iifname "${sideOf(config, p.network)!.link}" ip saddr ${p.address} tcp dport 179 accept comment "BGP";`);
   }
   if (local)
     lines.push(

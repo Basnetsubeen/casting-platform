@@ -6,12 +6,12 @@ import { usePoll } from "../console/bits";
 import { useRating } from "./Rating";
 import { ArrowDown, ArrowUp, Copy, Plus } from "lucide-react";
 import { timeAgo } from "../../hooks/useDeviceManager";
-import { allowRefused, bytes, decide, groupText, limitRule, lines, lineName, members, nameOf, networkOf, networksOf, serviceText, type Plan, type Rule, type Seen, type Service, type TunnelState } from "../../lib/gateway";
+import { allowRefused, bytes, decide, groupText, limitRule, lines, lineName, members, nameOf, networkOf, networksOf, serviceText, type Plan, type Rule, type RoutingState, type Seen, type Service, type TunnelState } from "../../lib/gateway";
 import { GATEWAY, useGateway } from "../gateway/GatewayProvider";
 import { Editor, Ends, List, lineOptions, listOptions, netOptions, remoteOptions, Open, Panel, Pick, ServicePick, Table, Text, Tick, useEditing, when, WithPlan, zoneOptions } from "../gateway/kit";
 
 type Counts = Record<string, { packets: number; bytes: number }> | null;
-export type LiveSecurity = { policies: Counts; forwards?: Counts; seen?: { refused: Seen[]; policies: Record<string, Seen[]> } | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null; tunnels?: TunnelState[] | null };
+export type LiveSecurity = { policies: Counts; forwards?: Counts; seen?: { refused: Seen[]; policies: Record<string, Seen[]> } | null; peers: { publicKey: string; lastSeen: number | null; rx: number; tx: number }[] | null; tunnels?: TunnelState[] | null; routing?: RoutingState | null };
 /** Hit counts and VPN peers, straight from the running gateway. Undefined until the first answer. */
 export const useLiveSecurity = () => usePoll<LiveSecurity>(GATEWAY + "/live", 10_000);
 

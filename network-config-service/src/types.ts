@@ -117,6 +117,8 @@ export interface PortsConfig {
   };
   /** IPsec links to other makers' firewalls. `key` names the shared key, which is kept elsewhere. Without `remote` the other side connects to us. */
   tunnels?: { id: number; name: string; remote?: string; theirId?: string; ourId?: string; key: string; networks: string[]; access: string[] }[];
+  /** Routes swapped with other routers. They hear about the networks in `share`, and only `accept` is believed from them. Keys are kept with the IPsec ones. */
+  routing?: { share: string[]; accept: string[]; ospf?: { networks: string[]; area: number; key: string }; bgp?: { as: number; peers: { name: string; network: string; address: string; as: number; key?: string }[] } };
 }
 
 export interface HotelNetwork {

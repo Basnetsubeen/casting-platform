@@ -188,7 +188,7 @@ export const PRODUCTS: Product[] = [
       { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks.", perm: NET, words: "vlan subnet tag trunk" },
       { id: "dhcp", label: "DHCP", note: "Address ranges, options and reserved addresses for each network.", perm: NET, words: "lease pool option reservation" },
       { id: "multicast", label: "TV multicast", note: "Keep channels running, and pass them between networks (IGMP).", perm: NET, words: "igmp querier proxy snooping iptv multicast channel udp rtp" },
-      { id: "routes", label: "Static routes", note: "Networks reached through another router.", perm: NET, words: "routing next hop" },
+      { id: "routes", label: "Routes", note: "Networks reached through other routers: typed in, or learned over OSPF and BGP.", perm: NET, words: "static routing next hop dynamic ospf bgp frr as number" },
       { id: "dns", label: "DNS", note: "The servers guests use, and names inside the hotel.", perm: NET, words: "name server" },
       { id: "guest-test", label: "Guest test", note: "A pretend guest joins every guest network each hour and tries what a real guest would.", perm: NET, words: "synthetic client simulated probe minis sensor dhcp dns captive portal isolation health check sign-in" },
       { id: "tools", label: "Test and capture", note: "Reach an address, look up a name, see tables or record traffic.", perm: NET, words: "ping traceroute arp packet capture lookup troubleshoot" },

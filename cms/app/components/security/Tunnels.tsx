@@ -50,13 +50,13 @@ function Copied({ label, text }: { label: string; text: string }) {
   return <><button type="button" className="btn btn-sm" onClick={() => navigator.clipboard.writeText(text).then(() => setSaid("Copied"), () => setSaid("Your browser did not allow copying"))}><Copy size={15} /> {label}</button> <span role="status" className="cx-hint">{said}</span></>;
 }
 /** The key goes straight to the gateway. The plan only holds its number, so it never shows up in a review or the history. */
-function SharedKey({ set, onKey }: { set: boolean; onKey: (key: string) => void }) {
+export function SharedKey({ set, onKey, path = "/tunnel-key", min = 16, max }: { set: boolean; onKey: (key: string) => void; path?: string; min?: number; max?: number }) {
   const { token } = useCmsAuth();
   const [typed, setTyped] = useState(""), [made, setMade] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const save = async (secret?: string) => {
     setBusy(true); setError("");
     try {
-      const got = await api<{ key: string; secret?: string }>(token!, GATEWAY + "/tunnel-key", { method: "POST", body: secret ? { secret } : {} });
+      const got = await api<{ key: string; secret?: string }>(token!, GATEWAY + path, { method: "POST", body: secret ? { secret } : {} });
       onKey(got.key); setMade(got.secret ?? ""); setTyped("");
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
@@ -64,8 +64,8 @@ function SharedKey({ set, onKey }: { set: boolean; onKey: (key: string) => void 
   return <fieldset className="span-2 cx-plain"><legend className="cx-label">Shared key</legend>
     {made ? <><p className="notice">Give this to the other side now. It isn’t shown again.</p><p className="mono cx-key">{made}</p><Copied label="Copy key" text={made} /></>
       : <><p className="cx-hint">{set ? "A key is saved. Enter another one only to replace it." : "Both sides need the same key."}</p>
-        <div className="cx-buttons"><input className="input mono" type="password" autoComplete="new-password" aria-label="Key from the other side" placeholder="Key from the other side" value={typed} onChange={(e) => setTyped(e.target.value)} />
-          <button type="button" className="btn btn-sm" disabled={busy || typed.length < 16} onClick={() => void save(typed)}>Save key</button>
+        <div className="cx-buttons"><input className="input mono" type="password" autoComplete="new-password" aria-label="Key from the other side" placeholder={max ? `Key from the other side, ${min} to ${max} characters` : "Key from the other side"} maxLength={max} value={typed} onChange={(e) => setTyped(e.target.value)} />
+          <button type="button" className="btn btn-sm" disabled={busy || typed.length < min} onClick={() => void save(typed)}>Save key</button>
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void save()}>Create a strong key</button></div></>}
     {error && <p className="notice notice-error" role="alert">{error}</p>}
   </fieldset>;
