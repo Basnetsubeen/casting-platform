@@ -45,6 +45,8 @@ dnsmasq
 iproute2
 # Reads fibre modules and blinks a port's own light
 ethtool
+# Many USB modems first appear as a disc with their Windows program. This switches them to a network adapter
+usb-modeswitch
 tcpdump
 
 # Traffic inspection engine (its program is built from source)

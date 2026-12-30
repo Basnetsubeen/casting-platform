@@ -78,7 +78,9 @@ export type Preview = { changes: string[]; files: { filename: string; content: s
 export type Net = { id: string; name: string; role: Role; subnet: string; internet: boolean; portId: string; vlan?: number; settings: NetSettings };
 
 const INSIDE: Role[] = ["HOTSPOT", "CORPORATE", "IPTV", "PMS", "LAN"];
-export const portNumber = (portId: string) => portId.replace("port", "");
+/** A phone or modem on USB. It is only in the plan while the hotel wants it as a backup line. */
+export const USB_PORT = "port7";
+export const portNumber = (portId: string) => portId === USB_PORT ? "USB" : portId.replace("port", "");
 const toNumber = (ip: string) => ip.split(".").reduce((total, v) => total * 256 + Number(v), 0);
 const dotted = (n: number) => [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
 /** An address counted from the start of a network, or from its end when negative. */
@@ -105,7 +107,7 @@ export function networksOf(d: Plan): Net[] {
 export const joinedTo = (d: Plan, portId: string) => d.ports.find((p) => p.bond?.with.includes(portId));
 export const freePorts = (d: Plan) => d.ports.filter((p) => p.role === "SPARE" && !joinedTo(d, p.portId));
 export const lines = (d: Plan) => d.ports.filter((p) => p.role === "WAN");
-export const lineName = (p: Port) => p.name || "Internet (port " + portNumber(p.portId) + ")";
+export const lineName = (p: Port) => p.name || (p.portId === USB_PORT ? "Internet over USB" : "Internet (port " + portNumber(p.portId) + ")");
 /** The networks one side of a policy stands for. */
 export const members = (d: Plan, side: string) => (side === "vpn" ? ["vpn", ...(d.vpn?.staff ?? []).map((p) => "vpn:" + p.name)] : side.startsWith("zone:") ? d.zones?.find((z) => "zone:" + z.name === side)?.networks ?? [] : [side]);
 /** Everyone a policy can name who isn't in the hotel: all staff outside, one of them, a linked hotel, or an IPsec link. `access` is what the VPN page ticks. */
@@ -299,14 +301,29 @@ export function assign(d: Plan, p: Port, role: Role) {
   }
   if (["CORPORATE", "HOTSPOT", "IPTV", "LAN"].includes(role)) port.internet = ["CORPORATE", "HOTSPOT"].includes(role);
   d.ports[d.ports.indexOf(p)] = port;
+  watch(d, port);
+}
+/** Several lines each need an address to check. A single one needs none. */
+function watch(d: Plan, added?: Port) {
   const wans = lines(d);
   for (const w of wans) {
     if (wans.length === 1) delete w.uplink;
     else {
       // A public name server that also answers on 443. A new line starts as a backup.
-      w.uplink ??= { target: "9.9.9.9", port: 443, tier: w === port ? 2 : 1, weight: 1 };
+      w.uplink ??= { target: "9.9.9.9", port: 443, tier: w === added ? 2 : 1, weight: 1 };
     }
   }
+}
+/** Mobile data is limited, so this line comes after every other one. */
+export function addUsb(d: Plan) {
+  const port: Port = { ...spare(USB_PORT), role: "WAN", name: "Backup over USB" }, others = lines(d);
+  d.ports.push(port);
+  watch(d, port);
+  if (port.uplink) port.uplink.tier = Math.min(4, Math.max(...others.map((p) => p.uplink!.tier)) + 1);
+}
+export function removeUsb(d: Plan) {
+  d.ports = d.ports.filter((p) => p.portId !== USB_PORT);
+  watch(d);
 }
 
 /** How an internet line gets its address. A PPPoE line has an interface of its own, which the firewall works on. */
@@ -322,6 +339,7 @@ export function lineNow(p: Port, given: State["given"]): { text: string; problem
   if (!now) return { text: kind };
   if (now.clash) return { text: now.address!, problem: "The provider’s box uses the same addresses as one of the hotel’s networks, so some devices can’t be reached. Change the address range on the box." };
   if (now.address) return { text: now.address };
+  if (p.portId === USB_PORT) return { text: kind, problem: "No internet over USB yet. Connect the phone and turn on USB tethering, or connect the modem." };
   return { text: kind, problem: now.trouble === "password" ? "The provider refused the username or password." : now.trouble === "silent" ? "Nothing from the provider answers. Check the cable, the modem and the VLAN number." : p.pppoe ? "Not connected yet." : "The provider hasn’t given an address yet." };
 }
 

@@ -1,6 +1,6 @@
 import { describeChanges } from "./describe.js";
 import { leases, Uplinks } from "./uplinks.js";
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { resolve4, resolve6 } from "node:dns/promises";
@@ -9,7 +9,7 @@ import { z } from "zod";
 import { readMulticast } from "./multicast.js";
 import { readGuestCheck } from "./guest-check.js";
 import { askPair, type PairStatus } from "./pair.js";
-import { joinedLinks, staleLinks } from "./bonds.js";
+import { joinedLinks, rebuild, staleLinks } from "./bonds.js";
 import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.js";
 import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
@@ -17,7 +17,7 @@ import { loadPortsConfig, savePortsConfig } from "./store.js";
 import { sixNow } from "./ipv6.js";
 import { cuts, hostLists, hostsScript, timedItems, timedScript } from "./objects.js";
 import { checkPlan, numberOf, range, upgrade } from "./plan.js";
-import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
+import { defaultPortsConfig, networks, PHYSICAL_PORTS, USB_PORT, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
 import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
 import { dial, trouble, type Trouble } from "./pppoe.js";
 import { ensureVpnKey } from "./vpn.js";
@@ -27,6 +27,8 @@ import { forget, keep, kept } from "./kept.js";
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
 type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string; firewallOnly?: boolean; guestsUntouched?: boolean };
+/** The ports built into the box, which a change can never add to or take from. */
+const jacks = (ports: { portId: string }[]) => ports.map((p) => p.portId).filter((id) => id !== USB_PORT).join();
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
   simulation: boolean;
@@ -43,7 +45,7 @@ export interface GatewayOptions {
 }
 export async function inventory(simulation: boolean) {
   return Promise.all(
-    PHYSICAL_PORTS.map(async ({ portId }) => {
+    [...PHYSICAL_PORTS.map((p) => p.portId), USB_PORT].map(async (portId) => {
       if (simulation) return { portId, present: true, state: "simulated", mac: "", speed: "" };
       const read = (key: string) =>
         fs
@@ -66,7 +68,8 @@ export async function inventory(simulation: boolean) {
         present: !!mac,
         counters:
           rx && tx ? { rx: Number(rx), tx: Number(tx), drops: Number(droppedIn) + Number(droppedOut) } : null,
-        state: state || "missing",
+        // Most USB drivers never say more than "unknown" about a link that works.
+        state: portId === USB_PORT && state === "unknown" ? "up" : state || "missing",
         mac,
         speed: Number(speed) > 0 ? speed : "",
       };
@@ -293,12 +296,14 @@ export class Gateway {
   }
   async state() {
     const live = await loadPortsConfig(this.paths.portsConfigPath);
-    const ports = await inventory(this.options.simulation);
     const config = upgrade(live, this.zones);
+    // Kept while nothing is plugged in, unlike a jack this board doesn't have.
+    const usb = config.ports.filter((p) => p.portId === USB_PORT);
+    const ports = (await inventory(this.options.simulation)).filter((p) => p.portId !== USB_PORT || p.present || usb.length);
     // New boards can have fewer jacks than the six-slot factory image.
     config.ports = ports
-      .filter((p) => p.present)
-      .map(
+      .filter((p) => p.present && p.portId !== USB_PORT)
+      .map<PortsConfig["ports"][number]>(
         (p) =>
           config.ports.find((x) => x.portId === p.portId) ?? {
             portId: p.portId,
@@ -307,14 +312,15 @@ export class Gateway {
             role: "SPARE",
             vlanIds: [],
           },
-      );
+      )
+      .concat(usb);
     const pending = await read<Pending | null>(this.marker, null);
     const draft = await read<Draft | null>(this.draftPath, null);
     const base = revision(live);
     const stale =
       draft &&
       (draft.base !== base ||
-        draft.plan.ports.map((p) => p.portId).join() !== config.ports.map((p) => p.portId).join());
+        jacks(draft.plan.ports) !== jacks(config.ports));
     return {
       draft: draft && { ...draft, stale },
       ports,
@@ -419,7 +425,7 @@ export class Gateway {
       const stale = staleLinks(old, next);
       for (const link of stale)
         if (await fs.access("/sys/class/net/" + link).then(() => true, () => false)) await this.runner.run("networkctl", ["delete", link]);
-      const links = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
+      const links = rebuild(old, next).filter((link) => existsSync("/sys/class/net/" + link));
       const bonds = (c: PortsConfig) => c.ports.map((p) => p.bond);
       // After a reload networkd can still point a port at a joined link that was deleted, so it has to start again.
       if (!isDeepStrictEqual(bonds(old), bonds(next))) await this.runner.run("systemctl", ["restart", "systemd-networkd.service"]);
@@ -492,7 +498,7 @@ export class Gateway {
       const untouched = async () => !(await read(this.marker, null)) && isDeepStrictEqual(await loadPortsConfig(file), await read(standIn, null));
       if (empty || (await untouched())) {
         await this.runner.run("udevadm", ["settle", "--timeout=15"]);
-        const ids = (await inventory(false)).filter((p) => p.present).map((p) => p.portId);
+        const ids = (await inventory(false)).filter((p) => p.present && p.portId !== USB_PORT).map((p) => p.portId);
         if (ids.length >= 3) {
           await savePortsConfig(firstBootPlan(ids, this.zones), file);
           await forget(standIn);
@@ -526,8 +532,7 @@ export class Gateway {
     if (action === "confirm" || action === "revert") {
       if (
         action === "confirm" &&
-        current.config.ports.map((p) => p.portId).join() !==
-          (await loadPortsConfig(this.paths.portsConfigPath)).ports.map((p) => p.portId).join()
+        jacks(current.config.ports) !== jacks((await loadPortsConfig(this.paths.portsConfigPath)).ports)
       )
         return error("Port inventory changed. Revert and check connections.");
       if (!pending || changeId !== pending.id) return error("This change is no longer pending.");
@@ -572,7 +577,7 @@ export class Gateway {
     if (swapped.some((k) => !known[k])) return error("Enter or create the key for the other router.", 400);
     const dialled = next.ports.filter((p) => p.pppoe), secrets = dialled.length ? await TunnelKeys(this.options.tunnelKeysPath) : {}, locked = dialled.find((p) => !secrets[p.pppoe!.key]);
     if (locked) return error(`Enter the PPPoE password for ${locked.name || "port " + locked.portId.slice(4)}.`, 400);
-    if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())
+    if (jacks(next.ports) !== jacks(current.config.ports))
       return error("Physical port inventory changed. Reload the port list.");
     const spare = await this.pair();
     if (spare?.paired && next.ports.find((p) => p.portId === spare.port)?.role !== "PAIR")

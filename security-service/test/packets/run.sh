@@ -190,15 +190,18 @@ api DELETE /held/tunnel.example >/dev/null; settle running
 want "until staff let it go" "$(ask office more.tunnel.example)" 1
 policy '{"flood":{"mode":"block","device":50,"visitor":10}}' off
 want "flood: ordinary use isn't touched" "$(page office https://www.example.org/)" 200
+# Ask while the flood runs: the limit earns back one connection every 20 ms, so just after it one gets through.
 ip netns exec office python3 -c "
-import socket
-for i in range(1500):
+import itertools, socket, time
+end=time.monotonic()+4
+for i in itertools.takewhile(lambda _: time.monotonic()<end, itertools.count()):
     s=socket.socket(); s.setblocking(False)
-    try: s.connect(('198.51.100.9', 2000+i))
+    try: s.connect(('198.51.100.9', 2000+i%1500))
     except OSError: pass
-    s.close()"
+    s.close()" & flood=$!; sleep 1
 want "flood: the rest is cut off" "$([ "$(ip netns exec office timeout 1 bash -c 'echo > /dev/tcp/198.51.100.9/443' 2>/dev/null && echo open || echo cut)" = cut ] && echo cut)" cut
 want "flood: other devices are not" "$(page guest https://www.example.org/)" 200
+wait $flood
 sleep 12; want "flood: the device recovers by itself" "$(page office https://www.example.org/)" 200
 for _ in $(seq 70); do [ "$(get /events 'any(t["category"] == "Flood" for t in d["threats"])')" = True ] && break; sleep .5; done
 want "flood: it is reported" "$(get /events "[(t['device']['ip'], t['blocked']) for t in d['threats'] if t['category'] == 'Flood']")" "[('10.10.40.50', True)]"

@@ -5,7 +5,7 @@ import { z } from "zod";
  * switch name, guest detail or free text can get in, so it is also safe to hand to the assistant.
  */
 const int = (max: number) => z.number().int().min(0).max(max);
-const port = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
+const port = z.enum(["port1", "port2", "port3", "port4", "port5", "port6", "port7"]);
 export const services = ["casting-proxy", "portal-service", "iptv-hls", "backend", "tv-landing", "dnsmasq", "nftables", "systemd-networkd",
   "network-config-service", "device-manager", "cms", "pms-service", "iptv-probe", "security-service"] as const;
 const problem = z.strictObject({
@@ -32,7 +32,7 @@ export const gateway = z.strictObject({
   at: z.number().int().positive(),
   light: z.enum(["healthy", "starting", "working", "attention", "offline", "fault", "alarm", "unknown", "locate"]),
   internet: z.enum(["ok", "names", "down", "unknown"]), latencyMs: int(60_000).nullable(), hours: z.array(hour).max(25),
-  ports: z.array(socket).max(6).refine(once), uplinks: z.array(uplink).max(6).refine(once), problems: z.array(problem).max(40).refine(once),
+  ports: z.array(socket).max(7).refine(once), uplinks: z.array(uplink).max(7).refine(once), problems: z.array(problem).max(40).refine(once),
   heat: z.array(heat).max(2), uptimeSeconds: int(2_147_483_647),
   release: z.string().regex(/^\d{1,9}\.\d{1,9}\.\d{1,9}$/).nullable(),
   changedAt: z.number().int().positive().nullable(), pendingChange: z.boolean(),

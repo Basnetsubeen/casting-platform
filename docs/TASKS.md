@@ -1,10 +1,11 @@
 # Tasks
 
-Updated 2026-12-30. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2026-12-31. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-- [ ] `device-certificates` (not merged): [a certificate for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), [learned routes over IPsec](PROPERTY_NETWORK_AND_CASTING.md#over-an-ipsec-link), the room iPad in nine languages, and room status to Oracle Hospitality. No migration. Needs a new appliance image
+- [ ] `usb-backup` (not merged): [backup internet over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb) from an Android phone or a USB modem. It also fixes backups, which failed at every hotel with a PPPoE line, and network changes, which restarted every internet line and could leave one without an address. No migration. Needs a new appliance image. Update the hub first
+- [x] `device-certificates` (PR #50, merged; its image passed the boot test on 2026-12-31): [a certificate for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), [learned routes over IPsec](PROPERTY_NETWORK_AND_CASTING.md#over-an-ipsec-link), the room iPad in nine languages, and room status to Oracle Hospitality. No migration. Needs a new appliance image
 - [x] `ipv6-wpa3` (PR #49, merged): [IPv6](PROPERTY_NETWORK_AND_CASTING.md#ipv6) and WPA3 for device passwords
 - [x] `finish-gaps` (PR #48, merged): [TV menus in the guest's language and writing to reception](GUEST_SERVICES.md#the-tv-in-the-guests-language), [orders sent to a till](GUEST_SERVICES.md#a-till), [802.1X](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), and [OSPF and BGP](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Two migrations and a new appliance image
 - [x] `close-gaps` (PR #47, merged; its image passed the boot test on 2026-12-30): [kitchen printers, housekeeping on the TV, photos for a group, news and a speed test from the TV](GUEST_SERVICES.md), and [names, VPNs and protection in firewall policies](SECURITY_GATEWAY.md#names-vpns-and-protection-in-a-policy). It also lets a locked film open with the remote. Two migrations. Needs a new appliance image. Still to try with a real receipt printer and property system
@@ -168,7 +169,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] Gateway faults for all hotels on the hub, with an optional assistant. See [FLEET.md](FLEET.md#gateways-and-the-assistant)
 - [ ] Try the assistant with a real Claude key. So far it was tested against a stand-in
 - [x] A choice of line per app for guests (`network-equipment`)
-- [ ] A mobile or Wi-Fi hotspot as backup internet. A 4G router on a port works since `any-line`; a phone or USB modem does not
+- [x] A phone or USB modem as backup internet (`usb-backup`). Still to try with real ones. iPhones, modems that need commands to connect (QMI, MBIM), and a phone's Wi-Fi hotspot do not work
 - [x] VPN between hotels and for staff, and a choice of line per network or service (`product-console`)
 - [x] Port forwarding with more than one internet line (`product-console`)
 - [x] One-to-one address mapping (`advanced-platform`)

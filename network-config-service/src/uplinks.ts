@@ -1,6 +1,6 @@
 import { Sampler, type Link, type Probe } from "./sampler.js";
 import type { CommandRunner } from "./apply.js";
-import { limited, LINE_MASK, lineMark, REFUSE_SIX, type PortConfig, type PortsConfig } from "./types.js";
+import { limited, LINE_MASK, lineMark, REFUSE_SIX, USB_PORT, type PortConfig, type PortsConfig } from "./types.js";
 import { checkPlan } from "./plan.js";
 import type { Tally } from "./lines.js";
 
@@ -30,6 +30,8 @@ export function quality(seen: (number | null)[]) {
 }
 const protocol = "196",
   metric = "42";
+/** How often a USB line that only waits is checked. At the usual four times a second the checks alone would use about 3 GB of mobile data a month. */
+const RESTING = 10_000;
 const table = (portId: string) => 12400 + Number(portId.slice(4));
 /**
  * Sends connections marked for a line out on that line, while it is healthy. Everything inside the hotel is
@@ -151,9 +153,12 @@ export class Uplinks {
       this.chains.clear();
     }
     const ports = await this.ready(all);
-    const seen = ports.length ? await this.probe(ports) : [], samples = all.map((p) => { const i = ports.findIndex((v) => v.portId === p.portId); return i < 0 ? ("down" as const) : seen[i]; });
+    const resting = (p: Link) => { const r = this.state.find((v) => v.id === p.portId); return p.portId === USB_PORT && !!r?.healthy && !r.active && !r.failures && Date.now() - r.checked < RESTING; };
+    const asked = ports.filter((p) => !resting(p)), rest = ports.find(resting)?.portId;
+    const seen = asked.length ? await this.probe(asked) : [], samples = all.map((p) => { const i = asked.findIndex((v) => v.portId === p.portId); return i < 0 ? ("down" as const) : seen[i]; });
     const measured = all.map((p, i) => {
       const old = this.state.find((x) => x.id === p.portId);
+      if (rest === p.portId) return { ...old!, active: false };
       const latency = typeof samples[i] === "number" ? samples[i] : null;
       // Our own speed test makes a line slow. Only a lost link counts against it then.
       const s = this.seen.get(p.portId) ?? { samples: [], answers: latency !== null, good: 0, bad: 0, over: false };

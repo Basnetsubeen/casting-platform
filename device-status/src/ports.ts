@@ -17,6 +17,9 @@ export const speedText = (mbps: number) => mbps >= 1000 ? `${mbps / 1000} Gbps` 
  * `used` is true once the port has had a cable in its present job, so an empty port on a new box isn't a fault.
  */
 export function judge(now: Reading, before: Reading[], used: boolean): Verdict {
+  // A phone or modem on USB. It has no cable speed to judge, and unplugged it is gone altogether.
+  if (now.id === "port7") return now.present && now.carrier ? { light: "ok", text: "Connected over USB" }
+    : { light: "lost", level: "attention", cause: "lost", text: "Nothing connected over USB", fix: "Connect the phone and turn on USB tethering, or connect the modem." };
   if (!now.present) return { light: "absent", text: "Not on this device" };
   if (!now.carrier) {
     if (["SPARE", "MGMT"].includes(now.role)) return { light: "off", text: "Nothing connected" };

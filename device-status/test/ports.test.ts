@@ -35,3 +35,8 @@ test("reads the maker and light level of a fibre module", () => {
   expect(sfp(text)).toEqual({ maker: "FS", model: "SFP-10GSR-85", receiveDbm: -3.11, weak: true });
   expect(sfp("Cannot get module EEPROM information: Not supported")).toBeNull();
 });
+
+test("judges a phone or modem on USB by its link, not by a cable speed", () => {
+  expect(look({ id: "port7", role: "WAN", speed: 12 }).light).toBe("ok");
+  for (const gone of [{ present: false }, { carrier: false }]) expect(look({ id: "port7", role: "WAN", ...gone })).toMatchObject({ light: "lost", level: "attention", text: "Nothing connected over USB" });
+});

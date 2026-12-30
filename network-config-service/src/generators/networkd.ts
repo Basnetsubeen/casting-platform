@@ -1,7 +1,7 @@
 import { DHCP_OPTIONS, dotted, listOf, numberOf, range, vendorFields } from "../plan.js";
 import { trunkDevice } from "../bonds.js";
 import { sixFiles } from "../ipv6.js";
-import { MANAGEMENT_SUBNET, ipsecName, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
+import { MANAGEMENT_SUBNET, ipsecName, USB_PORT, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
 
 export interface NetworkdFile {
   filename: string;
@@ -150,7 +150,8 @@ const tunnelFiles = ({ tunnels = [] }: PortsConfig): NetworkdFile[] =>
 export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
   const joinedTo = (id: string) => config.ports.find((p) => p.bond && (p.portId === id || p.bond.with.includes(id)));
   if (config.version === 2)
-    return sixFiles(config, [...config.ports.flatMap((port) => {
+    // An adapter nobody chose is held closed, which also drops the address it had while it was a line.
+    return sixFiles(config, [...(config.ports.some((p) => p.portId === USB_PORT) ? [] : [{ filename: `10-${USB_PORT}.network`, content: ["[Match]", "Name=" + USB_PORT, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ""].join("\n") }]), ...config.ports.flatMap((port) => {
       const name = port.portId;
       // LLDP only listens. It tells staff which switch and socket each cable goes to.
       const lines = ["[Match]", "Name=" + name, "", "[Network]", "LLDP=yes", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];

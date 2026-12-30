@@ -15,6 +15,13 @@ export function staleLinks(old: PortsConfig, next: PortsConfig): string[] {
   return [...vlans.map((id) => "vlan" + id), ...trunks(old).filter((p) => p.bond && !same(p)).map(trunkDevice)];
 }
 
+/**
+ * Ports that need a second start so networkd puts a moved VLAN back on them. Never an internet line: networkd 252 loses
+ * the address of a line it starts twice in a row, when the provider answers before the old address is gone.
+ */
+export const rebuild = (old: PortsConfig, next: PortsConfig): string[] =>
+  staleLinks(old, next).length ? next.ports.filter((p) => p.role === "VLAN_TRUNK").map(trunkDevice) : [];
+
 /** /proc/net/bonding/lagN. With LACP a port counts only once the switch has joined it to the same link. */
 export function readBond(text: string): JoinedPort[] {
   const [head, ...ports] = text.split("Slave Interface: ");

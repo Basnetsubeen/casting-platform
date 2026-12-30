@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addNetwork, address, allowRefused, assign, decide, fourOnly, setSix, remotes, usedBy, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, SERVICE_GROUPS, serviceText, setReach, setLine, settingsOf, setVlan, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
+import { addNetwork, addUsb, removeUsb, address, allowRefused, assign, decide, fourOnly, setSix, remotes, usedBy, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, SERVICE_GROUPS, serviceText, setReach, setLine, settingsOf, setVlan, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
 import { checkPlan } from "../../network-config-service/src/plan.js";
 import { defaultPortsConfig } from "../../network-config-service/src/types.js";
 
@@ -167,6 +167,17 @@ it("drafts the smallest policy for a connection that was refused, and uses its l
   expect(allowRefused(d, { from: "10.99.0.8", to: "10.10.30.7", service: "tcp/80" })).toBeNull();
 });
 
+it("adds backup internet over USB after every other line, and takes it away again", () => {
+  const d = plan();
+  addUsb(d);
+  expect(checkPlan(d as never)).toEqual([]);
+  expect(lines(d).map((p) => [nameOf(d, p.portId), p.uplink!.tier])).toEqual([["Internet (port 1)", 1], ["Backup over USB", 2]]);
+  expect(lineNow(d.ports[6], [{ id: "port7", address: null, router: null, clash: null, trouble: null }]).problem).toContain("USB tethering");
+  removeUsb(d);
+  expect(d).toEqual(plan());
+  assign(d, d.ports[3], "WAN"); addUsb(d);
+  expect(lines(d).map((p) => p.uplink!.tier)).toEqual([1, 2, 3]);
+});
 it("offers service groups the gateway accepts", () => {
   const d = plan();
   d.services = structuredClone(SERVICE_GROUPS);

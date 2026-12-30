@@ -10,7 +10,7 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | Internet speed of answer and loss over time | Yes | Yes | Yes, 24 hours in ten-minute steps |
 | Backup internet, load sharing, health checks | Yes | Yes | Yes. SD-WAN rules choose the line for a network, port, address list, or a guest’s app or website, and can leave a line whose delay, jitter or loss is too high |
 | A Wi-Fi password for each room or person | [Yes, from a RADIUS server](https://documentation.meraki.com/Wireless/Design_and_Configure/Configuration_Guides/Encryption_and_Authentication/IPSK_with_RADIUS_Authentication) | Not checked | Yes, with the RADIUS server built in. TP-Link Omada has [its own version](https://support.omadanetworks.com/en/document/13178/). [Limits](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room) |
-| Mobile or Wi-Fi hotspot as backup | Yes | Yes | No |
+| Mobile or Wi-Fi hotspot as backup | Yes | Yes | [An Android phone or a modem over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb), or a 4G or 5G router on a port. Not a Wi-Fi hotspot. Not tried with a real phone yet |
 | VLANs, address pools, DHCP options, reserved addresses, DNS, static routes | Yes | Yes | Yes |
 | Joined ports (LACP or a spare cable) | [No, not on the MX](https://documentation.meraki.com/MX/Networks_and_Routing/MX_Layer_2_Functionality) | Not checked | Yes, for the ports to the switch |
 | Multicast TV between networks | [No, not on the MX](https://documentation.meraki.com/General_Administration/Other_Topics/Multicast_support) | [From an internet line](https://help.ui.com/hc/en-us/articles/14957610078615-UniFi-Gateway-IGMP-Proxy-IPTV-) | Yes, listed channels only, with a live list of what is watched |
