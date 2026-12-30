@@ -4,6 +4,8 @@ import { useState, useEffect } from "react";
 import { Boxes, Building2, RadioTower, KeyRound, RefreshCw } from "lucide-react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { api } from "../lib/api";
+import {ImageReview,NetworkProposal} from "./ImageReview";
+import type {ServiceZone} from "../lib/workload-plan";
 import s from "./serviceCatalog.module.css";
 
 const entries = {
@@ -181,6 +183,7 @@ export default function ServiceCatalog() {
 }
 
 type Workload = {
+  serviceZone?: ServiceZone|null;
   name: string;
   image: string;
   state: string;
@@ -195,7 +198,7 @@ const customEndpoint = "/api/ops/workloads";
 
 type Forward = {bind:string; host:number; target:number; protocol:"tcp"|"udp"};
 type Template = Pick<Workload,"name"|"memory"|"cpu"|"persistent"|"image"> & {
-  revision:string; networks:string[]; bindings:string[];
+  serviceZone?: ServiceZone|null; revision:string; networks:string[]; bindings:string[];
   services: {label:string; target:number; protocol:Forward["protocol"]}[];
 };
 function ContainerForm({templates, busy, cancel, create}: {
@@ -234,12 +237,14 @@ function ContainerForm({templates, busy, cancel, create}: {
     <fieldset disabled={busy}>
       <label>Service network<select value={network} onChange={e=>{setNetwork(e.target.value);setPorts({})}}>
         {base.networks.map(n=><option key={n} value={n}>{n==="none"?"Isolated · no network":n}</option>)}</select></label>
-      {connected && <label>Static IPv4 (optional)<input name="ip" key={network} placeholder="Assign automatically" maxLength={15}/></label>}
+      {connected && base.serviceZone && <input type="hidden" name="ip" value={base.serviceZone.zone.address.split("/")[0]}/>}
+      {connected && !base.serviceZone && <label>Static IPv4 (optional)<input name="ip" key={network} placeholder="Assign automatically" maxLength={15}/></label>}
       {connected && base.bindings.length>0 && <label>Forward on<select value={bind} onChange={e=>setBind(e.target.value)}>
         {base.bindings.map(a=><option key={a} value={a}>{a==="127.0.0.1"?"Appliance only · "+a:a}</option>)}</select></label>}
     </fieldset>
     <p>{!connected ? "No inbound or outbound connections." : "Peers on this network can reach the container directly. Leave host ports blank for internal use only."}</p>
-    {connected && <fieldset disabled={busy}>{base.services.map((svc,i)=><label key={i}>
+    {base.serviceZone && <NetworkProposal key={base.revision} name={base.name} spec={base.serviceZone}/>}
+    {connected && !base.serviceZone && <fieldset disabled={busy}>{base.services.map((svc,i)=><label key={i}>
       {svc.label} · {svc.protocol.toUpperCase()} {svc.target}
       {base.bindings.length>0 && <input aria-label={svc.label+" host port"} type="number" min={20000} max={29999} placeholder="Host port 20000–29999" value={ports[i]||""}
         onChange={e=>setPorts({...ports,[i]:e.target.value})}/>}
@@ -313,6 +318,7 @@ function CustomContainers() {
           onClick={()=>{edit(true);notify("");setError("")}}>Create container</button>}
       </header>
       {notice && <p role="status">{notice}</p>}
+      {admin && !editing && <ImageReview version={version} refresh={()=>{list([]);refresh(v=>v+1)}}/>}
       {admin && rows && !templates.length && <p role="status">{catalogError ? "Template catalog unavailable. Check the manager version." : "A site administrator must approve a template before creating a container."}</p>}
       {editing && templates.length>0 && <ContainerForm templates={templates} busy={busy} create={create} cancel={()=>{edit(false);setError("")}}/>}
       {error && <p role="alert">{error}</p>}
@@ -320,7 +326,7 @@ function CustomContainers() {
         : !rows ? <p>Checking custom containers…</p>
         : !rows.length && <p>No custom containers registered.</p>}
       {admin && <details className={s.instructions}>
-        <summary>Approve an image or template</summary>
+        <summary>Advanced host profiles and persistent storage</summary>
         <p>For reusable images, install a reviewed policy in <code>/srv/casting/workloads/templates</code> on the appliance. For a single profile, load a trusted Linux image. Set its full image ID, resources and service identity in a local JSON profile. Then run <code>casting-workloads approve profile.json</code> as root and refresh this list.</p>
         <p>Only approved profiles can be deployed here. Virtual disks such as vSZ require a separate hypervisor.</p>
       </details>}
@@ -337,7 +343,8 @@ function CustomContainers() {
             <div><small>Limits</small>{row.cpu} CPU, {row.memory} MiB</div>
             <div><small>Storage</small>{row.persistent ? "Persistent" : "Temporary"}</div>
           </div>
-          {row.network !== "none" && <p>Network name · hotel-addon-{row.name}</p>}
+          {admin && row.serviceZone && <NetworkProposal name={row.name} spec={row.serviceZone}/>}
+          {row.network !== "none" && !row.serviceZone && <p>Network name · hotel-addon-{row.name}</p>}
           {row.forwards?.map(f=><p key={f.protocol+f.host}>{f.bind}:{f.host} → {f.target}/{f.protocol}</p>)}
           {row.state === "blocked" && <p role="alert">Container identity mismatch. Inspect the host before making changes.</p>}
           {admin && actions.length > 0 && <footer>

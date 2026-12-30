@@ -21,7 +21,7 @@ def put(path, data):
 
 def read(path):
     with os.fdopen(os.open(path, os.O_NOFOLLOW | os.O_RDONLY), "rb") as stream:
-        return stream.read(270000)
+        return stream.read(730000)
 
 
 class Proxy(socketserver.StreamRequestHandler):
@@ -39,7 +39,7 @@ class Proxy(socketserver.StreamRequestHandler):
                 break
             if not line:
                 return
-        if not 0 <= length <= 4096:
+        if not 0 <= length <= 720000:
             return
         data.extend(self.rfile.read(length))
         key = secrets.token_hex(16)
@@ -48,18 +48,18 @@ class Proxy(socketserver.StreamRequestHandler):
         put(req, data)
         try:
             # A fresh challenge prevents queued mutations replaying on VM restart.
-            for _ in range(80):
+            for _ in range(400):
                 if ack.exists():
                     put(grant, read(ack))
                     break
-                time.sleep(.05)
+                time.sleep(.01)
             else:
                 return
-            for _ in range(1500):
+            for _ in range(7500):
                 if reply.exists():
                     self.wfile.write(read(reply))
                     return
-                time.sleep(.05)
+                time.sleep(.01)
         finally:
             req.unlink(missing_ok=True)
             ack.unlink(missing_ok=True)
@@ -69,7 +69,9 @@ class Proxy(socketserver.StreamRequestHandler):
 
 def guest():
     while True:
+        path_seen = False
         for path in SPOOL.glob("*.req"):
+            path_seen = True
             if not re.fullmatch("[a-f0-9]{32}", path.stem):
                 continue
             try:
@@ -77,10 +79,10 @@ def guest():
                 ack, grant = path.with_suffix(".ack"), path.with_suffix(".grant")
                 challenge = secrets.token_bytes(16)
                 put(ack, challenge)
-                for _ in range(60):
+                for _ in range(300):
                     if grant.exists() or not path.exists():
                         break
-                    time.sleep(.05)
+                    time.sleep(.01)
                 path.unlink(missing_ok=True)
                 ack.unlink(missing_ok=True)
                 if not grant.exists() or read(grant) != challenge:
@@ -93,7 +95,7 @@ def guest():
                         put(path.with_suffix(".reply"), stream.read(270000))
             except OSError as exc:
                 print(type(exc).__name__, flush=True)
-        time.sleep(.1)
+        time.sleep(.01 if path_seen else .1)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ for name in iptables ip6tables; do
 done
 ldconfig
 groupadd -f docker
+# Recreate physical links before Docker restores persisted macvlan networks.
+if [[ -f service-network.sh ]]; then bash service-network.sh links; fi
 dockerd --storage-driver=overlay2 --bridge=none --ip-forward=true >/tmp/docker.log 2>&1 &
 for i in {1..60};do docker info >/dev/null 2>&1 && break; sleep .3;done
 docker info >/dev/null || { tail -12 /tmp/docker.log;exit 1; }
@@ -31,6 +33,7 @@ docker load -i python.tar
 # This guest has no external network device. Only the private bridge can carry test traffic.
 test -z "$(ip route show default)"
 docker network inspect hotel-net-lab >/dev/null 2>&1 || docker network create --opt com.docker.network.bridge.enable_ip_masquerade=false --label io.casting.appliance.egress=approved --label io.casting.appliance.network=approved --subnet 172.29.99.0/24 hotel-net-lab
+if [[ -f service-network.sh ]]; then bash service-network.sh services; fi
 export LOCAL_IMAGE_ID=$(cat image)
 python3 -B local.py serve &
 manager=$!

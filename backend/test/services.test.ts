@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { registerServices, registerWorkloads } from "../src/services.js";
+import { registerServices, registerWorkloads, registerReviews } from "../src/services.js";
 import { registerAudit } from "../src/audit.js";
 import { buildTestApp, bearer } from "./helpers.js";
 
@@ -69,5 +69,29 @@ it("restricts custom image actions to audited profile references", async () => {
     const audit = await app.users.listAudit(20);
     expect(audit.some(e => e.target === "agent/deploy" && e.status === 202)).toBe(true);
     expect(audit.some(e => e.target === path + "/agent/deploy" && e.status === 200)).toBe(true);
+  } finally { await app.close(); }
+});
+
+it("uses named administrator identities for imports and keeps archive bytes out of audit", async () => {
+  const id = "b".repeat(32);
+  const send = vi.fn(async (cmd:{action:string}) => cmd.action==="chunk" ? {offset:3} : {id});
+  const { app, tokenFor } = await buildTestApp(a => { registerAudit(a); registerReviews(a, send); });
+  try {
+    const admin = await tokenFor("ADMINISTRATOR");
+    const headers = bearer(admin.token), url="/api/ops/workloads/images";
+    const payload = {action:"begin", name:"billing", cpu:.5, uid:1000, memory:64, size:3, rules:[], vlan:null};
+    const submit = (data:object) => app.inject({url, method:"POST", headers, payload:data});
+    const tech = bearer((await tokenFor("IT_TECHNICIAN")).token);
+    expect((await app.inject({url,method:"POST",headers:tech,payload})).statusCode).toBe(403);
+    for (const extra of [{uid:0}, {actor:{id:"other"}}, {command:"override"}, {size:536870913}])
+      expect((await submit({...payload,...extra})).statusCode).toBe(400);
+    expect(send).not.toHaveBeenCalled();
+    expect((await submit(payload)).statusCode).toBe(200);
+    expect(send).toHaveBeenCalledWith({...payload,actor:{id:admin.user.id,name:admin.user.username}});
+    const data = "QUJD";
+    expect((await app.inject({url,method:"PUT",headers,payload:{id,offset:0,data}})).statusCode).toBe(200);
+    const audit = await app.users.listAudit(20);
+    expect(audit.some(a=>a.target==="images/begin/billing/"+id && a.status===200)).toBe(true);
+    expect(JSON.stringify(audit)).not.toContain(data);
   } finally { await app.close(); }
 });

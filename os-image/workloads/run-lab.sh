@@ -41,8 +41,13 @@ if [[ $fresh == 1 ]]; then
   unlink blank.raw
   touch ../.lab-disk boot/new-disk
 fi
-cp "$here"/{local,manager,transport}.py boot/
+cp "$here"/{local,manager,transport,image_review}.py boot/
 cp "$here/lab-start.sh" boot/start.sh
+if [[ ${SERVICE_VLAN_TEST:-0} == 1 ]]; then
+  node --experimental-strip-types "$here/../tests/service-policy.mjs" >boot/service-rules.nft
+  node --experimental-strip-types "$here/../tests/service-policy.mjs" --plan >boot/service-plan.json
+  cp "$here/../tests/"{service-network.sh,service-traffic.py} boot/
+fi
 if [[ ${WORKLOAD_TEST_PROBES:-0} == 1 ]]; then cp "$here/../tests/workload-network.py" boot/; fi
 for f in python.tar docker.tar image; do ln "../$f" "boot/$f"; done
 COPYFILE_DISABLE=1 tar --no-xattrs -cf test.tar -C boot .

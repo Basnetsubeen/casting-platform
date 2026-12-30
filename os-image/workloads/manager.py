@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import re
+from image_review import handle, zones, authorize, check_policy
 import socketserver
 import subprocess
 import sys
@@ -92,6 +93,8 @@ def instantiate(spec):
     require(policy and identity(policy) == spec["revision"], "Template changed. Refresh before creating.")
     base = policy["profile"]
     p = validate({**base, **{k: spec[k] for k in ("name", "cpu", "memory", "network", "ip", "forwards")}})
+    if "serviceZone" in p:
+        require(p["ip"] == p["serviceZone"]["zone"]["address"].split("/")[0], "Use the reserved service IP")
     require(p["memory"] <= base["memory"] and p["cpu"] <= base["cpu"], "Resource limit exceeded")
     require(p["network"] in policy["networks"], "Network not allowed")
     for f in p["forwards"]:
@@ -137,7 +140,7 @@ def sync_dir(path):
 
 def validate(p):
     require(isinstance(p, dict) and {"name", "image", "uid", "memory", "cpu"} <= p.keys()
-            and p.keys() <= {"name", "image", "uid", "memory", "cpu", "args", "network", "data", "env", "ip", "forwards"},
+            and p.keys() <= {"name", "image", "uid", "memory", "cpu", "args", "network", "data", "env", "ip", "forwards", "serviceZone"},
             "Expected name, image, uid, memory and cpu, optionally args, network, data and env")
     require(re.fullmatch(NAME, p["name"]), "Invalid name")
     require(re.fullmatch("sha256:[0-9a-f]{64}", p["image"]), "Use the full local Docker image ID")
@@ -153,6 +156,9 @@ def validate(p):
     require(all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", k) for k in env), "Invalid environment key")
     require(all(isinstance(s, str) and len(s) <= 4096 and "\0" not in s for s in args + list(env.values())),
             "Invalid argument or environment value")
+    if "serviceZone" in p:
+        authorize(p["serviceZone"]["zone"], p["serviceZone"]["rules"])
+        require(not p.get("forwards"), "Use the gateway for service VLAN forwarding")
     validate_network(p)
     return p
 
@@ -200,6 +206,7 @@ def summary(items, found):
         rows.append(dict(name=name, state=state, health=health, image=p["image"], cpu=p["cpu"],
                          network=p.get("network", "none"), memory=p["memory"], persistent="data" in p,
                          ip=p.get("ip") or address, forwards=p.get("forwards", []),
+                         serviceZone=p.get("serviceZone"),
                          managed=(STORE / "instances" / (name + ".json")).exists()))
     return rows
 
@@ -217,6 +224,20 @@ def check_image(p):
                 (network.get("Labels") or {}).get("io.casting.appliance.network") == "approved" and
                 (network["Driver"] != "bridge" or network["Internal"] or
                  network["Labels"].get("io.casting.appliance.egress") == "approved"), "Network not approved")
+        if "serviceZone" in p:
+            zone = p["serviceZone"]["zone"]
+            require(zones(STORE).get(zone["vlan"]) == zone and net == zone["network"] and
+                    network["Driver"] in ("ipvlan", "macvlan") and
+                    (network.get("Options") or {}).get("parent") == zone["device"],
+                    "Service VLAN does not match the approved network")
+            info = (Path("/proc/net/vlan") / zone["device"]).read_text()
+            require(re.search(r"\bVID:\s*" + str(zone["vlan"]) + r"\b", info),
+                    "Check the service VLAN tag")
+            interface = ipaddress.IPv4Interface(zone["address"])
+            require(re.search(r"Device:\s*" + re.escape(zone["device"].split(".")[0]) + r"(?:\s|$)", info) and
+                    any(pool.get("Subnet") == str(interface.network) and
+                        pool.get("Gateway") == str(interface.network[1]) for pool in network["IPAM"]["Config"]),
+                    "Check the service VLAN trunk, subnet and gateway")
         if p.get("forwards"):
             require(network["Driver"] == "bridge" and not network["Internal"],
                     "Forwarding requires an approved publishing bridge")
@@ -257,6 +278,8 @@ def apply(items, found, name, action):
     require(state in allowed[action], "Refresh the workload state before retrying")
     if action in ("deploy", "start", "restart"):
         check_image(p)
+        if "serviceZone" in p:
+            check_policy(p["serviceZone"])
     if action == "deploy":
         cid = docker(*create_args(p))
         require(re.fullmatch("[0-9a-f]{64}", cid), "Invalid container ID")
@@ -286,12 +309,14 @@ def start_checked(cid, profile):
 def manage(action="list", name=None, profile=None):
     with (STORE / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if action == "review":
+            return handle(sys.modules[__name__], profile)
         items = profiles()
         found = inventory(items)
         if action == "templates":
             return [dict(name=k, revision=identity(t), image=t["profile"]["image"],
                          memory=t["profile"]["memory"], cpu=t["profile"]["cpu"],
-                         persistent="data" in t["profile"], networks=t["networks"],
+                         persistent="data" in t["profile"], serviceZone=t["profile"].get("serviceZone"), networks=t["networks"],
                          bindings=t["bindings"], services=t["services"]) for k, t in catalog().items()]
         if action in ("approve", "create"):
             if action == "create":
@@ -342,9 +367,11 @@ class Control(BaseHTTPRequestHandler):
         match = re.fullmatch("/(" + NAME + ")/(" + "|".join(ACTIONS) + ")", self.path)
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if self.headers.get("Transfer-Encoding") or not 0 <= length <= 4096:
+            if self.headers.get("Transfer-Encoding") or not 0 <= length <= (720000 if self.path == "/review" else 4096):
                 return self.send_error(400)
-            if self.command == "POST" and self.path == "/create" and length:
+            if self.command == "POST" and self.path == "/review" and length:
+                args = ("review", None, json.loads(self.rfile.read(length)))
+            elif self.command == "POST" and self.path == "/create" and length:
                 args = ("create", None, json.loads(self.rfile.read(length)))
             elif length:
                 return self.send_error(400)

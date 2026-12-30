@@ -52,6 +52,7 @@ function control(id: Id, action?: Action) {
 }
 export function registerServices(app: FastifyInstance, send = control) {
   registerWorkloads(app);
+  registerReviews(app);
   const path = "/api/ops/services";
   const guard = { preHandler: requirePermission("system.view") };
   app.get(path, guard, async (_, reply) => {
@@ -110,7 +111,104 @@ const create = z.object({
   ip: z.string().max(15).regex(/^([0-9]{1,3}(\.[0-9]{1,3}){3})?$/),
   forwards: z.array(forward).max(16),
 }).strict();
+const zone = z.object({
+  vlan:z.number().int().min(1).max(4094), trunk:z.string().regex(/^port[1-6]$/),
+  address:z.string().max(19), device:z.string().max(15), network:z.string().max(64),
+});
+const serviceRule = z.object({
+  via:z.string().regex(/^(port[1-6]|vlan[1-9][0-9]{0,3})$/),
+  protocol:z.enum(["tcp","udp"]), action:z.enum(["forward","accept","drop"]),
+  source:z.string().max(18).regex(/^[0-9.]+(\/[0-9]{1,2})?$/),
+  target:z.number().int().min(1).max(65535), host:z.number().int().min(20000).max(29999),
+}).strict();
+const serviceZone = z.object({zone,rules:z.array(serviceRule).max(16)}).nullish();
+const requestId = z.string().regex(/^[0-9a-f]{32}$/);
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const props = z.object({
+  name:workloadName, uid:z.number().int().min(1).max(65535),
+  memory:z.number().int().min(32).max(32768), cpu:z.number().min(.1).max(16),
+  size:z.number().int().positive().max(512*1024*1024), rules:z.array(serviceRule).max(16),
+});
+const reviewAction = z.discriminatedUnion("action",[
+  props.extend({action:z.literal("begin"),vlan:zone.shape.vlan.nullable()}).strict(),
+  z.object({action:z.literal("finish"),id:requestId}).strict(),
+  z.object({action:z.literal("approve"),id:requestId,sha256:digest}).strict(),
+  z.object({action:z.literal("reject"),id:requestId}).strict(),
+]);
+const chunk = z.object({id:requestId,offset:z.number().int().nonnegative(),data:z.string().min(4).max(699052)}).strict();
+const reviewList = z.object({
+  zones:z.array(zone).max(64),
+  pending:z.array(props.extend({
+    zone:zone.nullable(), id:requestId, sha256:digest.nullable(), mine:z.boolean(),
+    expires:z.number().int(), submittedBy:z.string().max(200),
+  })).max(6),
+});
+type ReviewActor = { id:string; name:string };
+type Review = (z.infer<typeof reviewAction> | {action:"list"} |
+  ({action:"chunk"} & z.infer<typeof chunk>)) & {actor:ReviewActor};
+
+function review(input:Review) {
+  const payload = JSON.stringify(input);
+  return new Promise<unknown>((resolve,reject)=>{
+    const req=request({
+      socketPath:"/run/casting-workloads/control.sock", method:"POST", path:"/review", agent:false,
+      headers:{"Content-Type":"application/json","Content-Length":Buffer.byteLength(payload)},
+    },res=>{
+      let data="";
+      res.on("data",part=>{data+=part; if(data.length>131072)req.destroy(Error("Oversized response"));});
+      res.on("error",reject);
+      res.on("end",()=>{
+        try {
+          const result=JSON.parse(data);
+          if(res.statusCode===409) throw new WorkloadConflict(z.string().max(120).parse(result.message));
+          if(res.statusCode!==200) throw Error("Manager unavailable");
+          resolve(result);
+        } catch(e){ reject(e); }
+      });
+    });
+    const timer=setTimeout(()=>req.destroy(Error("Import timeout")),90000);
+    req.on("close",()=>clearTimeout(timer)).on("error",reject).end(payload);
+  });
+}
+
+export function registerReviews(app:FastifyInstance, send=review) {
+  app.route({
+    method:["GET","PUT","POST"], url:"/api/ops/workloads/images",
+    preHandler:requirePermission("system.view"), bodyLimit:720000,
+    async handler(req,reply){
+      const user=req.account;
+      if(user?.role!=="ADMINISTRATOR" || user.id==="fleet-relay")
+        return reply.forbidden("Sign in with a named property administrator account.");
+      reply.header("cache-control","no-store");
+      const actor={id:user.id,name:user.username};
+      try {
+        if(req.method==="GET") return reviewList.parse(await send({actor,action:"list"}));
+        if(req.method==="PUT"){
+          const part=chunk.safeParse(req.body);
+          if(!part.success) return reply.badRequest("Invalid image part.");
+          return z.object({offset:z.number().int()}).parse(await send({...part.data,actor,action:"chunk"}));
+        }
+        const parsed=reviewAction.safeParse(req.body);
+        if(!parsed.success) return reply.badRequest("Check the image name, resource limits and network rules.");
+        const cmd=parsed.data;
+        const ref=cmd.action==="begin"?cmd.name:cmd.id;
+        const target="images/"+cmd.action+"/"+ref+(cmd.action==="approve"?"/"+cmd.sha256:"");
+        req.auditTarget=target;
+        await app.users.addAudit({username:user.username,method:"CONTROL",route:req.routeOptions.url!,target,status:202});
+        const result=z.object({id:requestId.optional(),sha256:digest.optional(),name:workloadName.optional(),
+          image:z.string().max(71).nullish()}).parse(await send({...cmd,actor}));
+        req.auditTarget=target+"/"+(result.image||result.sha256||result.id);
+        return result;
+      } catch(e) {
+        if(e instanceof WorkloadConflict)return reply.conflict(e.message);
+        return reply.serviceUnavailable("Cannot confirm the image operation. Refresh the review queue.");
+      }
+    }
+  });
+}
+
 const workload = z.object({
+  serviceZone,
   ip: z.string().max(15).optional(), managed: z.boolean().optional(),
   forwards: z.array(forward).max(16).optional(),
   name: workloadName,
@@ -122,7 +220,7 @@ const workload = z.object({
   cpu: z.number().positive(),
   persistent: z.boolean(),
 });
-const template = workload.pick({ name:true, image:true, cpu:true, memory:true, persistent:true }).extend({
+const template = workload.pick({ serviceZone:true, name:true, image:true, cpu:true, memory:true, persistent:true }).extend({
   revision: create.shape.revision, networks: z.array(create.shape.network).max(12),
   bindings: z.array(forward.shape.bind).max(8),
   services: z.array(forward.pick({ target:true, protocol:true }).extend({ label:z.string().max(40) })).max(16),
@@ -149,7 +247,7 @@ function workloads(task?: Task) {
       res.on("error", reject);
       res.on("end", () => {
         try {
-          if (res.statusCode === 409 && task?.action === "create")
+          if (res.statusCode === 409 && task)
             throw new WorkloadConflict(z.string().max(120).parse(JSON.parse(body).message));
           if (res.statusCode !== 200) throw Error("Workload unavailable");
           resolve(schema.max(64).parse(JSON.parse(body)));
@@ -196,6 +294,8 @@ export function registerWorkloads(app: FastifyInstance, dispatch = workloads) {
     await app.users.addAudit({ username: req.account.username, method: "CONTROL", route: path,
       target: name + "/" + action, status: 202 });
     try { return await dispatch(parsed.data); }
-    catch { return reply.serviceUnavailable("Action unconfirmed. Refresh and check the appliance workload journal."); }
+    catch (e) {
+      if (e instanceof WorkloadConflict) return reply.conflict(e.message);
+      return reply.serviceUnavailable("Action unconfirmed. Refresh and check the appliance workload journal."); }
   });
 }

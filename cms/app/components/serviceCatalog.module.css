@@ -149,6 +149,10 @@
 }
 .details > div { overflow-wrap: anywhere; min-width: 0; }
 .root .editor { margin: 16px 0; padding: clamp(16px, 3vw, 28px); border: 1px solid var(--line); background: white; border-radius: 16px; }
+.policy { margin:16px 0; padding:16px; background:#f1f7f8; border-radius:12px; border:1px solid #cfdee3; overflow-wrap:anywhere; }
+.policy ol, .policy ul { padding-left:22px; line-height:1.7; }
+.policy fieldset { background:white; border-radius:9px; }
+.policy code { display:block; padding:8px; background:white; border-radius:8px; }
 .editor fieldset { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); border:none; margin:16px 0; padding:0; gap:16px; min-width:0; }
 .editor label { display:grid; gap:7px; font-size:14px; font-weight:600; min-width:0; }
 .editor input,.editor select { width:100%; min-width:0; min-height:44px; border:1px solid #b5c9d2; border-radius:9px; padding:10px; color:inherit; background:#f6fafb; font:inherit; box-sizing:border-box; }

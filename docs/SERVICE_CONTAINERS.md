@@ -31,6 +31,39 @@ For an isolated regression check after building all three local images, run `sh 
 
 The A/B build with `OS_SERVICE_CATALOG=1` installs `casting-workloads`. The property CMS lists profiles under **System → Services → Custom containers**. Staff with system view can read status. A property administrator can deploy a registered image, stop it, start it, restart it or remove the stopped container. The platform logs the request and result in the property audit log. Review the local host journal with `journalctl -u casting-workloads`. Run host approval commands through an individually attributable administrator session.
 
+### Import and independent approval
+
+1. Under **Custom containers → Import image**, select a single uncompressed Linux `docker save` tar matching the appliance architecture. The limit is 512 MiB. Check vendor signatures, security advisories, the SBOM and the archive digest outside Aurora first. The appliance checks integrity and platform compatibility. It does not scan for malware or verify the publisher.
+2. Enter a new template name, non-root UID, CPU and memory ceilings. Use **Isolated** unless the site has a dedicated service network. Choose a provisioned VLAN and add up to 16 ordered allow, deny or source-restricted forwarding entries. Forwarding uses a WAN port and TCP or UDP ports 20000–29999. Use a specific source, preferably a single address. Do not expose unauthenticated PMS services to the public internet.
+3. Submit the request. A second named property administrator must check the image, permissions and resource limits, then supply the trusted **archive** SHA-256. The approval process hashes the staged archive again, checks layer digests and loads an untagged image pinned by configuration ID. An archive hash differs from the image ID. Review entries expire after 24 hours and are cleaned up on the next review operation. Discard incomplete uploads before retrying. Staging is limited to six requests and 1 GiB total. Reserve extra disk space for unpacking.
+4. Select **Create container**. For a service VLAN, **Preview network changes** and **Save gateway draft** write a separate proposal. Check other matching rules, address reservations, NAT and WAN policy, then apply and confirm from Network with a rollback path. Creating a container leaves it stopped. Explicit starts, deploys and restarts require a confirmed local gateway file containing the reviewed VLAN and rules in order. Check for earlier rules that shadow them. This check does not verify live packet flow or cover Docker's independent boot and crash restarts.
+5. Confirm **Start** and test the actual service. Review the property audit log and the workload journal. Stop before removal. Withdraw forwarding, firewall and address entries separately before reassigning an address. Removing an instance retains the approved template and image.
+
+GUI imports use the image default command and temporary storage. Images declaring volumes, multiple architectures or compressed layers need repackaging or an advanced host profile. Use the host profile workflow for secrets, persistent data and custom startup arguments. Keep long-running PMS data on durable storage.
+
+#### Site prerequisites for routed service VLANs
+
+An appliance engineer provisions a separate tagged service uplink, its macvlan network and a root-owned `/srv/casting/workloads/network/zones.json`. One reserved address per VLAN is supported. Example for a lab with a separate service interface `svc0` and gateway trunk `port3` on the same tagged segment:
+
+```json
+[{"vlan":405,"address":"172.30.45.12/24","device":"svc0.405","trunk":"port3","network":"hotel-net-adapters"}]
+```
+
+Use a private subnet with DHCP disabled and the first usable address as gateway. The Docker network must have the same subnet and gateway, parent `svc0.405` and label `io.casting.appliance.network=approved`. Reserve the address outside other pools. Persist the VLAN interface and make it ready before Docker restores networks on boot. Keep the service uplink separate from the gateway trunk. Never bridge the two ports. Same-VLAN traffic bypasses routed firewall rules. Restrict peers with upstream isolation and application authentication. The GUI does not create physical links or change Docker daemon privileges.
+
+#### Reproduce the service integration check
+
+Build network-config-service and enable `SERVICE_VLAN_TEST=1` for the offline VM launcher below in a fresh private directory. The fixture installs the gateway generator's nftables policy and matching plan in the disposable guest. The router and clients use separate network namespaces. The PMS peer uses synthetic room 701. Never use guest records. Build the test adapter from the local `casting-services-pms:local` image with the following Dockerfile, then export it with `docker save`.
+
+```dockerfile
+FROM casting-services-pms:local
+ENV PMS_STATE_DIR=/tmp/pms PMS_SERVICE_SOCKET_PATH=/tmp/pms.sock PMS_SERVICE_TCP_PORT=9080 PMS_SERVICE_TCP_HOST=0.0.0.0
+HEALTHCHECK NONE
+ENTRYPOINT ["node","/pms/dist/index.js"]
+```
+
+Import as `qa-pms` with UID 1000, 192 MiB, 0.5 CPU and VLAN 405. Use TCP port 9080 for all three entries. Deny port5 source 10.10.40.11/32, allow port5 source 10.10.40.0/24, then forward port1 port 24055 from 192.0.2.10/32. Approve independently and start within the fixture's probe window. Check the current VM serial log for both allowed and denied clients, the FIAS handshake and check-in and checkout in the adapter outbox. Restart the same fixture with its data disk to repeat. The host controller’s gateway draft is independent of this fixed lab policy.
+
 ### Reusable profiles and service networking
 
 A property administrator can create a stopped instance, review its limits, start it, stop it, restart it or remove it. Start is disabled while enabled. Built-in controls manage the service inside its existing supervisor. Custom controls address the matching Docker container by ID. Removing a dashboard-created instance releases its settings and reservations. A retained data volume requires host review before reusing its name. For a single host-approved profile, Remove keeps the profile available for redeployment.
