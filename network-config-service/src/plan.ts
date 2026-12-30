@@ -223,7 +223,7 @@ const schema = z
       .array(z.object({ name: label, wan: id, address: ip, to: ip, tcp: ports, udp: ports, sourceList: listName.optional(), sources: z.array(z.union([ip, net])).min(1).max(32).optional() }).strict())
       .max(64)
       .optional(),
-    nat: z.array(z.object({ name: label, from: network, wan: z.union([id, z.literal("routed")]), address: ip }).strict()).max(32).optional(),
+    nat: z.array(z.object({ name: label, from: network, wan: z.union([id, z.literal("routed"), z.literal("relay")]), address: ip }).strict()).max(32).optional(),
     steering: z
       .array(
         z
@@ -607,7 +607,17 @@ export function checkPlan(c: PortsConfig): string[] {
     const source = find(n.from);
     if (!source) fail("Choose an inside network");
     else if (!source.nat) fail("NAT is off for this network. Turn it on, or remove this rule");
-    if (n.wan === "routed") {
+    if (n.wan === "routed" || n.wan === "relay") {
+      if (n.wan === "relay") {
+        if (n.address !== "10.254.246.2" || !source?.internet) fail("Relay needs internet access and its private tunnel address");
+        if (wans.filter(w => w.uplink).length < 2) fail("Monitor both internet lines before using the relay");
+        if (vpn && vpn.port >= 51901 && vpn.port <= 51903) fail("The relay reserves UDP ports 51901 to 51903");
+        if (source && forwards.some(f => !f.off && numberOf(f.to) >= range(source.subnet).start && numberOf(f.to) <= range(source.subnet).end))
+          fail("Remove inbound port forwards to this network before selecting the relay");
+        if (steering.some(s => s.from === n.from)) fail("Remove line steering before selecting the relay");
+        const block = range("10.254.246.0/29");
+        if (segments.some(s => s.start <= block.end && s.end >= block.start)) fail("The relay subnet overlaps a connected network");
+      }
       // This /32 is delivered by routing, never by ARP on a particular WAN.
       if (wans.length < 2) fail("A shared routed address requires multiple internet lines");
       const addr = range(n.address + "/32");
@@ -706,8 +716,9 @@ export function checkPlan(c: PortsConfig): string[] {
     beyond(t, fail);
     opens(t, fail);
   }
-  for (const n of nat.filter(n => n.wan === "routed")) {
-    if (areas.slice(segments.length).some(area => numberOf(n.address) >= area.start && numberOf(n.address) <= area.end))
+  for (const n of nat.filter(n => n.wan === "routed" || n.wan === "relay")) {
+    const block = range(n.wan === "relay" ? "10.254.246.0/29" : n.address + "/32");
+    if (areas.slice(segments.length).some(area => block.start <= area.end && block.end >= area.start))
       errors.push("The shared source address overlaps a VPN network");
   }
   if (c.dynamic && !errors.length) {

@@ -6,9 +6,16 @@ test "$PWD" = /lab
 grep -Eq 'role=(edge|peer)( |$)' /proc/cmdline
 test "$(cat /sys/block/vdb/ro)" = 1
 export NO_COLOR=1 WAN_LAB=dual
-trap 'echo LAB failure "$LINENO"; ip -br addr; ip route; ip rule; wg show all transfer; journalctl --no-pager -n 14 -u network-config-service -u portal-service' ERR
+trap 'echo LAB failure "$LINENO"; if [[ -f aurora-continuity ]];then journalctl --no-pager -n 15 -u aurora-continuity; wg show all latest-handshakes; ip -s link show au-path1; ip route show table 12250; tc -s filter show dev au-path1 egress; fi; ip -br addr; ip route; ip rule; wg show all transfer; journalctl --no-pager -n 14 -u network-config-service -u portal-service' ERR
 mkdir -p /run/lab
 cp *.mjs /run/lab/
+if [[ -f aurora-continuity ]]; then
+  export CONTINUITY_RELAY=1
+  if grep -qw role=peer /proc/cmdline; then
+    bash providers.sh
+    exit
+  fi
+fi
 if grep -qw role=peer /proc/cmdline;then
   ip addr add 192.0.2.1/24 dev eth0
   ip addr add 198.51.100.2/24 dev eth1
@@ -80,5 +87,11 @@ done
 systemctl daemon-reload
 systemctl mask systemd-networkd-wait-online.service
 systemctl start portal-block systemd-networkd network-config-service portal-service
+if [[ -f aurora-continuity ]]; then
+  install -m 755 aurora-continuity /usr/local/sbin/aurora-continuity
+  install -d -m 700 /etc/aurora-continuity
+  install -m 600 edge/* /etc/aurora-continuity/
+  echo 'OPTIONS=--relay 203.0.113.80 --lines port1 port6 --site 203.0.113.9:51831 --bridge docker0' >/etc/aurora-continuity/edge.env
+fi
 node /run/lab/check.mjs
 echo LAB PASS

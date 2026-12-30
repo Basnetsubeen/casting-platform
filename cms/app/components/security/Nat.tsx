@@ -85,13 +85,13 @@ function Outgoing() {
   const d = plan!, list = d.nat ?? [], i = edit.key ?? -1, n = list[i], fixed = lines(d).filter((p) => p.staticWan);
   const set = (change: (v: (typeof list)[number]) => void) => update((x) => change(x.nat![i]));
   const options: [string, string][] = fixed.map(p => [p.portId, lineName(p)]);
-  if (lines(d).length > 1) options.push(["routed", "All lines · shared routed IP"]);
+  if (lines(d).length > 1) options.push(["routed", "All lines · shared routed IP"], ["relay", "Dual ISP · encrypted relay"]);
   const plain = networksOf(d).filter((v) => v.internet && !list.some((r) => r.from === v.id));
   return <>
     <Panel title="Source addresses (SNAT)" note="Networks share their internet line’s address. Give one its own when a partner only trusts that address."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !options.length} onClick={() => edit.add((x) => { (x.nat ??= []).push({ name: "", from: networksOf(x)[0]?.id ?? "", wan: options[0][0], address: "" }); }, list.length)}><Plus size={15} /> Add source address</button>}>
       <Table head={["Name", "Network", "Through", "Leaves as"]} empty="">
-        {[...list.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New source address"}</Open></td><td>{nameOf(d, v.from)}</td><td>{v.wan === "routed" ? "All lines · routed" : nameOf(d, v.wan)}</td><td className="mono">{v.address}</td></tr>),
+        {[...list.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New source address"}</Open></td><td>{nameOf(d, v.from)}</td><td>{v.wan === "relay" ? "Dual ISP · encrypted relay" : v.wan === "routed" ? "All lines · routed" : nameOf(d, v.wan)}</td><td className="mono">{v.wan === "relay" ? "Relay egress IP" : v.address}</td></tr>),
           <tr key="rest" style={{ cursor: "default" }}><td className="muted">Everything else</td><td style={{ whiteSpace: "normal" }}>{plain.map((v) => v.name).join(", ") || "—"}</td><td>{lines(d).map(lineName).join(", ") || "—"}</td><td className="muted">The line’s own address</td></tr>]}
       </Table>
       {!options.length && <p className="cx-hint cx-pad">To add one, give an internet port a fixed address first.</p>}
@@ -99,8 +99,16 @@ function Outgoing() {
     {n && <Editor title={n.name || "New source address"} edit={edit} onRemove={() => update((x) => { x.nat!.splice(i, 1); if (!x.nat!.length) delete x.nat; })}>
       <Text label="Name" wide value={n.name} placeholder="Payments" onChange={(v) => set((x) => { x.name = v; })} />
       <Pick label="Network" wide value={n.from} options={netOptions(d)} onChange={(v) => set((x) => { x.from = v; })} />
-      <Pick label="Through" value={n.wan} options={options} onChange={(v) => set((x) => { x.wan = v; })} />
-      <Text label="Leaves as" mono value={n.address} hint={n.wan === "routed" ? "Use a dedicated IPv4 address outside your WAN subnets. Your provider must reroute all replies during failover. A line-specific IP can break connectivity." : "An address inside " + (fixed.find((p) => p.portId === n.wan)?.staticWan?.address ?? "the line’s block") + "."} onChange={(v) => set((x) => { x.address = v.trim(); })} />
+      <Pick label="Through" value={n.wan} options={options} onChange={(v) => set((x) => {
+        if (v === "relay") x.address = "10.254.246.2";
+        else if (x.wan === "relay") x.address = "";
+        x.wan = v;
+      })} />
+      {n.wan === "relay" ? <div className="notice span-2">
+        <strong>Keep sessions across two providers</strong>
+        <p>Both lines carry a full encrypted copy. Internet services see the relay’s public address. Provision the relay and monitor both lines before applying.</p>
+        <p>If the relay is unreachable, this network’s internet access stops to prevent a direct connection. Test with new connections before confirming.</p>
+      </div> : <Text label="Leaves as" mono value={n.address} hint={n.wan === "routed" ? "Use a dedicated IPv4 address outside your WAN subnets. Your provider must reroute all replies during failover. A line-specific IP can break connectivity." : "An address inside " + (fixed.find((p) => p.portId === n.wan)?.staticWan?.address ?? "the line’s block") + "."} onChange={(v) => set((x) => { x.address = v.trim(); })} />}
     </Editor>}
   </>;
 }

@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 const role = process.argv[2],
   guest = role === "wifi";
-if (guest) {
+if (guest && !process.env.CONTINUITY_RELAY) {
   const heartbeat = createSocket("udp4");
   setInterval(() => heartbeat.send("route", 9450, "203.0.113.9"), 125);
 }

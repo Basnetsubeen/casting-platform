@@ -508,6 +508,22 @@ it("damps repeated WAN drops, protects fresh traffic and immediately uses the la
   expect(await bounce()).toEqual(["port1"]);
 });
 
+it("keeps outbound firewall policy on the relay and blocks unprotected fallback before established traffic", () => {
+  const c = dual();
+  c.nat = [{ name: "Guests", wan: "relay", from: "port6", address: "10.254.246.2" }];
+  expect(checkPlan(c)).toEqual([]);
+  const rules = generateNftablesRuleset(c,z);
+  const forward = rules.slice(rules.indexOf("chain forward {"));
+  expect(forward).toContain('iifname "port6" oifname "au-relay" ip saddr 172.20.0.0/24 tcp dport 445 counter drop');
+  expect(forward).toContain('iifname "port6" oifname { "port1", "port4" } counter drop');
+  expect(forward.indexOf("Relay required")).toBeLessThan(forward.indexOf("ct state established,related accept"));
+  expect(rules).not.toContain('oifname "relay"');
+  expect(checkPlan({...c,steering:[{name:"Calls",from:"port6",wan:"port1"}]})).not.toEqual([]);
+  expect(checkPlan({...c,vpn:{port:51830,subnet:"10.254.246.0/24",staff:[],sites:[]}})).not.toEqual([]);
+  c.nat[0].address = "203.0.113.77";
+  expect(checkPlan(c)).not.toEqual([]);
+});
+
 it("uses one provider-routed SNAT address on both lines without assigning it to a NIC", () => {
   const c = dual();
   c.nat = [{ name: "Guests", from: "port6", wan: "routed", address: "203.0.113.77" }];

@@ -60,6 +60,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     ? inside.filter((n) => n.role === "HOTSPOT").map((n) => ({ interfaceName: n.id, subnet: n.subnet }))
     : [hotspotPort!];
   const wans = config.ports.filter((p) => p.role === "WAN");
+  const protectedNets = new Set((config.nat ?? []).filter(n => n.wan === "relay").map(n => n.from));
+  const exits = (id: string) => protectedNets.has(id) ? ["au-relay"] : wans.map(w => w.interfaceName);
   const lineOf = (f: { wan?: string }) => wans.find((w) => w.portId === f.wan)?.interfaceName ?? wanPort.interfaceName;
   /** Where a line rule ends. uplinks.ts refills these chains as the lines change. */
   const send = (s: { wan: string; only?: boolean }) =>
@@ -147,6 +149,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
+  if (protectedNets.size) lines.push('    iifname { "au-path1", "au-path2" } ip saddr 10.254.246.6 ip daddr 10.254.246.5 udp dport 51903 accept;');
   // The addresses and ports of os-image/…/hotel-pair. Everything on the cable itself is encrypted.
   const spare = config.ports.find((p) => p.role === "PAIR")?.interfaceName;
   if (spare) lines.push('    iifname != "wg-pair" ip daddr 169.254.213.0/30 drop comment "Spare device: only over its own cable"');
@@ -259,6 +262,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
           lines.push(`    iifname "${guest.interfaceName}" oifname "${other.interfaceName}" drop;`);
     }
   }
+  // No direct ISP fallback, even for established sessions during relay maintenance.
+  for (const id of protectedNets)
+    lines.push(`    iifname "${id}" oifname ${oneOf(wans)} counter drop comment "Relay required";`);
   // Encryption leaves less room in each packet. Both ends hear the smaller size when they connect.
   if (config.tunnels?.length) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "ipsec*" tcp flags syn / syn,rst tcp option maxseg size set 1360;`);
   if (wans.some((w) => w.pppoe)) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "pppoe*" tcp flags syn / syn,rst tcp option maxseg size > 1452 tcp option maxseg size set 1452;`);
@@ -300,7 +306,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
         for (const row of programs(config.dynamic)) for (const prefix of row.imports)
           for (const path of linksFor(row)) for (const during of when(rule)) lines.push(`    iifname "${rule.from}" oifname "${path.link}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet} ip daddr ${prefix}${portMatch(rule)}${during} counter ${rule.action} comment "routed policy ${i}";`);
       // An internet policy covers every line.
-      for (const out of to ? [to.id] : wans.map((w) => w.interfaceName)) for (const during of when(rule))
+      for (const out of to ? [to.id] : exits(rule.from)) for (const during of when(rule))
         lines.push(
           `    iifname "${rule.from}" oifname "${out}" ip saddr ${list(rule.sourceList) ?? find(rule.from).subnet}${target ? " ip daddr " + target : ""}${portMatch(rule)}${during} counter ${rule.action} comment "policy ${i}";`,
         );
@@ -315,7 +321,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push(...vpnRules(config, find));
     for (const n of inside)
       if (n.internet)
-        for (const wan of wans) lines.push(`    iifname "${n.id}" oifname "${wan.interfaceName}" ip saddr ${n.subnet} accept;`);
+        for (const out of exits(n.id)) lines.push(`    iifname "${n.id}" oifname "${out}" ip saddr ${n.subnet} accept;`);
   } else {
     lines.push(
       `    iifname "${corporatePort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Corporate -> internet"`,
@@ -335,6 +341,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       lines.push(`  chain ${chain} {`, `    ct mark set ${lineMark(wan)} meta mark set ${lineMark(wan)} accept;`, "  }", "");
     lines.push("  chain lines {", "    type filter hook prerouting priority -150; policy accept;");
     for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" ct state new ct mark set ${lineMark(wan.portId)};`);
+    for (const id of protectedNets)
+      lines.push(`    iifname "${id}" meta nfproto ipv4 meta mark set 0x08000000 accept;`);
     for (const s of config.steering ?? []) {
       lines.push(`    iifname "${s.from}" ct state new${bound(s)}${portMatch(s)} ${send(s)}`);
     }
@@ -392,6 +400,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   for (const m of config.mappings ?? []) lines.push(`    oifname "${m.wan}" ip saddr ${m.to} snat to ${m.address};`);
   for (const n of config.nat ?? []) {
     // Explicit SNAT keeps the same conntrack translation when the egress NIC changes.
+    if (n.wan === "relay") continue; // The relay service translates only after it owns the tunnel.
     const out = n.wan === "routed" ? oneOf(wans) : `"${n.wan}"`;
     lines.push(`    oifname ${out} ip saddr ${find(n.from).subnet} snat to ${n.address};`);
   }

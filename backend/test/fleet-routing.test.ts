@@ -45,6 +45,9 @@ it("round trips shared source addresses only in outbound NAT rules", () => {
   const accepts = (changes: object) =>
     routingAction.safeParse({ ...payload, change: { action: "apply", settings: { ...config, ...changes } } }).success;
   expect(accepts({})).toBe(true);
+  const relay = { ...shared, wan: "relay", address: "10.254.246.2" };
+  expect(accepts({ nat: [relay] })).toBe(true);
+  expect(reportRoutes({ ...raw, config: { ...config, nat: [relay] } })?.settings.nat).toEqual([relay]);
   expect(accepts({ nat: [{ ...shared, wan: "unknown" }] })).toBe(false);
   expect(accepts({ mappings: [{ name: "Web", wan: shared.wan, address: shared.address, to: "10.10.40.20" }] })).toBe(false);
 });

@@ -3,6 +3,7 @@ import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { run, log, until, state, change, addr, curl, tcp } from "./clients.mjs";
+const relay = process.env.CONTINUITY_RELAY === "1";
 const read = (f) => readFileSync(f, "utf8").trim();
 const init = await until(state, 60);
 assert.equal(init.simulation, false);
@@ -22,6 +23,9 @@ Object.assign(c.ports[3], { role: "LAN", subnet: "10.45.0.0/24" });
 c.nat = [{ name: "Transit", from: "port2", wan: "routed", address: "203.0.113.77" }];
 c.ports[2].tags[0].internet = true;
 c.nat.push({ ...c.nat[0], from: "vlan30", name: "Cast receivers" });
+if (relay) {
+  for (const n of c.nat) Object.assign(n, {wan: "relay", address: "10.254.246.2"});
+}
 c.vpn = {
   port: 51830,
   subnet: "10.88.0.0/24",
@@ -37,11 +41,31 @@ c.vpn = {
   ],
 };
 change(init, "preview", c);
-const trial = change(init, "apply", c);
+if (relay) assert.throws(() => change(init, "apply", c), /409/);
+const first = structuredClone(c);
+if (relay) {
+  delete first.nat;
+  delete first.vpn;
+}
+const trial = change(init, "apply", first);
 const active = (id) => state().uplinks.links.find((x) => x.active)?.id === id;
 await until(() => active("port1") && state().uplinks.links.every((l) => l.healthy));
 change(trial, "confirm");
 log("gateway confirmed");
+if (relay) {
+  run("systemctl start aurora-continuity");
+  const policy = () => run("ip -4 rule show").includes("lookup 12250");
+  await until(policy);
+  run("ip -4 rule del priority 12250 protocol 242");
+  await until(() => run("ip -4 rule show").includes("12250:"));
+  log("relay policy restored");
+  await until(() => ["au-path1","au-path2","au-relay"].every(dev => Number(run("wg show " + dev + " latest-handshakes").split("\t").pop()) > 0));
+  const enable = change(state(), "apply", c);
+  await until(() => active("port1") && state().uplinks.links.every(l => l.healthy));
+  change(enable, "confirm");
+  await until(() => run("ip -4 rule show").includes("12250:"));
+  log("relay commissioned");
+}
 addr("room2", "client2", "10.10.20");
 run("ip -n room2 addr add 10.10.20.3/24 dev client2");
 addr("room4", "client4", "10.45.0");
@@ -52,7 +76,10 @@ run(
     "/run/portal-service/portal.sock -X PUT -H Content-Type:application/json -d @- http://localhost/allowlist",
   JSON.stringify({ entries: [{ mac, ip: "10.10.20.2", downKbps: 100000, upKbps: 100000 }] }),
 );
-tcp("room2", "203.0.113.9", 9700, true);
+await until(() => {
+  tcp("room2", "203.0.113.9", 9700, true);
+  return true;
+}, 20);
 await until(() => {
   tcp("room4", "172.19.0.1", 9700, true);
   return true;
@@ -83,7 +110,7 @@ const child = (cmd, ...args) => {
   const proc = spawn(cmd, args, { stdio: ["ignore", "inherit", "inherit"] });
   proc.on("exit", (code) => {
     if (!existsSync("/tmp/finish")) {
-      console.error("Unexpected exit", cmd, args, code);
+      console.error("Unexpected exit", cmd, args, code, JSON.stringify(counts()));
       process.exit(1);
     }
   });
@@ -116,11 +143,13 @@ for (let i = 0; i < 2; i++) child("sha256sum", "/dev/zero");
 const cycle = async (label, cmd, target) => {
   const start = performance.now();
   run(cmd);
+  if (relay) log("fault", label, Date.now());
   await until(() => active(target), 30);
   const moved = performance.now();
   // Check all original sockets, even the slowest. The minimum across the
   // group must exceed the fastest socket's count taken after failover.
   const prev = counts();
+  if (relay) log("reverse drops", run("nstat -az TcpExtIPReversePathFilter IpOutNoRoutes IpInDiscards UdpRcvbufErrors").replace(/\s+/g, " "));
   log(label, target, "monitor ms", Math.round(moved - start));
   try {
     await until(() => {
@@ -151,6 +180,12 @@ for (let i = 0; i < 4; i++) {
   await sleep(1500);
   await cycle("return " + i, silent ? "tc qdisc del dev port1 root" : "ip link set cable up", "port1");
 }
+if (relay) {
+  // Remove the secondary ISP too. The preferred route is already port1.
+  await cycle("backup loss", "tc qdisc add dev port6 root netem loss 100%", "port1");
+  await sleep(2200);
+  await cycle("backup return", "tc qdisc del dev port6 root", "port1");
+}
 const after = cpu(),
   busy = Math.round(100 * (1 - (after[1] - before[1]) / (after[0] - before[0])));
 const final = counts();
@@ -165,10 +200,29 @@ log(
 assert.ok(busy >= 85);
 assert.equal(final.wifi.connections, 256);
 assert.equal(final.vpn.connections, 64);
-assert.ok(final.tv.paths.peer > 0 && final.tv.paths.backup > 0);
+if (relay) {
+  assert.equal(final.tv.paths.relay, final.tv.segments);
+  assert.ok(final.guest.slowest < 1000 && final.guest.maxGap < 1000);
+  assert.ok(final.receiver.gap < 2000);
+  assert.ok(final.wifi.maxGap < 1000 && final.vpn.maxGap < 1000, "Sub-second flow continuity");
+  assert.equal(final.tv.retries, 0);
+  assert.equal(run("wg show wg-hotel latest-handshakes"), handshake);
+  log("encrypted paths", run("wg show all transfer").replace(/\S{40,}/g, "peer"));
+} else assert.ok(final.tv.paths.peer > 0 && final.tv.paths.backup > 0);
 assert.equal(final.tv.stalls, 0);
 assert.ok(final.receiver.minBuffer > 0);
 writeFileSync("/tmp/finish", "1");
 await until(() => result("isolation"));
 log("portal isolation and wrong-room denial verified");
+if (relay) {
+  const udp = result("datagrams");
+  log("UDP echo", JSON.stringify(udp));
+  assert.ok(udp.sent > 1000 && udp.received >= 0.999 * udp.sent && udp.maxGap < 500);
+  // Removing the relay must never fall through to direct NAT.
+  run("systemctl stop aurora-continuity");
+  assert.ok(!run("ip -4 rule show").includes("lookup 12250"));
+  assert.ok(!existsSync("/sys/class/net/au-relay"));
+  tcp("room2", "203.0.113.9", 9400, false);
+  log("relay stopped and direct fallback blocked");
+}
 process.exit(0);

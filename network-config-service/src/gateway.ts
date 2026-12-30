@@ -583,6 +583,23 @@ export class Gateway {
       return { status: 200, body: { changes, files, firewall: generateNftablesRuleset(next, this.zones) } };
     }
     const previous = await loadPortsConfig(this.paths.portsConfigPath);
+    // A draft may be prepared offline. Never switch users to an uncommissioned relay.
+    const added = next.nat?.filter(n => n.wan === "relay" && !previous.nat?.some(r => r.from === n.from && r.wan === "relay"));
+    if (added?.length && !this.options.simulation) {
+      const sessions = await this.runner.run("wg", ["show", "all", "latest-handshakes"], 1500).catch(() => null);
+      const recent = new Set((sessions?.stdout ?? "").trim().split("\n").flatMap(row => {
+        const [dev, , stamp] = row.split(/\s+/);
+        const age = Date.now() / 1000 - Number(stamp);
+        return age >= 0 && age < 180 ? [dev] : [];
+      }));
+      if (!["au-path1", "au-path2", "au-relay"].every(dev => recent.has(dev)))
+        return error("Connect the encrypted relay and verify both internet lines before enabling it.", 409);
+      if (networks(next).some(n => n.role === "HOTSPOT" && added.some(r => r.from === n.id))) {
+        const portal = await this.runner.run("nft", ["list", "chain", "inet", "hotelgw_portal", "forward"], 1500).catch(() => null);
+        if (!portal?.stdout.includes("aurora-relay-guard"))
+          return error("Update the guest portal service before enabling the relay.", 409);
+      }
+    }
     if (this.guard && !(await this.guard.validateChange(next)))
       return error("Resolve cable isolation before reassigning an isolated port.");
     // Record the scope before any side effects. A full installation may fail

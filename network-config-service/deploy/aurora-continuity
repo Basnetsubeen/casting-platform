@@ -1,0 +1,210 @@
+#!/usr/bin/python3
+"""One dedicated relay per site. Control plane only, no userspace packet forwarding."""
+import argparse
+import ipaddress
+import re
+import time
+import json
+import subprocess
+from pathlib import Path
+
+DEVICES = ("au-path1", "au-path2", "au-relay")
+RULE_PROTOCOL = 242
+MARK = "0x08000000/0x08000000"
+
+
+def run(*args, data=None, check=True):
+    return subprocess.run(list(map(str, args)), input=data, text=True, check=check,
+                          stdout=subprocess.PIPE, stderr=None if check else subprocess.DEVNULL).stdout.strip()
+
+
+def reconcile(rules):
+    # networkd can discard foreign rules during a full port reconfiguration.
+    current = {r["priority"]: r.get("protocol") for r in
+               json.loads(run("ip", "-N", "-j", "-4", "rule", "show")) if "priority" in r}
+    for priority, args in rules.items():
+        if priority not in current:
+            run("ip", "-4", "rule", "add", "priority", priority, *args, "protocol", RULE_PROTOCOL)
+        elif str(current[priority]) != str(RULE_PROTOCOL):
+            raise RuntimeError(f"Routing priority {priority} already in use")
+
+
+def down():
+    for p in range(12240, 12260):
+        run("ip", "-4", "rule", "del", "priority", p, "protocol", RULE_PROTOCOL, check=False)
+    for dev in reversed(DEVICES):
+        alias = Path("/sys/class/net", dev, "ifalias")
+        if alias.exists() and alias.read_text().strip() == "aurora-continuity":
+            run("ip", "link", "delete", dev)
+    run("nft", "delete", "table", "inet", "aurora_continuity", check=False)
+
+
+def install_guard(args):
+    # Only the two authenticated /32s carry the inner WireGuard endpoint.
+    incoming = 'iifname "au-relay" ct state != { established, related } drop'
+    forward = incoming
+    local = ""
+    mark = ""
+    source = 'oifname "au-relay" masquerade'
+    if args.role == "hub":
+        forward = f"""
+  iifname "au-relay" oifname != "{args.internet}" drop
+  iifname "au-relay" ip daddr {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 }} drop
+  oifname "au-relay" ct state != {{ established, related }} drop"""
+        source = f'iifname "au-relay" oifname "{args.internet}" ip saddr 10.254.246.2 masquerade'
+    else:
+        # On carrier loss the main default can disappear before the WAN
+        # monitor runs. Validate the reverse path against the relay table.
+        mark = 'iifname "au-relay" meta mark set 0x08000000'
+        if args.bridge:
+            forward += f'\n  iifname "{args.bridge}" oifname {{ "{args.lines[0]}", "{args.lines[1]}" }} ct direction original drop'
+        if args.site:
+            addr, port = args.site.split(":")
+            local = f'ip daddr {addr} udp dport {port} oifname != "au-relay" drop'
+    run("nft", "-f", "-", data=f"""
+table inet aurora_continuity {{
+ chain guard {{
+  type filter hook input priority -50; policy accept;
+  {incoming}
+  iifname != {{ "au-path1", "au-path2" }} udp dport 51903 drop
+  iifname {{ "au-path1", "au-path2" }} ip daddr 10.254.246.4/30 udp dport 51903 accept
+  iifname {{ "au-path1", "au-path2" }} drop
+ }}
+ chain restore {{
+  type filter hook prerouting priority -140; policy accept;
+  {mark}
+ }}
+ chain local {{
+  type filter hook output priority 50; policy accept;
+  {local}
+ }}
+ chain forward {{
+  type filter hook forward priority -50; policy accept;
+  iifname {{ "au-path1", "au-path2" }} drop
+  oifname {{ "au-path1", "au-path2" }} drop
+  {forward}
+  oifname "au-relay" tcp flags syn / syn,rst tcp option maxseg size > 1280 tcp option maxseg size set 1280
+  iifname "au-relay" tcp flags syn / syn,rst tcp option maxseg size > 1280 tcp option maxseg size set 1280
+ }}
+ chain source {{
+  type nat hook postrouting priority 95;
+  {source}
+ }}
+}}
+""")
+
+
+def setup(args, keys):
+    install_guard(args)
+    rules = {}
+
+    def rule(priority, *values):
+        rules[priority] = values
+
+    edge = args.role == "edge"
+    local, remote = ("10.254.246.5", "10.254.246.6") if edge else ("10.254.246.6", "10.254.246.5")
+    # The encrypted inner datagram is copied *before* transport encryption.
+    # Both outer peers can independently learn a changing ISP NAT mapping.
+    for i, name in enumerate(DEVICES):
+        run("ip", "link", "add", name, "type", "wireguard")
+        run("ip", "link", "set", "dev", name, "alias", "aurora-continuity")
+        if i == 2 and edge:
+            Path("/proc/sys/net/ipv4/conf", name, "src_valid_mark").write_text("1")
+        port = 51901 + i
+        inner = i == 2
+        opts = []
+        peer = []
+        if inner and edge:
+            peer = ["endpoint", f"{remote}:{port}", "persistent-keepalive", 10]
+        elif edge:
+            mark = 0xa710 + i
+            opts = ["fwmark", hex(mark)]
+            rule(12240+i, "fwmark", hex(mark), "lookup", 12400 + int(args.lines[i][-1]))
+            rule(12242+i, "fwmark", hex(mark), "prohibit")
+            peer = ["endpoint", f"{args.relay}:{port}", "persistent-keepalive", 10]
+        allowed = ("0.0.0.0/0" if edge else "10.254.246.2/32") if inner else remote + "/32"
+        run("wg", "set", name, "listen-port", port, "private-key", args.keys/(name+".key"),
+            *opts, "peer", keys[i], "allowed-ips", allowed, *peer)
+        run("ip", "link", "set", name, "mtu", 1320 if inner else 1400)
+        if not inner:
+            run("ip", "link", "set", name, "up")
+    # Both transports allow only the same authenticated source /32. Deliver
+    # copies through the canonical ingress so reverse-path checks stay on.
+    run("tc", "qdisc", "add", "dev", "au-path2", "clsact")
+    run("tc", "filter", "add", "dev", "au-path2", "ingress", "protocol", "ip", "matchall",
+        "action", "mirred", "ingress", "redirect", "dev", "au-path1")
+    run("ip", "addr", "add", local+"/32", "dev", "au-path1")
+    run("ip", "route", "add", remote+"/32", "dev", "au-path1", "src", local)
+    run("tc", "qdisc", "add", "dev", "au-path1", "clsact")
+    run("tc", "filter", "add", "dev", "au-path1", "egress", "protocol", "ip", "matchall",
+        "action", "mirred", "egress", "mirror", "dev", "au-path2")
+    if edge:
+        reconcile(rules)
+    run("ip", "link", "set", "au-relay", "up")
+    run("ip", "addr", "add", "10.254.246.2/30" if edge else "10.254.246.1/30", "dev", "au-relay")
+    if not edge:
+        return
+    run("ip", "-4", "route", "add", "default", "dev", "au-relay", "table", 12250)
+    selectors = [["fwmark", MARK]]
+    if args.bridge:
+        selectors.append(["iif", args.bridge])
+    if args.site:
+        addr, port = args.site.split(":")
+        selectors.append(["iif", "lo", "to", addr, "ipproto", "udp", "dport", port])
+    for i, selector in enumerate(selectors):
+        # Retain LAN routes, published services and local VPN destinations.
+        rule(12245+i, *selector, "lookup", "main", "suppress_prefixlength", 0)
+        rule(12250+i, *selector, "lookup", 12250)
+        rule(12255+i, *selector, "prohibit")
+
+    while True:
+        reconcile(rules)
+        if not run("ip", "-4", "route", "show", "table", 12250, "default", check=False):
+            run("ip", "-4", "route", "replace", "default", "dev", "au-relay", "table", 12250)
+        if not args.watch:
+            return
+        time.sleep(2)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("role", choices=["edge", "hub", "down"])
+    p.add_argument("--keys", type=Path, default=Path("/etc/aurora-continuity"))
+    p.add_argument("--relay", type=ipaddress.IPv4Address)
+    p.add_argument("--lines", nargs=2)
+    p.add_argument("--internet")
+    p.add_argument("--bridge")
+    p.add_argument("--site")
+    p.add_argument("--watch", action="store_true")
+    args = p.parse_args()
+    if args.role == "down":
+        down()
+        return
+    if args.role == "edge":
+        if not args.relay or not args.lines or len(set(args.lines)) != 2 or not all(re.fullmatch("port[1-6]", x) for x in args.lines):
+            p.error("Specify --relay and two different monitored --lines")
+        if args.site:
+            addr, port = args.site.split(":")
+            if not ipaddress.IPv4Address(addr) or not 1 <= int(port) <= 65535:
+                p.error("Invalid VPN destination")
+    elif not args.internet:
+        p.error("Specify --internet")
+    for dev in [args.bridge, args.internet]:
+        if dev and not re.fullmatch("[a-zA-Z0-9_.-]{1,15}", dev):
+            p.error("Invalid interface")
+    keys = [(args.keys/(name+".peer")).read_text().strip() for name in DEVICES]
+    if len(set(keys)) != 3 or any((args.keys/(name+".key")).stat().st_mode & 0o077 for name in DEVICES):
+        p.error("Use distinct peers and private key files with mode 0600")
+    if args.role == "edge" and args.bridge and args.bridge in args.lines:
+        p.error("A service bridge cannot be an ISP port")
+    if any(Path("/sys/class/net", name).exists() for name in DEVICES):
+        p.error("Reserved device in use")
+    try:
+        setup(args, keys)
+    except BaseException:
+        down()
+        raise
+
+
+if __name__ == "__main__":
+    main()

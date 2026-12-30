@@ -14,7 +14,7 @@ cd "$scratch"
 for f in kernel initrd-apple; do ln -s "$fixture/$f" "$f"; done
 # The VM launcher copies the root disk. Never give it a symlink to the original.
 cp -c "$fixture/root.ext4" root.ext4
-trap 'rm -f "$scratch/root.ext4" "$scratch/test.tar" "$scratch"/boot/*; rmdir "$scratch/boot"' EXIT
+trap 'rm -rf "$scratch/boot/edge" "$scratch/boot/hub"; rm -f "$scratch/root.ext4" "$scratch/test.tar" "$scratch"/boot/*; rmdir "$scratch/boot"' EXIT
 cd "$lab/../.."
 export T="$scratch"
 if [[ -n ${GATEWAY_EXTRAS:-} ]];then
@@ -42,6 +42,21 @@ for (const name of ["hotel", "hub"]) {
     writeFileSync(process.env.T+"/boot/"+name+ext, value+"\n", {mode:0o600});
 }
 KEY
+if [[ ${CONTINUITY_RELAY:-0} == 1 ]]; then
+  cp "$lab/../deploy/aurora-continuity" "$lab/continuity/providers.sh" "$scratch/boot/"
+  mkdir "$scratch/boot"/{edge,hub}
+  node --input-type=module <<'KEY'
+import {newKeys} from './network-config-service/dist/vpn.js'
+import {writeFileSync} from 'node:fs'
+for (const dev of ["au-path1", "au-path2", "au-relay"]) {
+  for (const [local,remote] of [["edge","hub"],["hub","edge"]]) {
+    const pair = newKeys();
+    writeFileSync(process.env.T+"/boot/"+local+"/"+dev+".key", pair.privateKey+"\n",{mode:0o600});
+    writeFileSync(process.env.T+"/boot/"+remote+"/"+dev+".peer", pair.publicKey+"\n");
+  }
+}
+KEY
+fi
 
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i anullsrc=r=48000:cl=stereo \
   -t 1 -c:v mpeg2video -b:v 2M -c:a mp2 -f mpegts "$scratch/boot/program.ts"

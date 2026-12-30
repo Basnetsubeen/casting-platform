@@ -34,7 +34,7 @@ function upstream() {
   });
   bulk.bind(9402, origin);
   createServer((req, res) => {
-    res.setHeader("x-path", dual ? (req.socket.remoteAddress === "192.0.2.10" ? "peer" : "backup") : role);
+    res.setHeader("x-path", process.env.CONTINUITY_RELAY && req.socket.remoteAddress === "203.0.113.77" ? "relay" : dual ? (req.socket.remoteAddress === "192.0.2.10" ? "peer" : "backup") : role);
     if (/^\/tv\/\d+\.ts$/.test(req.url)) {
       res.setHeader("x-segment", req.url);
       res.setHeader("Connection", "close");
@@ -90,7 +90,7 @@ async function edge() {
     stalls = 0,
     retries = 0,
     minBuffer = Infinity;
-  const paths = { peer: 0, backup: 0 };
+  const paths = { peer: 0, backup: 0, relay: 0 };
   for (let id = 0; !existsSync("/tmp/finish");) {
     const url = "/tv/" + id + ".ts";
     let packet, res;
@@ -143,6 +143,21 @@ async function guest() {
     });
   assert.equal((await cast("other-room")).status, 401);
   await verifyPortal();
+  // A continuous UDP echo distinguishes packet delivery from TCP retries.
+  const echo = createSocket("udp4");
+  const seen = new Set();
+  let count = 0, lastPacket = 0, gap = 0;
+  echo.on("message", data => {
+    const now = performance.now();
+    const value = Number(data.toString().split(":")[1]);
+    assert.ok(Number.isInteger(value) && value > 0 && value <= count && !seen.has(value));
+    seen.add(value);
+    if (lastPacket && now - lastPacket > 90) console.log("LAB delivery gap", Math.round(now-lastPacket), Date.now(), count - seen.size);
+    if (lastPacket) gap = Math.max(gap, Math.round(now - lastPacket));
+    lastPacket = now;
+  });
+  const timer = process.env.CONTINUITY_RELAY ?
+    setInterval(() => echo.send(String(++count), 9401, origin), 20) : null;
   const conn = connect(9700, dual ? origin : "192.0.2.2");
   let echoes = 0,
     last = 0,
@@ -162,6 +177,7 @@ async function guest() {
   while (!existsSync("/tmp/finish")) {
     const t = performance.now();
     const r = await cast("guest");
+    if (r.status !== 200) console.error("discovery", r.status, await r.text(), performance.now() - t);
     assert.equal(r.status, 200);
     assert.deepEqual(await r.json(), { roomNumber: "201", chromecastIp: "10.10.30.20" });
     slowest = Math.max(slowest, Math.round(performance.now() - t));
@@ -170,6 +186,11 @@ async function guest() {
   }
   assert.equal((await cast("other-room")).status, 401);
   await verifyPortal();
+  if (timer) {
+    clearInterval(timer);
+    await sleep(500);
+    report("datagrams", {sent:count, received:seen.size, maxGap:gap});
+  }
   report("isolation", true);
 }
 async function receiver() {

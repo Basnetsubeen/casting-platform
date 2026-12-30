@@ -159,7 +159,7 @@ export function sitesRuleset(nets: GuestNet | GuestNet[]): string {
     "  chain forward {",
     "    type filter hook forward priority -11; policy accept;",
     ...listed.flatMap(({ net, set }) =>
-      (net.wanIfs ?? [net.wanIf]).map(
+      [...(net.wanIfs ?? [net.wanIf]), "au-relay"].map(
         (wan) =>
           `    iifname "${net.guestIf}" oifname "${wan}" ip saddr ${net.subnet} ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } ip daddr @${set} tcp dport 443 meta mark set ${SITE_MARK}`,
       ),
@@ -203,7 +203,7 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], bl
     if (entries.length)
       lines.push(`    elements = { ${entries.map((e) => e.mac + " . " + e.ip).join(", ")} }`);
     lines.push("  }");
-    for (const wan of net.wanIfs ?? [net.wanIf]) {
+    for (const wan of [...(net.wanIfs ?? [net.wanIf]), "au-relay"]) {
       const path = `${g} oifname "${wan}"`;
       if (net.preAuthHttps?.length)
         forward.push(
@@ -216,6 +216,8 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], bl
       `    ${g} tcp dport 80 ether saddr . ip saddr != @${name} dnat ip to ${net.gatewayIp}:${RESPONDER_PORT}`,
     );
   }
+  // Installation marker checked before the gateway enables protected guest networks.
+  forward.push('    oifname "au-relay" counter comment "aurora-relay-guard"');
   return [...lines, ...forward, "  }", ...redirect, "  }", "}", ""].join("\n");
 }
 
