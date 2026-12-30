@@ -139,6 +139,7 @@ export const PRODUCTS: Product[] = [
       { label: "Firewall policies", pages: [
         { id: "policies", label: "Policies", note: "What each network may reach. The first match decides.", perm: NET, words: "firewall rules allow block acl" },
         { id: "addresses", label: "Address lists", note: "Named addresses to reuse in policies and line rules.", perm: NET, words: "objects groups" },
+        { id: "objects", label: "Zones, services and hours", note: "Names for groups of networks, groups of ports, and the hours a policy counts.", perm: NET, words: "zone interface service group schedule time object" },
       ] },
       { label: "Threat protection", pages: [
         { id: "incidents", label: "Incidents", note: "What each suspicious device did, how far it got, and what to do about it.", perm: NET, words: "xdr mitre attack investigation case response timeline soc" },

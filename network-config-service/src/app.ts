@@ -182,9 +182,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   app.get("/tables", () => tables(runner));
   // null means "could not be read", never "no traffic".
   app.get("/live", async () => {
-    if (options.gateway?.simulation) return { policies: null, peers: null, tunnels: null };
-    const [policies, connected, links] = await Promise.all([policyHits(runner), peers(runner), loadPortsConfig(options.paths.portsConfigPath).then((c) => tunnels(runner, c))]);
-    return { policies, peers: connected, tunnels: links };
+    if (options.gateway?.simulation) return { policies: null, forwards: null, seen: null, peers: null, tunnels: null };
+    const [counted, connected, links] = await Promise.all([policyHits(runner), peers(runner), loadPortsConfig(options.paths.portsConfigPath).then((c) => tunnels(runner, c))]);
+    return { ...counted, peers: connected, tunnels: links };
   });
   // The private half is returned once for the person's own device and kept nowhere.
   app.post("/vpn-key", async () => ({ ...newKeys(), gatewayKey: await ensureVpnKey(options.gateway?.vpnKeyPath) }));

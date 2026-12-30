@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { members } from "./objects.js";
 import { MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
@@ -7,6 +8,11 @@ const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6"]);
 const vid = z.number().int().min(1).max(4094);
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39}$/, "Use letters, numbers and spaces for the name");
 const network = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/, "Choose a network");
+/** A network, or a zone of them. */
+const side = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3}|zone:[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39})$/, "Choose a network or a zone");
+const until = z.number().int().positive().optional();
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a time such as 22:00");
+const knownZone = (v: string) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } };
 /** What each extra DHCP option carries. The gateway's own (router, lease, portal) can't be replaced here. */
 export const DHCP_OPTIONS: Record<number, "addresses" | "hex" | "text"> = { 42: "addresses", 43: "hex", 66: "text", 67: "text", 138: "addresses", 150: "addresses", 160: "text" };
 const optionValue = {
@@ -160,6 +166,9 @@ const schema = z
       )
       .max(32)
       .optional(),
+    zones: z.array(z.object({ name: label, networks: z.array(network).min(1, "Choose at least one network").max(32) }).strict()).max(32).optional(),
+    services: z.array(z.object({ name: label, tcp: ports, udp: ports, ping: z.boolean().optional() }).strict().refine((s) => s.tcp || s.udp || s.ping, "Add at least one port, or ping")).max(64).optional(),
+    schedules: z.array(z.object({ name: label, days: z.array(z.number().int().min(0).max(6)).min(1, "Choose at least one day").max(7), from: clock, to: clock, timeZone: z.string().max(64).refine(knownZone, "Choose a time zone that exists") }).strict()).max(32).optional(),
     routes: z
       .array(
         z
@@ -179,7 +188,10 @@ const schema = z
           .object({
             name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$/, "Use letters, numbers and spaces for the name"),
             protocol: z.enum(["tcp", "udp"]),
-            port: z.number().int().min(1).max(65535),
+            off: z.boolean().optional(),
+            until,
+            port: portNumber,
+            portEnd: portNumber.optional(),
             to: ip,
             toPort: z.number().int().min(1).max(65535),
             sources: z.array(z.union([ip, net])).min(1).max(32).optional(),
@@ -196,11 +208,15 @@ const schema = z
           .object({
             name: label.optional(),
             off: z.boolean().optional(),
-            from: network,
+            from: side,
             sourceList: listName.optional(),
             destinationList: listName.optional(),
-            to: network,
-            protocol: z.enum(["tcp", "udp", "any"]),
+            to: side,
+            protocol: z.enum(["tcp", "udp", "any", "group"]),
+            service: label.optional(),
+            when: label.optional(),
+            until,
+            log: z.boolean().optional(),
             ...service,
             action: z.enum(["accept", "drop"]),
           })
@@ -315,6 +331,7 @@ export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
   };
 }
 const labels: Record<string, string> = {
+  zones: "Zone", services: "Service group", schedules: "Hours",
   ports: "Port", forwards: "Port forward", mappings: "One-to-one address", routes: "Route", rules: "Policy", nat: "Source address", steering: "Line rule", vpn: "VPN", staff: "person", sites: "hotel", tags: "network", pool: "DHCP", reserved: "fixed address", options: "option", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
 };
 /** ports.1.preAuthSites.0 is "Port 2 website 1" on the staff screen. */
@@ -514,6 +531,11 @@ export function checkPlan(c: PortsConfig): string[] {
     if (n <= r.start || n >= r.end) return "Choose an address inside " + wan.staticWan.address;
     return n === numberOf(wan.staticWan.gateway) ? "Choose another address. This one is the provider's router" : null;
   };
+  /** Ports in one list, each once. */
+  const badList = (list?: string[]) => {
+    const open = (list ?? []).map((p) => p.split("-").map(Number)).map(([a, b = a]) => ({ a, b })).sort((x, y) => x.a - y.a);
+    return open.some((p, k) => p.b > 65535 || p.b < p.a || (k && open[k - 1].b >= p.a)) ? "Enter each port once, from 1 to 65535, or a range from low to high" : null;
+  };
   const badPorts = (s: { protocol?: string; port?: number; portEnd?: number }) =>
     (s.protocol ?? "any") === "any"
       ? s.port || s.portEnd ? "Leave the port empty for every service" : null
@@ -557,15 +579,21 @@ export function checkPlan(c: PortsConfig): string[] {
   for (const [i, f] of forwards.entries()) {
     const fail = (msg: string) => errors.push("Port forward " + (i + 1) + " · " + msg);
     const wan = wanOf(f.wan);
-    once("outside port " + [f.address ?? "", f.wan ?? wans[0]?.portId, f.protocol, f.port].filter(Boolean).join(" "));
+    const at = (v: typeof f) => [v.address ?? "", v.wan ?? wans[0]?.portId, v.protocol].filter(Boolean).join(" "), end = f.portEnd ?? f.port;
+    if (!f.off) once("outside port " + at(f) + " " + f.port);
+    if (f.portEnd && f.portEnd <= f.port) fail("Enter a port range from low to high");
+    if (f.portEnd && f.toPort !== f.port) fail("A range keeps the same port numbers inside");
+    const taken = !f.off && forwards.slice(0, i).find((o) => !o.off && o.port !== f.port && at(o) === at(f) && o.port <= end && (o.portEnd ?? o.port) >= f.port);
+    if (taken) fail("These ports are already forwarded by " + taken.name);
     if (!wan) fail("Choose an internet line");
     const own = !f.address || f.address === wan?.staticWan?.address.split("/")[0];
     if (f.address) {
       const problem = publicAddress(f.address, wan);
       if (problem) fail(problem);
     }
-    if (own && (OWN_PORTS[f.protocol].includes(f.port) || (f.protocol === "udp" && f.port === vpn?.port)))
-      fail("Port " + f.port + " is used by this device. Choose another outside port");
+    const mine = own && [...OWN_PORTS[f.protocol], ...(f.protocol === "udp" && vpn ? [vpn.port] : [])].find((p) => p >= f.port && p <= end);
+    if (mine)
+      fail("Port " + mine + " is used by this device. Choose another outside port");
     reachable(f, fail);
   }
   for (const [i, m] of mappings.entries()) {
@@ -577,10 +605,7 @@ export function checkPlan(c: PortsConfig): string[] {
     else if (m.address === wan!.staticWan!.address.split("/")[0]) fail("This is the line's own address. Choose another one from the block");
     else if ([...mappings.filter((o) => o !== m), ...nat, ...forwards].some((o) => o.address === m.address)) fail(m.address + " is already used by another rule");
     reachable(m, fail);
-    for (const list of [m.tcp, m.udp]) {
-      const open = (list ?? []).map((p) => p.split("-").map(Number)).map(([a, b = a]) => ({ a, b })).sort((x, y) => x.a - y.a);
-      if (open.some((p, k) => p.b > 65535 || p.b < p.a || (k && open[k - 1].b >= p.a))) fail("Enter each port once, from 1 to 65535, or a range from low to high");
-    }
+    for (const bad of [badList(m.tcp), badList(m.udp)]) if (bad) fail(bad);
   }
   for (const [i, n] of nat.entries()) {
     const fail = (msg: string) => errors.push("Source address " + (i + 1) + " · " + msg);
@@ -590,11 +615,20 @@ export function checkPlan(c: PortsConfig): string[] {
     const problem = publicAddress(n.address, wans.find((w) => w.portId === n.wan));
     if (problem) fail(problem);
   }
-  const listed = (name: string | undefined, within?: string) => {
+  const listed = (name: string | undefined, within: string[] = []) => {
     if (!name) return true;
-    const blocks = lists.get(name), area = within && range(within);
-    return !!blocks && !(area && blocks.some((b) => b.start < area.start || b.end > area.end));
+    const blocks = lists.get(name), areas = within.map(range);
+    return !!blocks && !(areas.length && blocks.some((b) => !areas.some((a) => b.start >= a.start && b.end <= a.end)));
   };
+  const { zones = [], services = [], schedules = [] } = parsed.data;
+  for (const [what, all] of [["zone", zones], ["service group", services], ["hours", schedules]] as const) for (const v of all) once(what + " " + v.name.toLowerCase());
+  for (const z of zones) {
+    const fail = (msg: string) => errors.push("Zone " + z.name + " · " + msg), roles = z.networks.map((n) => find(n)?.role);
+    if (roles.includes(undefined)) fail("Choose networks that exist");
+    if (new Set(z.networks).size !== z.networks.length) fail("Add each network once");
+    if (roles.includes("HOTSPOT") && roles.some((r) => r !== "HOTSPOT")) fail("Keep guest networks and hotel networks in separate zones");
+  }
+  for (const s of services) for (const bad of [badList(s.tcp), badList(s.udp)]) if (bad) errors.push("Service group " + s.name + " · " + bad);
   if (steering.length && wans.length < 2) errors.push("Line rules need at least two internet lines");
   for (const [i, s] of steering.entries()) {
     const fail = (msg: string) => errors.push("Line rule " + (i + 1) + " · " + msg);
@@ -614,17 +648,26 @@ export function checkPlan(c: PortsConfig): string[] {
   }
   for (const [i, rule] of rules.entries()) {
     const fail = (msg: string) => errors.push("Policy " + (i + 1) + " · " + msg);
-    const from = find(rule.from), to = find(rule.to), out = wans.some((w) => w.portId === rule.to);
-    if (!from) fail("Start from an inside network");
-    if (!to && !out) fail("Choose a destination network or the internet");
-    if (rule.from === rule.to) fail("Choose two different networks");
+    const nets = (v: string) => members({ zones }, v).flatMap((n) => find(n) ?? []);
+    const from = nets(rule.from), to = nets(rule.to), out = wans.some((w) => w.portId === rule.to);
+    const gone = [rule.from, rule.to].some((v) => v.startsWith("zone:") && !zones.some((z) => "zone:" + z.name === v));
+    if (gone) fail("Choose a zone that exists");
+    else {
+      if (!from.length) fail("Start from an inside network");
+      if (!to.length && !out) fail("Choose a destination network or the internet");
+      if (rule.from === rule.to && from.length < 2) fail("Choose two different networks");
+    }
     // Guests' devices are strangers. They reach the internet and the sign-in, TV and casting pages, never another network.
-    if (to?.role === "HOTSPOT" || (from?.role === "HOTSPOT" && to)) fail("Guests can't be connected to another hotel network");
-    if (!listed(rule.sourceList, from?.subnet)) fail("Choose a source list that lies within the source network");
-    if (!listed(rule.destinationList, to?.subnet)) fail("Choose a valid list within the destination network");
-    const problem = badPorts(rule);
+    const guests = from.some((n) => n.role === "HOTSPOT");
+    if (to.some((n) => n.role === "HOTSPOT") || (guests && to.length)) fail("Guests can't be connected to another hotel network");
+    if (!listed(rule.sourceList, from.map((n) => n.subnet))) fail("Choose a source list that lies within the source network");
+    if (!listed(rule.destinationList, to.map((n) => n.subnet))) fail("Choose a valid list within the destination network");
+    if (guests && rule.log) fail("What guests visit isn't listed. Turn this off for guest networks");
+    if (rule.when && !schedules.some((s) => s.name === rule.when)) fail("Choose hours that exist");
+    if (rule.protocol === "group" ? !services.some((s) => s.name === rule.service) : rule.service) fail("Choose a service group that exists");
+    const problem = rule.protocol === "group" ? badPorts({ ...rule, protocol: "any" }) : badPorts(rule);
     if (problem) fail(problem);
-    if (!rule.off) once("policy " + [rule.from, rule.to, rule.protocol, rule.port ?? "", rule.portEnd ?? "", rule.sourceList ?? "*", rule.destinationList ?? "*"].join(" "));
+    if (!rule.off) once("policy " + [rule.from, rule.to, rule.protocol, rule.port ?? "", rule.portEnd ?? "", rule.sourceList ?? "*", rule.destinationList ?? "*", rule.service ?? "", rule.when ?? "", rule.until ?? ""].join(" ").trim());
   }
   /** Other places' networks. No two may share addresses, whichever kind of link they use. */
   const areas: { start: number; end: number; label: string }[] = [...segments];

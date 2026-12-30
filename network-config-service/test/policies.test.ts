@@ -19,7 +19,8 @@ const twoLines = (change: Partial<PortsConfig> = {}) => {
   c.ports[3] = { portId: "port4", interfaceName: "port4", role: "WAN", mode: "ACCESS", vlanIds: [], staticWan: { address: "203.0.113.2/24", gateway: "203.0.113.1", dns: ["9.9.9.9"] }, uplink: { target: "203.0.113.1", port: 443, weight: 1, tier: 2 } };
   return c;
 };
-const rules = (c: PortsConfig) => generateNftablesRuleset(c, zones).split("\n").map((l) => l.trim());
+/** Without the connection tag, which objects.test.ts checks. */
+const rules = (c: PortsConfig) => generateNftablesRuleset(c, zones).replace(/ct mark set ct mark or 0x00[0-9a-f]{6} /g, "").split("\n").map((l) => l.trim());
 const file = (c: PortsConfig, name: string) => generateNetworkdFiles(c, zones).find((f) => f.filename === name)?.content;
 const policy = { name: "Doors to server", from: "port4", to: "port5", protocol: "tcp" as const, port: 443, action: "accept" as const };
 
@@ -150,7 +151,7 @@ describe("internet line rules", () => {
   it("allows port forwarding on either line", () => {
     const c = twoLines({ forwards: [{ name: "Camera", protocol: "tcp", port: 8443, to: "10.10.40.10", toPort: 443, wan: "port4" }] });
     expect(checkPlan(c)).toEqual([]);
-    expect(rules(c)).toContain('iifname "port4" oifname "port5" ip daddr 10.10.40.10 tcp dport 443 ct status dnat accept;');
+    expect(rules(c)).toContain('iifname "port4" oifname "port5" ip daddr 10.10.40.10 tcp dport 443 ct status dnat counter accept comment "forward 0";');
   });
   it("sends an app through a line by the names it looks up", () => {
     const app = { name: "Films on line two", from: "port2", wan: "port4", sites: ["nflxvideo.net", "netflix.com"] };

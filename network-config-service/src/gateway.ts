@@ -13,6 +13,7 @@ import { applyPortsConfig, type ApplyPaths, type CommandRunner } from "./apply.j
 import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { loadPortsConfig, savePortsConfig } from "./store.js";
+import { cuts, timedItems, timedScript } from "./objects.js";
 import { checkPlan, numberOf, range, upgrade } from "./plan.js";
 import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
 import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
@@ -197,7 +198,9 @@ export class Gateway {
   async monitor() {
     if (this.options.simulation) return;
     const previous = this.uplinks.snapshot().lastChange;
-    await this.uplinks.refresh(await loadPortsConfig(this.paths.portsConfigPath));
+    const config = await loadPortsConfig(this.paths.portsConfigPath);
+    await this.uplinks.refresh(config);
+    await this.times(config).catch((error) => console.error("Policies with hours were not updated", (error as Error).message));
     const next = this.uplinks.snapshot();
     if (previous !== next.lastChange)
       await this.record(
@@ -205,6 +208,19 @@ export class Gateway {
         "WAN paths changed",
         next.links.map((l) => l.id + " · " + (l.active ? "routing" : l.healthy ? "standby" : "down")),
       );
+  }
+  private timed = { at: 0, on: new Map<string, boolean>() };
+  /** Opens and closes what depends on the time, and ends the connections that must not go on. */
+  private async times(c: PortsConfig, force = false) {
+    const now = Date.now(), items = c.version === 2 ? timedItems(c, now) : [], moved = items.filter((t) => this.timed.on.get(t.key) !== t.on);
+    if (!items.length || (!force && !moved.length && Math.abs(now - this.timed.at) < 30_000)) return;
+    await this.runner.run("nft", [timedScript(items)]);
+    this.timed = { at: now, on: new Map(items.map((t) => [t.key, t.on])) };
+    await this.cut(moved.filter((t) => t.on !== t.opens).flatMap((t) => t.cut));
+  }
+  /** conntrack also reports failure when there was nothing to end. */
+  private async cut(found: string[][]) {
+    for (const args of found) await this.runner.run("conntrack", ["-D", "-f", "ipv4", ...args]).catch(() => {});
   }
   private get marker() {
     return this.paths.portsConfigPath + ".pending";
@@ -299,6 +315,12 @@ export class Gateway {
       });
   }
   private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false, guestsUntouched = false) {
+    await this.replace(next, old, firewallOnly, guestsUntouched);
+    // The new rules begin with every timed policy closed.
+    await this.times(next, true);
+    if (old.version === 2 && next.version === 2) await this.cut(cuts(old, next));
+  }
+  private async replace(next: PortsConfig, old: PortsConfig, firewallOnly: boolean, guestsUntouched: boolean) {
     // nft replaces our tables in one transaction. A rule change has no reason
     // to interrupt guest DHCP, rebuild shapers or restart the portal.
     if (firewallOnly) {

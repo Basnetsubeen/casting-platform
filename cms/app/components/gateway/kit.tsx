@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { lineName, lines, listOf, networksOf, SERVICES, serviceName, type Net, type Plan, type Service } from "../../lib/gateway";
+import { lineName, lines, groupText, listOf, networksOf, SERVICE_GROUPS, SERVICES, serviceName, type Net, type Plan, type Rule, type Service, type ServiceGroup } from "../../lib/gateway";
 import Drawer from "../Drawer";
 import { useGateway } from "./GatewayProvider";
 
@@ -43,12 +43,15 @@ export function Pick({ label, value, onChange, options, hint, wide, none }: { la
 export function Tick({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: React.ReactNode }) {
   return <label className="cx-tick span-2"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span>{label}{hint && <small className="cx-hint">{hint}</small>}</span></label>;
 }
-export function ServicePick({ value, onChange }: { value: Partial<Service>; onChange: (v: Service) => void }) {
-  const [custom, setCustom] = useState(!serviceName(value));
-  const s: Service = { protocol: value.protocol ?? "any", port: value.port, portEnd: value.portEnd };
+/** `groups` and `onGroup` add service groups to the list: the hotel's own, then the ready-made ones. */
+export function ServicePick({ value, onChange, groups, onGroup }: { value: Partial<Rule>; onChange: (v: Service) => void; groups?: ServiceGroup[]; onGroup?: (g: ServiceGroup) => void }) {
+  const group = value.protocol === "group", [custom, setCustom] = useState(!group && !serviceName(value));
+  const s: Service = { protocol: value.protocol === "group" ? "any" : value.protocol ?? "any", port: value.port, portEnd: value.portEnd };
+  const all = onGroup ? [...(groups ?? []), ...SERVICE_GROUPS.filter((g) => !groups?.some((v) => v.name === g.name))] : [];
   return <>
-    <Pick label="Service" value={custom ? "custom" : serviceName(value) ?? ""} options={[...Object.keys(SERVICES).map((k): [string, string] => [k, k]), ["custom", "Another port…"]]}
-      onChange={(v) => { setCustom(v === "custom"); onChange(v === "custom" ? { protocol: "tcp", port: s.port ?? 8443 } : SERVICES[v]); }} wide={custom} />
+    <Pick label="Service" value={group ? "group:" + value.service : custom ? "custom" : serviceName(value) ?? ""} options={[...Object.keys(SERVICES).map((k): [string, string] => [k, k]), ...all.map((g): [string, string] => ["group:" + g.name, "Group: " + g.name]), ["custom", "Another port…"]]}
+      hint={group ? groupText(all.find((g) => g.name === value.service) ?? { name: "" }) : undefined}
+      onChange={(v) => { const g = all.find((o) => "group:" + o.name === v); setCustom(v === "custom"); if (g) onGroup!(g); else onChange(v === "custom" ? { protocol: "tcp", port: s.port ?? 8443 } : SERVICES[v]); }} wide={custom} />
     {custom && <>
       <Pick label="Protocol" value={s.protocol} options={[["tcp", "TCP"], ["udp", "UDP"]]} onChange={(v) => onChange({ ...s, protocol: v as "tcp" })} />
       <Text label="Port or range" value={s.port ? s.port + (s.portEnd !== undefined ? "-" + (s.portEnd || "") : "") : ""} placeholder="8443 or 5000-5010" onChange={(v) => {
@@ -59,6 +62,17 @@ export function ServicePick({ value, onChange }: { value: Partial<Service>; onCh
   </>;
 }
 
+const local = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+export const when = (at: number) => new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+/** Something that ends by itself, so nobody has to remember to close it. */
+export function Ends({ value, onChange }: { value?: number; onChange: (v?: number) => void }) {
+  return <>
+    <Pick label="Ends" value={value ? "at" : ""} none="Never" options={[["1", "In 1 hour"], ["8", "In 8 hours"], ["24", "In 1 day"], ["168", "In 1 week"], ["at", value && value <= Date.now() ? "Ended" : "At this time"]]}
+      onChange={(v) => onChange(!v ? undefined : v === "at" ? value ?? Date.now() + 3_600_000 : Math.round(Date.now() / 60_000 + Number(v) * 60) * 60_000)} />
+    {value ? <label className="field"><span>Until</span><input className="input" type="datetime-local" value={local(value)} onChange={(e) => { const at = Date.parse(e.target.value); if (at) onChange(at); }} /><small className="cx-hint">On your own clock. Open connections are ended too.</small></label> : <span />}
+  </>;
+}
+export const zoneOptions = (d: Plan, keep: (n: Net) => boolean = () => true): [string, string][] => (d.zones ?? []).filter((z) => z.name && z.networks.length && z.networks.every((id) => networksOf(d).some((n) => n.id === id && keep(n)))).map((z) => ["zone:" + z.name, "Zone: " + z.name]);
 export const netOptions = (d: Plan, keep: (n: Net) => boolean = () => true): [string, string][] => networksOf(d).filter(keep).map((n) => [n.id, n.name + ", " + n.subnet]);
 export const lineOptions = (d: Plan): [string, string][] => lines(d).map((p) => [p.portId, lineName(p)]);
 export const listOptions = (d: Plan): [string, string][] => (d.addressLists ?? []).filter((l) => l.name).map((l) => [l.name, l.name]);

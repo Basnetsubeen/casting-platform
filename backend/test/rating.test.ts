@@ -51,6 +51,7 @@ describe("security rating", () => {
     const f = { name: "Cameras", port: 8443 };
     expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [{ ...f, sources: ["203.0.113.4"] }] } }), "open")).toBe("good");
     expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [f] } }), "open")).toBe("part");
+    expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [{ ...f, off: true }, { ...f, until: now - DAY }] } }), "open")).toBe("good");
     expect(state(rate({ ...good, plan: { ...good.plan!, forwards: [f] }, security: { ...good.security!, state: "off" } }), "open")).toBe("bad");
   });
   it("finds accounts nobody uses, but not ones made this week", () => {
@@ -83,5 +84,20 @@ describe("policy review", () => {
     expect(list([base], { 0: { packets: 0 } })).toEqual([[0, "unused"]]);
     expect(list([base], { 0: { packets: 3 } })).toEqual([]);
     expect(list([base], null)).toEqual([]);
+  });
+  it("reads zones and service groups, on either side", () => {
+    const more = { zones: [{ name: "Back", networks: ["port3", "vlan120"] }], services: [{ name: "Video", tcp: ["554", "8000-8010"], udp: ["5004"] }, { name: "Ping", ping: true }] };
+    const zone = { ...base, from: "zone:Back", to: "zone:Back" }, group = { ...base, port: undefined, protocol: "group", service: "Video" };
+    expect(list([zone, base], null, more)).toEqual([[1, "repeat"]]);
+    expect(list([base, zone], null, more)).toEqual([]);
+    expect(list([group, base, { ...base, port: 8001, portEnd: 8009 }, { ...base, protocol: "udp", port: 5005 }], null, more)).toEqual([[1, "repeat"], [2, "repeat"]]);
+    expect(list([base, group], null, more)).toEqual([]);
+    expect(list([{ ...group, service: "Ping" }, base], null, more)).toEqual([]);
+    expect(list([{ ...zone, protocol: "any", port: undefined }], null, more)).toEqual([[0, "broad"]]);
+  });
+  it("never lets a policy with hours or an end hide one without, and says when one has ended", () => {
+    expect(list([{ ...base, when: "Nights" }, base])).toEqual([]);
+    expect(list([base, { ...base, when: "Nights" }])).toEqual([[1, "repeat"]]);
+    expect(reviewPolicies({ ports, rules: [{ ...base, until: now - DAY }, base] } as never, null, null, now)).toEqual([{ index: 0, kind: "ended", text: "Ended on 24 December 2026. It does nothing any more.", fix: { do: "remove" } }]);
   });
 });

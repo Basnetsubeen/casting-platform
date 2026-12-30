@@ -10,9 +10,10 @@ type Kept = { read: number; packets: number; idle: number; watched: number; serv
 
 const ID = "policy-use", MIN = 60_000, DAY = 86_400_000, EVERY = 5 * MIN;
 /** What decides which traffic a policy matches. Its name and its place in the list don't. */
-function key(plan: Pick<Plan, "addressLists">, r: Policy) {
+function key(plan: Pick<Plan, "addressLists" | "zones" | "services">, r: Policy) {
   const list = (name?: string) => (name ? [...(plan.addressLists?.find((l) => l.name === name)?.entries ?? [])].sort() : null);
-  return createHash("sha256").update(JSON.stringify([r.from, r.to, r.protocol, r.port ?? null, r.portEnd ?? null, r.action, list(r.sourceList), list(r.destinationList)])).digest("hex").slice(0, 16);
+  const zones = [r.from, r.to].filter((v) => v.startsWith("zone:")).map((v) => plan.zones?.find((z) => "zone:" + z.name === v)?.networks), group = plan.services?.find((s) => r.protocol === "group" && s.name === r.service);
+  return createHash("sha256").update(JSON.stringify([r.from, r.to, r.protocol, r.port ?? null, r.portEnd ?? null, r.action, list(r.sourceList), list(r.destinationList), ...(zones.length || group ? [zones, group] : [])])).digest("hex").slice(0, 16);
 }
 const both = (a: string[], b: string[] = []) => [...new Set([...a, ...b])].sort().slice(0, 64);
 

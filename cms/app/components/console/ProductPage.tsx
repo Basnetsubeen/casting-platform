@@ -90,6 +90,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
 
   "security/": page(overview, {}, "SecurityOverview"),
   "security/policies": page(() => import("../security/Policies")),
+  "security/objects": page(() => import("../security/Objects")),
   "security/addresses": page(() => import("../security/Policies"), {}, "Addresses"),
   "security/nat": page(() => import("../security/Nat")),
   "security/sd-wan": page(() => import("../security/SdWan")),

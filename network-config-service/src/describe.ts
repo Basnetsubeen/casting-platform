@@ -73,8 +73,11 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   const before = nets(was), after = nets(now), out: string[] = [];
   const place = (n: Net) => " (" + (n.vlan === undefined ? "port " + n.port.slice(4) : "VLAN " + n.vlan) + ", " + n.settings.subnet + ")";
   const lines = now.ports.filter((p) => p.role === "WAN");
-  const named = (id: string) => after.find((n) => n.id === id)?.name ?? before.find((n) => n.id === id)?.name ?? (lines.find((p) => p.interfaceName === id || p.portId === id) ? "internet" : id);
-  const service = (r: { protocol?: string; port?: number; portEnd?: number }) => !r.protocol || r.protocol === "any" ? "" : ", " + r.protocol.toUpperCase() + (r.port ? " " + r.port + (r.portEnd ? "–" + r.portEnd : "") : "");
+  const named = (id: string) => after.find((n) => n.id === id)?.name ?? before.find((n) => n.id === id)?.name ?? (id.startsWith("zone:") ? id.slice(5) : lines.find((p) => p.interfaceName === id || p.portId === id) ? "internet" : id);
+  const ports = (v: { tcp?: string[]; udp?: string[]; ping?: boolean }) => [...(v.tcp ?? []).map((p) => "TCP " + p), ...(v.udp ?? []).map((p) => "UDP " + p), ...(v.ping ? ["ping"] : [])];
+  // The gateway doesn't know the hotel's time zone, so the end says which clock it means.
+  const ends = (v: { when?: string; until?: number }) => (v.when ? ", " + v.when + " only" : "") + (v.until ? ", until " + new Date(v.until).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "");
+  const service = (r: { protocol?: string; service?: string; port?: number; portEnd?: number }) => r.protocol === "group" ? ", " + r.service : !r.protocol || r.protocol === "any" ? "" : ", " + r.protocol.toUpperCase() + (r.port ? " " + r.port + (r.portEnd ? "–" + r.portEnd : "") : "");
 
   now.ports.forEach((p, i) => {
     const o = was.ports[i], roleChanged = p.role !== o?.role;
@@ -94,15 +97,18 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   });
   out.push(
     ...listed("route", "routes", was.routes, now.routes, (r) => r.destination, (r) => " through " + r.gateway),
-    ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r))),
+    ...listed("zone", "zones", was.zones, now.zones, (z) => quoted(z.name), (z) => ": " + list(z.networks.map(named))),
+    ...listed("service group", "service groups", was.services, now.services, (s) => quoted(s.name), (s) => ": " + list(ports(s))),
+    ...listed("hours", "hours", was.schedules, now.schedules, (s) => quoted(s.name), (s) => ": " + (s.days.length === 7 ? "every day" : [...s.days].sort().map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ")) + (s.from === s.to ? ", all day" : " " + s.from + "–" + s.to)),
+    ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r) + ends(r) + (r.log ? ", lists what it matches" : ""))),
     ...listed("address list", "address lists", was.addressLists, now.addressLists, (l) => quoted(l.name), (l) => ": " + list(l.entries)),
     ...listed("source address", "source addresses", was.nat, now.nat, (n) => quoted(n.name), (n) => ": " + named(n.from) + " leaves as " + n.address),
     ...listed("one-to-one address", "one-to-one addresses", was.mappings, now.mappings, (m) => quoted(m.name), (m) => {
-      const open = [...(m.tcp ?? []).map((p) => "TCP " + p), ...(m.udp ?? []).map((p) => "UDP " + p)];
+      const open = ports(m);
       return ": " + m.to + " is " + m.address + " on the internet, " + (!open.length ? "nothing open from outside" : list(open) + " " + (m.sources?.length ? "only from " + list(m.sources) : "open to the whole internet"));
     }),
     ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : r.sites ? " to " + (r.sites.length > 3 ? r.sites.length + " websites" : list(r.sites)) : "") + service(r) + " uses " + (r.wan === "best" ? "the best line for calls" : now.ports.find((p) => p.portId === r.wan)?.name || "Internet (port " + r.wan.slice(4) + ")") + (r.only ? " only" : "")),
-    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + f.protocol.toUpperCase() + " " + f.port + " → " + f.to + ":" + f.toPort + ", " + (f.sources?.length ? "only from " + list(f.sources) : "open to the whole internet")),
+    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + (f.off ? "off, " : "") + f.protocol.toUpperCase() + " " + f.port + (f.portEnd ? "–" + f.portEnd : "") + " → " + f.to + (f.portEnd ? "" : ":" + f.toPort) + ", " + (f.sources?.length ? "only from " + list(f.sources) : "open to the whole internet") + ends(f)),
   );
   if (!same(now.vpn, was.vpn)) {
     if (!now.vpn) out.push("Turn the VPN off and remove every profile");

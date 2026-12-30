@@ -7,14 +7,15 @@ import { DEFAULT_ZONE_CONFIG as zones, type PortsConfig } from "../src/types.js"
 type Forward = NonNullable<PortsConfig["forwards"]>[number];
 const camera: Forward = { name: "Camera recorder", protocol: "tcp", port: 8443, to: "10.10.40.10", toPort: 443 };
 const plan = (...forwards: Forward[]): PortsConfig => ({ ...firstBootPlan(["port1", "port2", "port3", "port4", "port5", "port6"], zones), forwards });
-const rules = (c: PortsConfig) => generateNftablesRuleset(c, zones).split("\n").map((l) => l.trim());
+/** Without the connection tag, which objects.test.ts checks. */
+const rules = (c: PortsConfig) => generateNftablesRuleset(c, zones).replace(/ct mark set ct mark or 0x00[0-9a-f]{6} /g, "").split("\n").map((l) => l.trim());
 
 describe("port forwarding", () => {
   it("opens one port to one staff device, from the internet port only", () => {
     expect(checkPlan(plan(camera))).toEqual([]);
     const made = rules(plan(camera));
     expect(made).toContain('iifname "port1" fib daddr type local tcp dport 8443 dnat to 10.10.40.10:443;');
-    expect(made).toContain('iifname "port1" oifname "port5" ip daddr 10.10.40.10 tcp dport 443 ct status dnat accept;');
+    expect(made).toContain('iifname "port1" oifname "port5" ip daddr 10.10.40.10 tcp dport 443 ct status dnat counter accept comment "forward 0";');
   });
 
   it("can be limited to known addresses, in both chains", () => {

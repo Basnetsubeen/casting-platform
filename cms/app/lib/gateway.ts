@@ -28,8 +28,12 @@ export type Port = NetSettings & {
   pppoe?: { user: string; key: string; dns: string[]; vlan?: number; service?: string };
 };
 export type Service = { protocol: "tcp" | "udp" | "any"; port?: number; portEnd?: number };
-export type Rule = Service & { name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
-export type Forward = { name: string; protocol: "tcp" | "udp"; port: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string };
+/** `group` is a service group, named by `service`. `when` names hours, and `until` is when the policy ends by itself. */
+export type Rule = Omit<Service, "protocol"> & { protocol: Service["protocol"] | "group"; service?: string; when?: string; until?: number; log?: boolean; name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" };
+export type ServiceGroup = { name: string; tcp?: string[]; udp?: string[]; ping?: boolean };
+/** Days are 0 (Sunday) to 6. */
+export type Hours = { name: string; days: number[]; from: string; to: string; timeZone: string };
+export type Forward = { name: string; off?: boolean; until?: number; protocol: "tcp" | "udp"; port: number; portEnd?: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string };
 /** One device with a public address of its own. */
 export type Mapping = { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] };
 export type LineRule = Partial<Service> & { name: string; from: string; destinationList?: string; sites?: string[]; wan: string; only?: boolean };
@@ -44,6 +48,8 @@ export type Plan = {
   version: 2; ports: Port[];
   guestDns?: { servers?: string[]; names?: { name: string; address: string }[] };
   addressLists?: { name: string; entries: string[] }[];
+  /** Several networks, services or hours under one name. A policy names a zone as "zone:Name". */
+  zones?: { name: string; networks: string[] }[]; services?: ServiceGroup[]; schedules?: Hours[];
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
   rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn; tunnels?: Tunnel[];
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
@@ -93,7 +99,10 @@ export const joinedTo = (d: Plan, portId: string) => d.ports.find((p) => p.bond?
 export const freePorts = (d: Plan) => d.ports.filter((p) => p.role === "SPARE" && !joinedTo(d, p.portId));
 export const lines = (d: Plan) => d.ports.filter((p) => p.role === "WAN");
 export const lineName = (p: Port) => p.name || "Internet (port " + portNumber(p.portId) + ")";
+/** The networks one side of a policy stands for. */
+export const members = (d: Plan, side: string) => (side.startsWith("zone:") ? d.zones?.find((z) => "zone:" + z.name === side)?.networks ?? [] : [side]);
 export function nameOf(d: Plan, id: string) {
+  if (id.startsWith("zone:")) return id.slice(5);
   const line = lines(d).find((p) => p.portId === id);
   return line ? lineName(line) : networksOf(d).find((n) => n.id === id)?.name ?? "Removed network";
 }
@@ -142,6 +151,7 @@ const spare = (portId: string): Port => ({ portId, interfaceName: portId, role: 
 
 function references(d: Plan) {
   return [
+    ...(d.zones ?? []).flatMap((z) => z.networks.map((_, i) => ({ label: "Zone “" + z.name + "”", at: z.networks as unknown as Record<string, unknown>, k: String(i) }))),
     ...d.rules.flatMap((r, i) => (["from", "to"] as const).map((k) => ({ label: "Policy “" + (r.name || i + 1) + "”", at: r as Record<string, unknown>, k }))),
     ...(d.nat ?? []).flatMap((r) => (["from", "wan"] as const).map((k) => ({ label: "Source address “" + r.name + "”", at: r as Record<string, unknown>, k }))),
     ...(d.steering ?? []).flatMap((r) => (["from", "wan"] as const).map((k) => ({ label: "Line rule “" + r.name + "”", at: r as Record<string, unknown>, k }))),
@@ -179,18 +189,45 @@ export function toGuest(d: Plan, id: string) {
   // Guests always ask this gateway for names, or the sign-in page can't open.
   if (s.pool) delete s.pool.dns;
 }
+const joins = (d: Plan, r: Rule, from: string, to: string) => members(d, r.from).includes(from) && members(d, r.to).includes(to);
 const plain = (r: Rule, from: string, to: string) => r.from === from && r.to === to && r.protocol === "any" && !r.sourceList && !r.destinationList;
 /** Whether devices on one network may open connections to another: everything, only some services, or nothing. */
 export function reach(d: Plan, from: string, to: string): "yes" | "some" | "no" {
-  if (decide(d, from, to, { protocol: "any" }).allow) return "yes";
-  return d.rules.some((r) => !r.off && r.action === "accept" && r.from === from && r.to === to) ? "some" : "no";
+  const { allow, rule } = decide(d, from, to, { protocol: "any" });
+  if (allow) return "yes";
+  return d.rules.slice(0, rule ?? undefined).some((r) => !r.off && r.action === "accept" && joins(d, r, from, to)) ? "some" : "no";
 }
 /** Allows or stops everything between two networks. Policies for single services stay as they are. */
 export function setReach(d: Plan, from: string, to: string, on: boolean) {
   d.rules = d.rules.filter((r) => !(plain(r, from, to) && r.action === "accept"));
-  if (!on) return;
-  const first = d.rules.findIndex((r) => r.from === from && r.to === to && r.action === "drop");
-  d.rules.splice(first < 0 ? d.rules.length : first, 0, { name: (nameOf(d, from) + " to " + nameOf(d, to)).slice(0, 60), from, to, protocol: "any", action: "accept" });
+  const between = (word: string) => nameOf(d, from) + word + nameOf(d, to);
+  if (!on) {
+    // A wider policy, such as one for a zone, may still allow it.
+    const { allow, rule } = decide(d, from, to, { protocol: "any" });
+    if (allow) d.rules.splice(rule!, 0, { name: between(" not to ").slice(0, 40).trimEnd(), from, to, protocol: "any", action: "drop" });
+    return;
+  }
+  const first = d.rules.findIndex((r) => joins(d, r, from, to) && r.action === "drop");
+  d.rules.splice(first < 0 ? d.rules.length : first, 0, { name: between(" to ").slice(0, 40).trimEnd(), from, to, protocol: "any", action: "accept" });
+}
+export type Seen = { from: string; to: string; service: string; count: number; ago: number };
+const home = (d: Plan, ip: string) => networksOf(d).find((n) => toNumber(ip) >= toNumber(address(n.subnet, 0)) && toNumber(ip) <= toNumber(address(n.subnet, -1)));
+export const networkOf = (d: Plan, ip: string) => home(d, ip)?.name;
+/** Drafts a policy for one refused connection: these two devices and this service, nothing else. Returns its place, or null when a network is gone. */
+export function allowRefused(d: Plan, s: Pick<Seen, "from" | "to" | "service">): number | null {
+  const from = home(d, s.from), to = home(d, s.to), [protocol, port] = s.service.split("/");
+  if (!from || !to) return null;
+  const list = (ip: string) => {
+    const known = d.addressLists?.find((l) => l.entries.join() === ip);
+    if (known) return known.name;
+    const name = "Device-" + ip.replaceAll(".", "-");
+    (d.addressLists ??= []).push({ name, entries: [ip] });
+    return name;
+  };
+  const service = { protocol: protocol as "tcp", port: Number(port) }, name = s.from + " to " + s.to, long = name + " (" + serviceText(service) + ")";
+  const block = d.rules.findIndex((r) => !r.off && r.action === "drop" && joins(d, r, from.id, to.id)), at = block < 0 ? d.rules.length : block;
+  d.rules.splice(at, 0, { name: long.length > 40 ? name : long, from: from.id, to: to.id, sourceList: list(s.from), destinationList: list(s.to), ...service, action: "accept" });
+  return at;
 }
 /** Reserved addresses from a spreadsheet or another gateway's export: a name, a MAC and an address on each line, in any order. */
 export function readReserved(text: string) {
@@ -261,13 +298,23 @@ export const SERVICES: Record<string, Service> = {
   "Windows file sharing": { protocol: "tcp", port: 445 }, Printing: { protocol: "tcp", port: 9100 }, SIP: { protocol: "udp", port: 5060 },
   RTSP: { protocol: "tcp", port: 554 }, SNMP: { protocol: "udp", port: 161 }, RADIUS: { protocol: "udp", port: 1812 },
 };
-const same = (a: Partial<Service>, b: Service) => (a.protocol ?? "any") === b.protocol && a.port === b.port && a.portEnd === b.portEnd;
-export const serviceName = (s: Partial<Service>) => Object.entries(SERVICES).find(([, v]) => same(s, v))?.[0];
-export const serviceText = (s: Partial<Service>) => serviceName(s) ?? (s.protocol ?? "any").toUpperCase() + " " + (s.port ?? "?") + (s.portEnd ? "–" + s.portEnd : "");
+/** Services that belong together. Picking one copies it into the plan, where it can be changed. */
+export const SERVICE_GROUPS: ServiceGroup[] = [
+  { name: "Web", tcp: ["80", "443"], udp: ["443"] }, { name: "Email", tcp: ["25", "110", "143", "465", "587", "993", "995"] }, { name: "Names and time", tcp: ["53"], udp: ["53", "123"] },
+  { name: "Printers", tcp: ["515", "631", "9100"], udp: ["161"] }, { name: "Cameras", tcp: ["80", "443", "554", "8554"], udp: ["554"] }, { name: "Phones (SIP)", tcp: ["5060-5061"], udp: ["5060-5061", "10000-20000"] },
+  { name: "Windows domain", tcp: ["53", "88", "135", "389", "445", "464", "636", "3268-3269", "49152-65535"], udp: ["53", "88", "123", "389", "464"] },
+  { name: "Remote support", tcp: ["22", "3389", "5900"], udp: ["3389"] }, { name: "Databases", tcp: ["1433", "1521", "3306", "5432"] }, { name: "Casting", tcp: ["8008-8009", "8443"], udp: ["32768-61000"] }, { name: "Ping", ping: true },
+];
+export const groupText = (g: ServiceGroup) => [...(g.tcp?.length ? ["TCP " + g.tcp.join(", ")] : []), ...(g.udp?.length ? ["UDP " + g.udp.join(", ")] : []), ...(g.ping ? ["Ping"] : [])].join("; ");
+export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const hoursText = (h: Hours) => (h.days.length === 7 ? "Every day" : h.days.length === 5 && !h.days.includes(0) && !h.days.includes(6) ? "Monday to Friday" : [...h.days].sort().map((v) => DAYS[v].slice(0, 3)).join(", ")) + (h.from === h.to ? ", all day" : ", " + h.from + " to " + h.to);
+const same = (a: Partial<Rule>, b: Service) => (a.protocol ?? "any") === b.protocol && a.port === b.port && a.portEnd === b.portEnd;
+export const serviceName = (s: Partial<Rule>) => Object.entries(SERVICES).find(([, v]) => same(s, v))?.[0];
+export const serviceText = (s: Partial<Rule>) => s.protocol === "group" ? s.service ?? "" : serviceName(s) ?? (s.protocol ?? "any").toUpperCase() + " " + (s.port ?? "?") + (s.portEnd ? "–" + s.portEnd : "");
 
 /** Replaces a policy that opens everything with one for each service it was used for. The order stays, so nothing else is decided differently. */
 export function limitRule(d: Plan, k: number, services: Service[]) {
-  const { name, protocol: _p, port: _a, portEnd: _b, ...rest } = d.rules[k];
+  const { name, protocol: _p, port: _a, portEnd: _b, service: _c, ...rest } = d.rules[k];
   d.rules.splice(k, 1, ...services.map((s) => { const end = " (" + serviceText(s) + ")"; return { ...(name && { name: name.slice(0, 40 - end.length).trimEnd() + end }), ...rest, ...s }; }));
 }
 
@@ -308,14 +355,15 @@ export function freeVpnAddress(vpn: Vpn) {
 }
 export const bytes = (n: number) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB");
 
-/** Which policy decides about a connection. `maybe` are earlier ones that only cover some addresses. */
+/** Which policy decides about a connection. `maybe` are earlier ones that only cover some addresses or hours. */
 export function decide(d: Plan, from: string, to: string, s: Service): { allow: boolean; rule: number | null; why: string; maybe: number[] } {
   const wans = lines(d).map((p) => p.portId), maybe: number[] = [], net = networksOf(d).find((n) => n.id === from);
   if (net?.role === "HOTSPOT" && to) return { allow: false, rule: null, why: "because guest networks never reach other networks.", maybe };
   for (const [i, r] of d.rules.entries()) {
-    const service = r.protocol === "any" || (r.protocol === s.protocol && (!r.port || (!!s.port && s.port >= r.port && (s.portEnd ?? s.port) <= (r.portEnd ?? r.port))));
-    if (r.off || r.from !== from || (to ? r.to !== to : !wans.includes(r.to)) || !service) continue;
-    if (r.sourceList || r.destinationList) { maybe.push(i); continue; }
+    const group = r.protocol === "group" && s.protocol !== "any" ? d.services?.find((g) => g.name === r.service)?.[s.protocol] : undefined;
+    const service = r.protocol === "any" || group?.some((v) => { const [a, b = a] = v.split("-").map(Number); return !!s.port && s.port >= a && (s.portEnd ?? s.port) <= b; }) || (r.protocol === s.protocol && (!r.port || (!!s.port && s.port >= r.port && (s.portEnd ?? s.port) <= (r.portEnd ?? r.port))));
+    if (r.off || (r.until && r.until <= Date.now()) || !members(d, r.from).includes(from) || (to ? !members(d, r.to).includes(to) : !wans.includes(r.to)) || !service) continue;
+    if (r.sourceList || r.destinationList || r.when || r.until) { maybe.push(i); continue; }
     return { allow: r.action === "accept", rule: i, why: "", maybe };
   }
   return to ? { allow: false, rule: null, why: "because no policy allows it.", maybe } : { allow: !!net?.internet, rule: null, why: net?.internet ? "because this network may use the internet." : "because this network may not use the internet.", maybe };

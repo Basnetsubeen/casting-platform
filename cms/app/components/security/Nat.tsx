@@ -2,35 +2,39 @@
 
 import { Plus } from "lucide-react";
 import { lineName, lines, nameOf, networksOf } from "../../lib/gateway";
+import { useLiveSecurity } from "./Policies";
 import { useGateway } from "../gateway/GatewayProvider";
-import { Editor, lineOptions, List, netOptions, Num, Open, Panel, Pick, Table, Text, useEditing, WithPlan } from "../gateway/kit";
+import { Editor, Ends, lineOptions, List, netOptions, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, when, WithPlan } from "../gateway/kit";
 
 export default function Nat() {
   return <WithPlan>{() => <><Incoming /><OneToOne /><Outgoing /></>}</WithPlan>;
 }
 function Incoming() {
-  const { plan, update, locked } = useGateway();
-  const edit = useEditing<number>();
+  const { plan, state, update, locked } = useGateway();
+  const edit = useEditing<number>(), live = useLiveSecurity();
   const d = plan!, list = d.forwards ?? [], i = edit.key ?? -1, f = list[i], wans = lines(d);
-  const set = (change: (v: (typeof list)[number]) => void) => update((x) => change(x.forwards![i]));
+  const set = (change: (v: (typeof list)[number]) => void) => update((x) => change(x.forwards![i])), range = (v: (typeof list)[number]) => (v.portEnd ? "-" + v.portEnd : "");
+  const used = (v: (typeof list)[number], k: number) => JSON.stringify(state!.config.forwards?.[k]) !== JSON.stringify(v) ? "Not applied" : v.off ? "Off" : !live?.forwards ? "—" : live.forwards[k]?.packets ? live.forwards[k].packets.toLocaleString() + " connections" : "Not since the last change";
   return <>
     <Panel title="Port forwarding (DNAT)" note="Lets the internet reach one device, such as a camera recorder. Support access and the VPN don’t need this."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !wans.length} onClick={() => edit.add((x) => { (x.forwards ??= []).push({ name: "", protocol: "tcp", port: 8443, to: "", toPort: 443, ...(wans.length > 1 ? { wan: wans[0].portId } : {}) }); }, list.length)}><Plus size={15} /> Forward a port</button>}>
-      <Table head={["Name", "Outside", "Goes to", "Allowed from"]} empty="Nothing inside can be reached from the internet.">
-        {list.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New port forward"}</Open></td>
-          <td>{v.address ? <span className="mono">{v.address}</span> : wans.length > 1 ? nameOf(d, v.wan ?? wans[0].portId) : "Internet"}, {v.protocol.toUpperCase()} {v.port}</td><td className="mono">{v.to}:{v.toPort}</td>
-          <td>{v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td></tr>)}
+      <Table head={["Name", "Outside", "Goes to", "Allowed from", "Used"]} empty="Nothing inside can be reached from the internet.">
+        {list.map((v, k) => <tr key={k} className={v.off ? "cx-off" : undefined} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New port forward"}</Open>{v.until && <small className="cx-hint">{v.until <= Date.now() ? "Ended" : "Until"} {when(v.until)}</small>}</td>
+          <td>{v.address ? <span className="mono">{v.address}</span> : wans.length > 1 ? nameOf(d, v.wan ?? wans[0].portId) : "Internet"}, {v.protocol.toUpperCase()} {v.port}{range(v)}</td><td className="mono">{v.to}:{v.toPort}{range(v)}</td>
+          <td>{v.sources?.join(", ") ?? <span className="status status-degraded">Anyone</span>}</td><td>{used(v, k)}</td></tr>)}
       </Table>
     </Panel>
     {f && <Editor title={f.name || "New port forward"} edit={edit} onRemove={() => update((x) => { x.forwards!.splice(i, 1); if (!x.forwards!.length) delete x.forwards; })}>
       <Text label="Name" wide value={f.name} placeholder="Cameras" onChange={(v) => set((x) => { x.name = v; })} />
       {wans.length > 1 && <Pick label="Internet line" wide value={f.wan ?? wans[0].portId} options={lineOptions(d)} onChange={(v) => set((x) => { x.wan = v; delete x.address; })} />}
       <Pick label="Protocol" value={f.protocol} options={[["tcp", "TCP"], ["udp", "UDP"]]} onChange={(v) => set((x) => { x.protocol = v as "tcp"; })} />
-      <Num label="Outside port" value={f.port} min={1} max={65535} onChange={(v) => set((x) => { x.port = v; })} />
+      <Text label="Outside port or range" value={(f.port || "") + (f.portEnd !== undefined ? "-" + (f.portEnd || "") : "")} placeholder="8443 or 9000-9010" onChange={(v) => { const [a, b] = v.replace(/[^\d-]/g, "").split("-"); set((x) => { x.port = Number(a); if (b === undefined) delete x.portEnd; else { x.portEnd = Number(b); x.toPort = x.port; } }); }} />
       <Text label="Device address" mono value={f.to} placeholder="10.10.60.10" hint="Reserve it under DHCP so it stays the same." onChange={(v) => set((x) => { x.to = v.trim(); })} />
-      <Num label="Device port" value={f.toPort} min={1} max={65535} onChange={(v) => set((x) => { x.toPort = v; })} />
+      {f.portEnd === undefined ? <Num label="Device port" value={f.toPort} min={1} max={65535} onChange={(v) => set((x) => { x.toPort = v; })} /> : <p className="cx-hint">A range goes to the same ports on the device.</p>}
+      <Ends value={f.until} onChange={(v) => set((x) => { if (v) x.until = v; else delete x.until; })} />
       <Text label="Another public address (optional)" wide mono value={f.address ?? ""} placeholder="Uses the line’s own address" hint="From the block your provider gave you." onChange={(v) => set((x) => { if (v.trim()) x.address = v.trim(); else delete x.address; })} />
       <List label="Allowed from" wide mono value={f.sources} placeholder="203.0.113.8" hint={f.sources?.length ? undefined : "Anyone on the internet can try this port. Add the addresses you connect from."} onChange={(v) => set((x) => { if (v.length) x.sources = v; else delete x.sources; })} />
+      <Tick label="Use this port forward" checked={!f.off} onChange={(on) => set((x) => { if (on) delete x.off; else x.off = true; })} />
     </Editor>}
   </>;
 }
