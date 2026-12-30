@@ -26,12 +26,12 @@ ap() { printf 'interface=%s\ndriver=nl80211\nssid=Hotel Guest\nwpa=2\nrsn_pairwi
 ap $AP2 'hw_mode=g\nchannel=1\nwpa_key_mgmt=WPA-PSK\nwpa_psk_radius=3\n'
 ap $AP3 'hw_mode=a\nchannel=36\nwpa_key_mgmt=SAE\nieee80211w=2\nsae_pwe=0\nmacaddr_acl=2\nwpa_psk_radius=2\n'
 hostapd -v 2>&1 | head -1; iw reg set US; hostapd -d $AP2.conf $AP3.conf > ap.log 2>&1 & H=$!; for _ in $(seq 40); do [ "$(grep -c AP-ENABLED ap.log)" = 2 ] && break; sleep .25; done; grep -E "AP-ENABLED|AP-DISABLED|rror" ap.log | head
-# join <address> <password> <WPA-PSK or SAE>
+# join <address> <password> <WPA-PSK or SAE>. It scans only the two channels in use: all of them take longer than a try. "refused" counts only when it really asked to join.
 join() {
-  ip link set $STA down; ip link set $STA address $1; printf 'ctrl_interface=/run/wpa\nsae_pwe=2\nnetwork={\n ssid="Hotel Guest"\n key_mgmt=%s\n psk="%s"\n ieee80211w=1\n mac_addr=0\n}\n' "$3" "$2" > sta.conf
+  ip link set $STA down; ip link set $STA address $1; printf 'ctrl_interface=/run/wpa\nsae_pwe=2\nnetwork={\n ssid="Hotel Guest"\n key_mgmt=%s\n psk="%s"\n ieee80211w=1\n mac_addr=0\n scan_freq=2412 5180\n}\n' "$3" "$2" > sta.conf
   wpa_supplicant -i $STA -D nl80211 -c sta.conf -d > sta.log 2>&1 & S=$!
   for _ in $(seq ${4:-48}); do grep -q "CTRL-EVENT-CONNECTED" sta.log && break; sleep .25; done
-  R=refused; grep -q "CTRL-EVENT-CONNECTED" sta.log && R=$(wpa_cli -p /run/wpa -i $STA status | sed -n 's/^key_mgmt=//p'); kill $S; wait $S 2>/dev/null; echo $R
+  R="never tried"; grep -q "Trying to authenticate with" sta.log && R=refused; grep -q "CTRL-EVENT-CONNECTED" sta.log && R=$(wpa_cli -p /run/wpa -i $STA status | sed -n 's/^key_mgmt=//p'); kill $S; wait $S 2>/dev/null; echo $R
 }
 PHONE=02:00:00:00:00:21 PRINTER=02:00:00:00:00:41
 ok "a printer entered beforehand joins WPA3 at its first try" "$(join $PRINTER Kd83hfKqPz72mnXa SAE)" SAE
