@@ -44,6 +44,34 @@ class ImageMonitor(unittest.TestCase):
                     passed=passed,counts={"HIGH":int(not passed)},unsupported=False,
                     findings=[] if passed else ["CVE-test"])
 
+    def test_retire_requires_matching_blocked_unused_template(self):
+        def retire(image=IMAGE):
+            return manager.manage("review", profile={"action":"retire", "name":"demo",
+                "image":image, "actor":{"id":"operator","name":"operator"}})
+        with self.assertRaises(ValueError):
+            retire()
+        with patch.object(monitor, "inspect", return_value=self.scan(False)):
+            self.assertTrue(monitor.cycle(manager))
+        with self.assertRaises(ValueError):
+            retire()
+        (self.root/"instances/example.json").unlink()
+        with self.assertRaises(ValueError):
+            retire(ENGINE)
+        with patch.object(manager, "docker") as docker:
+            self.assertEqual(retire()["image"], IMAGE)
+            docker.assert_not_called()
+        self.assertEqual(manager.catalog(), {})
+        self.assertEqual(len(list((self.root/"retired").glob("demo-*.json"))),1)
+
+    def test_fleet_summary_excludes_private_review_fields(self):
+        with patch.object(monitor, "inspect", return_value=self.scan(False)):
+            self.assertTrue(monitor.cycle(manager))
+        row, = manager.manage("review", profile={"action": "monitor"})
+        self.assertEqual(set(row), {"image","names","scanned","database","state",
+                                    "counts","unsupported","findings"})
+        self.assertEqual(row["findings"], ["CVE-test"])
+        self.assertCountEqual(row["names"], ["template · demo", "profile · example"])
+
     def test_daily_and_manual_deduplication_and_retained_results(self):
         with patch.object(monitor, "inspect",return_value=self.scan(False)) as inspect:
             self.assertTrue(monitor.cycle(manager))

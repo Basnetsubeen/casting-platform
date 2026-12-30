@@ -1,0 +1,32 @@
+.hero {
+  display:grid; grid-template-columns:1fr 1.25fr; align-items:center; gap:22px;
+  padding:24px; border-radius:18px; background:linear-gradient(110deg,#102d46,#144957); color:white;
+}
+.hero span,.order b {display:flex;align-items:center;gap:8px;font-weight:600}
+.hero strong {display:block;font-size:44px;letter-spacing:-2px;margin:8px 0}
+.hero.hero p {color:#cfe7e8}
+.metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.metrics.metrics button {flex-direction:column;gap:3px;color:white;background:#ffffff0c;border-color:#ffffff36}
+.metrics.metrics button:hover {background:#ffffff21}
+.metrics b {font-size:21px}
+.tools,.plan {display:grid;align-items:end;gap:12px;grid-template-columns:2fr 1fr}
+.plan {grid-template-columns:minmax(0,1fr) minmax(210px,1fr) 86px auto;margin-top:8px}
+.plan label,.tools label {min-width:0}
+.plan input,.tools input,.plan select {box-sizing:border-box;min-width:0}
+.image,.order {display:grid;gap:8px;padding:16px;background:#f5f8fb;border-radius:12px;border:1px solid #dbe7f1;min-width:0}
+.image code,.order code {font-size:13px;word-break:break-word}
+.order {background:#f0f8f6;border-color:#c9e4df}
+.order summary {cursor:pointer}
+.counts {display:flex;flex-wrap:wrap;gap:8px}
+.counts span,.badge {border-radius:8px;padding:5px 9px;font-size:12px;background:#e4edf4}
+.badge[data-level=attention] {color:#873615;background:#ffe9d5}
+.badge[data-level=clear] {color:#065b4c;background:#daf3ec}
+@container(max-width:850px) {
+  .hero,.plan {grid-template-columns:1fr}
+}
+@container(max-width:560px) {
+  .hero,.image,.order {padding:12px}
+  .metrics {grid-template-columns:1fr 1fr}
+  .tools {grid-template-columns:1fr}
+  .badge {max-width:95px}
+}

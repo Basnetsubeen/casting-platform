@@ -313,6 +313,9 @@ def manage(action="list", name=None, profile=None):
     with (STORE / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if action == "review":
+            if profile == {"action": "monitor"}:
+                return [{k: v for k, v in row.items() if k != "error"}
+                        for row in image_monitor.overview(sys.modules[__name__])]
             return handle(sys.modules[__name__], profile)
         items = profiles()
         found = inventory(items)

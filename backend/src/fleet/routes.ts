@@ -18,6 +18,7 @@ import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
 import { registerAlertRules } from "./alert-rules.js";
 import type { InventoryCache } from "./inventory-cache.js";
+import { recordImages } from "./image-security.js";
 import { registerAdminCentre } from "./admin-centre.js";
 import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
@@ -353,12 +354,15 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
       const newest = parsed.data.usage;
       if (newest && newest.at <= +received + 10000 && +received - newest.at <= 600000)
         await saveUsage(tx, id, newest, { score: scores.healthScore ?? null, delay: "gateway" in withGateway ? gate!.latencyMs : null }, simulated);
-      const place = await tx.fleetHotel.findUnique({ where: { id }, select: { units: true } });
-      return { count: result.count, license, standards: fingerprint(await standardFor(tx, place?.units ?? [])), updates: await chosenRelease(tx, { id, units: place?.units ?? [] }) };
+      const place = await tx.fleetHotel.findUniqueOrThrow({ where: { id }, select: { units: true, accessRevision:true } });
+      const patches=await recordImages(tx,id,place.accessRevision,simulated,parsed.data.images,captured,received);
+      return { count: result.count, license, patches, standards: fingerprint(await standardFor(tx, place?.units ?? [])), updates: await chosenRelease(tx, { id, units: place?.units ?? [] }) };
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
+    reply.header("x-fleet-images","1");
+    if ("patches" in updated && updated.patches) reply.header("x-fleet-patches",updated.patches);
     reply.header("x-fleet-routing","1");
     reply.header("x-fleet-timeouts","1").header("x-fleet-checks","1").header("x-fleet-engine","1").header("x-fleet-rule-count","1").header("x-fleet-relay","1");
     if ("standards" in updated) reply.header("x-standards", updated.standards).header("x-updates", updated.updates);

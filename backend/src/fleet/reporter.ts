@@ -24,6 +24,8 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { Agent, fetch } from "undici";
 import type { DeviceManagerTarget } from "../device-routes.js";
+import { monitorImages } from "../services.js";
+import { receiveWindows } from "./image-report.js";
 import { hotelId, report, type Observation, type Report } from "./report.js";
 
 export function reporterConfig(env: NodeJS.ProcessEnv) {
@@ -268,7 +270,7 @@ export function startReporter(
   let includeProfiles=false, includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false, includeRelay = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeDisplays = false, includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
+    includeImages = false, includeDisplays = false, includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -283,7 +285,7 @@ export function startReporter(
     let trial = false;
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked, wrong] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked, wrong, images] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -312,6 +314,7 @@ export function startReporter(
         includeGateway ? gateway?.().catch(() => undefined) : undefined,
         includeUptime ? uptime?.().catch(() => undefined) : undefined,
         includeCauses ? causes?.().catch(() => undefined) : undefined,
+        includeImages ? monitorImages().catch(() => null) : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
@@ -344,6 +347,7 @@ export function startReporter(
         usage: includeUsage ? usage?.() : undefined,
         uptime: worked,
         causes: wrong,
+        images,
         directory,
         casting,
         journeys,
@@ -401,8 +405,10 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeDisplays = includeProfiles = includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
+      if (res.status === 400) includeImages = includeDisplays = includeProfiles = includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
       if (res.status !== 204) throw Error();
+      includeImages = res.headers.get("x-fleet-images") === "1" && process.env.FLEET_SHARE_IMAGES !== "0";
+      receiveWindows(includeImages ? res.headers.get("x-fleet-patches") : null);
       await receiveLicense(res.headers.get("x-fleet-license"));
       await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
       await updates?.offered(res.headers.get("x-updates")).catch(() => app.log.warn("The update service or the hub did not answer about updates. Trying again with the next report."));

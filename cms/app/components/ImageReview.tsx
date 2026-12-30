@@ -19,7 +19,8 @@ type ImageHealth = {
 };
 const states = {pending:"Due",queued:"Queued",scanning:"Scanning",clear:"No blocking findings",
   review:"Review needed",failed:"Scan failed",stale:"Feed unavailable"};
-function ImageMonitor({queue,busy,rescan}:{queue:Queue;busy:boolean;rescan:(image:string)=>void}){
+function ImageMonitor({queue,busy,rescan,retire}:{queue:Queue;busy:boolean;rescan:(image:string)=>void;retire:(image:string,name:string)=>void}){
+  const [confirm,setConfirm]=useState("");
   const flagged=queue.monitored.filter(row=>row.state==="review"||row.state==="failed"||row.state==="stale"||row.findings.length);
   return <section className={s.monitor} aria-label="Image monitoring">
     <div className={s.monitorTitle}>
@@ -27,6 +28,13 @@ function ImageMonitor({queue,busy,rescan}:{queue:Queue;busy:boolean;rescan:(imag
       <span data-warn={flagged.length>0}>{flagged.length} need attention</span>
     </div>
     <p>Checks every 24 hours and after feed updates. Findings do not stop running containers.</p>
+    {queue.patches?.map(job=><article className={s.scanRow} key={job.id}>
+      <div className={s.monitorTitle}><strong>Fleet patch window</strong>
+        <span data-warn={Date.parse(job.ends)<=Date.now()}>{Date.parse(job.ends)<=Date.now()?"Overdue":Date.parse(job.starts)<=Date.now()?"Due now":"Scheduled"}</span></div>
+      <p>{new Date(job.starts).toLocaleString()} – {new Date(job.ends).toLocaleString()}</p>
+      <p style={{overflowWrap:"anywhere"}}>Replace {job.source} with {job.replacement}</p>
+      <p>Check service dependencies and backups before maintenance. Use the approved template, keep profile names, retire the old image and rescan the replacement. Fleet checks the next reports.</p>
+    </article>)}
     {!queue.monitored.length&&<p>No approved images to monitor.</p>}
     {queue.monitored.map(row=><div className={s.scanRow} key={row.image}>
       <div className={s.monitorTitle}>
@@ -51,11 +59,20 @@ function ImageMonitor({queue,busy,rescan}:{queue:Queue;busy:boolean;rescan:(imag
       </details>
       <button type="button" disabled={busy||!queue.database||["scanning","queued"].includes(row.state)}
         onClick={()=>rescan(row.image)}>Scan again</button>
+      {row.state==="review" && row.names.every(n=>n.startsWith("template · ")) &&
+        row.names.map(label=>{
+          const name=label.slice("template · ".length),key=row.image+name;
+          return confirm===key ? <div key={key}>
+            <p>Archive the blocked template {name}? Creating containers from it will be unavailable. The image and data stay on this appliance.</p>
+            <button type="button" disabled={busy} onClick={()=>setConfirm("")}>Cancel</button>
+            <button type="button" disabled={busy} onClick={()=>{setConfirm("");retire(row.image,name)}}>Confirm retirement</button>
+          </div> : <button key={key} type="button" disabled={busy} onClick={()=>setConfirm(key)}>Retire {name}</button>
+        })}
     </div>)}
   </section>
 }
 
-type Queue={monitored:ImageHealth[];publishers:Record<string,string>;database:number|null;uplinks:{parent:string;trunk:string;first:number;last:number;pool:string}[];zones:Zone[];pending:Ticket[]};
+type Queue={patches?:{id:string;source:string;replacement:string;starts:string;ends:string}[];monitored:ImageHealth[];publishers:Record<string,string>;database:number|null;uplinks:{parent:string;trunk:string;first:number;last:number;pool:string}[];zones:Zone[];pending:Ticket[]};
 function description(z:Zone){return "VLAN "+z.vlan+" · "+z.trunk+" · "+z.address+" · "+z.network}
 function Rules({rules}:{rules:ServiceRule[]}){
   return <ol>{rules.map((r,i)=><li key={i}>{r.action.toUpperCase()} · {r.via} · {r.source} → {r.action==="forward"?r.host+" → ":""}{r.target}/{r.protocol}</li>)}</ol>
@@ -174,7 +191,7 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
         tell("Verifying publisher signature and scanning packages…");
         const {passed}=await api<{passed:boolean}>(token,images,{method:"POST",body:{id,action:"finish"}});
         show(false);select("");edit([]);tell(!passed?"Approval blocked. Review the findings below.":"Uploaded. A different administrator must approve this image.");
-      }else tell("image" in body?"Scan requested. Results refresh automatically.":"parent" in body?"Service VLAN provisioned. Select it during import.":"sha256" in body?"Template approved. Create a stopped container when ready.":"Request discarded.");
+      }else tell("action" in body&&body.action==="retire"?"Blocked template archived.":"image" in body?"Scan requested. Results refresh automatically.":"parent" in body?"Service VLAN provisioned. Select it during import.":"sha256" in body?"Template approved. Create a stopped container when ready.":"Request discarded.");
       refresh();
     }catch(e){tell("");warn((e as Error).message)}finally{lock(false);report(0)}
   }
@@ -229,7 +246,7 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
       <footer><button className={s.apply} disabled={busy}>Submit for review</button>{busy&&<progress value={progress} max={1}/>}</footer>
     </form>}
     {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
-    {queue&&<ImageMonitor queue={queue} busy={busy} rescan={image=>submit({action:"rescan",image})}/>}
+    {queue&&<ImageMonitor queue={queue} busy={busy} retire={(image,name)=>submit({action:"retire",image,name})} rescan={image=>submit({action:"rescan",image})}/>}
     {queue?.pending.map(t=><form className={s.policy} key={t.id} onSubmit={e=>{
       e.preventDefault();
       if(t.scan?.passed&&t.sha256&&!t.mine)void submit({action:"approve",id:t.id,sha256:String(new FormData(e.currentTarget).get("digest")).trim().toLowerCase()});

@@ -1,3 +1,4 @@
+import { patch, patchPlan, schedule, filters as imageFilters, imageReport, closePatch } from "./image-security.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { FleetDevicePolicy, Prisma, PrismaClient, User } from "@prisma/client";
@@ -30,7 +31,7 @@ const reason = z
   .min(6)
   .max(240)
   .regex(/^[^\x00-\x1f]+$/);
-const request = z.discriminatedUnion("kind", [equipmentRule,remedy,
+const request = z.discriminatedUnion("kind", [equipmentRule,remedy,patch,
   z.strictObject({ kind: z.literal("baseline"), scope, revision, settings }),
   z.strictObject({
     kind: z.literal("align"),
@@ -298,6 +299,7 @@ async function sitePlan(tx: Tx, change: Extract<Change, { kind: "hold"|"align" }
   return { before: actual.data, after: { ...media(rule), version: change.version } };
 }
 async function plan(tx: Tx, change: Change, now: Date) {
+  if(change.kind==="patch")return patchPlan(tx,change,now);
   if(change.kind==="equipment")return policyPlan(tx,change);
   if(change.kind==="remedy")return remedyPlan(tx,change,now);
   if (change.kind !== "baseline") return sitePlan(tx, change, now);
@@ -374,6 +376,22 @@ export async function validAlignment(
 export function registerAdminCentre(app: FastifyInstance, db: PrismaClient, guard: Guard, cache?: InventoryCache) {
   const path = "/api/fleet/admin-centre",
     opts = { preHandler: guard };
+  app.get(path+"/images",opts,async(req,reply)=>{
+    const parsed=imageFilters.safeParse(req.query);
+    if(!parsed.success)return reply.badRequest("Check the container filters.");
+    return db.$transaction(tx=>imageReport(tx,parsed.data,Date.now()),{isolationLevel:"RepeatableRead",timeout:12000});
+  });
+  app.post(path+"/images/:id/cancel",opts,async(req,reply)=>{
+    const input=z.strictObject({note:reason}).safeParse(req.body);
+    const {id}=req.params as {id:string};
+    if(!input.success || !z.guid().safeParse(id).success)return reply.badRequest("Record a cancellation reason.");
+    return mutate(req,reply,async(tx,actor,now)=>{
+      const job=await tx.fleetPatch.findUnique({where:{id}});
+      if(!job)throw new Conflict("Patch not found.");
+      await closePatch(tx,job,"cancelled",now,actor.username,input.data.note);
+      return {state:"cancelled"};
+    });
+  });
   app.get(path+"/equipment",opts,async(req,reply)=>{
     const parsed=query.safeParse(req.query);
     if(!parsed.success)return reply.badRequest("Check the device filters.");
@@ -453,7 +471,7 @@ export function registerAdminCentre(app: FastifyInstance, db: PrismaClient, guar
     const { change, reason } = input.data;
     return mutate(req, reply, async (tx, actor, now) => {
       const target = change.kind === "baseline" || change.kind==="equipment" ? change.scope : change.site;
-      const openKey = change.kind + "/" + ("family" in change?change.family+"/":"")+target;
+      const openKey = change.kind==="patch" ? "patch/"+target+"/"+change.source : change.kind + "/" + ("family" in change?change.family+"/":"")+target;
       const old = await tx.fleetReview.findUnique({ where: { openKey } });
       if (old) {
         if (old.expires > now) throw new Conflict("A matching request is already awaiting review.");
@@ -502,7 +520,10 @@ export function registerAdminCentre(app: FastifyInstance, db: PrismaClient, guar
           throw new Conflict("Requester authority has changed.");
         const current = await plan(tx, change, now);
         if (!samePlan(before, current.before) || !samePlan(after, current.after)) throw new Conflict(unavailable);
-        if(change.kind==="equipment"){
+        if(change.kind==="patch"){
+          const scope=z.object({access:revision,profiles:z.array(z.string())}).parse(current.before);
+          await schedule(tx,id,change,scope);
+        }else if(change.kind==="equipment"){
           await saveRule(tx,change,actor);
         }else if (change.kind === "baseline") {
           const fields = {

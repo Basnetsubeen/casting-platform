@@ -3,6 +3,8 @@ import { request } from "node:http";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
 
+import { images, patchWindows } from "./fleet/image-report.js";
+
 const ids = z.enum(["radius", "snmp", "pms"]);
 const actions = z.enum(["start", "stop", "restart"]);
 const response = z.object({
@@ -137,6 +139,7 @@ const scan = z.object({
 });
 const imageId = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const reviewAction = z.discriminatedUnion("action",[
+  z.strictObject({action:z.literal("retire"),name:workloadName,image:imageId}),
   z.object({action:z.literal("rescan"),image:imageId}).strict(),
   z.object({action:z.literal("provision"),parent,vlan:zone.shape.vlan,address:z.string().max(18).regex(/^[0-9.]+\/[0-9]{1,2}$/)}).strict(),
   props.extend({action:z.literal("begin"),publisher:workloadName,signature:z.string().min(44).max(1368).regex(/^[a-zA-Z0-9+/]+={0,2}$/),vlan:zone.shape.vlan.nullable()}).strict(),
@@ -163,7 +166,11 @@ type ReviewActor = { id:string; name:string };
 type Review = (z.infer<typeof reviewAction> | {action:"list"} |
   ({action:"chunk"} & z.infer<typeof chunk>)) & {actor:ReviewActor};
 
-function review(input:Review) {
+export async function monitorImages() {
+  return images.parse(await review({action:"monitor"}));
+}
+
+function review(input:Review | {action:"monitor"}) {
   const payload = JSON.stringify(input);
   return new Promise<unknown>((resolve,reject)=>{
     const req=request({
@@ -182,7 +189,7 @@ function review(input:Review) {
         } catch(e){ reject(e); }
       });
     });
-    const timer=setTimeout(()=>req.destroy(Error("Import timeout")),90000);
+    const timer=setTimeout(()=>req.destroy(Error("Import timeout")),input.action==="monitor"?1200:90000);
     req.on("close",()=>clearTimeout(timer)).on("error",reject).end(payload);
   });
 }
@@ -198,7 +205,7 @@ export function registerReviews(app:FastifyInstance, send=review) {
       reply.header("cache-control","no-store");
       const actor={id:user.id,name:user.username};
       try {
-        if(req.method==="GET") return reviewList.parse(await send({actor,action:"list"}));
+        if(req.method==="GET") return {...reviewList.parse(await send({actor,action:"list"})),patches:patchWindows()};
         if(req.method==="PUT"){
           const part=chunk.safeParse(req.body);
           if(!part.success) return reply.badRequest("Invalid image part.");
@@ -207,7 +214,7 @@ export function registerReviews(app:FastifyInstance, send=review) {
         const parsed=reviewAction.safeParse(req.body);
         if(!parsed.success) return reply.badRequest("Check the image name, resource limits and network rules.");
         const cmd=parsed.data;
-        const ref=cmd.action==="rescan"?cmd.image:cmd.action==="begin"?cmd.name+"/"+cmd.publisher:cmd.action==="provision"?cmd.parent+"/"+cmd.vlan+"/"+cmd.address:cmd.id;
+        const ref=cmd.action==="retire"?cmd.name:cmd.action==="rescan"?cmd.image:cmd.action==="begin"?cmd.name+"/"+cmd.publisher:cmd.action==="provision"?cmd.parent+"/"+cmd.vlan+"/"+cmd.address:cmd.id;
         const target="images/"+cmd.action+"/"+ref+(cmd.action==="approve"?"/"+cmd.sha256:"");
         req.auditTarget=target;
         await app.users.addAudit({username:user.username,method:"CONTROL",route:req.routeOptions.url!,target,status:202});

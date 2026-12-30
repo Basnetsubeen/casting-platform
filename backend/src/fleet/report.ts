@@ -3,6 +3,7 @@ import { casting } from "./casting.js";
 import { usage } from "./trends.js";
 import { uptime } from "./uptime.js";
 import { hourly } from "./history.js";
+import { images } from "./image-report.js";
 import { journeyReport } from "./journeys.js";
 import { security } from "../alerts/security.js";
 import { directory } from "./directory.js";
@@ -74,6 +75,7 @@ export const report = z
     usage: usage.optional(),
     uptime: uptime.optional(),
     causes: causes.optional(),
+    images: images.nullable().optional(),
     journeys: journeyReport.optional(),
     history: hourly.optional(),
     signals: signals.optional(),

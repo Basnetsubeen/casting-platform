@@ -220,6 +220,23 @@ def handle(manager, req):
                     database=security.status(), monitored=monitor.overview(manager), pending=[
             {**{k:v for k,v in item.items() if k not in ("owner","signature")}, "mine":item["owner"] == uid}
             for item in records.values()])
+    if action == "retire":
+        # Under the manager lock. Archive only a blocked template, never an
+        # instance, image, volume or running service.
+        name, image = req["name"], req["image"]
+        template = manager.catalog().get(name)
+        check(template and template["profile"]["image"] == image, "Template changed. Refresh and review again")
+        check(image in monitor.blocked(manager), "Only blocked templates can be retired")
+        check(all(p["image"] != image for p in manager.profiles().values()),
+              "Move all profiles off this image first")
+        folder = store / "retired"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        source = store / "templates" / (name + ".json")
+        source.rename(folder / (name + "-" + secrets.token_hex(12) + ".json"))
+        manager.sync_dir(folder)
+        manager.sync_dir(source.parent)
+        manager.sync_dir(store)
+        return dict(name=name, image=image)
     if action == "rescan":
         return monitor.queue(manager, req["image"])
     if action == "provision":

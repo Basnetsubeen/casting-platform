@@ -1,3 +1,4 @@
+import {ImageSecurity} from "./ImageSecurity";
 import {MediaInsights} from "./MediaInsights";
 import {Equipment} from "./Equipment";
 import {SecondAdmin} from "./SecondAdmin";
@@ -87,7 +88,7 @@ const describe = (v: (Settings&{text?:string}) | null) => v?.text??(
       ? "Retired"
       : features(v) + (v.maxOverdue != null ? " · up to " + v.maxOverdue + "% overdue" : ""));
 const names: Record<string, string> = {
-  remedy:"Equipment action",equipment:"Equipment policy",baseline: "Device policy",
+  patch:"Container patch",remedy:"Equipment action",equipment:"Equipment policy",baseline: "Device policy",
   hold: "Suspend remote support",
   align: "Correct iPad defaults",
 };
@@ -352,7 +353,7 @@ export function AdminCentre({
         </div>
       </header>
       <nav className={s.tabs} aria-label="Admin centre">
-        {["Overview", "Compliance", "Device policies","Equipment","Media insights","Administrators", "Approvals"].map((t) => (
+        {["Overview", "Compliance", "Device policies","Equipment","Container security","Media insights","Administrators", "Approvals"].map((t) => (
           <button
             key={t}
             aria-pressed={t === tab}
@@ -371,6 +372,7 @@ export function AdminCentre({
       {!data && !error && <p>Reading Fleet reports…</p>}
       {data && (
         <>
+          {tab==="Container security"&&token&&<ImageSecurity token={token} revision={revision} ask={ask}/>}
           {tab==="Media insights"&&token&&<MediaInsights token={token} revision={revision}/>}
           {tab==="Equipment"&&token&&<Equipment token={token} places={places} revision={revision} ask={ask}/>}
           {tab==="Administrators"&&token&&<SecondAdmin token={token} revision={revision} reload={()=>reload(n=>n+1)}/>}

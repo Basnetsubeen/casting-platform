@@ -985,7 +985,41 @@ model GatewayEnrollment {
   claimed   DateTime?
 }
 
+model FleetImageSnapshot {
+  hotelId String @id
+  hotel FleetHotel @relation(fields:[hotelId], references:[id], onDelete:Cascade)
+  access Int
+  reported DateTime
+  total Int
+  clear Int
+  critical Int
+  high Int
+  unknown Int
+  blocked Int
+  validUntil DateTime
+  evidence Json
+}
+
+model FleetPatch {
+  id String @id
+  hotelId String
+  hotel FleetHotel @relation(fields:[hotelId], references:[id], onDelete:Cascade)
+  access Int
+  source String
+  replacement String
+  profiles String[]
+  starts DateTime
+  ends DateTime
+  slot String? @unique
+  state String
+  finished DateTime?
+  @@index([hotelId, state])
+  @@index([state, starts])
+}
+
 model FleetHotel {
+  imageSnapshot FleetImageSnapshot?
+  patches FleetPatch[]
   improvements FleetImprovement[]
   enrollment GatewayEnrollment?
   supportHeldAt DateTime?
