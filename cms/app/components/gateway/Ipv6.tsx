@@ -8,12 +8,12 @@ import { Panel, Pick, Table, Text } from "./kit";
 export default function Ipv6({ plan }: { plan: Plan }) {
   const { update, locked, state } = useGateway(), six = plan.ipv6;
   const nets = networksOf(plan).filter((n) => n.internet && !n.settings.off), ways = lines(plan).filter((l) => !l.pppoe);
-  if (!six) return <Panel title="IPv6"><div className="empty"><p>{ways.length ? "Devices use IPv4 only. With IPv6 as well, they reach the newer half of the internet directly, with the same sign-in, speed limits and blocks." : "IPv6 needs an internet line that doesn’t dial in with PPPoE."}</p>
+  if (!six) return <Panel title="IPv6"><div className="empty"><p>{!ways.length ? "IPv6 needs an internet line that doesn’t dial in with PPPoE." : !nets.length ? "IPv6 is for networks with internet, and none has it yet. Open a network above and turn it on." : "Devices use IPv4 only. With IPv6 as well, they reach services that have it directly, with the same sign-in, speed limits and blocks."}</p>
     <button type="button" className="btn" disabled={locked || !ways.length || !nets.length} onClick={() => update((d) => { for (const n of nets) setSix(d, n.id, true, ways[0].portId); })}>Turn on IPv6</button></div></Panel>;
 
   const now = state?.config.ipv6 ? state.six : undefined, missed = fourOnly(plan), fixed = six.static;
   const set = (change: (v: NonNullable<Plan["ipv6"]>) => void) => update((d) => change(d.ipv6!));
-  return <Panel title="IPv6" note="Each network gets real internet addresses. Nothing from the internet can reach a device through them."
+  return <Panel title="IPv6" note="Real internet addresses. Nothing outside can reach a device through them."
     action={<button type="button" className="btn btn-sm" disabled={locked} onClick={() => update((d) => { delete d.ipv6; })}>Turn off</button>}>
     {now && !now.line && !fixed && <p className="notice cx-pad">The provider hasn’t given this line IPv6. Ask whether it is part of the contract, with a block for the networks behind it (DHCPv6 prefix delegation). Until then everything uses IPv4.</p>}
     {missed.length > 0 && <p className="notice cx-pad">These policies block IPv4 addresses only: {missed.join(", ")}. If the same service has IPv6 addresses, add them to its list.</p>}

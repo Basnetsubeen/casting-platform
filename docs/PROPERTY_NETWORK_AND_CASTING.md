@@ -200,6 +200,22 @@ The page shows whether each router is connected and which routes were heard, use
 
 Limits: IPv4 only. OSPF keys are at most 16 characters and use MD5, which is what the standard and Debian 12's FRR offer. No OSPF stub areas, no routes over IPsec or WireGuard links, and a BGP router has to be on the same network. Tested with other FRR routers in `network-config-service/test/routing.sh`, not with another maker's.
 
+## IPv6
+
+**Network → Networks and VLANs → IPv6** gives networks real internet addresses beside their IPv4 ones.
+
+1. Ask the provider for IPv6 with a block for the networks behind the line (DHCPv6 prefix delegation). A /56 is enough for most hotels.
+2. Turn it on, choose the line and tick the networks. For a fixed block, enter the line's address, the provider's router and the block.
+3. Apply like any other change. The table shows the address each network has now.
+
+IPv6 never opens what IPv4 closes. Sign-in, plans, speed limits, policies, blocked countries, threat lists, inspection and holds apply to both. Nothing outside can start a connection to a device. Where a protection can't work on IPv6, it is refused at once and the device uses IPv4.
+
+- **Address lists** have a separate box for IPv6 addresses. The page names the policies that block only IPv4.
+- **While the line is down**, devices use IPv4 over the other lines.
+- **Rogue routers:** a device that announces itself as an IPv6 router is reported.
+
+Limits: one line gives IPv6, and not a PPPoE line. Devices need IPv4 as well, because names are looked up over IPv4. Networks with SSL inspection open websites over IPv4 only. No port forwarding, VPN, decoys or learned routes over IPv6. A spare device gets another block from the provider when it takes over. `network-config-service/test/ipv6.sh` tests it with a simulated provider, not a real one.
+
 ## Guest separation and QoS
 
 Give each guest port a different aligned IPv4 network from /16 to /27. Use the first usable address as its gateway. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.
@@ -210,11 +226,13 @@ Enable **Share a bandwidth budget** to set total signed-in download and upload l
 
 **Guest gateway → Wi-Fi keys and device access** turns a guest’s access code into their own Wi-Fi password. Phones, consoles and speakers join without a sign-in page. The password stops working at check-out. The device also answers which network a TV, an allowed device or an unknown one belongs on.
 
-1. On the access points, make a WPA2 Wi-Fi whose password is checked by a RADIUS server. Brands call it PPSK, IPSK or DPSK.
+1. On the access points, make a Wi-Fi whose password is checked by a RADIUS server. Brands call it PPSK, IPSK or DPSK.
 2. On the page, enter the same Wi-Fi name and a plan, then add each access point. The secret is shown once.
 3. **Latest answers** says why a device got in, or didn’t.
 
-Limits: WPA2 only. A phone nobody has seen before needs access points that pass on its first handshake. A device already on Wi-Fi stays until it next joins. Tested against FreeRADIUS tools, not with real access points.
+**WPA3** asks for the password before a device has shown anything, so the gateway has to know the device first. It does after the device joined once over WPA2, or when its MAC address was entered under **Devices that sign in with a name**. Use one Wi-Fi name, with WPA2 on 2.4 GHz and WPA3 on the faster bands, because phones show another address to each name. The access point must take WPA3 passwords from RADIUS, and not every brand does.
+
+Limits: a new phone can't start with WPA3. On WPA2 it needs access points that pass on its first handshake. A device already on Wi-Fi stays until it next joins. Tested against FreeRADIUS tools, not with real access points.
 
 ### Devices that sign in with a name (802.1X)
 

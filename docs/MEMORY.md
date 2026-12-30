@@ -156,8 +156,13 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Firewall counters go back to zero with each network change, so `policy-use.ts` adds them up. A policy is known there by what it matches, not by its name or place.
 - A loop of cables brings this device's own address answers back in. `hotel-guest-check` and `security-service` both leave out its own hardware addresses, or it would cut itself off.
 
+- Many devices ignore an ICMP refusal for TCP and wait. Refuse IPv6 with a TCP reset first (`REFUSE_SIX`), so they go back to IPv4 at once.
+- A counter in an nftables `inet` table counts both families, but `ip saddr` in the same rule matches IPv4 only. Name the family with `meta nfproto`.
+- GitHub's kernel has no simulated Wi-Fi radios. `portal-service/test/wpa3.sh` runs as the first program of a small virtual machine.
+
 ## Change log
 
+- 2026-12-30: Added IPv6 and WPA3 for device passwords (`ipv6-wpa3`).
 - 2026-12-26: Added networks missing on switches and the capacity forecast.
 - 2026-12-26: Added the search for a guest's own router, rooms ready for guests and firewall advice.
 - 2026-12-26: Added the pretend guest, restart by socket power and TVs off after check-out.

@@ -175,13 +175,15 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] [Joined network ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp) (`lag-igmp`)
 - [ ] Try LACP with a real switch, and multicast with real TVs and a switch that uses IGMP snooping
 - [ ] Passpoint sign-in
-- [ ] WPA3 for room passwords, and a certificate for each device (EAP-TLS)
+- [x] WPA3 for room passwords (`ipv6-wpa3`)
+- [ ] A certificate for each device (EAP-TLS)
+- [ ] Try WPA3 room passwords on a real access point, and IPv6 with a real provider
 - [ ] Try 802.1X on a real access point and switch, OSPF and BGP with another maker's router, and the till link with a real till
 - [x] [A spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device) (`paired-devices`)
 - [ ] Try the spare device on two real devices with a real switch, internet line and TVs. Pull each cable and the power
 - [ ] Try sound languages with a real headend, and on real Samsung and Android TVs
 - [ ] Subtitles in Live TV
-- [ ] IPv6
+- [x] [IPv6](PROPERTY_NETWORK_AND_CASTING.md#ipv6) (`ipv6-wpa3`)
 - [x] Own signatures and learned device behaviour (`pro-platform`)
 - [ ] A sandbox for unknown files
 - [ ] Secure Boot on certified hardware
