@@ -98,12 +98,12 @@ ok "a packet that claims to come from the hotel is stopped" "$(ip netns exec gw 
 ok "a piece of the hotel's network is refused" "$(ip -n gw route show | grep -cE '^10\.10\.40\.[0-9]+/25|^172\.17')" 0
 ok "the way to the internet stays" "$(ip -n gw route show default | sort -u | grep -v '^default via 198.51.100.1 dev port1 *$' | wc -l | tr -d ' ')" 0
 ok "the cloud hears about the staff network and no other" "$(ip -n cloud route show proto bgp | awk '{print $1}' | sort -u | tr '\n' ' ')" "10.10.40.0/24 "
-ip -n net link set n2 down; T=$SECONDS
+ip -n net link set n2 down; T=$SECONDS # this takes the route behind it away too
 for _ in $(seq 120); do [ "$(via)" = "dev ipsec2 proto ospf" ] && break; sleep .5; done; echo "The other link took over after $((SECONDS - T)) seconds"
 ok "when the cloud's link dies, the head office's takes over" "$(via)" "dev ipsec2 proto ospf"
 ok "and staff still reach the network" "$(get staff 172.20.0.1)" "office 10.10.40.10 True"
-ip -n net link set n2 up; for _ in $(seq 160); do [ "$(via)" = "dev ipsec1 proto bgp" ] && break; sleep .5; done
-ok "the first link is used again when it is back" "$(via)" "dev ipsec1 proto bgp"
+ip -n net link set n2 up; ip -n net route add 203.0.113.9 via 203.0.113.2; T=$SECONDS; for _ in $(seq 160); do [ "$(via)" = "dev ipsec1 proto bgp" ] && break; sleep .5; done
+echo "It was back after $((SECONDS - T)) seconds"; ok "the first link is used again when it is back" "$(via)" "dev ipsec1 proto bgp"
 touch /end; sleep 3
-[ $FAILED = 0 ] && echo ALL-PASS || { tail -30 /gw.log; cat /gw.load /cloud.load /start.gw; tail -8 /cloud.log; ip -n gw route; cat /gw.vpn /cloud.vpn; }
+[ $FAILED = 0 ] && echo ALL-PASS || { tail -60 /gw.log; cat /gw.load /cloud.load /start.gw; tail -8 /cloud.log; ip -n gw route; cat /gw.vpn /cloud.vpn; }
 exit $FAILED
