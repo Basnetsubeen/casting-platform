@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
 import { occupied } from "./guest-services/occupied.js";
+import { languageOf } from "./guest-services/language.js";
 import { isOpen } from "./guest-services/orders.js";
 import { TILE_TYPES } from "./tv/schema.js";
 import type { PublicAnnouncement } from "./tv/store.js";
@@ -51,7 +52,7 @@ export function aimedAt(c: Campaign, { roomNumber, guest, groups }: Viewer, now:
   if (!guest || !occupied(guest)) return false;
   switch (c.audience) {
     case "group": return groups.some((g) => values.includes(g.id) && g.stays.includes(guest.stayId));
-    case "language": return values.includes((guest.guestLanguage ?? "").trim().toLowerCase().split(/[-_]/)[0]);
+    case "language": return values.includes(languageOf(guest.guestLanguage) ?? "");
     case "vip": return !!guest.guestVip?.trim();
     // Today or tomorrow, by the hotel's clock.
     case "leaving": return !!guest.guestDeparture && guest.guestDeparture < new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);

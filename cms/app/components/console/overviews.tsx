@@ -96,7 +96,7 @@ export function TvOverview({ token }: P) {
   </>;
 }
 
-type Room = { roomNumber: string; tablet: { lastSeen: string | null } | null; requests: { id: string; title: string; createdAt: string }[] };
+type Room = { roomNumber: string; tablet: { lastSeen: string | null } | null; requests: { id: string; title: string; note?: string | null; createdAt: string }[] };
 const ROOMS: View[] = [
   { id: "occupied", label: "Rooms occupied", lines: [["Occupied", "occupied"]] },
   { id: "requests", label: "Open requests", lines: [["Waiting for staff", "requests"]] },
@@ -118,7 +118,7 @@ export function RoomsOverview({ token }: P) {
     </div>
     {system && <TrendPanel title="Rooms over time" views={ROOMS} />}
     {guests && <Panel title="Guest requests"><Table head={["Room", "Request", "Asked"]} empty={rooms === null ? "Can’t be read right now." : rooms ? "No requests waiting." : "Loading…"}>
-      {open.slice(0, 10).map((q) => <tr key={q.id} style={still}><td><strong>{q.room}</strong></td><td>{q.title}</td><td>{new Date(q.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td></tr>)}</Table></Panel>}
+      {open.slice(0, 10).map((q) => <tr key={q.id} style={still}><td><strong>{q.room}</strong></td><td>{q.title}{q.note && <blockquote style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{q.note}</blockquote>}</td><td>{new Date(q.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td></tr>)}</Table></Panel>}
     {see && <Trouble devices={devices.filter((d) => d.roomNumber)} loaded={loaded} error={error} more="/rooms/devices?status=attention" />}
   </>;
 }

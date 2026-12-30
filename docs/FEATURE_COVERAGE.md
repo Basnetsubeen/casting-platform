@@ -19,7 +19,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Emergency message on every screen | Have, with sound, on room TVs, lobby screens and iPads. A Chromecast keeps playing on its own input |
 | Wake-up calls, requests, survey, weather, flights | Have |
 | Lobby screens | Have |
-| Messages in the guest's language | Partly. Offers can be aimed at a language. The TV menus are not translated |
+| Messages in the guest's language | Have, new. [Nine languages on the TV](GUEST_SERVICES.md#the-tv-in-the-guests-language). The hotel's own texts, and the iPad app, are not translated |
 | Bill on the TV and express check-out | Have, new. [FIAS and Oracle Hospitality](GUEST_SERVICES.md#the-bill-and-check-out-on-the-tv). Not tried with a real hotel's property system |
 | Good-night message set by housekeeping | Have, new. [Sent by itself](GUEST_SERVICES.md#questions-and-automatic-messages) each evening, the day before leaving or on the last day |
 | Picture albums for a group | Have, new. [Only that group's TVs show them](GUEST_SERVICES.md#photos-for-a-group), until check-out |

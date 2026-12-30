@@ -114,3 +114,6 @@
 .earlier__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; font: 400 16px/1.4 "DM Sans", system-ui, sans-serif; }
 .earlier__top button { min-height: 44px; padding: 0 18px; border: 1px solid #fff6; border-radius: 22px; background: none; color: inherit; font: inherit; }
 .earlier p { margin: 0; padding: 16px; }
+.air-languages { width: 34em; z-index: 30; }
+.air-languages div { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4em; margin-top: .6em; }
+.air-languages button[aria-pressed=true] { box-shadow: inset 0 0 0 2px #cdc3ff; }

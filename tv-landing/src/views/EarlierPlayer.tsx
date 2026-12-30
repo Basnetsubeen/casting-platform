@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { IptvProgramme } from "../types/tvHome";
 import { openEarlier } from "../utils/earlier";
@@ -32,7 +33,7 @@ export function VideoPlayer({ id, title, from, kind, open, onClose, onPlace, tou
       hls?.destroy(); hls = null;
       // Once by itself, with a new ticket and from the same place.
       if (!second && !error) { second = true; void load(); return; }
-      setProblem(error?.message || `This ${kind} can’t be played right now.`);
+      setProblem(error?.message || (kind === "film" ? "This film can’t be played right now." : "This programme can’t be played right now."));
     };
     const load = async () => {
       try {
@@ -98,16 +99,16 @@ export function VideoPlayer({ id, title, from, kind, open, onClose, onPlace, tou
   }, [touch]);
 
   const bar = !touch && (banner || state !== "playing" || !!problem);
-  return <div className="earlier" data-touch={touch || undefined} role="dialog" aria-label={(kind === "film" ? "Film, " : "Earlier programme, ") + title}>
+  return <div className="earlier" data-touch={touch || undefined} role="dialog" aria-label={kind === "film" ? t("Film, {title}", { title }) : t("Earlier programme, {title}", { title })}>
     <video ref={video} controls={touch} playsInline />
-    {touch && <div className="earlier__top"><strong>{title}</strong><button type="button" onClick={onClose}>Close</button></div>}
-    {touch && problem && <p role="alert">{problem}</p>}
+    {touch && <div className="earlier__top"><strong>{title}</strong><button type="button" onClick={onClose}>{t("Close")}</button></div>}
+    {touch && problem && <p role="alert">{t(problem)}</p>}
     {bar && <div className="earlier__bar" role="status">
       <strong>{title}</strong>
-      {problem ? <span>{problem} Press OK to try again, or Back to leave.</span> : state === "opening" ? <span>Opening…</span> : state === "ended" ? <span>That was the end. Press Back to return{kind === "film" ? "" : " to the guide"}.</span> : <>
-        <progress value={at.now} max={at.end || 1} aria-label="Position" />
-        <span>{state === "paused" ? "Paused, " : ""}{time(at.now)} of {time(at.end)}{from ? ", " + from : ""}</span>
-        <small>{state === "paused" ? "OK to play" : "OK to pause"}. Left and right skip 30 seconds, up and down skip 5 minutes.</small></>}
+      {problem ? <span>{t(problem)} {t("Press OK to try again, or Back to leave.")}</span> : state === "opening" ? <span>{t("Opening…")}</span> : state === "ended" ? <span>{t("That was the end. Press Back to return.")}</span> : <>
+        <progress value={at.now} max={at.end || 1} aria-label={t("Position")} />
+        <span>{state === "paused" ? t("Paused") + ", " : ""}{t("{now} of {end}", { now: time(at.now), end: time(at.end) })}{from ? ", " + from : ""}</span>
+        <small>{state === "paused" ? t("OK to play. Left and right skip 30 seconds, up and down skip 5 minutes.") : t("OK to pause. Left and right skip 30 seconds, up and down skip 5 minutes.")}</small></>}
     </div>}
   </div>;
 }

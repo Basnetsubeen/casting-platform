@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films"] as const;
+export const TV_LANGUAGES = ["en", "de", "fr", "es", "it", "pt", "zh", "ja", "ko"] as const;
 export const FONTS = ["classic", "modern", "rounded"] as const;
 export const TILE_STYLES = ["rounded", "square", "pill"] as const;
 export type TileType = (typeof TILE_TYPES)[number];
@@ -52,6 +53,8 @@ export const classJson = z
     showWeather: z.boolean(),
     showAnnouncements: z.boolean(),
     liveTv: z.enum(["lg-native", "appliance-hls", "off"]).default("off"),
+    /** What the TV speaks until a guest or their booking says otherwise. The words are in tv-landing/src/i18n. */
+    language: z.enum(TV_LANGUAGES).optional(),
     tiles: z.array(tileSchema).max(12),
   })
   .refine((c) => new Set(c.tiles.map((t) => t.id)).size === c.tiles.length, { message: "Tile ids must be unique", path: ["tiles"] });

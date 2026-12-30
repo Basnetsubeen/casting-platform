@@ -1,3 +1,4 @@
+import { setGuest, setHotel, setPreview, t, useLanguage } from "./i18n";
 import { useEffect, useState, type ReactElement } from "react";
 import type { GuestExperience } from "./types/guest";
 import type { LandingPageData } from "./types/landing";
@@ -47,14 +48,22 @@ function getSearchParams() {
 }
 
 export function App() {
-  if (entryFor(window.location.search).phoneViewport || getSearchParams().get("preview") === "1") return <Screen />;
+  if (entryFor(window.location.search).phoneViewport || getSearchParams().get("preview") === "1") return <PreviewScreen />;
   return <EnrolledScreen />;
+}
+
+function PreviewScreen() {
+  useLanguage();
+  return <Screen />;
 }
 
 // Remount all guest content only on a confirmed change of stay or TV binding.
 // The shared room poll stays subscribed, including while the child remounts.
 function EnrolledScreen() {
-  const { generation } = useRoomState();
+  const { generation, state, paired } = useRoomState(), stay = state?.stay ?? null, booked = state?.language;
+  useLanguage();
+  const known = !paired || !!state;
+  useEffect(() => { if (known) setGuest(stay, booked); }, [known, stay, booked]);
   return <Screen key={generation} />;
 }
 
@@ -124,6 +133,7 @@ function Screen() {
     return () => window.removeEventListener("message", onMessage);
   }, [preview, castPreview]);
   const home = preview ? previewHome : live.data;
+  useEffect(() => { if (home) (preview ? setPreview : setHotel)(home.language); }, [preview, home]);
 
   const landingPageData = castPreview ? castDraft ?? landing.data : landing.data;
   const guestExperience = guest.failing ? null : guest.data;
@@ -162,7 +172,7 @@ function Screen() {
   }
 
   if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv" || view === "guest-services" || view === "films") {
-    if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading…" />);
+    if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label={t("Loading…")} />);
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
     if (!tile) return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
@@ -178,11 +188,11 @@ function Screen() {
   }
 
   if (view === "tv") {
-    if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label="Loading guest experience…" />);
+    if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label={t("Loading guest experience…")} />);
     return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
   }
 
-  if (!landingPageData) return <ConnectingScreen connecting={connecting} label="Loading guest experience…" />;
+  if (!landingPageData) return <ConnectingScreen connecting={connecting} label={t("Loading guest experience…")} />;
 
   // No placeholder code: a QR with a made-up code would send guests to a pairing that can't work.
   const code = pairing.data?.pairingCode && /^\d{4}$/.test(pairing.data.pairingCode)
@@ -210,7 +220,7 @@ function ConnectingScreen({ connecting, label }: { connecting: boolean; label: s
   return (
     <div className="loading-screen" role="status">
       <div style={{ textAlign: "center", maxWidth: 440, padding: 20 }}>
-        <p>{connecting ? "Connecting to the hotel system…" : label}</p>
+        <p>{connecting ? t("Connecting to the hotel system…") : label}</p>
         {connecting && import.meta.env.DEV && (
           <p style={{ fontSize: "0.85rem", marginTop: 16, opacity: 0.7 }}>Dev: is the API running at {API_BASE}?</p>
         )}

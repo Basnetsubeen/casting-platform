@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { PublicPlaylist } from "../types/tvHome";
 import { mediaUrl, stopMedia } from "../utils/mediaUrl";
@@ -61,7 +62,7 @@ export function MusicView(p: TileViewProps) {
 
   return (
     <TileFrame {...p}>
-      {lists.length === 0 ? <p className="tv-sub-empty">No music to show yet.</p> : (
+      {lists.length === 0 ? <p className="tv-sub-empty">{t("No music to show yet.")}</p> : (
         <div className="tv-music" ref={box}>
           <ul className="tv-sub-list" aria-label={p.tile.label}>
             {lists.map((l, i) => (
@@ -76,9 +77,9 @@ export function MusicView(p: TileViewProps) {
           <div className="tv-music-player" hidden={!track}>
             {track && (
               <>
-                <p className="tv-sub-meta">Now playing</p>
+                <p className="tv-sub-meta">{t("Now playing")}</p>
                 <p className="tv-music-title">{track.title}</p>
-                <button type="button" className="tv-music-shuffle" data-i={lists.length} tabIndex={focus === lists.length ? 0 : -1} aria-pressed={shuffle} onClick={() => { setFocus(lists.length); enter(lists.length); }}>Shuffle</button>
+                <button type="button" className="tv-music-shuffle" data-i={lists.length} tabIndex={focus === lists.length ? 0 : -1} aria-pressed={shuffle} onClick={() => { setFocus(lists.length); enter(lists.length); }}>{t("Shuffle")}</button>
               </>
             )}
             <audio ref={audio} src={track ? mediaUrl(track.url) : undefined} preload="metadata" autoPlay onEnded={() => step(1)} />

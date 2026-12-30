@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { PublicPlaylist } from "../types/tvHome";
 import { isBack, mediaUrl, stopMedia } from "../utils/mediaUrl";
@@ -62,7 +63,7 @@ export function VideosView(p: TileViewProps) {
 
   return (
     <TileFrame {...p}>
-      {lists.length === 0 ? <p className="tv-sub-empty">No videos to show yet.</p> : (
+      {lists.length === 0 ? <p className="tv-sub-empty">{t("No videos to show yet.")}</p> : (
         <div className="tv-media-rows" ref={grid}>
           {lists.map((l, r) => (
             <section key={l.id} className="tv-media-row" aria-label={l.name}>

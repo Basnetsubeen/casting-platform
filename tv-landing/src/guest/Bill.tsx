@@ -1,3 +1,4 @@
+import { t, tag } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { roomFetch } from "./roomTv";
 
@@ -22,8 +23,8 @@ export function Bill({ asking, setAsking, leaving, onClose, refresh }: { asking:
   // The Close button the guest was on goes away when the bill arrives.
   const box = useRef<HTMLElement>(null);
   useEffect(() => { if (box.current && !box.current.contains(document.activeElement)) box.current.querySelector<HTMLElement>("[data-row]")?.focus(); }, [bill, error]);
-  const money = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: bill!.currency }).format(cents / 100);
-  const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const money = (cents: number) => new Intl.NumberFormat(tag() ?? "en-US", { style: "currency", currency: bill!.currency }).format(cents / 100);
+  const day = (d: string) => new Date(d + "T12:00:00").toLocaleDateString(tag() ?? "en-US", { month: "short", day: "numeric" });
   async function leave() {
     if (busy) return;
     setBusy(true);
@@ -36,34 +37,34 @@ export function Bill({ asking, setAsking, leaving, onClose, refresh }: { asking:
     setAsking(false);
     setBusy(false);
   }
-  const close = <button type="button" className="gs-button" data-row="bill-end" onClick={onClose}>Close</button>;
-  if (error) return <section ref={box} className="gs-section" aria-label="Your bill"><h2 className="gs-heading">Your bill</h2><p className="gs-copy" role="alert">{error}</p><div className="gs-row">{close}</div></section>;
-  if (!bill) return <section className="gs-section" aria-label="Your bill"><h2 className="gs-heading">Your bill</h2><p className="gs-copy" role="status">Asking the hotel for your bill…</p><div className="gs-row">{close}</div></section>;
+  const close = <button type="button" className="gs-button" data-row="bill-end" onClick={onClose}>{t("Close")}</button>;
+  if (error) return <section ref={box} className="gs-section" aria-label={t("Your bill")}><h2 className="gs-heading">{t("Your bill")}</h2><p className="gs-copy" role="alert">{t(error)}</p><div className="gs-row">{close}</div></section>;
+  if (!bill) return <section className="gs-section" aria-label={t("Your bill")}><h2 className="gs-heading">{t("Your bill")}</h2><p className="gs-copy" role="status">{t("Asking the hotel for your bill…")}</p><div className="gs-row">{close}</div></section>;
   if (asking) return (
     <div className="gs-confirm">
-      <p className="gs-confirm__title">Check out of this room now?</p>
-      <p className="gs-copy">Your bill of {money(bill.balanceCents)} will be closed. The TV, casting and room Wi-Fi stop working for you.</p>
+      <p className="gs-confirm__title">{t("Check out of this room now?")}</p>
+      <p className="gs-copy">{t("Your bill of {money} will be closed. The TV, casting and room Wi-Fi stop working for you.", { money: money(bill.balanceCents) })}</p>
       <div className="gs-row">
-        <button type="button" className="gs-button" data-row="leave" disabled={busy} onClick={() => void leave()}>{busy ? "Checking out…" : "Yes, check out"}</button>
-        <button type="button" className="gs-button" data-row="leave" data-autofocus disabled={busy} onClick={() => setAsking(false)}>Back</button>
+        <button type="button" className="gs-button" data-row="leave" disabled={busy} onClick={() => void leave()}>{busy ? t("Checking out…") : t("Yes, check out")}</button>
+        <button type="button" className="gs-button" data-row="leave" data-autofocus disabled={busy} onClick={() => setAsking(false)}>{t("Back")}</button>
       </div>
     </div>
   );
   const said = leaving ?? answer;
   return (
-    <section ref={box} className="gs-section" aria-label="Your bill">
-      <h2 className="gs-heading">Your bill</h2>
-      {said && <p className="gs-copy" role="status">{said}</p>}
-      {!bill.items.length && <p className="gs-copy">Nothing is on your bill.</p>}
+    <section ref={box} className="gs-section" aria-label={t("Your bill")}>
+      <h2 className="gs-heading">{t("Your bill")}</h2>
+      {said && <p className="gs-copy" role="status">{t(said)}</p>}
+      {!bill.items.length && <p className="gs-copy">{t("Nothing is on your bill.")}</p>}
       {/* Every line takes the focus, so the remote can scroll a long bill. */}
       <ul className="gs-bill">{bill.items.map((i, n) => (
         <li key={n} tabIndex={0} data-row={"line" + n}><span className="gs-time">{i.day ? day(i.day) : ""}</span><span>{i.text}</span><span className="gs-amount">{money(i.amountCents)}</span></li>
       ))}</ul>
-      <p className="gs-bill__total"><span>To pay</span><span>{money(bill.balanceCents)}</span></p>
-      {bill.more && <p className="gs-note">Older lines aren’t listed here. The total includes them.</p>}
-      {bill.why && !leaving && <p className="gs-note">{bill.why}</p>}
+      <p className="gs-bill__total"><span>{t("To pay")}</span><span>{money(bill.balanceCents)}</span></p>
+      {bill.more && <p className="gs-note">{t("Older lines aren’t listed here. The total includes them.")}</p>}
+      {bill.why && !leaving && <p className="gs-note">{t(bill.why)}</p>}
       <div className="gs-row">
-        {bill.canCheckOut && !leaving && <button type="button" className="gs-button" data-row="bill-end" onClick={() => { setAnswer(null); setAsking(true); }}>Check out</button>}
+        {bill.canCheckOut && !leaving && <button type="button" className="gs-button" data-row="bill-end" onClick={() => { setAnswer(null); setAsking(true); }}>{t("Check out")}</button>}
         {close}
       </div>
     </section>

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 // Samsung / Android TV: the appliance repackages multicast into HLS; this plays it in a full-screen <video>.
 import { getToken } from "../guest/roomTv";
 import { mediaProgress } from "../utils/mediaProgress";
@@ -214,7 +215,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
               notice = document.createElement("div");
               notice.className = "iptv-reconnecting";
               notice.setAttribute("role", "status");
-              notice.textContent = "Reconnecting to live TV…";
+              notice.textContent = t("Reconnecting to live TV…");
               (opts.mount ?? document.body).appendChild(notice);
             }
             const delay = Math.min(15000, 1000 * 2 ** Math.min(retries++, 4));

@@ -119,6 +119,8 @@ describe("GuestServicesView", () => {
     (await screen.findByRole("button", { name: "Extra towels" })).focus();
     const hourDial = screen.getByRole("spinbutton", { name: "Hour" });
     await press("ArrowDown");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Write to reception" }));
+    await press("ArrowDown");
     expect(document.activeElement).toBe(hourDial);
     await press("ArrowDown");
     expect(document.activeElement).toBe(screen.getByRole("slider", { name: "How was your room?" }));
@@ -127,7 +129,7 @@ describe("GuestServicesView", () => {
     await press("Enter"); await press("ArrowUp"); await press("Enter");
     expect(hourDial.getAttribute("aria-valuenow")).toBe("8");
     await press("ArrowUp");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Extra towels" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Write to reception" }));
     expect(hourDial.getAttribute("aria-valuenow")).toBe("8");
   });
 
@@ -139,7 +141,7 @@ describe("GuestServicesView", () => {
     await press("Escape");
     await press("ArrowUp");
     expect(hourDial.getAttribute("aria-valuenow")).toBe("7");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Extra towels" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Write to reception" }));
   });
 
   it("pickers start at the current call's time", async () => {

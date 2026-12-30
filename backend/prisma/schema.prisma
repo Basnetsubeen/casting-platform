@@ -823,6 +823,8 @@ model RoomRequest {
   createdAt DateTime @default(now())
   doneAt    DateTime?
   source    String   @default("ipad")
+  /// What the guest wrote on the TV. Never logged or put in an alert.
+  note      String?
 
   @@index([roomId, createdAt])
 }

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { IptvChannel, IptvProgramme } from "../types/tvHome";
 import { whenShown } from "../utils/earlier";
@@ -39,25 +40,25 @@ export function ProgrammeSchedule({ channel, programmes, earlier = [], onEarlier
   const minutes = Math.ceil((Date.parse(current.endsAt) - (kept ? Date.parse(current.startsAt) : Math.max(now, Date.parse(current.startsAt)))) / 60000);
   return (
     <div className="schedule-shade" onClick={onClose}>
-      <div ref={root} className="schedule" role="dialog" aria-modal="true" aria-label="Programme schedule"
+      <div ref={root} className="schedule" role="dialog" aria-modal="true" aria-label={t("Programme schedule")}
         onClick={e => e.stopPropagation()}>
         <section>
           <small>CH {channel.number}　/　{channel.name}</small>
           <h2>{current.title}</h2>
-          <time>{formatTime(current.startsAt)} – {formatTime(current.endsAt)} · {minutes} min{!kept && Date.parse(current.startsAt) <= now && " left"}</time>
-          <p>{current.description || (channel.kind === "RADIO" ? "Live radio" : "Live television")}</p>
+          <time>{formatTime(current.startsAt)} – {formatTime(current.endsAt)} · {!kept && Date.parse(current.startsAt) <= now ? t("{n} min left", { n: minutes }) : t("{n} min", { n: minutes })}</time>
+          <p>{current.description || (channel.kind === "RADIO" ? t("Live radio") : t("Live television"))}</p>
           <footer role="status">{reminder
-            ? <>Reminder set · {formatTime(reminder.startsAt)}<strong>{reminder.title}</strong></>
-            : past.length ? "Go up for earlier programmes, or select a later one for a reminder." : "Select a later programme for a reminder while you’re in Live TV."}</footer>
+            ? <>{t("Reminder set for {time}", { time: formatTime(reminder.startsAt) })}<strong>{reminder.title}</strong></>
+            : past.length ? t("Go up for earlier programmes, or select a later one for a reminder.") : t("Select a later programme for a reminder while you’re in Live TV.")}</footer>
         </section>
         <div>
-          <header>Schedule <button onClick={onClose}>‹ Back</button></header>
+          <header>{t("Schedule")} <button onClick={onClose}>‹ {t("Back")}</button></header>
           <ol>
             {past.map(item => <li key={"kept" + item.startsAt}>
               <button aria-current={item === kept} onFocus={() => select("kept" + item.startsAt)} onClick={() => onEarlier?.(item)}>
                 <time>{whenShown(item.startsAt, now)}</time>
                 <strong>{item.title}</strong>
-                <span>{Date.parse(item.endsAt) > now ? "From the start" : "Watch"}</span>
+                <span>{Date.parse(item.endsAt) > now ? t("From the start") : t("Watch")}</span>
               </button>
             </li>)}
             {programmes.map(item => {
@@ -66,14 +67,14 @@ export function ProgrammeSchedule({ channel, programmes, earlier = [], onEarlier
               return <li key={item.startsAt}>
                 <button data-saved={saved} aria-current={item === current} onFocus={() => select(item.startsAt)}
                   onClick={() => onPick(item)}>
-                  <time>{live ? "Now" : formatTime(item.startsAt)}</time>
+                  <time>{live ? t("Now") : formatTime(item.startsAt)}</time>
                   <strong>{item.title}</strong>
-                  <span>{live ? channel.kind === "RADIO" ? "Listen" : "Watch" : saved ? "Cancel" : reminder ? "Replace" : "Remind me"}</span>
+                  <span>{live ? channel.kind === "RADIO" ? t("Listen") : t("Watch") : saved ? t("Cancel") : reminder ? t("Replace") : t("Remind me")}</span>
                 </button>
               </li>;
             })}
           </ol>
-          <footer>↑ ↓ Browse　 OK Select　 Back Close</footer>
+          <footer>↑ ↓ {t("Browse")}　 OK {t("Select")}　 {t("Back")} {t("Close")}</footer>
         </div>
       </div>
     </div>

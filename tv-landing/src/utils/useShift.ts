@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useState } from "react";
 import type { Shift, Tuner } from "../tuner/types";
 
@@ -20,5 +21,5 @@ export function useShift(tuner: Tuner | undefined, playing: boolean): [Shift | n
 
 export const behindText = (s: Shift) => {
   const at = Math.floor(s.behind / 60) + ":" + String(s.behind % 60).padStart(2, "0");
-  return (s.paused ? "Paused" : s.behind ? "" : "Live") + (s.behind ? (s.paused ? ", " : "") + at + " behind live" : "");
+  return (s.paused ? t("Paused") : s.behind ? "" : t("Live")) + (s.behind ? (s.paused ? ", " : "") + t("{time} behind live", { time: at }) : "");
 };

@@ -3,17 +3,19 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import MessageDialog from "./guest/MessageDialog";
 
 type Room = {
   roomNumber: string;
   tablet: { lastSeen: string | null; codeUntil: string | null; privacy: boolean; wakeAt: string | null } | null;
   tvs: { id: string; label: string; pairedAt: string | null; lastSeen: string | null; pending: boolean; speedMbps?: number | null; speedAt?: string | null }[];
-  requests: { id: string; title: string; createdAt: string }[];
+  requests: { id: string; title: string; note?: string | null; createdAt: string }[];
 };
 
 export default function RoomTablets({ token }: { token: string }) {
   const { can } = useCmsAuth();
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [answer, setAnswer] = useState<string | null>(null);
   const [code, setCode] = useState<{ room: string; code: string; codeUntil: string }>();
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -120,7 +122,7 @@ export default function RoomTablets({ token }: { token: string }) {
           <td>{tvs.map(tv => <p key={tv.id}><strong>{tv.label}</strong>, {tv.pending ? "Waiting for code" : tv.lastSeen ? "Last seen " + new Date(tv.lastSeen).toLocaleString() : "Not seen yet"}{tv.speedAt && `. ${tv.speedMbps} Mbps on ${new Date(tv.speedAt).toLocaleDateString()}${tv.speedMbps! < 10 ? ", too slow for smooth TV" : ""}`}
             {can("tablets.manage") && <>{" "}<button className="btn btn-sm" disabled={locked} onClick={() => removeTv(tv.id, tv.label)}>Remove</button></>}</p>)}
             {can("tablets.manage") && <button className="btn btn-sm" disabled={locked} onClick={() => pairTv(roomNumber)}>Pair a TV</button>}</td>
-          <td>{requests.map(r => <p key={r.id}>{r.title}, {new Date(r.createdAt).toLocaleTimeString()} <button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "complete", r.id)}>Complete</button></p>)}</td>
+          <td>{requests.map(r => <div key={r.id} style={{ marginBottom: 8 }}>{r.title}, {new Date(r.createdAt).toLocaleTimeString()}{r.note && <blockquote style={{ margin: "4px 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{r.note}</blockquote>} {r.note && <button className="btn btn-sm" onClick={() => setAnswer(roomNumber)}>Answer</button>} <button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "complete", r.id)}>Complete</button></div>)}</td>
           {can("tablets.manage") && <td><div className="cx-buttons"><button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "code")}>Get setup code</button>
             {(tablet?.lastSeen || tablet?.codeUntil) && <button className="btn btn-sm" disabled={locked} onClick={() => send(roomNumber, "revoke")}>Revoke</button>}</div></td>}
         </tr>)}</tbody>
@@ -128,5 +130,6 @@ export default function RoomTablets({ token }: { token: string }) {
     {lastSync && rooms.length > 0 && !visible.length && <p className="cx-pad">No rooms match this filter.</p>}
     {!lastSync && !stale && <p className="cx-pad">Loading rooms…</p>}
     {lastSync && !rooms.length && <p className="cx-pad">Add an active room under Guests and rooms to begin.</p>}
+    {answer && <MessageDialog heading={`Answer room ${answer}`} onClose={() => setAnswer(null)} onSend={async (title, body) => { await api(token, `/api/ops/rooms/${encodeURIComponent(answer)}/messages`, { method: "POST", body: JSON.stringify({ title, body }) }); }} />}
   </section>;
 }

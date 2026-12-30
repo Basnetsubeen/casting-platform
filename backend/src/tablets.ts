@@ -45,7 +45,7 @@ const label = z.string().trim().max(60).regex(/^[A-Za-z0-9 ,.()_-]*$/);
 const claim = z.object({ key: z.string().min(1).max(64), serial, model: label.optional(), system: label.optional() }).strict();
 const noSetup = { serial: null, setupUntil: null, model: null, system: null };
 const cookie = (token: string) => "hotelTablet=" + token + "; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000";
-const fields = { id: true, title: true, createdAt: true, doneAt: true };
+const fields = { id: true, title: true, note: true, createdAt: true, doneAt: true };
 const tokenFor = (req: FastifyRequest) => {
   const value = req.headers.cookie?.match(/(?:^|; *)hotelTablet=([a-f0-9]{64})(?:;|$)/)?.[1];
   return value ? hash(value) : "invalid";

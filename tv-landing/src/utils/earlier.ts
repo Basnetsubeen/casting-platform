@@ -1,3 +1,4 @@
+import { tag } from "../i18n";
 import type { IptvProgramme } from "../types/tvHome";
 import { API_BASE } from "./apiBase";
 import { fetchWithTimeout } from "./fetchWithTimeout";
@@ -25,5 +26,5 @@ const clock = (d: Date) => String(d.getHours()).padStart(2, "0") + ":" + String(
 /** 20:30 today, or Thu 20:30. */
 export function whenShown(startsAt: string, now: number): string {
   const d = new Date(startsAt);
-  return d.toDateString() === new Date(now).toDateString() ? clock(d) : d.toLocaleDateString("en-AU", { weekday: "short" }) + " " + clock(d);
+  return d.toDateString() === new Date(now).toDateString() ? clock(d) : d.toLocaleDateString(tag() ?? "en-AU", { weekday: "short" }) + " " + clock(d);
 }

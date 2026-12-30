@@ -79,3 +79,17 @@ An action runs when the TV is next on, or at a quiet hour. It only works on TVs 
 ## Not included
 
 SMS, phone ordering, a link to the restaurant's till and card payments.
+
+## The TV in the guest's language
+
+The room TV speaks English, German, French, Spanish, Italian, Portuguese, Chinese, Japanese and Korean. It uses, in this order:
+
+1. What the guest chose with the language button on the home screen. This ends with the stay.
+2. The language on the booking, if the property system sends one.
+3. **Language of the menus** in the room's TV class.
+
+Texts the hotel wrote, such as menus, messages and offers, stay as written. Tiles and requests with a common name, such as "Extra towels", are translated. Staff screens stay in English. Native speakers have not checked the translations.
+
+## Writing to reception
+
+**Guest services → Write to reception** opens a keyboard for the remote. It shows only where the hotel offers at least one request. The message arrives with the other guest requests under **iPads and TVs**, where staff can answer on the TV and complete it. More text joins the same message until staff complete it. Alerts say only that a guest wrote, and the text is deleted when the stay ends. The keyboard has Latin letters only.

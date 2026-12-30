@@ -204,3 +204,20 @@ it("answers 409 when another TV in the room answered the survey at the same mome
   await expectError(await act({ type: "survey", surveyId: "s1", answers: [5] }), 409, "Already answered.");
   await app.close();
 });
+
+it("passes on what a guest writes, and adds to it while nobody has answered", async () => {
+  const { app, db, act } = await setup();
+  const requests = db.roomRequest as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  requests.update = vi.fn();
+  requests.findFirst.mockResolvedValue(null);
+  // Control and text-direction characters could disguise a message on the staff's screen.
+  expect((await act({ type: "write", text: "  late\u0007 check-out\u202e please " })).statusCode).toBe(200);
+  expect(requests.createMany.mock.calls.at(-1)![0].data).toEqual([{ roomId: "r1", title: "Message from the guest", note: "late check-out please", source: "tv" }]);
+  requests.findFirst.mockResolvedValue({ id: "q9", note: "late check-out please" });
+  expect((await act({ type: "write", text: "1 pm" })).statusCode).toBe(200);
+  expect(requests.update).toHaveBeenCalledWith({ where: { id: "q9" }, data: { note: "late check-out please\n1 pm" } });
+  requests.findFirst.mockResolvedValue({ id: "q9", note: "x".repeat(990) });
+  await expectError(await act({ type: "write", text: "one line too many" }), 409, "Too many open requests.");
+  for (const text of ["", "  \u0007 ", "x".repeat(301)]) expect((await act({ type: "write", text })).statusCode).toBe(400);
+  await app.close();
+});

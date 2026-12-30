@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { imageSrc, isBack } from "../utils/mediaUrl";
 import { QRCodeSVG } from "qrcode.react";
@@ -132,7 +133,7 @@ export function EnterpriseCastingView({
     >
       <main>
         <header>
-          {homeHref ? <a href={homeHref}>‹ &nbsp; TV home</a> : preview && <span>Draft preview</span>}
+          {homeHref ? <a href={homeHref}>‹ &nbsp; {t("TV home")}</a> : preview && <span>Draft preview</span>}
           {data.logoUrl ? <img src={imageSrc(data.logoUrl)} alt={data.hotelName} /> : <strong>{data.hotelName}</strong>}
         </header>
         <div className="cast-copy">
@@ -140,7 +141,7 @@ export function EnterpriseCastingView({
             {[guestBanner || data.welcomeTitle, data.subtitle].filter(Boolean).join("  /  ")}
           </div>
           <h1>
-            {program?.heading || "Cast to this TV"}
+            {program?.heading || t("Cast to this TV")}
             <CastBrandIcon />
           </h1>
           {!cinema && (reel ?? (hero && <img className="cast-photo" src={hero} alt="" />))}
@@ -179,7 +180,7 @@ export function EnterpriseCastingView({
         </div>
         <footer>
           {(count > 1 || !!reel) && !reduced && (
-            <button onClick={() => pause(!paused)}>{paused ? "▶  Resume guide" : "Ⅱ  Pause guide"}</button>
+            <button onClick={() => pause(!paused)}>{paused ? "▶  " + t("Resume guide") : "Ⅱ  " + t("Pause guide")}</button>
           )}
           <span>{data.footerCredit ?? "Hotel Cast"}</span>
         </footer>
@@ -196,14 +197,14 @@ export function EnterpriseCastingView({
           </g>
         </svg>
         <div className="cast-room">
-          Room <b>{roomNumber}</b>
+          {t("Room")} <b>{roomNumber}</b>
         </div>
         {valid ? (
           <button
             className="cast-square"
             onClick={() => expand(!zoomed)}
             aria-expanded={zoomed}
-            aria-label={zoomed ? "Close enlarged code" : "Enlarge pairing code"}
+            aria-label={zoomed ? t("Close enlarged code") : t("Enlarge pairing code")}
           >
             <QRCodeSVG value={pairingUrl} size={360} includeMargin level="M" fgColor="#171a21" />
           </button>
@@ -214,24 +215,23 @@ export function EnterpriseCastingView({
               ? preview
                 ? "Room code hidden in preview"
                 : pairingFailed
-                  ? "Reconnecting…"
+                  ? t("Reconnecting…")
                   : pairingLoading
-                    ? "Getting room code…"
-                    : "Refreshing room code…"
-              : "Follow the guide"}
+                    ? t("Getting room code…")
+                    : t("Refreshing room code…")
+              : t("Follow the guide")}
           </div>
         )}
         {valid && (
           <div className="cast-scan">
-            <strong>{zoomed ? "Press OK to return" : "Scan with your phone"}</strong>
+            <strong>{zoomed ? t("Press OK to return") : t("Scan with your phone")}</strong>
             {!zoomed && pairingCode && /^\d{4}$/.test(pairingCode) && (
               <div className="cast-manual">
-                Pairing code <b>{pairingCode}</b>
+                {t("Pairing code")} <b>{pairingCode}</b>
               </div>
             )}
             <span>
-              {!zoomed && "OK to enlarge  ·  "}New code in {Math.floor(seconds / 60)}:
-              {String(seconds % 60).padStart(2, "0")}
+              {!zoomed && t("OK to enlarge") + "  ·  "}{t("New code in {time}", { time: Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") })}
             </span>
           </div>
         )}

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { isBack } from "../utils/mediaUrl";
 import type { IptvChannel, IptvGuide, IptvProgramme } from "../types/tvHome";
@@ -80,15 +81,15 @@ export function useProgramme(
   }
   const panel = mode && <div ref={overlay}>
     {due && target && item ? (
-      <div className="air-prompt" role="dialog" aria-label="Programme reminder" aria-live="polite">
-        <small>Starting now · {target.name}</small>
+      <div className="air-prompt" role="dialog" aria-label={t("Programme reminder")} aria-live="polite">
+        <small>{t("Starting now")} · {target.name}</small>
         <strong>{item.title}</strong>
         <div>
           <button onClick={() => {
             close();
             if (Date.now() < end) { show(null); play(target); }
-          }}>{target.kind === "RADIO" ? "Listen now" : "Watch now"}</button>
-          <button onClick={close}>Dismiss</button>
+          }}>{target.kind === "RADIO" ? t("Listen now") : t("Watch now")}</button>
+          <button onClick={close}>{t("Dismiss")}</button>
         </div>
       </div>
     ) : station && <ProgrammeSchedule channel={station} programmes={items} now={now} earlier={earlier}
@@ -97,6 +98,6 @@ export function useProgramme(
   </div>;
   return {
     panel, key, show, reset: () => { show(null); save(null); },
-    label: saved ? "Reminder · " + formatTime(saved.startsAt) : "",
+    label: saved ? t("Reminder at {time}", { time: formatTime(saved.startsAt) }) : "",
   };
 }

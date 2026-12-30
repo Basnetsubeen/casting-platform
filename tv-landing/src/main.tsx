@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
 
+import { startLanguage } from "./i18n";
 import { entryFor } from "./utils/entry";
 
 // Separate bundles: a guest's phone on the Wi-Fi sign-in page downloads only the portal, not the TV app and its fonts.
@@ -23,8 +24,11 @@ if (phoneViewport) {
   document.querySelector('meta[name="viewport"]')?.setAttribute("content", "width=device-width, initial-scale=1");
 }
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
+// A TV starts in the language it had. The portal and the console's preview have their own.
+const words = !phoneViewport && !preview && page !== "screen" ? startLanguage() : Promise.resolve();
+
+void words.then(() => ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <Suspense fallback={null}>{page === "portal" ? <PortalView /> : page === "live" ? <PhoneLiveView /> : page === "screen" ? <EmergencyGate><LobbyScreen /></EmergencyGate> : phoneViewport || preview ? <App /> : <EmergencyGate><App /></EmergencyGate>}</Suspense>
   </React.StrictMode>
-);
+));

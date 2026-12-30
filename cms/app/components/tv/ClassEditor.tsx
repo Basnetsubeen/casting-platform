@@ -5,7 +5,7 @@ import { api } from "../../lib/api";
 import TileCard from "./TileCard";
 import type { Library } from "../media/types";
 import TvPreview from "./TvPreview";
-import { STALE, UNSAVED, TILE_TYPES, TYPE_LABEL, move, type ClassJson, type ClassOut, type ContentLists, type PickItem, type PreviewHome, type ThemeOut, type Tile, type TileType } from "./types";
+import { STALE, UNSAVED, TILE_TYPES, TV_LANGUAGES, TYPE_LABEL, move, type ClassJson, type ClassOut, type ContentLists, type PickItem, type PreviewHome, type ThemeOut, type Tile, type TileType } from "./types";
 
 type Row = { id: string; isActive?: boolean; name?: string; title?: string };
 const pick = (rows: Row[]): PickItem[] => rows.map((r) => ({ id: r.id, name: r.name ?? r.title ?? r.id, hidden: r.isActive === false }));
@@ -13,6 +13,7 @@ const EMPTY: ContentLists = { menus: [], services: [], events: [], page: [], gal
 const DEFAULT_ICON: Partial<Record<TileType, string>> = { iptv: "tv", "guest-services": "concierge", films: "videos" };
 const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
+const languages = new Intl.DisplayNames(["en"], { type: "language" });
 const SWITCHES = [["showWelcome", "Welcome line"], ["showClock", "Clock"], ["showWeather", "Weather"], ["showAnnouncements", "Announcements banner"]] as const;
 
 /** Edits one class's draft: theme, switches and tiles, with a live preview. The panel remounts it (keyed by version) after every change. */
@@ -138,6 +139,13 @@ export default function ClassEditor({ token, cls, themes, onChanged, onDirty }: 
               <option value="appliance-hls">Stream from the appliance (Samsung, Android TV)</option>
               <option value="off">Off</option>
             </select>
+          </label>
+          <label className="field">
+            <span>Language of the menus</span>
+            <select className="select" value={draft.language ?? "en"} onChange={(e) => set({ language: e.target.value })}>
+              {TV_LANGUAGES.map((l) => <option key={l} value={l}>{languages.of(l)}</option>)}
+            </select>
+            <small className="muted">A guest whose booking has another language sees that one, and anyone can change it on the TV. Your own texts stay as you wrote them.</small>
           </label>
 
           <h3 style={{ margin: 0, fontSize: 15 }}>Tiles ({draft.tiles.length} of 12)</h3>
