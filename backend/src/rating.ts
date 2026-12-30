@@ -21,8 +21,8 @@ function holds(lists: Plan["addressLists"], a?: string, b?: string) {
   if (!a || a === b) return true;
   const find = (name?: string) => lists?.find((l) => l.name === name);
   const outer = find(a)?.entries, inner = find(b)?.entries, named = find(b)?.hosts ?? [];
-  // The addresses behind a name change, so only the same name holds it.
   if (find(b)?.six?.some((e) => !find(a)?.six?.includes(e))) return false;
+  // The addresses behind a name change, so only the same name holds it.
   if (!outer || !inner || !(inner.length + named.length) || !named.every((h) => find(a)?.hosts?.includes(h))) return false;
   return inner.every((e) => {
     const [ip, bits = "32"] = wide(e);

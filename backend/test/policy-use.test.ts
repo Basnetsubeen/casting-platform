@@ -34,6 +34,8 @@ describe("how long nobody has used a policy", () => {
     plan = { ports, rules: [{ ...door, sourceList: "A" }], addressLists: [{ name: "A", entries: ["10.10.20.7"] }] }; hits = { 0: { packets: 0 } };
     await days(31); expect(await review()).toHaveLength(1);
     plan = { ...plan, addressLists: [{ name: "A", entries: ["10.10.20.8"] }] }; await days(1); expect(await review()).toEqual([]);
+    await days(30); expect(await review()).not.toEqual([]);
+    plan = { ...plan, addressLists: [{ name: "A", entries: ["10.10.20.8"], six: ["2001:db8::8"] }] }; await days(1); expect(await review()).toEqual([]);
   });
   it("starts again when a zone or service group it uses changes", async () => {
     plan = { ports, zones: [{ name: "Z", networks: ["port3"] }], services: [{ name: "S", tcp: ["443"] }], rules: [{ from: "zone:Z", to: "port4", protocol: "group", service: "S", action: "accept" }] };
