@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { addNetwork, address, allowRefused, assign, decide, remotes, usedBy, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, SERVICE_GROUPS, serviceText, setReach, setLine, settingsOf, setVlan, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
+import { addNetwork, address, allowRefused, assign, decide, fourOnly, setSix, remotes, usedBy, freePorts, freeSubnet, joinedTo, limitRule, lineNow, lines, networksOf, nameOf, portableProfile, reach, readReserved, rename, SERVICE_GROUPS, serviceText, setReach, setLine, settingsOf, setVlan, toGuest, usedBy, type Plan } from "../../cms/app/lib/gateway.js";
 import { checkPlan } from "../../network-config-service/src/plan.js";
 import { defaultPortsConfig } from "../../network-config-service/src/types.js";
 
@@ -218,5 +218,23 @@ it("names a VPN in a policy, gives its people the way there, and follows a new n
   // Everyone outside is one side too.
   d.rules[0].from = "vpn";
   expect(ask("vpn:Repairs desk", "port4", 22)).toBe(true);
+  expect(checkPlan(d as never)).toEqual([]);
+});
+
+it("gives each network with IPv6 the lowest free place, and keeps the others where they are", () => {
+  const d = plan(); for (const id of ["port2", "port5", "vlan30"]) setSix(d, id, true, "port1");
+  setSix(d, "port5", false, "port1"); setSix(d, "vlan30", true, "port1"); setSix(d, "vlan40", true, "port1");
+  expect(d.ipv6).toEqual({ wan: "port1", networks: [{ network: "port2", id: 0 }, { network: "vlan30", id: 2 }, { network: "vlan40", id: 1 }] });
+  expect([usedBy(d, "vlan30"), usedBy(d, "port1")]).toEqual([["IPv6"], ["IPv6"]]);
+  for (const id of ["port2", "vlan30", "vlan40"]) setSix(d, id, false, "port1");
+  expect(d.ipv6).toBeUndefined();
+});
+it("names the policies that would miss IPv6", () => {
+  const d = plan();
+  Object.assign(d, { zones: [{ name: "Staff", networks: ["port5"] }], addressLists: [{ name: "Four", entries: ["203.0.113.9"] }, { name: "Both", entries: ["203.0.113.9"], six: ["2001:db8::9"] }],
+    rules: [["zone:Staff", "Four"], ["port5", "Both"], ["port2", "Four"]].map(([from, destinationList], i) => ({ name: "P" + i, from, to: "port1", protocol: "any", destinationList, action: "drop" })) });
+  expect(fourOnly(d)).toEqual([]);
+  setSix(d, "port5", true, "port1");
+  expect(fourOnly(d)).toEqual(["P0"]);
   expect(checkPlan(d as never)).toEqual([]);
 });

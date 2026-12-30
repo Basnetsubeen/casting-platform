@@ -185,7 +185,7 @@ export const PRODUCTS: Product[] = [
       { id: "capacity", label: "What fills up next", note: "When an internet line, an address range or the storage will be full.", perm: NET, words: "capacity planning forecast trend growth prediction bandwidth disk dhcp pool poe upgrade" },
     ] }, { pages: [
       { id: "spare", label: "Spare device", note: "A second device that takes over when this one stops.", perm: NET, words: "warm spare high availability ha failover redundancy pair standby backup device" },
-      { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks.", perm: NET, words: "vlan subnet tag trunk" },
+      { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks, and IPv6 for them.", perm: NET, words: "vlan subnet tag trunk ipv6 prefix delegation dhcpv6" },
       { id: "dhcp", label: "DHCP", note: "Address ranges, options and reserved addresses for each network.", perm: NET, words: "lease pool option reservation" },
       { id: "multicast", label: "TV multicast", note: "Keep channels running, and pass them between networks (IGMP).", perm: NET, words: "igmp querier proxy snooping iptv multicast channel udp rtp" },
       { id: "routes", label: "Routes", note: "Networks reached through other routers: typed in, or learned over OSPF and BGP.", perm: NET, words: "static routing next hop dynamic ospf bgp frr as number" },

@@ -1,7 +1,10 @@
 #!/bin/bash
 # WPA2 and WPA3 with real access point and phone software (hostapd and wpa_supplicant) on simulated radios, asking our server for each password.
-# Run from portal-service/ after `npm run build`, on Linux with `modprobe mac80211_hwsim radios=3`:
-#   docker build -t portal-wpa3 - < test/wpa3.Dockerfile && docker run --rm --privileged --network host -v "$PWD:/portal:ro" portal-wpa3 bash /portal/test/wpa3.sh
+# Needs a kernel with mac80211_hwsim, so .github/workflows/drills.yml starts it as the first program of a virtual machine.
+if [ $$ = 1 ]; then
+  export PATH=/usr/sbin:/usr/bin:/sbin:/bin; mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev 2>/dev/null; mount -t tmpfs t /run; mount -t tmpfs t /tmp; ip link set lo up
+  modprobe mac80211_hwsim radios=3; sleep 1; timeout 240 bash "$0"; sync; echo o > /proc/sysrq-trigger; sleep 10
+fi
 cd /tmp; mkdir -p state; FAILED=0
 ok() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: $2"; tail -12 /tmp/sta.log; grep -iE "sae|radius|psk|acl" /tmp/ap.log | tail -12; FAILED=1; fi; }
 RADIO=($(for p in /sys/class/ieee80211/*; do [[ $(readlink -f $p/device) == *hwsim* ]] && ls $p/device/net; done | sort)); [ ${#RADIO[@]} -ge 3 ] || { echo "FAIL no simulated radios"; exit 1; }

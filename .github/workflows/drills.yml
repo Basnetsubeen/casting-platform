@@ -63,9 +63,16 @@ jobs:
         with:
           node-version: 22
       - run: npm ci && npm run build
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" && sudo modprobe mac80211_hwsim radios=3
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends qemu-system-x86
+      # This computer's kernel has no simulated radios. Debian's has, so the test starts on its own in a small virtual machine.
       - run: docker build -t portal-wpa3 - < test/wpa3.Dockerfile
-      - run: docker run --rm --privileged --network host -v "$PWD:/portal:ro" portal-wpa3 timeout 300 bash /portal/test/wpa3.sh
+      - run: |
+          mkdir /tmp/root && docker export "$(docker create portal-wpa3)" | sudo tar x -C /tmp/root
+          sudo mkdir /tmp/root/portal && sudo cp -r dist node_modules package.json test /tmp/root/portal/
+          sudo mke2fs -q -t ext4 -d /tmp/root /tmp/disk.img 3G
+          sudo timeout 400 qemu-system-x86_64 -accel kvm -cpu host -m 2048 -smp 2 -nographic -no-reboot -nic none -drive file=/tmp/disk.img,if=virtio,format=raw \
+            -kernel /tmp/root/boot/vmlinuz-* -initrd /tmp/root/boot/initrd.img-* -append "root=/dev/vda rw console=ttyS0 quiet init=/portal/test/wpa3.sh" | tee /tmp/out
+          grep -q "^ALL-PASS" /tmp/out
   routing:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

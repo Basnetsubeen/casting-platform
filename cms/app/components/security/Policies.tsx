@@ -134,7 +134,7 @@ function AddressLists() {
     <Panel title="Your lists" note="Change a list once and every policy that uses it follows."
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked} onClick={() => edit.add((x) => { (x.addressLists ??= []).push({ name: "", entries: [] }); }, lists.length)}><Plus size={15} /> Add list</button>}>
       <Table head={["Name", "Addresses", "Used by"]} empty="No lists yet. Add one for your cameras, printers or payment provider.">
-        {lists.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New list"}</Open></td><td className="mono" style={{ whiteSpace: "normal" }}>{[...v.entries, ...(v.hosts ?? []).map(known)].join(", ")}</td><td style={{ whiteSpace: "normal" }}>{users(v.name).join(", ") || <span className="muted">Nothing</span>}</td></tr>)}
+        {lists.map((v, k) => <tr key={k} onClick={() => edit.open(k)}><td><Open onClick={() => edit.open(k)}>{v.name || "New list"}</Open></td><td className="mono" style={{ whiteSpace: "normal" }}>{[...v.entries, ...(v.six ?? []), ...(v.hosts ?? []).map(known)].join(", ")}</td><td style={{ whiteSpace: "normal" }}>{users(v.name).join(", ") || <span className="muted">Nothing</span>}</td></tr>)}
       </Table>
     </Panel>
     {l && <Editor title={l.name || "New list"} edit={edit} blocked={users(l.name)} onRemove={() => update((x) => { x.addressLists!.splice(i, 1); if (!x.addressLists!.length) delete x.addressLists; })}>
@@ -143,6 +143,7 @@ function AddressLists() {
         x.addressLists![i].name = v;
       })} />
       <List label="Addresses and networks" wide mono value={l.entries} placeholder="10.10.60.10, 10.10.60.16/28" onChange={(v) => update((x) => { x.addressLists![i].entries = v; })} />
+      <List label="IPv6 addresses and networks" wide mono value={l.six} placeholder="2001:db8:40::/48" hint="Only for policies to the internet, on networks that have IPv6." onChange={(v) => update((x) => { const at = x.addressLists![i]; if (v.length) at.six = v; else delete at.six; })} />
       <List label="Names on the internet" wide mono value={l.hosts} placeholder="pay.example.com, api.example.com" hint="Only for policies to the internet. This server looks their addresses up every minute. A name shared by many websites opens or blocks those too." onChange={(v) => update((x) => { const list = x.addressLists![i]; if (v.length) list.hosts = v.map((h) => h.toLowerCase()); else delete list.hosts; })} />
     </Editor>}
   </>;
