@@ -34,6 +34,7 @@ scratch=$(mktemp -d "$PWD/run.XXXXXXXX")
 cd "$scratch"
 trap 'rm -f "$scratch"/{boot.raw,test.tar,Guest,vz.plist,kernel,initrd-apple}' EXIT
 mkdir boot
+if [[ -d "$base/security" ]]; then touch boot/security-share; fi
 if [[ $fresh == 1 ]]; then
   # Use an exclusive link. Concurrent launches cannot truncate an existing disk.
   mkfile -n 4g blank.raw
@@ -41,7 +42,7 @@ if [[ $fresh == 1 ]]; then
   unlink blank.raw
   touch ../.lab-disk boot/new-disk
 fi
-cp "$here"/{local,manager,transport,image_review}.py boot/
+cp "$here"/{local,manager,transport,image_review,image_security}.py boot/
 cp "$here/lab-start.sh" boot/start.sh
 if [[ ${SERVICE_VLAN_TEST:-0} == 1 ]]; then
   node --experimental-strip-types "$here/../tests/service-policy.mjs" >boot/service-rules.nft

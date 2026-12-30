@@ -79,11 +79,11 @@ it("uses named administrator identities for imports and keeps archive bytes out 
   try {
     const admin = await tokenFor("ADMINISTRATOR");
     const headers = bearer(admin.token), url="/api/ops/workloads/images";
-    const payload = {action:"begin", name:"billing", cpu:.5, uid:1000, memory:64, size:3, rules:[], vlan:null};
+    const payload = {action:"begin", publisher:"lab",signature:"a".repeat(96), name:"billing", cpu:.5, uid:1000, memory:64, size:3, rules:[], vlan:null};
     const submit = (data:object) => app.inject({url, method:"POST", headers, payload:data});
     const tech = bearer((await tokenFor("IT_TECHNICIAN")).token);
     expect((await app.inject({url,method:"POST",headers:tech,payload})).statusCode).toBe(403);
-    for (const extra of [{uid:0}, {actor:{id:"other"}}, {command:"override"}, {size:536870913}])
+    for (const extra of [{signature:""}, {publisher:"../key"}, {scan:{passed:true}}, {uid:0}, {actor:{id:"other"}}, {command:"override"}, {size:536870913}])
       expect((await submit({...payload,...extra})).statusCode).toBe(400);
     expect(send).not.toHaveBeenCalled();
     expect((await submit(payload)).statusCode).toBe(200);
@@ -91,7 +91,7 @@ it("uses named administrator identities for imports and keeps archive bytes out 
     const data = "QUJD";
     expect((await app.inject({url,method:"PUT",headers,payload:{id,offset:0,data}})).statusCode).toBe(200);
     const audit = await app.users.listAudit(20);
-    expect(audit.some(a=>a.target==="images/begin/billing/"+id && a.status===200)).toBe(true);
+    expect(audit.some(a=>a.target==="images/begin/billing/lab/"+id && a.status===200)).toBe(true);
     expect(JSON.stringify(audit)).not.toContain(data);
   } finally { await app.close(); }
 });

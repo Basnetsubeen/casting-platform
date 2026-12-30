@@ -24,6 +24,12 @@ config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 let fs = VZVirtioFileSystemDeviceConfiguration(tag: "workloads")
 fs.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: file("../../spool").standardizedFileURL, readOnly: false))
 config.directorySharingDevices = [fs]
+let security = file("../../security").standardizedFileURL
+if FileManager.default.fileExists(atPath: security.path) {
+    let share = VZVirtioFileSystemDeviceConfiguration(tag: "security")
+    share.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: security, readOnly: true))
+    config.directorySharingDevices = [fs, share]
+}
 try config.validate()
 let vm = VZVirtualMachine(configuration: config)
 vm.start { result in

@@ -10,8 +10,9 @@ import s from "./serviceCatalog.module.css";
 
 const images="/api/ops/workloads/images", gateway="/api/network/gateway";
 type Ticket={id:string;name:string;size:number;cpu:number;memory:number;uid:number;zone:Zone|null;rules:ServiceRule[];
+  publisher?:string;keyHash?:string;scan?:{passed:boolean;unsupported:boolean;database:number;scanned:number;counts:Record<string,number>;findings:string[]};
   expires:number;submittedBy:string;mine:boolean;sha256:string|null};
-type Queue={zones:Zone[];pending:Ticket[]};
+type Queue={publishers:Record<string,string>;database:number|null;uplinks:{parent:string;trunk:string;first:number;last:number;pool:string}[];zones:Zone[];pending:Ticket[]};
 function description(z:Zone){return "VLAN "+z.vlan+" · "+z.trunk+" · "+z.address+" · "+z.network}
 function Rules({rules}:{rules:ServiceRule[]}){
   return <ol>{rules.map((r,i)=><li key={i}>{r.action.toUpperCase()} · {r.via} · {r.source} → {r.action==="forward"?r.host+" → ":""}{r.target}/{r.protocol}</li>)}</ol>
@@ -57,6 +58,34 @@ function read(blob:Blob){
   });
 }
 
+function ServiceNetworks({queue,busy,onSubmit}:{queue:Queue;busy:boolean;onSubmit:(body:object)=>void}){
+  const [index,choose]=useState(0);
+  const [review,preview]=useState<{address:string;vlan:number;parent:string}>();
+  const link=queue.uplinks[index];
+  return <details className={s.policy}>
+    <summary>Service networks · {queue.zones.length} configured</summary>
+    {queue.zones.map(z=><p key={z.vlan}>{description(z)}</p>)}
+    {!link?<p>Ask the appliance engineer to delegate a dedicated service uplink and address pool.</p>:
+    <form onChange={()=>preview(undefined)} onSubmit={e=>{
+      e.preventDefault();
+      const data=new FormData(e.currentTarget);
+      if(!review)preview({address:String(data.get("address")),vlan:Number(data.get("tag")),parent:link.parent});
+      else {onSubmit({action:"provision",...review});preview(undefined)}
+    }}>
+      <p>Create a dedicated macvlan network. Existing networks and gateway rules stay unchanged.</p>
+      <fieldset disabled={busy}>
+        <label>Dedicated uplink<select value={index} onChange={e=>choose(Number(e.target.value))}>
+          {queue.uplinks.map((u,i)=><option key={i} value={i}>{u.parent} → {u.trunk} · {u.pool}</option>)}</select></label>
+        <label>VLAN ID ({link.first}–{link.last})<input type="number" name="tag" required min={link.first} max={link.last}/></label>
+        <label>Reserved container IP / prefix<input name="address" required placeholder="172.22.5.12/24" maxLength={18} pattern="[0-9.]+/[0-9]{1,2}"/></label>
+      </fieldset>
+      <p>The first usable address is the gateway. Reserve the container address outside DHCP pools.</p>
+      {review&&<p role="status">Create hotel-net-vlan{review.vlan} on {review.parent}.{review.vlan} with {review.address}. Review and apply routing separately in Network.</p>}
+      <footer><button disabled={busy} className={s.apply}>{review?"Confirm network":"Review network"}</button></footer>
+    </form>}
+  </details>
+}
+
 export function ImageReview({version,refresh}:{version:number;refresh:()=>void}){
   const {token}=useCmsAuth();
   const [queue,update]=useState<Queue>(),[open,show]=useState(false);
@@ -69,10 +98,14 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
     api<Queue>(token,images,{signal:controller.signal}).then(update).catch(()=>{if(!controller.signal.aborted)update(undefined)});
     return ()=>controller.abort();
   },[token,version,busy]);
-  async function submit(body:object,archive?:File){
+  async function submit(body:object,archive?:File,signature?:File){
     if(!token||busy)return;
     lock(true);warn("");tell("");report(0);
     try{
+      if(signature){
+        if(signature.size>1024||signature.size<32)throw Error("Choose a detached binary signature up to 1 KiB.");
+        body={...body,signature:await read(signature)};
+      }
       const {id}=await api<{id:string}>(token,images,{method:"POST",body});
       if(archive){
         let offset=0;
@@ -82,29 +115,37 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
           if(result.offset!==offset+part.size)throw Error("Upload interrupted. Discard the incomplete request before retrying.");
           offset=result.offset;report(offset/archive.size);
         }
-        await api(token,images,{method:"POST",body:{id,action:"finish"}});
-        show(false);select("");edit([]);tell("Uploaded. A different administrator must approve this image.");
-      }else tell("sha256" in body?"Template approved. Create a stopped container when ready.":"Request discarded.");
+        tell("Verifying publisher signature and scanning packages…");
+        const {passed}=await api<{passed:boolean}>(token,images,{method:"POST",body:{id,action:"finish"}});
+        show(false);select("");edit([]);tell(!passed?"Approval blocked. Review the findings below.":"Uploaded. A different administrator must approve this image.");
+      }else tell("parent" in body?"Service VLAN provisioned. Select it during import.":"sha256" in body?"Template approved. Create a stopped container when ready.":"Request discarded.");
       refresh();
-    }catch(e){warn((e as Error).message)}finally{lock(false);report(0)}
+    }catch(e){tell("");warn((e as Error).message)}finally{lock(false);report(0)}
   }
   function change(i:number,patch:Partial<ServiceRule>){
     edit(rules.map((r,j)=>j===i?{...r,...patch}:r));
   }
   return <div className={s.editor}>
     <footer><ShieldCheck size={22}/><h2>Image approval {queue&&"· "+queue.pending.length+" pending"}</h2>
-      <button type="button" disabled={busy||!queue} onClick={()=>show(!open)}><Upload size={16}/>{open?"Close import":"Import image"}</button></footer>
+      <button type="button" disabled={busy||!queue?.database||!Object.keys(queue.publishers).length} onClick={()=>show(!open)}><Upload size={16}/>{open?"Close import":"Import image"}</button></footer>
     {!queue&&<p role="status">Image review needs a connected workload manager with import support. Refresh to retry.</p>}
+    {queue&&<>
+      <p>Trivy · {queue.database?"Database updated "+new Date(queue.database*1000).toLocaleString():"Database missing or stale. Refresh the offline feed."} · {Object.keys(queue.publishers).length} trusted publishers</p>
+      {!Object.keys(queue.publishers).length&&<p>Install the publisher public key on the appliance before importing.</p>}
+      <ServiceNetworks queue={queue} busy={busy} onSubmit={submit}/>
+    </>}
     {open&&queue&&<form onSubmit={e=>{
       e.preventDefault();
       const data=new FormData(e.currentTarget),file=data.get("file") as File;
       if(!file.size||file.size>536870912){warn("Choose a non-empty archive up to 512 MiB.");return}
       void submit({action:"begin",name:data.get("name"),size:file.size,uid:Number(data.get("uid")),cpu:Number(data.get("cpu")),
-        memory:Number(data.get("memory")),vlan:vlan?Number(vlan):null,rules},file);
+        memory:Number(data.get("memory")),vlan:vlan?Number(vlan):null,rules ,publisher:data.get("publisher")},file,data.get("signature") as File);
     }}>
-      <p>One Linux image from docker save · uncompressed .tar up to 512 MiB · temporary storage. Verify vendor provenance and scan for vulnerabilities before import.</p>
+      <p>One Linux image from docker save · uncompressed .tar up to 512 MiB · temporary storage. Use the publisher’s detached SHA-256 signature for this exact archive. High, critical, unknown severity and unsupported OS findings block approval.</p>
       <fieldset disabled={busy}>
         <label>Image archive<input name="file" type="file" accept=".tar" required/></label>
+        <label>Trusted publisher<select name="publisher" required>{Object.keys(queue.publishers).map(name=><option key={name}>{name}</option>)}</select></label>
+        <label>Detached signature<input name="signature" type="file" required/></label>
         <label>Template name<input name="name" pattern="[a-z][a-z0-9\-]{0,39}" required placeholder="pms-east"/></label>
         <label>Non-root UID<input name="uid" type="number" min={1} max={65535} defaultValue={1000} required/></label>
         <label>Memory limit (MiB)<input name="memory" type="number" min={32} max={32768} defaultValue={128} required/></label>
@@ -134,17 +175,23 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
     {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
     {queue?.pending.map(t=><form className={s.policy} key={t.id} onSubmit={e=>{
       e.preventDefault();
-      if(t.sha256&&!t.mine)void submit({action:"approve",id:t.id,sha256:String(new FormData(e.currentTarget).get("digest")).trim().toLowerCase()});
+      if(t.scan?.passed&&t.sha256&&!t.mine)void submit({action:"approve",id:t.id,sha256:String(new FormData(e.currentTarget).get("digest")).trim().toLowerCase()});
     }}>
-      <h2>{t.name} · {t.sha256?"Awaiting approval":"Incomplete upload"}</h2>
+      <h2>{t.name} · {t.scan?.passed?"Awaiting approval":t.scan?"Blocked":"Unverified"}</h2>
       <p>Submitted by {t.submittedBy} · expires {new Date(t.expires*1000).toLocaleString()}</p>
       <p>{t.size.toLocaleString()} bytes · UID {t.uid} · {t.memory} MiB · {t.cpu} cores · {t.zone?description(t.zone):"Isolated"}</p>
       <Rules rules={t.rules}/>
       {t.sha256&&<p>Archive SHA-256 <code>{t.sha256}</code></p>}
-      {t.mine&&t.sha256&&<p>A different administrator must approve this request.</p>}
-      {t.sha256&&!t.mine&&<label>SHA-256 from a trusted source<input name="digest" required pattern="[A-Fa-f0-9]{64}" autoComplete="off"/></label>}
+      {t.scan&&<div>
+        <p>Verified publisher · {t.publisher} · key SHA-256 <code>{t.keyHash}</code></p>
+        <p>Trivy · {new Date(t.scan.scanned*1000).toLocaleString()} · {Object.entries(t.scan.counts).map(([k,n])=>k+" "+n).join(" · ")}</p>
+        {t.scan.unsupported&&<p role="alert">Unsupported operating system</p>}
+        {t.scan.findings.length>0&&<><strong>Blocking findings · ID, package, fixed version (first eight)</strong><ul>{t.scan.findings.map((v,i)=><li key={i}>{v}</li>)}</ul></>}
+      </div>}
+      {t.mine&&t.scan?.passed&&t.sha256&&<p>A different administrator must approve this request.</p>}
+      {t.scan?.passed&&t.sha256&&!t.mine&&<label>SHA-256 from a trusted source<input name="digest" required pattern="[A-Fa-f0-9]{64}" autoComplete="off"/></label>}
       <footer><button type="button" disabled={busy} onClick={()=>{if(confirm("Discard this staged image?"))void submit({action:"reject",id:t.id})}}>Discard request</button>
-      {t.sha256&&!t.mine&&<button className={s.apply} disabled={busy}>Approve template</button>}</footer>
+      {t.scan?.passed&&t.sha256&&!t.mine&&<button className={s.apply} disabled={busy}>Approve template</button>}</footer>
     </form>)}
   </div>
 }

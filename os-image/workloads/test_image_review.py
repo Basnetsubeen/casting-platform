@@ -3,6 +3,8 @@ import base64
 import io
 import json
 import tarfile
+import time
+import image_security as security
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,8 +37,17 @@ class ReviewTest(unittest.TestCase):
         store = patch.object(manager, "STORE", Path(temp.name))
         store.start()
         self.addCleanup(store.stop)
+        self.now = int(time.time())
+        for field, value in (("publishers", {"lab":"b"*64}), ("scanner", ("trivy",self.now)),
+                             ("verify", None), ("scan", None)):
+            mock = patch.object(security, field, return_value=value)
+            stub = mock.start()
+            if field == "scan":
+                stub.side_effect = lambda _, filename, image: dict(
+                    passed=True, image=image, scanned=self.now, scanner="trivy", database=self.now)
+            self.addCleanup(mock.stop)
         self.data = archive()
-        self.base = dict(name="example", uid=1000, cpu=.5, memory=128, size=len(self.data),
+        self.base = dict(publisher="lab",signature="a"*96,name="example", uid=1000, cpu=.5, memory=128, size=len(self.data),
                          vlan=None, rules=[])
         self.key = self.send("begin", **self.base)["id"]
 
@@ -126,3 +137,57 @@ class ReviewTest(unittest.TestCase):
                       [dict(rule,via="vlan405")],[dict(rule,host=80)]):
             with self.assertRaises(ValueError):
                 review.authorize(zone, rules)
+
+    def test_scan_and_signature_cannot_be_supplied_by_client(self):
+        sha = self.stage()
+        entry = self.send("list")["pending"][0]
+        self.assertNotIn("signature", entry)
+        path = manager.STORE / "review" / (self.key+".json")
+        original = json.loads(path.read_bytes())
+        for change in (dict(passed=False), dict(scanner="changed"), dict(scanned=self.now-90000)):
+            manager.save(path, {**original, "scan":{**original["scan"], **change}})
+            with self.assertRaises(ValueError):
+                self.send("approve", "two", id=self.key, sha256=sha, scan=dict(passed=True))
+
+    def test_restrict_delegation(self):
+        network = manager.STORE / "network"
+        network.mkdir()
+        (network / "uplinks.json").write_text(json.dumps([
+            dict(parent="svc0", first=400, last=499, trunk="port3", pool="172.22.0.0/16")]))
+        with patch.object(manager, "docker") as docker:
+            for parent, vlan, address in (("port1",405,"172.22.1.2/24"),("svc0",399,"172.22.1.2/24"),
+                                          ("svc0",405,"172.23.1.2/24"),("svc0",405,"172.22.1.1/24")):
+                with self.assertRaises(ValueError):
+                    self.send("provision", parent=parent, vlan=vlan, address=address)
+            docker.assert_not_called()
+
+
+class ScanTest(unittest.TestCase):
+    def test_findings_and_inventory(self):
+        report = {"SchemaVersion":2, "Metadata":{"ImageID":"id"}, "Results":[{"Class":"os-pkgs"}]}
+        def evaluate():
+            return security.evaluate(report,"id",0,"scanner")
+        self.assertTrue(evaluate()["passed"])
+        for severity in ("UNKNOWN","HIGH","CRITICAL","LOW","MEDIUM"):
+            report["Results"][0]["Vulnerabilities"] = [
+                dict(Severity=severity, VulnerabilityID="CVE-test",PkgName="demo")]
+            self.assertEqual(evaluate()["passed"],severity in ("LOW","MEDIUM"))
+        report["Metadata"]["OS"] = {"EOSL":True}
+        self.assertFalse(evaluate()["passed"])
+        report["Results"] = []
+        with self.assertRaises(ValueError):
+            evaluate()
+        report["Metadata"]["ImageID"] = "different"
+        with self.assertRaisesRegex(ValueError, "image ID"):
+            evaluate()
+
+    def test_stale_database_or_missing_key_fails_closed(self):
+        with TemporaryDirectory() as temp, patch.object(security, "ROOT", Path(temp)):
+            root = Path(temp)
+            (root/"trivy.id").write_text("sha256:"+"a"*64)
+            (root/"db").mkdir()
+            (root/"db/trivy.db").touch()
+            (root/"db/metadata.json").write_text('{"UpdatedAt":"2020-01-01T00:00:00Z"}')
+            self.assertIsNone(security.status())
+            with self.assertRaises(ValueError):
+                security.verify(root/"file",dict(publisher="missing",keyHash="a"*64))

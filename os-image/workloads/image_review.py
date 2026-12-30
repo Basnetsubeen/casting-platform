@@ -1,5 +1,6 @@
 """Offline, two-person approval for single-image docker save archives."""
 import base64
+import image_security as security
 import hashlib
 import io
 import ipaddress
@@ -39,6 +40,55 @@ def zones(store):
               "Invalid service zone")
         result[tag] = dict(vlan=tag, network=z["network"], address=str(addr), device=z["device"], trunk=z["trunk"])
     return result
+
+
+def uplinks(store):
+    path = store / "network/uplinks.json"
+    links = json.loads(path.read_bytes()) if path.exists() else []
+    check(isinstance(links, list) and len(links) <= 16, "Invalid service uplinks")
+    for link in links:
+        check(set(link) == {"parent","trunk","first","last","pool"} and
+              re.fullmatch("[a-zA-Z][a-zA-Z0-9_-]{0,9}", link["parent"]) and
+              not re.fullmatch(r"port[1-6]|lo|docker[0-9]+", link["parent"]) and
+              re.fullmatch("port[1-6]", link["trunk"]) and
+              1 <= link["first"] <= link["last"] <= 4094 and
+              ipaddress.IPv4Network(link["pool"]).is_private, "Invalid service uplink")
+    return links
+
+
+def provision(manager, req, current):
+    """Restrict Docker-created VLANs to the dedicated interfaces delegated by the host."""
+    tag, parent = req["vlan"], req["parent"]
+    addr = ipaddress.IPv4Interface(req["address"])
+    check(len(current) < 64 and type(tag) is int and tag not in current, "Service VLAN unavailable")
+    check(16 <= addr.network.prefixlen <= 30 and
+          addr.ip not in (addr.network.network_address, addr.network.broadcast_address, addr.network[1]) and
+          any(addr.network.subnet_of(ipaddress.IPv4Network(block)) for block in
+              ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")), "Use a private host address with prefix (gateway is .1)")
+    link = next((u for u in uplinks(manager.STORE) if parent == u["parent"] and u["first"] <= tag <= u["last"]
+                 and addr.network.subnet_of(ipaddress.IPv4Network(u["pool"]))), None)
+    check(link, "Outside the delegated service VLAN or address pool")
+    check(all(not addr.network.overlaps(ipaddress.IPv4Interface(z["address"]).network)
+              for z in current.values()), "Service subnet overlaps an existing reservation")
+    network = "hotel-net-vlan" + str(tag)
+    device = parent + "." + str(tag)
+    check((Path("/sys/class/net") / parent).exists() and not (Path("/sys/class/net") / device).exists(),
+          "Dedicated uplink unavailable or tag already in use")
+    zone = dict(network=network, device=device, address=str(addr), vlan=tag, trunk=link["trunk"])
+    ident = manager.docker("network", "create", "--driver", "macvlan", "--opt", "parent="+device,
+                           "--label", "io.casting.appliance.network=approved",
+                           "--label", "io.casting.appliance.service="+str(tag),
+                           "--subnet", str(addr.network), "--gateway", str(addr.network[1]), network)
+    check(re.fullmatch("[a-f0-9]{64}", ident), "Network creation unconfirmed")
+    path = manager.STORE / "network/zones.json"
+    try:
+        check((Path("/proc/net/vlan") / device).is_file(), "VLAN interface unavailable")
+        manager.save(path, [*current.values(),zone])
+    except Exception:
+        if zones(manager.STORE).get(tag) != zone:
+            manager.docker("network", "rm", ident)
+        raise
+    return dict(network=network)
 
 
 def authorize(zone, rules):
@@ -165,10 +215,16 @@ def handle(manager, req):
             records[path.stem] = item
     policies = zones(store)
     if action == "list":
-        return dict(zones=list(policies.values()), pending=[
-            {**{k:v for k,v in item.items() if k != "owner"}, "mine":item["owner"] == uid}
+        return dict(zones=list(policies.values()), uplinks=uplinks(store), publishers=security.publishers(),
+                    database=security.status(), pending=[
+            {**{k:v for k,v in item.items() if k not in ("owner","signature")}, "mine":item["owner"] == uid}
             for item in records.values()])
+    if action == "provision":
+        return provision(manager, req, policies)
     if action == "begin":
+        key_hash = security.publishers().get(req["publisher"])
+        check(key_hash and len(req["signature"]) <= 1368, "Select a trusted publisher and signature")
+        security.scanner()
         size = req["size"]
         check(type(size) is int and 0 < size <= LIMIT and len(records) < 6 and
               sum(r["size"] for r in records.values()) + size <= 2 * LIMIT, "Staging limit exceeded")
@@ -188,7 +244,8 @@ def handle(manager, req):
         authorize(zone, req["rules"])
         key = secrets.token_hex(16)
         item = {k:req[k] for k in ("name", "size", "memory", "cpu", "uid", "rules")}
-        item.update(id=key, owner=uid, submittedBy=user["name"], expires=now+86400, zone=zone, sha256=None)
+        item.update(publisher=req["publisher"], keyHash=key_hash, signature=req["signature"], scan=None,
+                    id=key, owner=uid, submittedBy=user["name"], expires=now+86400, zone=zone, sha256=None)
         manager.save(folder / (key + ".json"), item)
         (folder / (key + ".tar")).touch(mode=0o600, exist_ok=False)
         return dict(id=key)
@@ -212,12 +269,19 @@ def handle(manager, req):
             h = hashlib.sha256()
             while block := f.read(MIB):
                 h.update(block)
+        security.verify(path, item)
+        with tempfile.NamedTemporaryFile(dir=folder) as out:
+            image = prepare(path, out, os.environ.get("LOCAL_WORKLOAD_ARCH", "amd64"))
+            out.flush()
+            item["scan"] = security.scan(manager, out.name, image)
         item["sha256"] = h.hexdigest()
         manager.save(meta, item)
-        return dict(sha256=item["sha256"])
+        return dict(sha256=item["sha256"], passed=item["scan"]["passed"])
     if action == "approve":
         check(uid != item["owner"], "A different administrator must review this request")
         check(item["sha256"] and req["sha256"] == item["sha256"], "Archive SHA-256 mismatch")
+        security.approved(item)
+        security.verify(path, item)
         name, zone = item["name"], item["zone"]
         check(not zone or policies.get(zone["vlan"]) == zone, "VLAN changed. Submit a new request")
         catalog = manager.catalog()
@@ -231,6 +295,7 @@ def handle(manager, req):
         with tempfile.NamedTemporaryFile(dir=folder) as out:
             image = prepare(path, out, os.environ.get("LOCAL_WORKLOAD_ARCH", "amd64"))
             out.flush()
+            check(item["scan"]["image"] == image, "Scanned image identity changed")
             manager.docker("image", "load", "--input", out.name)
         profile = dict(name=name, uid=item["uid"], image=image, cpu=item["cpu"], memory=item["memory"])
         if zone:

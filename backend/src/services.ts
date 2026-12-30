@@ -129,17 +129,25 @@ const props = z.object({
   memory:z.number().int().min(32).max(32768), cpu:z.number().min(.1).max(16),
   size:z.number().int().positive().max(512*1024*1024), rules:z.array(serviceRule).max(16),
 });
+const parent = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,9}$/);
+const scan = z.object({
+  passed:z.boolean(),unsupported:z.boolean(),database:z.number(),scanned:z.number(),
+  image:z.string().max(71), scanner:z.string().max(71), findings:z.array(z.string().max(140)).max(8),
+  counts:z.record(z.string(),z.number().int().nonnegative()),
+});
 const reviewAction = z.discriminatedUnion("action",[
-  props.extend({action:z.literal("begin"),vlan:zone.shape.vlan.nullable()}).strict(),
+  z.object({action:z.literal("provision"),parent,vlan:zone.shape.vlan,address:z.string().max(18).regex(/^[0-9.]+\/[0-9]{1,2}$/)}).strict(),
+  props.extend({action:z.literal("begin"),publisher:workloadName,signature:z.string().min(44).max(1368).regex(/^[a-zA-Z0-9+/]+={0,2}$/),vlan:zone.shape.vlan.nullable()}).strict(),
   z.object({action:z.literal("finish"),id:requestId}).strict(),
   z.object({action:z.literal("approve"),id:requestId,sha256:digest}).strict(),
   z.object({action:z.literal("reject"),id:requestId}).strict(),
 ]);
 const chunk = z.object({id:requestId,offset:z.number().int().nonnegative(),data:z.string().min(4).max(699052)}).strict();
 const reviewList = z.object({
-  zones:z.array(zone).max(64),
+  zones:z.array(zone).max(64), publishers:z.record(z.string(),digest), database:z.number().nullable(),
+  uplinks:z.array(z.object({parent,trunk:zone.shape.trunk,first:zone.shape.vlan,last:zone.shape.vlan,pool:z.string().max(18)})).max(16),
   pending:z.array(props.extend({
-    zone:zone.nullable(), id:requestId, sha256:digest.nullable(), mine:z.boolean(),
+    publisher:workloadName.optional(),keyHash:digest.optional(),scan:scan.nullish(),zone:zone.nullable(), id:requestId, sha256:digest.nullable(), mine:z.boolean(),
     expires:z.number().int(), submittedBy:z.string().max(200),
   })).max(6),
 });
@@ -191,13 +199,13 @@ export function registerReviews(app:FastifyInstance, send=review) {
         const parsed=reviewAction.safeParse(req.body);
         if(!parsed.success) return reply.badRequest("Check the image name, resource limits and network rules.");
         const cmd=parsed.data;
-        const ref=cmd.action==="begin"?cmd.name:cmd.id;
+        const ref=cmd.action==="begin"?cmd.name+"/"+cmd.publisher:cmd.action==="provision"?cmd.parent+"/"+cmd.vlan+"/"+cmd.address:cmd.id;
         const target="images/"+cmd.action+"/"+ref+(cmd.action==="approve"?"/"+cmd.sha256:"");
         req.auditTarget=target;
         await app.users.addAudit({username:user.username,method:"CONTROL",route:req.routeOptions.url!,target,status:202});
         const result=z.object({id:requestId.optional(),sha256:digest.optional(),name:workloadName.optional(),
-          image:z.string().max(71).nullish()}).parse(await send({...cmd,actor}));
-        req.auditTarget=target+"/"+(result.image||result.sha256||result.id);
+          passed:z.boolean().optional(),network:z.string().max(64).optional(),image:z.string().max(71).nullish()}).parse(await send({...cmd,actor}));
+        req.auditTarget=target+"/"+(result.image||result.sha256||result.network||result.id)+(result.passed===undefined?"":result.passed?"/passed":"/blocked");
         return result;
       } catch(e) {
         if(e instanceof WorkloadConflict)return reply.conflict(e.message);

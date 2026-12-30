@@ -33,13 +33,38 @@ The A/B build with `OS_SERVICE_CATALOG=1` installs `casting-workloads`. The prop
 
 ### Import and independent approval
 
-1. Under **Custom containers → Import image**, select a single uncompressed Linux `docker save` tar matching the appliance architecture. The limit is 512 MiB. Check vendor signatures, security advisories, the SBOM and the archive digest outside Aurora first. The appliance checks integrity and platform compatibility. It does not scan for malware or verify the publisher.
+1. Under **Custom containers → Import image**, select a single uncompressed Linux `docker save` tar matching the appliance architecture. The limit is 512 MiB. Select a trusted publisher and attach its detached signature. Verify the publisher, security advisories, SBOM and archive digest independently.
 2. Enter a new template name, non-root UID, CPU and memory ceilings. Use **Isolated** unless the site has a dedicated service network. Choose a provisioned VLAN and add up to 16 ordered allow, deny or source-restricted forwarding entries. Forwarding uses a WAN port and TCP or UDP ports 20000–29999. Use a specific source, preferably a single address. Do not expose unauthenticated PMS services to the public internet.
-3. Submit the request. A second named property administrator must check the image, permissions and resource limits, then supply the trusted **archive** SHA-256. The approval process hashes the staged archive again, checks layer digests and loads an untagged image pinned by configuration ID. An archive hash differs from the image ID. Review entries expire after 24 hours and are cleaned up on the next review operation. Discard incomplete uploads before retrying. Staging is limited to six requests and 1 GiB total. Reserve extra disk space for unpacking.
+3. Submit the request. A second named property administrator must check the image, permissions and resource limits, then supply the trusted **archive** SHA-256. After automatic verification and scanning, the approval process hashes the staged archive again, checks layer digests and loads an untagged image pinned by configuration ID. An archive hash differs from the image ID. Review entries expire after 24 hours and are cleaned up on the next review operation. Discard incomplete uploads before retrying. Staging is limited to six requests and 1 GiB total. Reserve extra disk space for unpacking.
 4. Select **Create container**. For a service VLAN, **Preview network changes** and **Save gateway draft** write a separate proposal. Check other matching rules, address reservations, NAT and WAN policy, then apply and confirm from Network with a rollback path. Creating a container leaves it stopped. Explicit starts, deploys and restarts require a confirmed local gateway file containing the reviewed VLAN and rules in order. Check for earlier rules that shadow them. This check does not verify live packet flow or cover Docker's independent boot and crash restarts.
 5. Confirm **Start** and test the actual service. Review the property audit log and the workload journal. Stop before removal. Withdraw forwarding, firewall and address entries separately before reassigning an address. Removing an instance retains the approved template and image.
 
 GUI imports use the image default command and temporary storage. Images declaring volumes, multiple architectures or compressed layers need repackaging or an advanced host profile. Use the host profile workflow for secrets, persistent data and custom startup arguments. Keep long-running PMS data on durable storage.
+
+#### Publisher trust and offline vulnerability feed
+
+The appliance owner controls `/srv/casting/workloads/security`. Only host operators may write this directory. Never expose it as a writable API volume. GUI import supports detached binary SHA-256 signatures over the **exact tar bytes**. This workflow is separate from registry attestations. Obtain publisher keys through an authenticated channel, independently confirm their fingerprints and install public PEM files under `publishers/<name>.pem`. Use lowercase letters, numbers and hyphens with a leading letter. The UI shows SHA-256 of the PEM file. Keep signing keys off the appliance. Example for an authorised publisher using an ECDSA P-256 key:
+
+```sh
+openssl dgst -sha256 -sign publisher-private.pem -out release.sig release.tar
+openssl dgst -sha256 -verify publisher.pem -signature release.sig release.tar
+```
+
+Install OpenSSL and preload a verified Trivy image of the appliance architecture. Store its full local Docker image ID in `security/trivy.id`. On a connected staging machine, use the same approved Trivy release to download its feed with `trivy image --cache-dir /path/to/staging --download-db-only`. Transfer `db/trivy.db` and `db/metadata.json` together, readable by UID 65534. Verify provenance and test the new feed before replacing the previous directory between scans. Refresh daily. The scanner runs offline without a Docker socket, with one CPU, 640 MiB and a 192 MiB temporary filesystem. Allow this headroom and storage for the feed separately. Large or unsupported images can fail to scan. The feed and scanner are site prerequisites and are not embedded in Aurora OS.
+
+At upload completion the manager verifies the signature with OpenSSL, checks the image layers and scans an untagged archive using Trivy. Approval blocks on a missing or stale feed (72 hours), unrecognised inventory, unsupported OS, unknown severity, high or critical findings, an unverifiable signature or failed scan. Check the first eight blocking findings under Image approval. Approval rechecks the signature, scan freshness, image identity, key and scanner/feed identity. Discard and resubmit after key rotation, scanner changes or database refresh. Scans cover newly imported GUI images. Existing containers, host-supplied templates and running processes are outside this gate. Package vulnerability analysis does not establish that software is malware-free.
+
+#### Delegate an uplink for GUI provisioning
+
+A host engineer reserves an unused dedicated physical link and an exclusive VLAN range and subnet pool. Keep this interface available before Docker starts. In the host-owned `/srv/casting/workloads/network/uplinks.json`, specify the service interface, gateway trunk, permitted VLAN IDs and pool. Exclude all guest, management and other routed subnets from the pool. For example:
+
+```json
+[{"parent":"svc0","trunk":"port3","first":400,"last":499,"pool":"172.22.0.0/16"}]
+```
+
+In **System → Services → Service networks**, choose the uplink, enter an unused VLAN and a private reserved host address with prefix, select **Review network**, then **Confirm network**. The manager creates a Docker macvlan network on the tagged subinterface and saves the reservation. One address is reserved per service VLAN. An existing tag, out-of-pool subnet, duplicate reservation or overlapping service network blocks provisioning. No existing network is replaced. The GUI does not reconfigure the switch, activate a gateway draft or delete a network. Coordinate switch tagging, same-VLAN isolation and network removal with the appliance engineer.
+
+For the offline Mac lab, the optional read-only `$LAB_ROOT/security` share provides the same trust material, `trivy.tar` with the scanner image and the matching Debian `openssl` executable if absent from the fixture. The share must contain no private keys. The lab delegates a synthetic `svc0` using the example above. The controller simulator saves drafts separately from the networkless VM. A VLAN container cannot start until its reviewed policy exists inside the VM. Use **Isolated** for a standalone smoke test or the separate packet fixture below for routed checks.
 
 #### Site prerequisites for routed service VLANs
 
@@ -62,7 +87,7 @@ HEALTHCHECK NONE
 ENTRYPOINT ["node","/pms/dist/index.js"]
 ```
 
-Import as `qa-pms` with UID 1000, 192 MiB, 0.5 CPU and VLAN 405. Use TCP port 9080 for all three entries. Deny port5 source 10.10.40.11/32, allow port5 source 10.10.40.0/24, then forward port1 port 24055 from 192.0.2.10/32. Approve independently and start within the fixture's probe window. Check the current VM serial log for both allowed and denied clients, the FIAS handshake and check-in and checkout in the adapter outbox. Restart the same fixture with its data disk to repeat. The host controller’s gateway draft is independent of this fixed lab policy.
+Sign the archive using a trusted lab publisher. Use a patched image that passes the current scan. Import as `qa-pms` with UID 1000, 192 MiB, 0.5 CPU and VLAN 405. Use TCP port 9080 for all three entries. Deny port5 source 10.10.40.11/32, allow port5 source 10.10.40.0/24, then forward port1 port 24055 from 192.0.2.10/32. Approve independently and start within the fixture's probe window. Check the current VM serial log for both allowed and denied clients, the FIAS handshake and check-in and checkout in the adapter outbox. Restart the same fixture with its data disk to repeat. The host controller’s gateway draft is independent of this fixed lab policy.
 
 ### Reusable profiles and service networking
 
