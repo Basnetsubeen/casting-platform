@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { IptvChannel } from "../types/tvHome";
 import { API_BASE } from "../utils/apiBase";
@@ -66,12 +67,12 @@ export function usePinPad<T extends { name?: string; title?: string }>(check: (i
     else if (NAMES[name]) all[(Math.max(0, at) + Number(NAMES[name]) + 12) % 12]?.focus();
     return true;
   };
-  const panel = asking && <div className="air-prompt air-pin" role="dialog" aria-label={"PIN for " + (asking.name ?? asking.title)}>
+  const panel = asking && <div className="air-prompt air-pin" role="dialog" aria-label={t("PIN for {name}", { name: asking.name ?? asking.title ?? "" })}>
     <small>{label(asking)}</small>
-    <strong>Enter the PIN</strong>
-    <output aria-label={pin.length + " digits entered"}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <i key={i} data-on={i < pin.length} />)}</output>
-    <div ref={pad}>{KEYS.map((k) => <button key={k} aria-disabled={busy} onClick={() => press(k)}>{k}</button>)}</div>
-    <p role="alert">{problem || (busy ? "Checking…" : help)}</p>
+    <strong>{t("Enter the PIN")}</strong>
+    <output aria-label={t("{n} digits entered", { n: pin.length })}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <i key={i} data-on={i < pin.length} />)}</output>
+    <div ref={pad}>{KEYS.map((k) => <button key={k} aria-disabled={busy} onClick={() => press(k)}>{k === "Delete" ? t("Delete") : k}</button>)}</div>
+    <p role="alert">{t(problem || (busy ? "Checking…" : help))}</p>
   </div>;
   return { asking, ask, key, panel };
 }

@@ -37,3 +37,30 @@ jobs:
           node-version: 22
       - run: npm ci && npx tsx test/print-enterprise.mts /tmp/ent
       - run: docker run --rm --privileged -v /tmp/ent:/ent:ro -v "$PWD/test/enterprise.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh
+  sign-in:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: portal-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+      - run: docker build -t portal-signin - < test/sign-in.Dockerfile
+      - run: docker run --rm --network none -v "$PWD:/portal:ro" portal-signin timeout 300 bash /portal/test/sign-in.sh
+  routing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: network-config-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npx tsx test/print-routing.mts /tmp/routing
+      - run: docker run --init --rm --privileged -v /tmp/routing:/x:ro -v "$PWD/../os-image/live-build-config/config/includes.chroot/etc/frr/daemons:/daemons:ro" -v "$PWD/test/routing.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh

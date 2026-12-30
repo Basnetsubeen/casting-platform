@@ -4,7 +4,8 @@ Updated 2026-12-30. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `close-gaps` (on `main` at `dfb96e0`): [kitchen printers, housekeeping on the TV, photos for a group, news and a speed test from the TV](GUEST_SERVICES.md), and [names, VPNs and protection in firewall policies](SECURITY_GATEWAY.md#names-vpns-and-protection-in-a-policy). It also lets a locked film open with the remote. Two migrations. Needs a new appliance image. Still to try with a real receipt printer and property system
+- [ ] `finish-gaps` (on `main` at `f5afc0f`, not merged): [TV menus in the guest's language and writing to reception](GUEST_SERVICES.md#the-tv-in-the-guests-language), [orders sent to a till](GUEST_SERVICES.md#a-till), [802.1X](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), and [OSPF and BGP](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Two migrations and a new appliance image
+- [x] `close-gaps` (PR #47, merged; its image passed the boot test on 2026-12-30): [kitchen printers, housekeeping on the TV, photos for a group, news and a speed test from the TV](GUEST_SERVICES.md), and [names, VPNs and protection in firewall policies](SECURITY_GATEWAY.md#names-vpns-and-protection-in-a-policy). It also lets a locked film open with the remote. Two migrations. Needs a new appliance image. Still to try with a real receipt printer and property system
 - [x] `guest-bill` (PR #46, merged; its image passed the boot test on 2026-12-30): [the bill and check-out on the TV, minibar, questions and automatic messages](GUEST_SERVICES.md), [warranties and a handover document](CONSOLE.md), and a world clock. It also fixes guests losing TV services on their last day. Two migrations. Needs a new appliance image. Still to try with a real property system
 - [x] `policy-objects` (PR #45, merged; its image passed the boot test on 2026-12-30): [zones, service groups, hours and temporary access](SECURITY_GATEWAY.md#zones-hours-and-temporary-access) for firewall policies, and [offers on the TV with counts](CONSOLE.md#announcements-and-offers). One migration. Needs a new appliance image
 - [x] `self-checking` (PR #44, merged): [networks that are missing on a switch](PROPERTY_NETWORK_AND_CASTING.md#a-network-missing-on-a-switch), found and added, and [what fills up next](CONSOLE.md#what-fills-up-next). No migration. Needs a new appliance image
@@ -79,7 +80,7 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [x] Show the switch port of each device (`network-equipment`)
 - [x] Warn when a TV is in the wrong room (`steady-rollout`)
 - [x] Firmware targets for each model, with a list of devices that are behind (`any-line`)
-- [ ] Device certificates (802.1X), so a copied MAC address is not enough
+- [x] Sign-in with a name (802.1X), so a copied MAC address is not enough
 
 ## Security gateway
 
@@ -174,12 +175,13 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] [Joined network ports](PROPERTY_NETWORK_AND_CASTING.md#joined-ports-lag) and [TV multicast](PROPERTY_NETWORK_AND_CASTING.md#tv-multicast-igmp) (`lag-igmp`)
 - [ ] Try LACP with a real switch, and multicast with real TVs and a switch that uses IGMP snooping
 - [ ] Passpoint sign-in
-- [ ] 802.1X sign-in, and WPA3 for room passwords
+- [ ] WPA3 for room passwords, and a certificate for each device (EAP-TLS)
+- [ ] Try 802.1X on a real access point and switch, OSPF and BGP with another maker's router, and the till link with a real till
 - [x] [A spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device) (`paired-devices`)
 - [ ] Try the spare device on two real devices with a real switch, internet line and TVs. Pull each cable and the power
 - [ ] Try sound languages with a real headend, and on real Samsung and Android TVs
 - [ ] Subtitles in Live TV
-- [ ] OSPF and BGP, and IPv6
+- [ ] IPv6
 - [x] Own signatures and learned device behaviour (`pro-platform`)
 - [ ] A sandbox for unknown files
 - [ ] Secure Boot on certified hardware

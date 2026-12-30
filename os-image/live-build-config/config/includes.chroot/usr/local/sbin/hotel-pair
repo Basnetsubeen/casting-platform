@@ -61,7 +61,7 @@ TUNNEL, TUNNEL_PORT, TALK_PORT, FILES_PORT, DB_PORT = "wg-pair", 51830, 5481, 54
 FRAME = 0x88B5   # set aside for local use, so no switch or phone gives it a meaning
 # In this order. The gateway comes back first, then what guests notice, then the rest.
 SERVICES = ["network-config-service", "portal-service", "security-service", "hotel-multicast", "device-manager", "pms-service",
-            "iptv-probe", "iptv-hls", "headend-service", "strongswan"]
+            "iptv-probe", "iptv-hls", "headend-service", "strongswan", "frr"]
 APPS = ["casting-platform", "casting-monitor.timer", "casting-backup.timer"]
 ALSO_STOP = ["dnsmasq", "security-engine", "security-tls.socket", "security-tls", "casting-monitor", "casting-backup", "hotel-pppoe@*"]
 NETWORK_FILE = re.compile(r"(10-port[1-6]|10-pppoe[1-6]|20-line[1-6]|15-lag[1-6]|20-vlan\d{1,4}|30-wg-hotel|35-ipsec\d{1,4})\.(network|netdev)")

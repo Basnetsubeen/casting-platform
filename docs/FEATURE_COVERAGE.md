@@ -19,7 +19,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Emergency message on every screen | Have, with sound, on room TVs, lobby screens and iPads. A Chromecast keeps playing on its own input |
 | Wake-up calls, requests, survey, weather, flights | Have |
 | Lobby screens | Have |
-| Messages in the guest's language | Partly. Offers can be aimed at a language. The TV menus are not translated |
+| Messages in the guest's language | Have, new. [Nine languages on the TV](GUEST_SERVICES.md#the-tv-in-the-guests-language). The hotel's own texts, and the iPad app, are not translated |
 | Bill on the TV and express check-out | Have, new. [FIAS and Oracle Hospitality](GUEST_SERVICES.md#the-bill-and-check-out-on-the-tv). Not tried with a real hotel's property system |
 | Good-night message set by housekeeping | Have, new. [Sent by itself](GUEST_SERVICES.md#questions-and-automatic-messages) each evening, the day before leaving or on the last day |
 | Picture albums for a group | Have, new. [Only that group's TVs show them](GUEST_SERVICES.md#photos-for-a-group), until check-out |
@@ -29,7 +29,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Minibar on the TV | Have, new. [Billed at once, with a refill list](GUEST_SERVICES.md#minibar) |
 | Housekeeping reports typed on the TV | Have, new. [With a code for each person](GUEST_SERVICES.md#housekeeping). Room status goes to a FIAS property system, not to Oracle Hospitality |
 | Order printer | Have, new. [Receipt printers on the hotel network](GUEST_SERVICES.md#kitchen-printers). Not tried on a real printer |
-| Till link | Missing |
+| Till link | Have, new. [Each order is sent signed to the till](GUEST_SERVICES.md#a-till). The till's supplier has to accept our format. Not tried on a real till |
 | Remote control battery level | Missing. A TV's web page can't read it |
 
 ## Casting
@@ -80,4 +80,6 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Different protection per policy | Have, new. Look for threats, or don't inspect |
 | Host names in an address list | Have, new. Looked up every minute, for policies to the internet |
 | A VPN as a side of a policy | Have, new. Staff VPN and links to other hotels |
-| OSPF, BGP, IPv6, 802.1X, unknown files in a sandbox | Missing |
+| OSPF and BGP | Have, new. [For IPv4](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Tried with FRR, not with another maker's router |
+| 802.1X | Have, new. [A name and password for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x). No certificate for each device |
+| IPv6, unknown files in a sandbox | Missing |

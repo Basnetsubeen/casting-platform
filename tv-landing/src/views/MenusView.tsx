@@ -1,3 +1,4 @@
+import { t, tag, language } from "../i18n";
 import { useRef, useState, type CSSProperties } from "react";
 import { useRemoteRows } from "../guest/useRemoteRows";
 import { useRoomState } from "../guest/useRoomState";
@@ -22,7 +23,7 @@ export function MenusView({ landing, roomNumber, tile, theme, tv }: Props) {
 }
 
 const STATE = { NEW: "Sent to the kitchen", PREPARING: "Being prepared", ON_THE_WAY: "On its way", DELIVERED: "Delivered", CANCELLED: "Cancelled" };
-const clock = (at: Date) => at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const clock = (at: Date) => at.toLocaleTimeString(tag() ?? [], { hour: "numeric", minute: "2-digit" });
 
 function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: Omit<Props, "tile"> & { menus: PublicMenu[]; room: ReturnType<typeof useRoomState> }) {
   const [basket, setBasket] = useState<Record<string, number>>({});
@@ -32,7 +33,7 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
   const busy = useRef(false);
   const root = useRef<HTMLElement>(null);
   const currency = state?.occupied ? state.currency : null;
-  const money = (cents: number, code = currency!) => new Intl.NumberFormat(undefined, { style: "currency", currency: code }).format(cents / 100);
+  const money = (cents: number, code = currency!) => new Intl.NumberFormat(tag(), { style: "currency", currency: code }).format(cents / 100);
   const forSale = (m: PublicMenu, i: PublicMenuItem) => Boolean(currency && (m.minibar || (m.ordering && m.open)) && i.priceCents != null);
   const chosen = menus.flatMap((m) => m.items.filter((i) => forSale(m, i) && basket[i.id]).map((i) => ({ ...i, qty: basket[i.id] })));
   const total = chosen.reduce((sum, i) => sum + i.qty * i.priceCents!, 0);
@@ -72,52 +73,52 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
             )}
           </div>
           <a href={homeHref} className="mv-back">
-            ← Home
+            ← {t("Home")}
           </a>
         </div>
       </header>
 
       <main className="mv-main" ref={root}>
         <div className="mv-hero-title">
-          <h1 className="mv-h1">Dining &amp; menus</h1>
-          <p className="mv-sub">Room {roomNumber}</p>
+          <h1 className="mv-h1">{t("Dining & menus")}</h1>
+          <p className="mv-sub">{t("Room {room}", { room: roomNumber })}</p>
         </div>
 
-        {note && <p className={"mv-notice" + (note.ok ? "" : " is-error")} role={note.ok ? "status" : "alert"}>{note.text}</p>}
+        {note && <p className={"mv-notice" + (note.ok ? "" : " is-error")} role={note.ok ? "status" : "alert"}>{t(note.text)}</p>}
         {reviewing ? (
-          <section className="mv-section" aria-label="Your order">
-            <h2 className="mv-h2">{onlyFridge ? "From the minibar" : "Your order"}</h2>
+          <section className="mv-section" aria-label={t("Your order")}>
+            <h2 className="mv-h2">{onlyFridge ? t("From the minibar") : t("Your order")}</h2>
             {chosen.map((i) => (
               <div className="mv-line" key={i.id}>
                 <span className="mv-dish">{i.name}</span>
-                <button type="button" className="mv-step" data-row={i.id} aria-label={"One less " + i.name} onClick={() => step(i.id, -1)}>−</button>
+                <button type="button" className="mv-step" data-row={i.id} aria-label={t("One less {name}", { name: i.name })} onClick={() => step(i.id, -1)}>−</button>
                 <span className="mv-qty">{i.qty}</span>
-                <button type="button" className="mv-step" data-row={i.id} aria-label={"One more " + i.name} onClick={() => step(i.id, 1)}>+</button>
+                <button type="button" className="mv-step" data-row={i.id} aria-label={t("One more {name}", { name: i.name })} onClick={() => step(i.id, 1)}>+</button>
                 <span className="mv-price">{money(i.qty * i.priceCents!)}</span>
               </div>
             ))}
             <div className="mv-bar">
-              <button type="button" className="mv-action is-main" data-row="send" data-autofocus onClick={() => void order()}>{onlyFridge ? `Put ${money(total)} on the room bill` : `Order for ${money(total)} on the room bill`}</button>
-              <button type="button" className="mv-action" data-row="send" onClick={() => setReview(false)}>Add more</button>
+              <button type="button" className="mv-action is-main" data-row="send" data-autofocus onClick={() => void order()}>{onlyFridge ? t("Put {money} on the room bill", { money: money(total) }) : t("Order for {money} on the room bill", { money: money(total) })}</button>
+              <button type="button" className="mv-action" data-row="send" onClick={() => setReview(false)}>{t("Add more")}</button>
             </div>
           </section>
         ) : menus.length === 0 ? (
           <div className="mv-empty">
-            <p>Menus are not available right now. Please call the front desk.</p>
+            <p>{t("Menus are not available right now. Please call the front desk.")}</p>
           </div>
         ) : (
           <div className="mv-sections">
             {count > 0 && (
-              <div className="mv-bar"><button type="button" className="mv-action is-main" data-row="review" onClick={() => setReview(true)}>Review {count} {count === 1 ? "item" : "items"}, {money(total)}</button></div>
+              <div className="mv-bar"><button type="button" className="mv-action is-main" data-row="review" onClick={() => setReview(true)}>{t("Review {n}, {money}", { n: language() === "en" ? count + (count === 1 ? " item" : " items") : count, money: money(total) })}</button></div>
             )}
             {orders.length > 0 && (
-              <section className="mv-section" aria-label="Your orders">
-                <h2 className="mv-h2">Your orders</h2>
+              <section className="mv-section" aria-label={t("Your orders")}>
+                <h2 className="mv-h2">{t("Your orders")}</h2>
                 {orders.slice(0, 3).map((o) => (
                   <div className="mv-line" key={o.id}>
                     <span className="mv-dish">{o.lines.map((l) => (l.qty > 1 ? `${l.qty} × ` : "") + l.name).join(", ")}</span>
-                    <span>{o.minibar ? "On your room bill" : STATE[o.state]}{o.state === "NEW" || o.state === "PREPARING" ? `, ready about ${clock(new Date(o.dueAt))}` : ""}</span>
-                    {o.state === "NEW" && <button type="button" className="mv-step" data-row={o.id} aria-label={sure === o.id ? undefined : "Cancel order " + o.number} onBlur={() => setSure(null)} onClick={() => (sure === o.id ? void cancel(o.id) : setSure(o.id))}>{sure === o.id ? "Press again to cancel" : "Cancel"}</button>}
+                    <span>{t(o.minibar ? "On your room bill" : STATE[o.state])}{o.state === "NEW" || o.state === "PREPARING" ? t(", ready about {time}", { time: clock(new Date(o.dueAt)) }) : ""}</span>
+                    {o.state === "NEW" && <button type="button" className="mv-step" data-row={o.id} aria-label={sure === o.id ? undefined : t("Cancel order {n}", { n: o.number })} onBlur={() => setSure(null)} onClick={() => (sure === o.id ? void cancel(o.id) : setSure(o.id))}>{sure === o.id ? t("Press again to cancel") : t("Cancel")}</button>}
                     <span className="mv-price">{money(o.totalCents, o.currency)}</span>
                   </div>
                 ))}
@@ -132,9 +133,9 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
                     <p className="mv-desc">{menu.description}</p>
                   ) : null}
                 </div>
-                {menu.minibar && currency && <p className="mv-desc">Took something? Add it here with OK and it goes on your room bill.</p>}
+                {menu.minibar && currency && <p className="mv-desc">{t("Took something? Add it here with OK and it goes on your room bill.")}</p>}
                 {menu.ordering && !menu.minibar && currency && (
-                  <p className="mv-desc">{menu.open ? `Order here with OK. Ready in about ${menu.readyMinutes} minutes.` : `Orders are taken from ${clock(new Date(2000, 0, 1, 0, menu.opensAt ?? 0))} to ${clock(new Date(2000, 0, 1, 0, menu.closesAt ?? 0))}.`}</p>
+                  <p className="mv-desc">{menu.open ? t("Order here with OK. Ready in about {n} minutes.", { n: menu.readyMinutes ?? 30 }) : t("Orders are taken from {from} to {to}.", { from: clock(new Date(2000, 0, 1, 0, menu.opensAt ?? 0)), to: clock(new Date(2000, 0, 1, 0, menu.closesAt ?? 0)) })}</p>
                 )}
                 <div className="mv-grid">
                   {menu.items?.map((item, n) => {
@@ -145,7 +146,7 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
                           {currency && item.priceCents != null ? <span className="mv-price">{money(item.priceCents)}</span> : item.price ? <span className="mv-price">{item.price}</span> : null}
                         </span>
                         {item.description ? <span className="mv-dish-desc">{item.description}</span> : null}
-                        {basket[item.id] && forSale(menu, item) ? <span className="mv-added">{basket[item.id]} added</span> : null}
+                        {basket[item.id] && forSale(menu, item) ? <span className="mv-added">{t("{n} added", { n: basket[item.id] })}</span> : null}
                       </>
                     );
                     // Two cards a row, so the remote moves the way the screen looks.

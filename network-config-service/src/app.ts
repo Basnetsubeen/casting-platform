@@ -12,6 +12,7 @@ import { askPair, pairCommand } from "./pair.js";
 import { speedTest } from "./speed.js";
 import { saveTunnelKey, tunnels } from "./ipsec.js";
 import { ensureVpnKey, newKeys, peers } from "./vpn.js";
+import { ROUTING_SECRET, routing, saveRoutingKey } from "./routing.js";
 import { loadPortsConfig } from "./store.js";
 import { applyPortsConfig, SystemCommandRunner, type CommandRunner, type ApplyPaths } from "./apply.js";
 import { PortsConfigValidationError } from "./validate.js";
@@ -182,9 +183,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   app.get("/tables", () => tables(runner));
   // null means "could not be read", never "no traffic".
   app.get("/live", async () => {
-    if (options.gateway?.simulation) return { policies: null, forwards: null, seen: null, peers: null, tunnels: null };
-    const [counted, connected, links] = await Promise.all([policyHits(runner), peers(runner), loadPortsConfig(options.paths.portsConfigPath).then((c) => tunnels(runner, c))]);
-    return { ...counted, peers: connected, tunnels: links };
+    if (options.gateway?.simulation) return { policies: null, forwards: null, seen: null, peers: null, tunnels: null, routing: null };
+    const config = await loadPortsConfig(options.paths.portsConfigPath);
+    const [counted, connected, links, routes] = await Promise.all([policyHits(runner), peers(runner), tunnels(runner, config), routing(runner, config)]);
+    return { ...counted, peers: connected, tunnels: links, routing: routes };
   });
   // The private half is returned once for the person's own device and kept nowhere.
   app.post("/vpn-key", async () => ({ ...newKeys(), gatewayKey: await ensureVpnKey(options.gateway?.vpnKeyPath) }));
@@ -193,6 +195,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     const parsed = z.object({ secret: z.string().regex(/^[\x21-\x7e]{16,128}$/).optional() }).strict().safeParse(req.body ?? {});
     if (!parsed.success) return reply.badRequest("Use 16 to 128 letters, numbers or symbols, without spaces.");
     return serial(() => saveTunnelKey(parsed.data.secret, options.gateway?.tunnelKeysPath));
+  });
+  app.post("/routing-key", async (req, reply) => {
+    const parsed = z.object({ secret: z.string().regex(ROUTING_SECRET).optional() }).strict().safeParse(req.body ?? {});
+    if (!parsed.success) return reply.badRequest("Use 8 to 16 letters, numbers or simple symbols. OSPF allows no more.");
+    return serial(() => saveRoutingKey(parsed.data.secret, options.gateway?.tunnelKeysPath));
   });
   // An internet provider's PPPoE password. It is never sent back.
   app.post("/line-key", async (req, reply) => {

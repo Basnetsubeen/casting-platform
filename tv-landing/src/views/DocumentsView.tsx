@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { PublicMedia } from "../types/tvHome";
@@ -71,10 +72,10 @@ function Reader({ doc: m, onClose }: { doc: PublicMedia; onClose: () => void }) 
 
   return (
     <div className="tv-doc" role="dialog" aria-label={m.title}>
-      {failed ? <p className="tv-sub-empty">This document can't be shown right now.</p> : (
+      {failed ? <p className="tv-sub-empty">{t("This document can't be shown right now.")}</p> : (
         <>
           <div className="tv-doc-page" ref={scroller}><canvas ref={canvas} /></div>
-          {pdf && <p className="tv-doc-count">Page {page} of {pdf.numPages}</p>}
+          {pdf && <p className="tv-doc-count">{t("Page {n} of {all}", { n: page, all: pdf.numPages })}</p>}
         </>
       )}
     </div>
@@ -106,7 +107,7 @@ export function DocumentsView(p: TileViewProps) {
 
   return (
     <TileFrame {...p}>
-      {docs.length === 0 ? <p className="tv-sub-empty">No documents to show yet.</p> : (
+      {docs.length === 0 ? <p className="tv-sub-empty">{t("No documents to show yet.")}</p> : (
         <ul className="tv-sub-list" ref={list} aria-label={p.tile.label}>
           {docs.map((d, i) => (
             <li key={d.id}>

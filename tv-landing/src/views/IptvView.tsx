@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { IptvChannel, IptvGuide, IptvProgramme } from "../types/tvHome";
 import { API_BASE } from "../utils/apiBase";
@@ -246,7 +247,7 @@ export function IptvView({
           if (!keyRef.current.channels.includes(picked)) setFilter("All");
           keyRef.current.start(picked);
         } else {
-          setTyped("Channel " + number + " isn’t in this lineup");
+          setTyped(t("Channel {n} isn’t in this lineup", { n: number }));
           d.timer = setTimeout(() => setTyped(""), 2500);
         }
       }, DIGIT_WINDOW_MS);
@@ -496,7 +497,7 @@ export function IptvView({
       {typed}
     </p>
   );
-  const sleepLabel = sleep ? Math.max(1, Math.ceil((sleep.end - time) / 60000)) + " min" : "Off";
+  const sleepLabel = sleep ? Math.max(1, Math.ceil((sleep.end - time) / 60000)) : 0;
   const back =
     "?view=tv&room=" +
     encodeURIComponent(frame.roomNumber) +
@@ -514,7 +515,7 @@ export function IptvView({
             <span>Live TV plays on the hotel TV</span>
             <div>
               <button onClick={() => step(-1)}>− Channel</button>
-              <button onClick={leavePlayback}>Back to guide</button>
+              <button onClick={leavePlayback}>{t("Back to guide")}</button>
               <button onClick={() => step(1)}>+ Channel</button>
             </div>
           </div>
@@ -522,16 +523,16 @@ export function IptvView({
         {!typed && (banner || phase === "tuning" || shift?.paused) && (
           <p className="iptv-live-banner" role="status">
             {current?.number} {current?.name}
-            {phase === "tuning" ? " · Tuning…" : ""}
-            {attempt.current?.order[attempt.current.i] === "backup" ? " · Backup feed" : ""}
-            {sleep ? " · Sleep in " + sleepLabel : ""}
+            {phase === "tuning" ? " · " + t("Tuning…") : ""}
+            {attempt.current?.order[attempt.current.i] === "backup" ? " · " + t("Backup feed") : ""}
+            {sleep ? " · " + t("Sleep in {n} min", { n: sleepLabel }) : ""}
             {shift && <span className="live-shift">
               <b>{behindText(shift)}</b>
-              <small>{shift.paused ? "OK to play" : "OK to pause"}. Left and right skip 30 seconds.{shift.behind || shift.paused ? " Up for live." : ""}</small>
+              <small>{shift.paused ? t("OK to play. Left and right skip 30 seconds.") : t("OK to pause. Left and right skip 30 seconds.")}{shift.behind || shift.paused ? " " + t("Up for live.") : ""}</small>
             </span>}
             {sound && <span className="live-shift">
-              <b>Sound: {sound.list.find((s) => s.id === sound.now)?.name}</b>
-              <small>Down for another language.</small>
+              <b>{t("Sound: {name}", { name: sound.list.find((s) => s.id === sound.now)?.name ?? "" })}</b>
+              <small>{t("Down for another language.")}</small>
             </span>}
           </p>
         )}
@@ -550,13 +551,13 @@ export function IptvView({
       <header ref={toolbar}>
         <div className="air-head">
           <a className="tv-sub-back" href={back}>
-            ‹ TV home
+            ‹ {t("TV home")}
           </a>
-          <h1>{frame.tile.label}</h1>
-          <span className="air-room">Room {frame.roomNumber}</span>
+          <h1>{t(frame.tile.label)}</h1>
+          <span className="air-room">{t("Room {room}", { room: frame.roomNumber })}</span>
           {castTile && (
             <a className="live-cast" ref={cast} href={tileHref(castTile, frame.roomNumber, frame.tv)}>
-              <CastBrandIcon size={24} /> Cast to this TV
+              <CastBrandIcon size={24} /> {t("Cast to this TV")}
             </a>
           )}
           <time>{formatTime(time)}</time>
@@ -571,7 +572,7 @@ export function IptvView({
                 setFilter(k);
               }}
             >
-              {k === "RADIO" ? "Radio" : k === "TV" ? "TV" : "All channels"}{" "}
+              {k === "RADIO" ? t("Radio") : k === "TV" ? t("TV") : t("All channels")}{" "}
               <span>{k === "All" ? all.length : all.filter((c) => c.kind === k).length}</span>
             </button>
           ))}
@@ -581,25 +582,25 @@ export function IptvView({
             </button>
           ))}
           {hasSchedule && (
-            <button onClick={openSchedule}>Schedule</button>
+            <button onClick={openSchedule}>{t("Schedule")}</button>
           )}
           <button
             className="air-sleep"
             onClick={cycleSleep}
-            title="Stop playback and return to the guide after 15, 30, 60 or 90 minutes"
+            title={t("Stop playback and return to the guide after 15, 30, 60 or 90 minutes")}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
               <path d="M10 3a9 9 0 1 0 11 11A8 8 0 0 1 10 3Z" />
             </svg>
-            Sleep timer · {sleepLabel}
+            {t("Sleep timer: {time}", { time: sleepLabel ? t("{n} min", { n: sleepLabel }) : t("Off") })}
           </button>
         </div>
       </header>
       {phase === "unavailable" ? (
         <section className="air-out">
-          <p role="alert">{tuner.lastMessage || "This channel isn't available right now."}</p>
-          <button onClick={() => current && start(current)}>Try again</button>{" "}
-          <button onClick={leavePlayback}>Back to guide</button>
+          <p role="alert">{t(tuner.lastMessage || "This channel isn't available right now.")}</p>
+          <button onClick={() => current && start(current)}>{t("Try again")}</button>{" "}
+          <button onClick={leavePlayback}>{t("Back to guide")}</button>
         </section>
       ) : (
         <>
@@ -608,7 +609,7 @@ export function IptvView({
             {selected && (
               <div key={selected.id} className="air-caption">
                 <small>
-                  {radio ? "Radio" : "Television"} &nbsp; / &nbsp; CH{" "}
+                  {radio ? t("Radio") : t("Television")} &nbsp; / &nbsp; CH{" "}
                   {String(selected.number).padStart(2, "0")}
                 </small>
                 <h2>{featured?.now?.title || selected.name}</h2>
@@ -618,42 +619,42 @@ export function IptvView({
                   </div>
                 )}
                 <button onClick={() => start(selected)} tabIndex={-1}>
-                  ▶ &nbsp; {radio ? "Listen" : "Watch"} {tuner.preview ? "preview" : "now"}
+                  ▶ &nbsp; {radio ? t("Listen now") : t("Watch now")}
                 </button>
               </div>
             )}
           </section>
           <div className="air-info" role="status">
-            {notice ||
+            {(notice && t(notice)) ||
               (lineup.failing
                 ? lineup.data
-                  ? "Reconnecting · Showing saved channels"
-                  : "Live TV isn't available right now."
+                  ? t("Reconnecting. Showing saved channels")
+                  : t("Live TV isn't available right now.")
                 : !lineup.data
-                  ? "Loading channels…"
+                  ? t("Loading channels…")
                   : !channels.length
                     ? all.length
-                      ? "No channels in this category."
+                      ? t("No channels in this category.")
                       : hls
-                        ? "Live TV isn't available on this TV yet."
-                        : "No channels are available right now."
+                        ? t("Live TV isn't available on this TV yet.")
+                        : t("No channels are available right now.")
                     : guide.failing
-                      ? "Refreshing programme information…"
+                      ? t("Refreshing programme information…")
                       : hasTimes
-                        ? programme.label || (hasSchedule ? "Programme guide · → Schedule" : "Programme guide")
-                        : "Channel guide · Programme times unavailable")}
-            <span>↑ ↓ Browse　 OK Select　 0–9 Tune</span>
+                        ? programme.label || t("Programme guide") + (hasSchedule ? " · → " + t("Schedule") : "")
+                        : t("Programme times unavailable"))}
+            <span>↑ ↓ {t("Browse")}　 OK {t("Select")}　 0–9 {t("Tune")}</span>
           </div>
           {!!channels.length && (
             <div ref={box} className="air-body">
               {hasTimes && (
                 <div className="air-columns">
-                  <span>Channel</span>
-                  <span>On now</span>
-                  <span>Up next</span>
+                  <span>{t("Channel")}</span>
+                  <span>{t("On now")}</span>
+                  <span>{t("Up next")}</span>
                 </div>
               )}
-              <ul className="air-list" aria-label="Channel lineup">
+              <ul className="air-list" aria-label={t("Channel lineup")}>
                 {channels.map((c, i) => {
                   const { now, next } = nowNext(listings?.[c.id], time);
                   return (
@@ -698,7 +699,7 @@ export function IptvView({
                           </>
                         ) : (
                           <>
-                            <span className="air-type">{c.kind === "RADIO" ? "Radio" : "TV"}</span>
+                            <span className="air-type">{c.kind === "RADIO" ? t("Radio") : t("TV")}</span>
                             <span className="air-indicator" aria-hidden>
                               {focus === i ? (
                                 <>

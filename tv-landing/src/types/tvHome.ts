@@ -26,7 +26,7 @@ export type PublicPlaylist = { id: string; name: string; kind: "VIDEO" | "AUDIO"
 export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: string | null; endDate: string | null; backgroundColor: string | null; textColor: string | null; /** The kind of tile it opens. */ tile?: string | null; imageUrl?: string | null };
 
 export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
-export type TvHome = { landing?: {title:string;subtitle:string;art:'skyline'|'property'}; className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "appliance-hls" | "off"; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
+export type TvHome = { landing?: {title:string;subtitle:string;art:'skyline'|'property'}; className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "appliance-hls" | "off"; language?: string; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
 
 export type IptvChannel = { id: string; number: number; name: string; kind: "TV" | "RADIO"; category?: string | null; source: string; backupSource: string | null; preferred: "primary" | "backup"; signalId?: string; switchTo?: "primary" | "backup"; /** Needs the PIN before it opens. */ locked?: boolean };
 export type IptvProgramme = { startsAt: string; endsAt: string; title: string; description: string | null };

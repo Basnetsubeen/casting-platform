@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { API_BASE } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useLiveData } from "../utils/useLiveData";
@@ -19,11 +20,11 @@ export function OnAir({ room, hls, now, fallback, href }: {
     return <>{fallback}</>;
   const progress = (now - Date.parse(item.startsAt)) / (Date.parse(item.endsAt) - Date.parse(item.startsAt));
   return <span className="vista-live">
-    <strong>Now · {item.number} {item.name}</strong>
+    <strong>{t("Now")} · {item.number} {item.name}</strong>
     <em>{item.title}</em>
     <i aria-hidden><i style={{ width: progress * 100 + "%" }} /></i>
-    {item.next && <small>Next · {item.next}</small>}
+    {item.next && <small>{t("Next")} · {item.next}</small>}
     {item.channelId && <a className="vista-tune" href={href + "&watch=" + encodeURIComponent(item.channelId) +
-      "&starts=" + encodeURIComponent(item.startsAt)}>↑ Watch now</a>}
+      "&starts=" + encodeURIComponent(item.startsAt)}>↑ {t("Watch now")}</a>}
   </span>;
 }

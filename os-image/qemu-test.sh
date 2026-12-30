@@ -184,6 +184,13 @@ ssh "${SSH_OPTS[@]}" root@localhost "test ! -e /etc/sudoers.d/live" \
   && echo "PASS: /etc/sudoers.d/live grant file does not exist" \
   || { echo "FAIL: /etc/sudoers.d/live still exists" >&2; exit 1; }
 
+# systemd breaks a loop by leaving out a service, and not the same one on every boot.
+check_start_order() {
+  local loops; loops=$(ssh "${SSH_OPTS[@]}" root@localhost 'journalctl -b --no-pager -o cat > /tmp/boot.log && [ -s /tmp/boot.log ] && { grep -i "ordering cycle" /tmp/boot.log || true; }; r=$?; rm -f /tmp/boot.log; exit $r' 2>/dev/null) || { echo "FAIL: could not read the start-up log ($1)" >&2; exit 1; }
+  [ -z "$loops" ] && echo "PASS: no service waits for itself ($1)" || { echo "FAIL: start-up loop ($1): $loops" >&2; exit 1; }
+}
+check_start_order "first boot"
+
 # NOTE: is-enabled only proves the unit is configured to start, not that it
 # stayed running — a unit whose ExecStart dies instantly (e.g. a missing
 # runtime dependency) still reports "enabled" while Restart=on-failure
@@ -384,6 +391,17 @@ ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 50); do systemctl is-active 
   && echo "PASS: hotel-guest-check is active and writes its report" \
   || { echo "FAIL: hotel-guest-check is not running:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "cat /run/hotel-guest-check/status.json; journalctl -u hotel-guest-check --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking FreeRADIUS is ready for device sign-in and off until it is needed"
+ssh "${SSH_OPTS[@]}" root@localhost 'set -e
+  test -x /usr/sbin/freeradius; getent passwd freerad >/dev/null; test "$(systemctl is-enabled freeradius || true)" = masked; ! pgrep -x freeradius
+  test -d /run/portal-signin
+  body() { printf "{\"on\":%s,\"ssid\":\"Boot\",\"clients\":[],\"keys\":[],\"devices\":[],\"unknown\":null,\"accounts\":[{\"id\":\"0a1b2c3d4e5f\",\"name\":\"boot\",\"password\":\"BootTestPassword1\",\"vlan\":null}]}" "$1"; }
+  put() { body "$1" | curl -fsS --unix-socket /run/portal-service/portal.sock -X PUT -H "content-type: application/json" -d @- http://localhost/access >/dev/null; }
+  put true; for i in $(seq 20); do pgrep -x -u freerad freeradius >/dev/null && break; sleep 1; done; pgrep -x -u freerad freeradius
+  put false; sleep 4; ! pgrep -x freeradius' \
+  && echo "PASS: FreeRADIUS starts under its own user when devices sign in, and stops after" \
+  || { echo "FAIL: device sign-in is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u portal-service --no-pager -l | tail -30; ls -la /run/portal-signin" >&2 || true; exit 1; }
+
 echo "==> Checking IPsec links can be made: the kernel's interface type, the settings reader and staying off until there is a link"
 ssh "${SSH_OPTS[@]}" root@localhost 'set -e
   ip link add ipsec50 type xfrm if_id 1050 && ip link del ipsec50
@@ -393,6 +411,16 @@ ssh "${SSH_OPTS[@]}" root@localhost 'set -e
   rm /etc/network-config-service/ipsec.conf; systemctl stop strongswan' \
   && echo "PASS: IPsec works on this kernel and is off without a link" \
   || { echo "FAIL: IPsec is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u strongswan --no-pager -l | tail -30; dmesg | grep -i apparmor | tail -5" >&2 || true; exit 1; }
+
+echo "==> Checking OSPF and BGP can start, read the gateway's settings and stay off until there is another router"
+ssh "${SSH_OPTS[@]}" root@localhost 'set -e
+  test "$(systemctl is-enabled frr)" = enabled && ! systemctl is-active --quiet frr
+  printf "router ospf\n ospf router-id 192.0.2.7\n passive-interface default\nexit\nrouter bgp 65010\n bgp router-id 192.0.2.7\nexit\n" > /etc/network-config-service/frr.conf; chmod 600 /etc/network-config-service/frr.conf
+  systemctl restart frr; vtysh -c "show ip ospf" | grep -q 192.0.2.7; vtysh -c "show running-config" | grep -q "router bgp 65010"
+  ! ss -Hltn | grep -E ":26[0-9][0-9]" | grep -qv 127.0.0.1
+  rm /etc/network-config-service/frr.conf; systemctl stop frr; ! pgrep -x zebra' \
+  && echo "PASS: OSPF and BGP start with the gateway's settings and are off without another router" \
+  || { echo "FAIL: dynamic routing is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "ls -la /etc/frr; journalctl -u frr --no-pager -l | tail -30" >&2 || true; exit 1; }
 
 echo "==> Checking iptv-hls falls back to software conversion (no render node in QEMU) and vainfo runs"
 HLS_ENC=$(ssh "${SSH_OPTS[@]}" root@localhost "curl -sf --unix-socket /run/iptv-hls/hls.sock http://localhost/status" 2>/dev/null || true)
@@ -641,6 +669,7 @@ ssh "${SSH_OPTS[@]}" root@localhost "cat /root/persistence-marker" | grep -q "pe
 
 echo "==> Checking grow-persistence is a no-op on the second boot"
 check_grow_persistence "second boot" nochange
+check_start_order "second boot"
 
 echo "==> Checking the status light service, console port, management page and reset button"
 DS_SOCK=/run/device-status/status.sock

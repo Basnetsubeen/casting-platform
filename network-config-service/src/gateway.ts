@@ -20,6 +20,7 @@ import { defaultPortsConfig, networks, PHYSICAL_PORTS, VPN_INTERFACE, type Ports
 import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
 import { dial, trouble, type Trouble } from "./pppoe.js";
 import { ensureVpnKey } from "./vpn.js";
+import { routingKeys, writeRouting } from "./routing.js";
 import { forget, keep, kept } from "./kept.js";
 
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
@@ -32,6 +33,7 @@ export interface GatewayOptions {
   vpnKeyPath?: string;
   tunnelKeysPath?: string;
   tunnelConfPath?: string;
+  routingConfPath?: string;
   multicastPath?: string;
   pairSocket?: string;
   guestCheckDir?: string;
@@ -381,6 +383,7 @@ export class Gateway {
       await applyPortsConfig(next, this.zones, this.runner, this.paths);
       await dropTunnels();
       await this.tunnels(next);
+      await this.swapRoutes(next);
       await this.dial(next);
       await this.monitor();
       return;
@@ -399,6 +402,7 @@ export class Gateway {
     await applyPortsConfig(next, this.zones, this.runner, this.paths);
     await dropTunnels();
     await this.tunnels(next);
+    await this.swapRoutes(next);
     await this.dial(next);
     if (!this.options.simulation) {
       const stale = staleLinks(old, next);
@@ -429,6 +433,10 @@ export class Gateway {
   private async tunnels(c: PortsConfig) {
     if (this.options.simulation || !(await writeTunnels(c, this.options.tunnelConfPath, this.options.tunnelKeysPath))) return;
     await this.runner.run("systemctl", [c.tunnels?.length ? "restart" : "stop", "strongswan.service"]);
+  }
+  private async swapRoutes(c: PortsConfig) {
+    if (this.options.simulation || !(await writeRouting(c, this.options.routingConfPath, this.options.tunnelKeysPath))) return;
+    await this.runner.run("systemctl", [c.routing ? "restart" : "stop", "frr.service"]);
   }
   private async dial(c: PortsConfig) {
     if (!this.options.simulation) await dial(c, c.ports.some((p) => p.pppoe) ? await TunnelKeys(this.options.tunnelKeysPath) : {}, this.runner);
@@ -484,6 +492,7 @@ export class Gateway {
     await this.protect(live);
     // A change that was undone by a restart left its own links behind. A missing key must not stop the hotel's internet.
     await this.tunnels(live).catch((error) => console.error("IPsec links could not be set up", (error as Error).message));
+    await this.swapRoutes(live).catch((error) => console.error("Dynamic routing could not be set up", (error as Error).message));
     await this.dial(live).catch((error) => console.error("PPPoE lines could not be started", (error as Error).message));
   }
   private async revert(p: Pending, actor: string, reason: string) {
@@ -548,6 +557,8 @@ export class Gateway {
     if (issues.length) return error(issues.join(" · "), 400);
     const keys = next.tunnels?.length ? await TunnelKeys(this.options.tunnelKeysPath) : {}, keyless = next.tunnels?.find((t) => !keys[t.key]);
     if (keyless) return error(`Enter or create the shared key for ${keyless.name}.`, 400);
+    const swapped = routingKeys(next), known = swapped.length ? await TunnelKeys(this.options.tunnelKeysPath) : {};
+    if (swapped.some((k) => !known[k])) return error("Enter or create the key for the other router.", 400);
     const dialled = next.ports.filter((p) => p.pppoe), secrets = dialled.length ? await TunnelKeys(this.options.tunnelKeysPath) : {}, locked = dialled.find((p) => !secrets[p.pppoe!.key]);
     if (locked) return error(`Enter the PPPoE password for ${locked.name || "port " + locked.portId.slice(4)}.`, 400);
     if (next.ports.map((p) => p.portId).join() !== current.config.ports.map((p) => p.portId).join())

@@ -25,6 +25,27 @@ Under **Room orders → Kitchen printers**, add a receipt printer by its address
 - An order that hasn't printed after two minutes appears under **Needs you**. **Print** on an order prints it again.
 - If the printer stops answering halfway, the order prints again later, marked **MAY BE A COPY**.
 
+### A till
+
+**Rooms and devices → Orders and bills → Till** sends every new order to the restaurant's till, and every cancellation. The till's supplier has to accept the format below, or put a small converter in between.
+
+1. Enter the address the supplier gives you. It must be on the internet and start with `https://`.
+2. Choose who puts orders on the room bill, this system or the till. If both do, guests pay twice.
+3. Give the supplier the signing secret. It is shown once.
+4. Enter each dish's till code on **Menus**, then choose **Send a test**.
+
+The till gets a `POST` with JSON. No guest name is sent.
+
+```json
+{"event":"order.placed","order":{"id":"…","number":12,"room":"1207","placedAt":"…","dueAt":"…","note":"","currency":"EUR","total":2400,"bill":"hotel","lines":[{"code":"4711","name":"Club sandwich","quantity":2,"price":1200}]}}
+```
+
+- Amounts are in cents. `event` is `order.placed`, `order.cancelled` or `test`. `bill` says who charges the room, `hotel` or `till`.
+- `x-signature` is `t=<seconds>,v1=<hex>`. The hex is the HMAC-SHA256 of `<seconds>.<body>` with the secret. Refuse a wrong one, or one older than five minutes.
+- `idempotency-key` stays the same when an order is sent again. Take each key once.
+- Any 2xx answer means the till has it. `400`, `409` and `422` mean this order is not wanted, and the next one is still sent. After anything else, all orders wait and are tried again.
+- After two minutes without success, **Needs review** says so. If the till bills and never confirmed an order, the charge waits for a person instead of being made twice.
+
 ## The bill and check-out on the TV
 
 Choose this under **System → Property system → The bill on the room TV**. It starts off. It needs a FIAS or Oracle Hospitality connection whose interface allows bill view and remote check-out.
@@ -78,4 +99,18 @@ An action runs when the TV is next on, or at a quiet hour. It only works on TVs 
 
 ## Not included
 
-SMS, phone ordering, a link to the restaurant's till and card payments.
+SMS, phone ordering and card payments.
+
+## The TV in the guest's language
+
+The room TV speaks English, German, French, Spanish, Italian, Portuguese, Chinese, Japanese and Korean. It uses, in this order:
+
+1. What the guest chose with the language button on the home screen. This ends with the stay.
+2. The language on the booking, if the property system sends one.
+3. **Language of the menus** in the room's TV class.
+
+Texts the hotel wrote, such as menus, messages and offers, stay as written. Tiles and requests with a common name, such as "Extra towels", are translated. Staff screens stay in English. Native speakers have not checked the translations.
+
+## Writing to reception
+
+**Guest services → Write to reception** opens a keyboard for the remote. It shows only where the hotel offers at least one request. The message arrives with the other guest requests under **iPads and TVs**, where staff can answer on the TV and complete it. More text joins the same message until staff complete it. Alerts say only that a guest wrote, and the text is deleted when the stay ends. The keyboard has Latin letters only.

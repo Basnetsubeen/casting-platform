@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { members, remote } from "./objects.js";
+import { sideOf } from "./routing.js";
 import { ipsecName, MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
@@ -10,6 +11,8 @@ const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39}$/, "Use l
 const network = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/, "Choose a network");
 /** A network, a zone of them, or a VPN. */
 const side = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3}|ipsec[1-9]\d?|vpn|(zone|vpn):[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39})$/, "Choose a network or a zone");
+const sharedKey = z.string().regex(/^[a-f0-9]{32}$/, "Enter or create a shared key");
+const asNumber = z.number().int().min(1, "Enter an AS number").max(4294967294);
 const until = z.number().int().positive().optional();
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Enter a time such as 22:00");
 const knownZone = (v: string) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } };
@@ -272,13 +275,25 @@ const schema = z
             remote: z.union([ip, host], { error: "Enter the other side's address or full name" }).optional(),
             theirId: ikeId.optional(),
             ourId: ikeId.optional(),
-            key: z.string().regex(/^[a-f0-9]{32}$/, "Enter or create a shared key"),
+            key: sharedKey,
             networks: z.array(net).min(1, "Enter at least one of their networks").max(32),
             access: z.array(network).min(1, "Choose at least one network here").max(32),
           })
           .strict(),
       )
       .max(50)
+      .optional(),
+    routing: z
+      .object({
+        share: z.array(network).max(32),
+        accept: z.array(net).max(100),
+        ospf: z.object({ networks: z.array(network).min(1, "Choose the network the other router is on").max(8), area: z.number().int().min(0).max(4294967295), key: sharedKey }).strict().optional(),
+        bgp: z
+          .object({ as: asNumber, peers: z.array(z.object({ name: label, network, address: ip, as: asNumber, key: sharedKey.optional() }).strict()).min(1, "Add the other router").max(16) })
+          .strict()
+          .optional(),
+      })
+      .strict()
       .optional(),
   })
   .strict();
@@ -334,7 +349,7 @@ export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
 }
 const labels: Record<string, string> = {
   zones: "Zone", services: "Service group", schedules: "Hours",
-  ports: "Port", forwards: "Port forward", mappings: "One-to-one address", routes: "Route", rules: "Policy", nat: "Source address", steering: "Line rule", vpn: "VPN", staff: "person", sites: "hotel", tags: "network", pool: "DHCP", reserved: "fixed address", options: "option", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
+  routing: "Dynamic routing", peers: "router", ports: "Port", forwards: "Port forward", mappings: "One-to-one address", routes: "Route", rules: "Policy", nat: "Source address", steering: "Line rule", vpn: "VPN", staff: "person", sites: "hotel", tags: "network", pool: "DHCP", reserved: "fixed address", options: "option", preAuthSites: "website", guestDns: "Guest DNS", servers: "server", names: "hotel name",
 };
 /** ports.1.preAuthSites.0 is "Port 2 website 1" on the staff screen. */
 const where = (path: PropertyKey[]) =>
@@ -733,6 +748,27 @@ export function checkPlan(c: PortsConfig): string[] {
     if (!t.remote && !t.theirId) fail(t.name + " · Enter their ID, because their address isn't known");
     beyond(t, fail);
     opens(t, fail);
+  }
+  const shared = parsed.data.routing;
+  if (shared) {
+    const fail = (msg: string) => errors.push("Dynamic routing · " + msg);
+    if (!shared.ospf && !shared.bgp) fail("Choose OSPF or BGP");
+    for (const id of [...shared.share, ...(shared.ospf?.networks ?? [])]) {
+      if (!find(id)) fail("Choose networks that exist");
+      else if (find(id)!.role === "HOTSPOT") fail("The guest network is never shared with other routers");
+    }
+    for (const list of [shared.share, shared.accept, shared.ospf?.networks ?? []]) if (new Set(list).size !== list.length) fail("Each network can be listed once");
+    for (const cidr of shared.accept) {
+      const r = range(cidr);
+      if (!r.valid || r.start !== r.value || r.bits < 8) fail(cidr + " is not a network such as 172.20.0.0/16");
+    }
+    for (const p of shared.bgp?.peers ?? []) {
+      once("router " + p.address);
+      const side = sideOf(c, p.network), at = numberOf(p.address), link = side && range(side.subnet), pool = find(p.network)?.pool;
+      if (!side || find(p.network)?.role === "HOTSPOT") fail(p.name + " · Choose a hotel network, or an internet line with a fixed address");
+      else if (at <= link!.start || at >= link!.end || p.address === side.address) fail(p.name + " · Its address must be another one on " + side.subnet);
+      else if (pool && at >= numberOf(pool.start) && at <= numberOf(pool.end)) fail(p.name + " · Its address is one that DHCP hands out");
+    }
   }
   return errors;
 }

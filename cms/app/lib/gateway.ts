@@ -52,7 +52,7 @@ export type Plan = {
   /** Several networks, services or hours under one name. A policy names a zone as "zone:Name". */
   zones?: { name: string; networks: string[] }[]; services?: ServiceGroup[]; schedules?: Hours[];
   routes: { alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
-  rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn; tunnels?: Tunnel[];
+  rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn; tunnels?: Tunnel[]; routing?: Routing;
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
 };
 export type State = {
@@ -169,6 +169,8 @@ function references(d: Plan) {
     ...(d.forwards ?? []).map((r) => ({ label: "Port forward “" + r.name + "”", at: r as Record<string, unknown>, k: "wan" })),
     ...(d.multicast ? [...d.multicast.networks.map((_, i) => ({ label: "TV multicast", at: d.multicast!.networks as unknown as Record<string, unknown>, k: String(i) })), { label: "TV multicast", at: d.multicast as Record<string, unknown>, k: "from" }] : []),
     ...d.routes.map((r) => ({ label: "Route " + r.destination, at: r as Record<string, unknown>, k: "portId" })),
+    ...[d.routing?.share ?? [], d.routing?.ospf?.networks ?? []].flatMap((list) => list.map((_, i) => ({ label: "Dynamic routing", at: list as unknown as Record<string, unknown>, k: String(i) }))),
+    ...(d.routing?.bgp?.peers ?? []).map((p) => ({ label: "Router “" + p.name + "”", at: p as Record<string, unknown>, k: "network" })),
     ...[...(d.vpn?.staff ?? []), ...(d.vpn?.sites ?? []), ...(d.tunnels ?? [])].flatMap((v) => v.access.map((_, i) => ({ label: "VPN “" + v.name + "”", at: v.access as unknown as Record<string, unknown>, k: String(i) }))),
   ];
 }
@@ -347,6 +349,9 @@ export function portableProfile(d: Plan, person: number, keys: { privateKey: str
   const reach = [...new Set([...p.access, ...opened])].flatMap((id) => nets.find((n) => n.id === id)?.subnet ?? []);
   return `[Interface]\nPrivateKey = ${keys.privateKey}\nAddress = ${p.address}/32\n\n[Peer]\nPublicKey = ${keys.gatewayKey}\nEndpoint = ${host}:${vpn.port}\nAllowedIPs = ${reach.join(", ")}\nPersistentKeepalive = 25\n`;
 }
+export type Peer = { name: string; network: string; address: string; as: number; key?: string };
+export type Routing = { share: string[]; accept: string[]; ospf?: { networks: string[]; area: number; key: string }; bgp?: { as: number; peers: Peer[] } };
+export type RoutingState = { neighbours: { kind: "ospf" | "bgp"; address: string; up: boolean; seconds: number | null; routes: number | null }[]; routes: { to: string; via: string; kind: "ospf" | "bgp"; used: boolean }[]; total: number };
 export type TunnelState = { id: number; up: boolean; seconds: number | null; rx: number; tx: number; reason: "key" | "settings" | "networks" | "silent" | null };
 /** What staff can do about a link that is down, from what the two firewalls told each other. */
 export const TUNNEL_WHY: Record<string, string> = {

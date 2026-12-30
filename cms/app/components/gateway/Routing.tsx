@@ -2,13 +2,14 @@
 
 import { Plus } from "lucide-react";
 import { lineName, ROLES, site, type Plan, type Port } from "../../lib/gateway";
+import DynamicRouting from "./DynamicRouting";
 import { useGateway } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, useEditing, WithPlan } from "./kit";
 
 const name = (p?: Port) => p ? (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]) : "Removed port";
 
 export function Routes() {
-  return <WithPlan>{(plan) => <RouteList plan={plan} />}</WithPlan>;
+  return <WithPlan>{(plan) => <><RouteList plan={plan} /><DynamicRouting plan={plan} /></>}</WithPlan>;
 }
 function RouteList({ plan }: { plan: Plan }) {
   const { update, locked } = useGateway();

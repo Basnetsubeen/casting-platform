@@ -113,11 +113,22 @@ describe("GuestServicesView", () => {
     expect(at.getTime() - Date.now()).toBeLessThanOrEqual(26 * 3600_000);
   });
 
+  it("after a message, stays where the guest reads that it arrived", async () => {
+    render(<GuestServicesView {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Write to reception" }));
+    await press("h");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Reception has your message.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Write to reception" }));
+  });
+
   it("Down moves past the time dials without changing them; OK, Up, OK changes the hour", async () => {
     room.survey = { id: "s1", title: "Your stay", questions: ["How was your room?"] };
     render(<GuestServicesView {...props} />);
     (await screen.findByRole("button", { name: "Extra towels" })).focus();
     const hourDial = screen.getByRole("spinbutton", { name: "Hour" });
+    await press("ArrowDown");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Write to reception" }));
     await press("ArrowDown");
     expect(document.activeElement).toBe(hourDial);
     await press("ArrowDown");
@@ -127,7 +138,7 @@ describe("GuestServicesView", () => {
     await press("Enter"); await press("ArrowUp"); await press("Enter");
     expect(hourDial.getAttribute("aria-valuenow")).toBe("8");
     await press("ArrowUp");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Extra towels" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Write to reception" }));
     expect(hourDial.getAttribute("aria-valuenow")).toBe("8");
   });
 
@@ -139,7 +150,7 @@ describe("GuestServicesView", () => {
     await press("Escape");
     await press("ArrowUp");
     expect(hourDial.getAttribute("aria-valuenow")).toBe("7");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Extra towels" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Write to reception" }));
   });
 
   it("pickers start at the current call's time", async () => {

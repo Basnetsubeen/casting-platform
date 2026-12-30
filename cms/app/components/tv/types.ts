@@ -37,6 +37,8 @@ export type ClassJson = {
   showWeather: boolean;
   liveTv: "lg-native" | "appliance-hls" | "off";
   showAnnouncements: boolean;
+  /** Missing means English. */
+  language?: string;
   tiles: Tile[];
 };
 
@@ -44,7 +46,9 @@ export type ThemeOut = { id: string; name: string; version: number; draft: Theme
 export type ClassOut = { id: string; name: string; version: number; isDefault: boolean; draft: ClassJson; published: ClassJson | null; publishedAt: string | null; hasDraft: boolean; rooms: number; warnings: string[] };
 
 export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
-export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "appliance-hls" | "off"; announcements: unknown[]; tiles: HomeTile[] };
+export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: "lg-native" | "appliance-hls" | "off"; language?: string; announcements: unknown[]; tiles: HomeTile[] };
+/** The languages the TV has words for (backend/src/tv/schema.ts). */
+export const TV_LANGUAGES = ["en", "de", "fr", "es", "it", "pt", "zh", "ja", "ko"];
 export type PreviewHome = TvHome & { themeHasDraft: boolean };
 
 /** Item choices for a tile's picker; `hidden` items are inactive and skipped on the TV. */

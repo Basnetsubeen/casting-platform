@@ -79,8 +79,7 @@ async function main(): Promise<void> {
   await responder.listen({ port: responderPort, host: dryRun ? "127.0.0.1" : "0.0.0.0" });
 
   const shutdown = async () => {
-    access.close();
-    await Promise.all([app.close(), tcpApp?.close(), responder.close()]);
+    await Promise.all([access.end(), app.close(), tcpApp?.close(), responder.close()]);
     process.exit(0);
   };
   process.on("SIGTERM", shutdown);

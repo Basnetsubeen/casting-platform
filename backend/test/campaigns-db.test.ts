@@ -12,7 +12,7 @@ const url = process.env.FLEET_SCOPE_TEST_URL;
 
 describe.skipIf(!url)("campaigns on PostgreSQL", () => {
   let db: PrismaClient, t: Awaited<ReturnType<typeof buildTestApp>>, editor: Record<string, string>, desk: Record<string, string>;
-  const tag = "C" + Date.now().toString(36), token = "ab".repeat(32);
+  const tag = "C" + Date.now().toString(36), token = "7c".repeat(32);
   const req = (method: string, path: string, payload?: object, headers: Record<string, string> = editor) => t.app.inject({ method: method as "GET", url: path, headers, payload });
   const home = async (paired: boolean, room = tag) => (await req("GET", "/api/tv/home?room=" + room, undefined, paired ? { "x-room-tv": token } : {})).json().announcements as { id: string; title: string }[];
   const add = async (extra: object = {}) => (await req("POST", "/api/announcements", { title: "Spa", message: "Half price", ...extra })).json().id as string;

@@ -7,8 +7,10 @@ export type RoomState = {
   now: string;
   occupied: boolean;
   stay: string | null;
+  /** From the guest's booking. */
+  language?: string | null;
   options: { id: string; title: string }[];
-  requests: { id: string; title: string; createdAt: string; doneAt: string | null; source: string }[];
+  requests: { id: string; title: string; note?: string | null; createdAt: string; doneAt: string | null; source: string }[];
   /** Unread only, newest first. */
   messages: { id: string; title: string; body: string; sentAt: string; choices?: string[] }[];
   wakeUp: { at: string; snoozedUntil: string | null; answeredAt: string | null; state: "upcoming" | "ringing" | "answered" | "missed" } | null;
@@ -32,6 +34,7 @@ export type RoomCommand =
   | { type: "order"; lines: { id: string; qty: number }[]; totalCents: number }
   | { type: "cancel-order"; id: string }
   | { type: "request"; optionId: string }
+  | { type: "write"; text: string }
   | { type: "cancel"; id: string }
   | { type: "read"; id: string; reply?: string }
   | { type: "wake"; at: string | null }

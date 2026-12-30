@@ -107,5 +107,11 @@ charon-systemd
 strongswan-swanctl
 libstrongswan-standard-plugins
 
+# Routes swapped with other routers (OSPF and BGP)
+frr
+
+# Sign-in with a name (802.1X) for the hotel's own devices, run by portal-service
+freeradius
+
 # Internet lines that dial in with a name and password
 ppp

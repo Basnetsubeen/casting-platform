@@ -1,3 +1,4 @@
+import { t, tag } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { isBack } from "../utils/mediaUrl";
 import { useRoomState } from "./useRoomState";
@@ -89,9 +90,9 @@ export function RoomOverlay() {
   };
 
   const buttons: { label: string; run: () => void }[] = ringing
-    ? [{ label: "I'm up", run: () => void run({ type: "answer" }) }, { label: "Snooze 10 min", run: () => void run({ type: "snooze" }) }]
+    ? [{ label: t("I'm up"), run: () => void run({ type: "answer" }) }, { label: t("Snooze 10 min"), run: () => void run({ type: "snooze" }) }]
     : !message ? [] : message.choices?.length
-      ? [...message.choices.map((reply) => ({ label: reply, run: () => void run({ type: "read", id: message.id, reply }) })), { label: "Close", run: () => void run({ type: "read", id: message.id }) }]
+      ? [...message.choices.map((reply) => ({ label: reply, run: () => void run({ type: "read", id: message.id, reply }) })), { label: t("Close"), run: () => void run({ type: "read", id: message.id }) }]
       : [{ label: "OK", run: () => void run({ type: "read", id: message.id }) }];
 
   useEffect(() => {
@@ -119,14 +120,14 @@ export function RoomOverlay() {
       <div className={`room-overlay__card${ringing ? " room-overlay__card--alarm" : ""}`}>
         {ringing ? (
           <>
-            <h2 id="room-overlay-title" className="room-overlay__title">Good morning</h2>
+            <h2 id="room-overlay-title" className="room-overlay__title">{t("Good morning")}</h2>
             <p className="room-overlay__body">
-              It's {new Date(serverNow).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}. Time for your wake-up call.
+              {t("It's {time}. Time for your wake-up call.", { time: new Date(serverNow).toLocaleTimeString(tag() ?? "en-US", { hour: "numeric", minute: "2-digit" }) })}
             </p>
           </>
         ) : (
           <>
-            <p className="room-overlay__eyebrow">Message from the hotel</p>
+            <p className="room-overlay__eyebrow">{t("Message from the hotel")}</p>
             <h2 id="room-overlay-title" className="room-overlay__title">{message!.title}</h2>
             <p className="room-overlay__body">{message!.body}</p>
           </>
@@ -139,7 +140,7 @@ export function RoomOverlay() {
             </button>
           ))}
         </div>
-        {error && <p className="room-overlay__error" role="alert">{error}</p>}
+        {error && <p className="room-overlay__error" role="alert">{t(error)}</p>}
       </div>
     </div>
   );

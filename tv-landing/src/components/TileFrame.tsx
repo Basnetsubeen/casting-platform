@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { ReactNode } from "react";
 import type { HomeTile, ThemeJson } from "../types/tvHome";
 import { themeVars } from "../utils/theme";
@@ -9,8 +10,8 @@ export function TileFrame({ tile, theme, roomNumber, tv, children }: TileViewPro
   return (
     <div className="tv-sub" style={themeVars(theme) as React.CSSProperties}>
       <header className="tv-sub-head">
-        <a href={back} className="tv-sub-back">← Back</a>
-        <h1 className="tv-sub-title">{tile.label}</h1>
+        <a href={back} className="tv-sub-back">← {t("Back")}</a>
+        <h1 className="tv-sub-title">{t(tile.label)}</h1>
       </header>
       <main className="tv-sub-main">{children}</main>
     </div>

@@ -121,6 +121,17 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   }
   const link = (t: NonNullable<PortsConfig["tunnels"]>[number]) => ": " + (t.remote ? "with " + t.remote : "they connect to us") + ", their networks " + list(t.networks) + ", reaches " + list(t.access.map(named));
   out.push(...listed("IPsec link", "IPsec links", was.tunnels, now.tunnels, (t) => quoted(t.name), link, (t, w) => link(t) + (t.key === w.key ? "" : ", new key")));
+  if (!same(now.routing, was.routing)) {
+    const r = now.routing, w = was.routing;
+    if (!r) out.push("Stop swapping routes with other routers");
+    else {
+      if (!same(r.ospf, w?.ospf)) out.push(r.ospf ? "OSPF: area " + r.ospf.area + " on " + list(r.ospf.networks.map(named)) + (w?.ospf && w.ospf.key !== r.ospf.key ? ", new key" : "") : "OSPF off");
+      if (r.bgp?.as !== w?.bgp?.as) out.push(r.bgp ? "BGP: this hotel is AS " + r.bgp.as : "BGP off");
+      out.push(...listed("BGP router", "BGP routers", w?.bgp?.peers, r.bgp?.peers, (p) => quoted(p.name), (p) => ": " + p.address + ", AS " + p.as + " on " + named(p.network) + (p.key ? "" : ", without a key"), (p, o) => ": " + p.address + ", AS " + p.as + " on " + named(p.network) + (p.key === o.key ? "" : p.key ? ", new key" : ", without a key")));
+      if (!same(r.share, w?.share ?? [])) out.push("Networks other routers hear about: " + list(r.share.map(named)));
+      if (!same(r.accept, w?.accept ?? [])) out.push("Networks other routers may tell us about: " + list(r.accept));
+    }
+  }
   if (!same(now.multicast, was.multicast)) {
     const m = now.multicast;
     out.push(!m ? "TV multicast off" : "TV multicast: ask on " + list(m.networks.map(named)) + (m.from ? ". Pass " + count(m.channels!.length, "channel range") + " from " + named(m.from) + (m.sources ? ", sent by " + list(m.sources) : "") : ""));

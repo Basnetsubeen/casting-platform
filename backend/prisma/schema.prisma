@@ -200,6 +200,8 @@ model MenuItemEntry {
   updatedAt   DateTime  @updatedAt
   /// What ordering costs, in the hotel's currency. Null can't be ordered.
   priceCents  Int?
+  /// The number the hotel's till knows it by.
+  tillCode    String?
 }
 
 model Announcement {
@@ -823,6 +825,8 @@ model RoomRequest {
   createdAt DateTime @default(now())
   doneAt    DateTime?
   source    String   @default("ipad")
+  /// What the guest wrote on the TV. Never logged or put in an alert.
+  note      String?
 
   @@index([roomId, createdAt])
 }
@@ -1261,7 +1265,7 @@ model RoomOrder {
   @@index([roomId, createdAt])
   minibar       Boolean   @default(false)
   refilledAt    DateTime?
-  /// Kitchen printers that have this order, and "x" with the printer for its cancellation.
+  /// Kitchen printers that have this order, and "x" with the printer for its cancellation. The till's marks are in till.ts.
   printed       String[]  @default([])
 }
 

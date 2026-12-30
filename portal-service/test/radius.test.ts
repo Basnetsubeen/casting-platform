@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Access, NOTHING, pmkOf, readAttributes, type AccessSetup } from "../src/radius.js";
+import { account, conceal, reveal, type SignIn } from "../src/sign-in.js";
 
 // Made with a separate Python program from room key ROOM1207KEYX on "Hotel Guest".
 const ANONCE = "7978f506baa16285f4f3f6cee4f425c0bd5e06883e37ede4a8d8e62c03d660ef";
@@ -13,7 +14,7 @@ const setup: AccessSetup = {
   on: true, ssid: "Hotel Guest", unknown: null,
   clients: [{ name: "Floor 12", address: "10.10.40.0/24", secret: "another-secret-for-others", unsigned: false }, { name: "AP 12-01", address: "10.10.40.21/32", secret: SECRET, unsigned: false }, { name: "Old switch", address: "10.10.40.30/32", secret: SECRET, unsigned: true }],
   keys: [{ id: "r1206", key: "ROOM1206KEYX", vlan: null }, { id: "r1207", key: "ROOM1207KEYX", vlan: 120 }],
-  devices: [{ mac: "02:00:00:00:00:77", vlan: 30 }, { mac: "02:00:00:00:00:78", vlan: null }],
+  devices: [{ mac: "02:00:00:00:00:77", vlan: 30 }, { mac: "02:00:00:00:00:78", vlan: null }], accounts: [],
 };
 const attr = (type: number, value: Buffer | string) => { const b = Buffer.from(value); return Buffer.concat([Buffer.from([type, b.length + 2]), b]); };
 const evs = (id: number, hex: string) => attr(245, Buffer.concat([Buffer.from([26, 0, 0, 0, 0x2c, 0x50, id]), Buffer.from(hex, "hex")]));
@@ -127,4 +128,46 @@ it("tells the backend at once when a device is let in", async () => {
   ask([...phone, evs(1, ANONCE), evs(2, FRAME)]);
   expect((await waiting).answers[0]).toMatchObject({ mac: PHONE, id: "r1207" });
   expect(Date.now() - began).toBeLessThan(1000);
+});
+
+describe("signing in with a name", () => {
+  const who = { id: "0a1b2c3d4e5f", name: "till-1", password: "Kd83hfKqPz72mnXa", vlan: 30 }, proof = { ca: "", caKey: "", cert: "", key: "" };
+  const step = [attr(1, "someone"), attr(31, "3A-11-22-33-44-F5"), attr(79, "x")];
+  type Said = Awaited<ReturnType<SignIn["ask"]>>;
+  let said: Said, asked: number, server: Access;
+  const signIn = { apply: async () => {}, close: async () => {}, up: true, error: null, ask: async () => { asked++; return said; } };
+  const send = (p: Buffer, port = 5000) => new Promise<ReturnType<typeof open>>((ok) => { const now = server.answer(p, { address: "10.10.40.21", port }, (r) => ok(open(r, p))); if (now) ok(open(now, p)); });
+  beforeEach(async () => {
+    asked = 0; said = { code: 2, pass: [], keys: [], account: who.id };
+    server = new Access(await mkdtemp(join(tmpdir(), "access-")), [0, 0], signIn, async () => proof);
+    await server.apply({ ...setup, accounts: [who] });
+  });
+  it("puts who signed in on their network, and only then", async () => {
+    said = { code: 11, pass: [{ type: 24, value: Buffer.from("state") }], keys: [], account: null };
+    expect(await send(packet(step))).toMatchObject({ code: 11, vlan: undefined });
+    said = { code: 2, pass: [], keys: [], account: who.id };
+    expect(await send(packet(step))).toMatchObject({ ok: true, vlan: "30" });
+    said = { code: 3, pass: [], keys: [], account: null };
+    expect((await send(packet(step)))!.ok).toBe(false);
+    expect(server.answer(packet(step, { sign: false }), { address: "10.10.40.30" })).toBeNull();
+  });
+  it("lets nobody in who is not on the list, whatever the sign-in says", async () => {
+    said = { code: 2, pass: [], keys: [], account: "ffffffffffff" };
+    expect(await send(packet(step))).toMatchObject({ ok: false, vlan: undefined });
+  });
+  it("answers a question asked twice once", async () => {
+    const p = packet(step);
+    expect((await Promise.all([send(p), send(p)])).map((r) => r!.ok)).toEqual([true, true]);
+    expect(asked).toBe(1);
+  });
+  it("hides Wi-Fi keys so that only the access point can read them", () => {
+    const key = randomBytes(32), auth = randomBytes(16), hidden = conceal(key, Buffer.from(SECRET), auth);
+    expect(reveal(hidden, Buffer.from(SECRET), auth)).toEqual(key);
+    expect(reveal(hidden, Buffer.from("another-secret"), auth)).not.toEqual(key);
+    expect(reveal(hidden.subarray(0, 9), Buffer.from(SECRET), auth)).toBeNull();
+  });
+  it("never writes a name or password that could change FreeRADIUS’s settings", () => {
+    for (const bad of [{ ...who, name: 'a" Auth-Type := Accept' }, { ...who, name: "a\nb" }, { ...who, password: 'x"'.repeat(10) }, { ...who, id: "1" }]) expect(account.safeParse(bad).success).toBe(false);
+    expect(account.safeParse(who).success).toBe(true);
+  });
 });

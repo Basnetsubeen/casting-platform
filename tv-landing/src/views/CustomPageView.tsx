@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useState } from "react";
 
 type PageRow = {
@@ -42,7 +43,7 @@ export function CustomPageView({ apiBase, slug }: Props) {
   if (page === undefined) {
     return (
       <div className="loading-screen">
-        <p>Loading…</p>
+        <p>{t("Loading…")}</p>
       </div>
     );
   }
@@ -51,7 +52,7 @@ export function CustomPageView({ apiBase, slug }: Props) {
     return (
       <div className="loading-screen">
         <div style={{ textAlign: "center", maxWidth: 420, padding: 20 }}>
-          <h1 style={{ fontSize: "1.25rem", marginBottom: 12 }}>Page not found</h1>
+          <h1 style={{ fontSize: "1.25rem", marginBottom: 12 }}>{t("Page not found")}</h1>
           <p style={{ opacity: 0.85 }}>
             No active custom page with slug <code>{slug}</code>. Create it under CMS → Admin →
             Custom pages.

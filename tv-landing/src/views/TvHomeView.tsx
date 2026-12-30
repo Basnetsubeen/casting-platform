@@ -1,3 +1,4 @@
+import { canChoose, t, tag } from "../i18n";
 import {getToken} from "../guest/roomTv";
 import {API_BASE} from "../utils/apiBase";
 import { mediaProgress } from "../utils/mediaProgress";
@@ -10,6 +11,7 @@ import { themeVars, tileHref } from "../utils/theme";
 import { NavIcon } from "../components/NavIcons";
 import { OnAir } from "./OnAir";
 import { Horizon } from "./Horizon";
+import { LanguageButton } from "./LanguageButton";
 import { useTvShowcase } from "./useTvShowcase";
 import "./tvScene.css";
 import { imageSrc, mediaUrl } from "../utils/mediaUrl";
@@ -64,7 +66,7 @@ export function TvHomeView({
 
   const [selected, select] = useState("");
   const current =
-    home.tiles.find((t) => t.id === selected) ?? home.tiles.find((t) => t.highlight) ?? home.tiles[0];
+    home.tiles.find((x) => x.id === selected) ?? home.tiles.find((x) => x.highlight) ?? home.tiles[0];
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 10000);
     return () => window.clearInterval(timer);
@@ -105,25 +107,25 @@ export function TvHomeView({
   const hour = clock.getHours();
   const scheduled = hour >= (theme.dayStart ?? 6) && hour < (theme.duskStart ?? 18) ? "day" : "dusk";
   const scene = !theme.scene || theme.scene === "auto" ? scheduled : theme.scene;
-  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const dateStr = clock.toLocaleDateString("en-US", {
+  const greeting = t(hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening");
+  const dateStr = clock.toLocaleDateString(tag() ?? "en-US", {
     weekday: "long",
     month: "short",
     day: "numeric",
   });
-  const timeStr = clock.toLocaleTimeString("en-US", {
+  const timeStr = clock.toLocaleTimeString(tag() ?? "en-US", {
     hour: "numeric",
     minute: "2-digit",
-    hour12: true,
+    hour12: tag() ? undefined : true,
   });
 
   // No reading, no weather line: never show a made-up temperature to a guest.
   // A live reading wins; the typed line is the fallback.
-  const label = data.weatherLabel?.trim() || "Outside";
+  const label = data.weatherLabel?.trim() || t("Outside");
   const info = fresh(localInfo ?? null, now.getTime());
   const live = info?.weather;
   const weatherLine = live
-    ? `${label} ${live.now.temp}${unitMark(info!.units)}${live.now.text ? ` · ${live.now.text}` : ""}`
+    ? `${label} ${live.now.temp}${unitMark(info!.units)}${live.now.text ? ` · ${t(live.now.text)}` : ""}`
     : data.weatherDisplay?.trim()
       ? [label, data.weatherDisplay.trim()].join(" ")
       : "";
@@ -132,7 +134,7 @@ export function TvHomeView({
   const headline =
     home.landing?.title ||
     guestExperience?.personalizedWelcome ||
-    (guestName ? `Welcome, ${guestName}` : data.hotelName || "Welcome");
+    (guestName ? t("Welcome, {name}", { name: guestName }) : data.hotelName || t("Welcome"));
   const menusTile = home.tiles.find((t) => t.type === "menus");
   const logo = imageSrc(theme.logoUrl?.trim() || data.logoUrl);
   const showBrand = logo || !home.showWelcome || headline.trim() !== data.hotelName?.trim();
@@ -153,12 +155,12 @@ export function TvHomeView({
   }, [video, show.active, show.clock]);
 
   const showCopy =
-    home.showWelcome || menusTile || data.remoteHint?.trim() || video || home.landing?.subtitle;
+    home.showWelcome || menusTile || canChoose() || data.remoteHint?.trim() || video || home.landing?.subtitle;
   const showPoster = image && !video;
   const long = headline.length > 28;
   const skyline = home.landing?.art === "skyline";
   const branded = !!home.landing || scene === "plain";
-  const wideLabels = home.tiles.length > 8 || home.tiles.some((t) => t.label.length > 18);
+  const wideLabels = home.tiles.length > 8 || home.tiles.some((tile) => t(tile.label).length > 18);
 
   return (
     <div
@@ -177,7 +179,7 @@ export function TvHomeView({
           {logo ? <img src={logo} alt={data.hotelName} className="tv-logo" /> : <Sunrise />}
           {showBrand && !logo && <span>{data.hotelName}</span>}
           <div className="vista-room">
-            Room <b>{roomNumber}</b>
+            {t("Room")} <b>{roomNumber}</b>
           </div>
         </div>
         <div className="vista-local">
@@ -204,7 +206,7 @@ export function TvHomeView({
             const look = { className: "tv-announcement", "data-priority": a.priority.toLowerCase(), style: { background: a.backgroundColor ?? undefined, color: a.textColor ?? undefined } };
             const words = <>{image && <img src={image} alt="" onError={(e) => { e.currentTarget.hidden = true; }} />}<span><strong>{a.title}</strong> <span>{a.message}</span></span></>;
             return opens
-              ? <a key={a.id} {...look} href={tileHref(opens, roomNumber, tv)} onClick={() => recordSelection(opens.type, a.id)}>{words}<b>{opens.label}</b></a>
+              ? <a key={a.id} {...look} href={tileHref(opens, roomNumber, tv)} onClick={() => recordSelection(opens.type, a.id)}>{words}<b>{t(opens.label)}</b></a>
               : <p key={a.id} {...look}>{words}</p>;
           })}
         </div>
@@ -224,7 +226,7 @@ export function TvHomeView({
             {(home.landing?.subtitle || (!home.landing && data.remoteHint?.trim())) && (
               <p className="tv-hint">{home.landing?.subtitle ?? data.remoteHint}</p>
             )}
-            {(menusTile || (!alerted && (video || image))) && (
+            {(menusTile || canChoose() || (!alerted && (video || image))) && (
               <div className="vista-actions">
                 {!alerted && (video || image) && (
                   <button type="button" className="tv-cta" onClick={() => show.start(media)}>
@@ -236,14 +238,15 @@ export function TvHomeView({
                         <path d="M10 14v-4h4m4 0h4v4m0 4v4h-4m-4 0h-4v-4" stroke="currentColor" />
                       )}
                     </svg>
-                    {video ? "Watch hotel film" : "View full screen"}
+                    {video ? t("Watch hotel film") : t("View full screen")}
                   </button>
                 )}
                 {menusTile && (
                   <a onClick={()=>recordSelection("menus")} href={tileHref(menusTile, roomNumber, tv)} className="tv-cta">
-                    <NavIcon name="menus" /> Dining &amp; menus
+                    <NavIcon name="menus" /> {t("Dining & menus")}
                   </a>
                 )}
+                {canChoose() && <LanguageButton />}
               </div>
             )}
           </div>
@@ -260,11 +263,11 @@ export function TvHomeView({
             <span key={current.type}>
               {current.type === "iptv" && home.liveTv !== "off" && !show.active &&
                 new URLSearchParams(window.location.search).get("preview") !== "1"
-                ? <OnAir href={tileHref(current, roomNumber, tv)} room={roomNumber} hls={home.liveTv === "appliance-hls"} now={now.getTime()} fallback={descriptions.iptv} />
-                : descriptions[current.type]}
+                ? <OnAir href={tileHref(current, roomNumber, tv)} room={roomNumber} hls={home.liveTv === "appliance-hls"} now={now.getTime()} fallback={t(descriptions.iptv)} />
+                : t(descriptions[current.type])}
             </span>
             <span aria-hidden="true">
-              <b>‹</b> <b>›</b> Browse <b>OK</b> Select
+              <b>‹</b> <b>›</b> {t("Browse")} <b>OK</b> {t("Select")}
             </span>
           </div>
           <div className="tv-nav-scroll" data-dense={wideLabels}>
@@ -289,7 +292,7 @@ export function TvHomeView({
                         : tile.icon
                   }
                 />
-                <span>{tile.label}</span>
+                <span>{t(tile.label)}</span>
               </a>
             ))}
           </div>
@@ -301,14 +304,14 @@ export function TvHomeView({
           type="button"
           className="vista-idle"
           data-clock={show.clock}
-          aria-label="Return to TV home"
+          aria-label={t("Return to TV home")}
           onClick={show.stop}
         >
           {show.clock ? (
             <span>
               <time>{timeStr}</time>
               {dateStr}
-              <small>Press any key to return</small>
+              <small>{t("Press any key to return")}</small>
             </span>
           ) : video ? (
             <video
@@ -319,7 +322,7 @@ export function TvHomeView({
               loop
               autoPlay
               playsInline
-              aria-label="Hotel video"
+              aria-label={t("Hotel video")}
               onError={() => setBadVideo(video)}
             />
           ) : image ? (

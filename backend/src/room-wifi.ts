@@ -21,16 +21,19 @@ const settingsBody = z.object({
     address: z.string().trim().regex(/^\d{1,3}(\.\d{1,3}){3}(\/(?:[89]|[12]\d|3[012]))?$/, "Enter an address such as 10.10.40.21 or a range such as 10.10.40.0/24").refine((a) => z.ipv4().safeParse(a.split("/")[0]).success, "Enter a real address").transform((a) => (a.includes("/") ? a : a + "/32")),
     unsigned: z.boolean().default(false), renew: z.boolean().optional(),
   }).strict()).max(200),
+  /** The hotel's own devices and staff that sign in with a name (802.1X). Left out: as they were. */
+  accounts: z.array(z.object({ id: z.string().max(32).optional(), name: z.string().trim().regex(/^[A-Za-z0-9._-]{1,40}$/, "Use letters, numbers, dots and dashes for a sign-in name, without spaces"), vlan, renew: z.boolean().optional() }).strict()).max(2000).optional(),
 }).strict().refine((s) => !s.on || s.ssid, "Enter the name of the Wi-Fi").refine((s) => !s.on || s.planId, "Choose a plan for guests");
 type Client = { id: string; name: string; address: string; unsigned: boolean; secret: string };
-export type AccessSettings = Omit<z.infer<typeof settingsBody>, "clients"> & { clients: Client[] };
-export const NO_ACCESS: AccessSettings = { on: false, ssid: "", planId: null, tv: true, vlans: { guests: null, tvs: null, allowed: null, unknown: null }, clients: [] };
-export type AccessSetup = { on: boolean; ssid: string; clients: { name: string; address: string; secret: string; unsigned: boolean }[]; keys: { id: string; key: string; vlan: number | null }[]; devices: { mac: string; vlan: number | null }[]; unknown: number | null };
-export type AccessAnswer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: string; id?: string; vlan?: number | null };
-export type AccessStatus = { on: boolean; listening: boolean; error: string | null; keys: number; n: number; answers: AccessAnswer[] };
+type Account = { id: string; name: string; vlan: number | null; password: string };
+export type AccessSettings = Omit<z.infer<typeof settingsBody>, "clients" | "accounts"> & { clients: Client[]; accounts: Account[] };
+export const NO_ACCESS: AccessSettings = { on: false, ssid: "", planId: null, tv: true, vlans: { guests: null, tvs: null, allowed: null, unknown: null }, clients: [], accounts: [] };
+export type AccessSetup = { on: boolean; ssid: string; clients: { name: string; address: string; secret: string; unsigned: boolean }[]; keys: { id: string; key: string; vlan: number | null }[]; devices: { mac: string; vlan: number | null }[]; unknown: number | null; accounts: Account[] };
+export type AccessAnswer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: string; id?: string; account?: string; vlan?: number | null };
+export type AccessStatus = { on: boolean; listening: boolean; error: string | null; keys: number; n: number; answers: AccessAnswer[]; signIn?: { on: boolean; up: boolean; error: string | null; server: string; ca: string | null; print: string | null } };
 
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789", LEASE_WAIT = 20_000, RESEND = 10 * 60_000;
-const newSecret = () => Array.from({ length: 32 }, () => LETTERS[randomInt(LETTERS.length)]).join("");
+const newSecret = (length = 32) => Array.from({ length }, () => LETTERS[randomInt(LETTERS.length)]).join("");
 /** A Wi-Fi password can be guessed at away from the hotel, unlike a code typed on the sign-in page, so it is longer. */
 const KEY_LENGTH = 12;
 
@@ -46,7 +49,7 @@ export class RoomWifi {
 
   private async setup(s: AccessSettings): Promise<AccessSetup> {
     const base = { on: s.on, ssid: s.ssid, unknown: s.vlans.unknown, clients: s.clients.map(({ name, address, secret, unsigned }) => ({ name, address, secret, unsigned })) };
-    if (!s.on) return { ...base, keys: [], devices: [] };
+    if (!s.on) return { ...base, keys: [], devices: [], accounts: [] };
     const now = new Date(), [codes, plans, areas, allowed, tvs] = await Promise.all([this.app.wifi.listCodes({ limit: 10_000 }), this.app.wifi.listPlans(), this.app.wifi.areas(), this.app.wifi.allowedDevices(), this.devices().catch(() => null)]);
     if (!tvs) this.app.log.warn("The TV list could not be read for device access");
     const plan = new Map(plans.map((p) => [p.id, p]));
@@ -55,7 +58,7 @@ export class RoomWifi {
     const listed = new Map<string, number | null>();
     for (const d of tvs ?? []) if (d.mac) listed.set(d.mac.toLowerCase(), s.vlans.tvs);
     for (const d of allowed) listed.set(d.mac, s.vlans.allowed);
-    return { ...base, keys: works.map((c) => ({ id: c.id, key: c.code, vlan: place(c) })), devices: [...listed].map(([mac, v]) => ({ mac, vlan: v })) };
+    return { ...base, keys: works.map((c) => ({ id: c.id, key: c.code, vlan: place(c) })), devices: [...listed].map(([mac, v]) => ({ mac, vlan: v })), accounts: s.accounts };
   }
   /** Sends the gateway what changed. Repeated now and then, in case it lost its copy. */
   async sync() {
@@ -131,28 +134,33 @@ declare module "fastify" { interface FastifyInstance { roomWifi?: RoomWifi } }
 export function registerRoomWifi(app: FastifyInstance, devices: () => Promise<{ mac?: string | null }[]>) {
   const it = { preHandler: requirePermission("network.manage") }, keys = new RoomWifi(app, devices);
   app.decorate("roomWifi", keys);
-  const shown = ({ clients, ...s }: AccessSettings) => ({ ...s, clients: clients.map(({ secret: _, ...c }) => c) });
+  const shown = ({ clients, accounts, ...s }: AccessSettings) => ({ ...s, clients: clients.map(({ secret: _, ...c }) => c), accounts: accounts.map(({ password: _, ...a }) => a) });
   app.get("/api/wifi/access", it, async () => {
     const settings = await keys.settings(), status = settings.on ? await app.portal.access?.(0).catch(() => null) : null;
     const codes = new Map((await app.wifi.codesById([...new Set((status?.answers ?? []).flatMap((a) => a.id ?? []))])).map((c) => [c.id, c]));
-    return { settings: shown(settings), status: status && { listening: status.listening, error: status.error, keys: status.keys,
-      answers: status.answers.reverse().map(({ id, ...a }) => { const c = id ? codes.get(id) : undefined; return { ...a, room: c?.roomNumber ?? null, note: c && !c.roomNumber ? c.note : null }; }) } };
+    return { settings: shown(settings), status: status && { listening: status.listening, error: status.error, keys: status.keys, signIn: status.signIn ?? null,
+      answers: status.answers.reverse().map(({ id, account, ...a }) => { const c = id ? codes.get(id) : undefined; return { ...a, room: c?.roomNumber ?? null, note: c && !c.roomNumber ? c.note : (account && settings.accounts.find((x) => x.id === account)?.name) || null, account: account ?? null }; }) } };
   });
   // The front desk prints this on code cards.
   app.get("/api/wifi/join", { preHandler: requirePermission("guests.manage") }, async () => { const s = await keys.settings(); return { name: s.on ? s.ssid : null }; });
   app.put("/api/wifi/access", it, async (req, reply) => {
     const parsed = settingsBody.safeParse(req.body);
-    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
+    if (!parsed.success) return reply.badRequest(zodMessage(parsed.error).replace(/^(accounts|clients)\.\d+\.\w+: /, ""));
     const next = parsed.data;
     if (next.planId && !(await app.wifi.getPlan(next.planId))?.active) return reply.badRequest("Choose a plan that is on");
     if (new Set(next.clients.map((c) => c.address)).size !== next.clients.length) return reply.badRequest("Each address can be listed once");
-    const old = new Map((await keys.settings()).clients.map((c) => [c.id, c])), secrets: Record<string, string> = {};
+    if (next.accounts && new Set(next.accounts.map((a) => a.name.toLowerCase())).size !== next.accounts.length) return reply.badRequest("Each sign-in name can be used once");
+    const before = await keys.settings(), old = new Map(before.clients.map((c) => [c.id, c])), names = new Map(before.accounts.map((a) => [a.id, a])), secrets: Record<string, string> = {};
     const clients = next.clients.map(({ renew, ...c }) => {
       const was = c.id ? old.get(c.id) : undefined, id = was?.id ?? randomBytes(6).toString("hex");
       const secret = was && !renew ? was.secret : (secrets[id] = newSecret());
       return { ...c, id, secret };
     });
-    const saved: AccessSettings = { ...next, clients };
+    const accounts = next.accounts?.map(({ renew, ...a }) => {
+      const was = a.id ? names.get(a.id) : undefined, id = was?.id ?? randomBytes(6).toString("hex");
+      return { ...a, id, password: was && !renew ? was.password : (secrets[id] = newSecret(20)) };
+    }) ?? before.accounts;
+    const saved: AccessSettings = { ...next, clients, accounts };
     await app.wifi.saveAccessSettings(saved);
     try { await keys.sync(); } catch (error) { req.log.warn({ error }, "Device access saved, gateway not reached"); }
     return { settings: shown(saved), secrets };
