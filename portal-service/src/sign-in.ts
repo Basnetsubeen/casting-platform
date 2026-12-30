@@ -1,0 +1,254 @@
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { createHash, createHmac, randomBytes, timingSafeEqual, X509Certificate } from "node:crypto";
+import { createSocket } from "node:dgram";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { z } from "zod";
+
+/** A device or person that signs in to the hotel's own networks with a name and password (802.1X). The backend makes every password. */
+export const account = z.object({ id: z.string().regex(/^[0-9a-f]{12}$/), name: z.string().regex(/^[A-Za-z0-9._-]{1,40}$/), password: z.string().regex(/^[A-Za-z0-9]{16,64}$/), vlan: z.number().int().min(1).max(4094).nullable() }).strict();
+export type Account = z.infer<typeof account>;
+/** What devices check before they give a password away. Kept with the settings, so a restored gateway is still trusted. */
+export type Identity = { ca: string; caKey: string; cert: string; key: string };
+export const SERVER_NAME = "signin.hotel.internal";
+export type Attr = { type: number; value: Buffer };
+
+const DAY = 86_400_000, WAIT = 6_000, BIN = "/usr/sbin/freeradius", MICROSOFT = 311;
+const run = promisify(execFile);
+const md5 = (...parts: Buffer[]) => createHash("md5").update(Buffer.concat(parts)).digest();
+export const attr = (type: number, value: Buffer) => Buffer.concat([Buffer.from([type, value.length + 2]), value]);
+
+/** RFC 2868, 3.5 and RFC 2548, 2.4.2: only who knows the secret can read it. Starts with the salt. */
+export function conceal(text: Buffer, secret: Buffer, authenticator: Buffer) {
+  const salt = randomBytes(2), plain = Buffer.alloc(Math.ceil((text.length + 1) / 16) * 16);
+  salt[0] |= 0x80; plain[0] = text.length; text.copy(plain, 1);
+  let last = Buffer.concat([authenticator, salt]);
+  const out: Buffer[] = [salt];
+  for (let i = 0; i < plain.length; i += 16) { const pad = md5(secret, last); last = Buffer.from(pad.map((b, k) => b ^ plain[i + k])); out.push(last); }
+  return Buffer.concat(out);
+}
+export function reveal(hidden: Buffer, secret: Buffer, authenticator: Buffer): Buffer | null {
+  if (hidden.length < 18 || (hidden.length - 2) % 16) return null;
+  let last: Buffer = Buffer.concat([authenticator, hidden.subarray(0, 2)]);
+  const out: Buffer[] = [];
+  for (let i = 2; i < hidden.length; i += 16) { const pad = md5(secret, last), part = hidden.subarray(i, i + 16); out.push(Buffer.from(pad.map((b, k) => b ^ part[k]))); last = part; }
+  const plain = Buffer.concat(out);
+  return plain[0] < plain.length ? plain.subarray(1, 1 + plain[0]) : null;
+}
+
+/** Makes what is missing or runs out within two months. The authority stays, so devices that trust it keep working. */
+export async function identity(old: Identity | null, now = Date.now()): Promise<Identity> {
+  const left = (pem: string) => Date.parse(new X509Certificate(pem).validTo) - now;
+  if (old && left(old.cert) > 60 * DAY) return old;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "signin-")), at = (f: string) => path.join(dir, f), ssl = (...args: string[]) => run("openssl", args, { timeout: 60_000 });
+  try {
+    if (old && left(old.ca) > 900 * DAY) { await fs.writeFile(at("ca.pem"), old.ca); await fs.writeFile(at("ca.key"), old.caKey, { mode: 0o600 }); }
+    else await ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", at("ca.key"), "-out", at("ca.pem"), "-days", "7300", "-subj", "/CN=Hotel device sign-in", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign");
+    await ssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", at("key.pem"), "-out", at("ask.pem"), "-subj", "/CN=" + SERVER_NAME);
+    await fs.writeFile(at("ext"), `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:${SERVER_NAME}\n`);
+    // Phones refuse a server certificate that lasts longer than 825 days.
+    await ssl("x509", "-req", "-in", at("ask.pem"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-set_serial", "0x" + randomBytes(15).toString("hex").replace(/^./, "4"), "-days", "800", "-extfile", at("ext"), "-out", at("cert.pem"));
+    const [ca, caKey, cert, key] = await Promise.all(["ca.pem", "ca.key", "cert.pem", "key.pem"].map((f) => fs.readFile(at(f), "utf8")));
+    return { ca, caKey, cert, key };
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+
+/** Everything FreeRADIUS reads. Only this program can ask it, and it only knows PEAP and TTLS. */
+export function files(dir: string, port: number, secret: string, accounts: Account[], id: Identity): Record<string, string> {
+  const tunnel = `tls = common\n default_eap_type = mschapv2\n copy_request_to_tunnel = no\n use_tunneled_reply = yes\n virtual_server = inner`;
+  return {
+    "dictionary": "# Only the standard names.\n",
+    // The names and passwords allow no quotes, spaces or line ends (see `account`).
+    "accounts": accounts.map((a) => `"${a.name}" Cleartext-Password := "${a.password}"\n\tClass := 0x${a.id}\n\n`).join(""),
+    "cert.pem": id.cert + id.ca, "key.pem": id.key, "ca.pem": id.ca,
+    "radiusd.conf": `prefix = /usr
+libdir = /usr/lib/freeradius
+raddbdir = ${dir}
+logdir = ${dir}
+run_dir = ${dir}
+max_request_time = 10
+cleanup_delay = 2
+max_requests = 1024
+hostname_lookups = no
+proxy_requests = no
+log {
+ destination = stdout
+}
+security {
+ max_attributes = 200
+ reject_delay = 0
+ status_server = no
+}
+client gateway {
+ ipaddr = 127.0.0.1
+ secret = ${secret}
+ require_message_authenticator = yes
+}
+thread pool {
+ start_servers = 2
+ max_servers = 4
+ min_spare_servers = 1
+ max_spare_servers = 3
+ max_requests_per_server = 0
+}
+modules {
+ files {
+  filename = ${dir}/accounts
+ }
+ pap {
+ }
+ mschap {
+  use_mppe = yes
+  require_encryption = yes
+  require_strong = yes
+ }
+ eap {
+  default_eap_type = peap
+  timer_expire = 30
+  ignore_unknown_eap_types = no
+  max_sessions = 1024
+  tls-config common {
+   private_key_file = ${dir}/key.pem
+   certificate_file = ${dir}/cert.pem
+   ca_file = ${dir}/ca.pem
+   tls_min_version = "1.2"
+   tls_max_version = "1.2"
+   cipher_list = "ECDHE+AESGCM:ECDHE+AES:!aNULL:!eNULL:!MD5"
+   cipher_server_preference = yes
+   ecdh_curve = "prime256v1"
+   fragment_size = 1024
+  }
+  ttls {
+   ${tunnel}
+  }
+  peap {
+   ${tunnel}
+  }
+  mschapv2 {
+  }
+ }
+}
+server default {
+ listen {
+  type = auth
+  ipaddr = 127.0.0.1
+  port = ${port}
+ }
+ authorize {
+  eap {
+   ok = return
+  }
+ }
+ authenticate {
+  eap
+ }
+}
+server inner {
+ authorize {
+  files
+  mschap
+  eap {
+   ok = return
+  }
+  pap
+ }
+ authenticate {
+  Auth-Type PAP {
+   pap
+  }
+  Auth-Type MS-CHAP {
+   mschap
+  }
+  eap
+ }
+}
+`,
+  };
+}
+
+/** Runs FreeRADIUS for the sign-in itself. Our own server still talks to the access points and picks the network. */
+export class SignIn {
+  private child: ChildProcess | null = null;
+  private secret = Buffer.from("");
+  private running = "";
+  private wanted: (() => Promise<void>) | null = null;
+  private busy = 0;
+  error: string | null = null;
+  constructor(private readonly dir: string, readonly port = 18120, private readonly bin = BIN) {}
+  get up() { return !!this.child && this.child.exitCode === null; }
+
+  async apply(accounts: Account[], id: Identity | null) {
+    const next = accounts.length && id ? createHash("sha256").update(JSON.stringify([accounts, id.cert])).digest("hex") : "";
+    if (next === this.running && (!next || this.up)) return;
+    this.running = next;
+    await this.stop();
+    if (!next) { this.error = null; await fs.rm(this.dir, { recursive: true, force: true }); return; }
+    this.wanted = () => this.launch(accounts, id!);
+    await this.wanted();
+  }
+  private async launch(accounts: Account[], id: Identity) {
+    // It reads what strangers send before anyone has signed in, so it never runs as root.
+    const who = (await fs.readFile("/etc/passwd", "utf8").catch(() => "")).split("\n").map((l) => l.split(":")).find((l) => l[0] === "freerad");
+    if (!who || !(await fs.stat(this.bin).then(() => true, () => false))) { this.error = "This gateway needs a software update before devices can sign in with a name."; return; }
+    const uid = Number(who[2]), gid = Number(who[3]), text = randomBytes(24).toString("hex");
+    this.secret = Buffer.from(text);
+    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+    for (const [name, body] of Object.entries(files(this.dir, this.port, text, accounts, id))) { const f = path.join(this.dir, name); await fs.writeFile(f, body, { mode: 0o600 }); await fs.chmod(f, 0o600); await fs.chown(f, uid, gid); }
+    await fs.chown(this.dir, uid, gid);
+    const child = spawn(this.bin, ["-f", "-l", "stdout", "-n", "radiusd", "-d", this.dir], { uid, gid, stdio: ["ignore", "pipe", "pipe"], env: { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" } });
+    this.child = child;
+    let said = "";
+    for (const s of [child.stdout, child.stderr]) s!.on("data", (d: Buffer) => { said = (said + d).slice(-4000); });
+    child.on("error", (e) => { said = e.message; });
+    const ready = new Promise<void>((ok) => { const t = setInterval(() => { if (/Ready to process requests/.test(said) || child.exitCode !== null) end(); }, 50), limit = setTimeout(end, 10_000); function end() { clearInterval(t); clearTimeout(limit); ok(); } });
+    child.on("exit", () => {
+      if (this.child !== child) return;
+      this.child = null; this.error = "The sign-in service stopped. It is starting again.";
+      console.error("device sign-in stopped: " + said.split("\n").filter((l) => /error|fail/i.test(l)).slice(-3).join(" "));
+      setTimeout(() => { if (!this.child) void this.wanted?.().catch((e: Error) => { this.error = e.message; }); }, 5_000).unref();
+    });
+    await ready;
+    if (this.up) this.error = null;
+  }
+  private async stop() {
+    const child = this.child; this.child = null; this.wanted = null;
+    if (!child || child.exitCode !== null) return;
+    await new Promise<void>((ok) => { const t = setTimeout(() => child.kill("SIGKILL"), 3_000); child.once("exit", () => { clearTimeout(t); ok(); }); child.kill("SIGTERM"); });
+  }
+  close() { return this.stop(); }
+
+  /** One step of a sign-in. Null when there is no answer to pass on. */
+  async ask(attrs: Attr[], authenticator: Buffer, secret = this.secret): Promise<{ code: number; pass: Attr[]; keys: { type: number; key: Buffer }[]; account: string | null } | null> {
+    if (this.busy >= 200 || !secret.length) return null;
+    this.busy++;
+    const rest = Buffer.concat([attr(80, Buffer.alloc(16)), ...attrs.filter((a) => a.type !== 80).map((a) => attr(a.type, a.value))]), head = Buffer.alloc(20);
+    head[0] = 1; head[1] = randomBytes(1)[0]; head.writeUInt16BE(20 + rest.length, 2); authenticator.copy(head, 4);
+    createHmac("md5", secret).update(Buffer.concat([head, rest])).digest().copy(rest, 2);
+    const socket = createSocket("udp4");
+    try {
+      const got = await new Promise<Buffer | null>((ok) => {
+        const timer = setTimeout(() => ok(null), WAIT);
+        socket.on("error", () => ok(null));
+        socket.on("message", (m, from) => { if (from.port === this.port && m.length >= 20 && m[1] === head[1]) { clearTimeout(timer); ok(m); } });
+        socket.send(Buffer.concat([head, rest]), this.port, "127.0.0.1");
+      });
+      if (!got || got.readUInt16BE(2) > got.length) return null;
+      const m = got.subarray(0, got.readUInt16BE(2)), signed = Buffer.from(m);
+      authenticator.copy(signed, 4);
+      if (!timingSafeEqual(md5(signed, secret), m.subarray(4, 20))) return null;
+      const pass: Attr[] = [], keys: { type: number; key: Buffer }[] = [];
+      let who: string | null = null;
+      for (let i = 20; i + 1 < m.length && m[i + 1] >= 2; i += m[i + 1]) {
+        const type = m[i], value = m.subarray(i + 2, i + m[i + 1]);
+        // EAP, its state and how long to wait for it. Everything else is ours to decide.
+        if ([24, 27, 79].includes(type)) pass.push({ type, value });
+        if (type === 25 && value.length === 6) who = value.toString("hex");
+        if (type === 26 && value.length > 6 && value.readUInt32BE(0) === MICROSOFT && [16, 17].includes(value[4])) { const key = reveal(value.subarray(6, 4 + value[5]), secret, authenticator); if (key) keys.push({ type: value[4], key }); }
+      }
+      return { code: m[0], pass, keys, account: who };
+    } finally { this.busy--; socket.close(); }
+  }
+}
+export const mppe = (type: number, key: Buffer, secret: Buffer, authenticator: Buffer) => { const v = conceal(key, secret, authenticator), head = Buffer.alloc(6); head.writeUInt32BE(MICROSOFT, 0); head[4] = type; head[5] = v.length + 2; return attr(26, Buffer.concat([head, v])); };

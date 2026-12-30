@@ -384,6 +384,17 @@ ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 50); do systemctl is-active 
   && echo "PASS: hotel-guest-check is active and writes its report" \
   || { echo "FAIL: hotel-guest-check is not running:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "cat /run/hotel-guest-check/status.json; journalctl -u hotel-guest-check --no-pager -l | tail -30" >&2 || true; exit 1; }
 
+echo "==> Checking FreeRADIUS is ready for device sign-in and off until it is needed"
+ssh "${SSH_OPTS[@]}" root@localhost 'set -e
+  test -x /usr/sbin/freeradius; getent passwd freerad >/dev/null; test "$(systemctl is-enabled freeradius || true)" = masked; ! pgrep -x freeradius
+  test -d /run/portal-signin
+  body() { printf "{\"on\":%s,\"ssid\":\"Boot\",\"clients\":[],\"keys\":[],\"devices\":[],\"unknown\":null,\"accounts\":[{\"id\":\"0a1b2c3d4e5f\",\"name\":\"boot\",\"password\":\"BootTestPassword1\",\"vlan\":null}]}" "$1"; }
+  put() { body "$1" | curl -fsS --unix-socket /run/portal-service/portal.sock -X PUT -H "content-type: application/json" -d @- http://localhost/access >/dev/null; }
+  put true; for i in $(seq 20); do pgrep -x -u freerad freeradius >/dev/null && break; sleep 1; done; pgrep -x -u freerad freeradius
+  put false; sleep 4; ! pgrep -x freeradius' \
+  && echo "PASS: FreeRADIUS starts under its own user when devices sign in, and stops after" \
+  || { echo "FAIL: device sign-in is not ready:" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u portal-service --no-pager -l | tail -30; ls -la /run/portal-signin" >&2 || true; exit 1; }
+
 echo "==> Checking IPsec links can be made: the kernel's interface type, the settings reader and staying off until there is a link"
 ssh "${SSH_OPTS[@]}" root@localhost 'set -e
   ip link add ipsec50 type xfrm if_id 1050 && ip link del ipsec50

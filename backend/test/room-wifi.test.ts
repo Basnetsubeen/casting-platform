@@ -101,3 +101,28 @@ it("shows who was let in or refused, with the room", async () => {
   expect(status).toMatchObject({ listening: true, answers: [{ why: "key", room: "1207" }, { why: "wrong-key" }] });
   expect(JSON.stringify(status)).not.toContain(code.code);
 });
+describe("devices that sign in with a name", () => {
+  const save = async (over: object) => (await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", on(over)));
+  it("get a password that is shown once and sent to the gateway, and keep it until a new one is asked for", async () => {
+    const first = (await save({ accounts: [{ name: "till-1", vlan: 30 }] })).json(), [till] = first.settings.accounts;
+    expect(till).toEqual({ id: expect.stringMatching(/^[0-9a-f]{12}$/), name: "till-1", vlan: 30 });
+    expect(first.secrets[till.id]).toMatch(/^[A-Za-z0-9]{20}$/);
+    expect(sent.at(-1)!.accounts).toEqual([{ ...till, password: first.secrets[till.id] }]);
+    expect((await as("IT_TECHNICIAN", "GET", "/api/wifi/access")).body).not.toContain(first.secrets[till.id]);
+    // A form that doesn’t know about them leaves them alone.
+    expect((await save({})).json().settings.accounts).toEqual([till]);
+    expect((await save({ accounts: [{ ...till, vlan: null }] })).json().secrets).not.toHaveProperty(till.id);
+    expect(sent.at(-1)!.accounts[0]).toMatchObject({ vlan: null, password: first.secrets[till.id] });
+    expect((await save({ accounts: [{ ...till, renew: true }] })).json().secrets[till.id]).not.toBe(first.secrets[till.id]);
+    expect((await save({ accounts: [] })).json().settings.accounts).toEqual([]);
+    expect(sent.at(-1)!.accounts).toEqual([]);
+  });
+  it("need a plain name of their own", async () => {
+    for (const accounts of [[{ name: 'a" b', vlan: null }], [{ name: "Till", vlan: null }, { name: "till", vlan: null }], [{ name: "x", vlan: 5000 }]]) expect((await save({ accounts })).statusCode).toBe(400);
+  });
+  it("are named in the log", async () => {
+    const [till] = (await save({ accounts: [{ name: "till-1", vlan: 30 }] })).json().settings.accounts;
+    answers = [{ n: 1, at: 1, mac: MAC, from: "AP 1", ok: true, why: "account", account: till.id, vlan: 30 }];
+    expect((await as("IT_TECHNICIAN", "GET", "/api/wifi/access")).json().status.answers).toMatchObject([{ why: "account", note: "till-1", room: null }]);
+  });
+});

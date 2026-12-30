@@ -5,3 +5,6 @@ systemctl enable portal-block.service portal-service.service
 # dnsmasq itself. Started at boot with the stock config, dnsmasq would bind port 53 on every
 # address and clash with systemd-resolved's stub.
 systemctl disable dnsmasq.service
+# portal-service runs FreeRADIUS itself, with its own settings and only while devices sign in with a name.
+systemctl disable freeradius.service
+systemctl mask freeradius.service
