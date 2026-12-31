@@ -141,7 +141,7 @@ class OsShell(unittest.TestCase):
         text = b""
         for line in self.lines(r, lambda: text):
             text += base64.b64decode(line.get("data", ""))
-            if b"done" in text[-200:]:
+            if b"done" in text:  # Not only at the end: some prompts add hundreds of hidden bytes.
                 break
         r.close()
         c.close()
