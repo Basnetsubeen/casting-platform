@@ -72,6 +72,30 @@ it("restricts custom image actions to audited profile references", async () => {
   } finally { await app.close(); }
 });
 
+it("binds network operations to an authorized named admin, exact VLAN and reviewed peers", async()=>{
+  const revision="a".repeat(64);
+  const send=vi.fn(async(cmd:{action:string})=>cmd.action==="connection"
+    ? {vlan:null,policy:null,revision} : {network:"hotel-net-vlan405"});
+  const {app,tokenFor}=await buildTestApp(a=>{registerAudit(a);registerReviews(a,send)});
+  try{
+    const admin=await tokenFor("ADMINISTRATOR"), tech=await tokenFor("IT_TECHNICIAN");
+    const post=(payload:object,token=admin.token)=>app.inject({method:"POST",url:"/api/ops/workloads/images",headers:bearer(token),payload});
+    const data={service:"radius",vlan:405,revision};
+    const attach={...data,action:"attach",peers:[{via:"port5",source:"10.10.40.15/32",target:1812}]};
+    expect((await post(attach,tech.token)).statusCode).toBe(403);
+    for(const change of [{service:"backend"},{vlan:0},{peers:[]},{revision:"stale"},{actor:"override"},{network:"host"}])
+      expect((await post({...attach,...change})).statusCode).toBe(400);
+    expect(send).not.toHaveBeenCalled();
+    expect((await post({service:"radius",action:"connection"})).json()).toMatchObject({revision,vlan:null});
+    expect((await post(attach)).statusCode).toBe(200);
+    expect(send).toHaveBeenCalledWith({...attach,actor:{id:admin.user.id,name:admin.user.username}});
+    expect((await post({...data,action:"detach"})).statusCode).toBe(200);
+    const audit=await app.users.listAudit(20);
+    for(const action of ["attach","detach"])
+      expect(audit.some(a=>a.target==="images/"+action+"/radius/405/hotel-net-vlan405"&&a.status===200)).toBe(true);
+  }finally{await app.close()}
+});
+
 it("uses named administrator identities for imports and keeps archive bytes out of audit", async () => {
   const id = "b".repeat(32);
   const send = vi.fn(async (cmd:{action:string}) => cmd.action==="chunk" ? {offset:3} : {id});

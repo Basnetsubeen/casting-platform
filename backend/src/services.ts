@@ -138,7 +138,12 @@ const scan = z.object({
   counts:z.record(z.string(),z.number().int().nonnegative()),
 });
 const imageId = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+const peer = serviceRule.pick({via:true,source:true,target:true});
+const attachment = {service:ids,vlan:zone.shape.vlan,revision:digest};
 const reviewAction = z.discriminatedUnion("action",[
+  z.strictObject({action:z.literal("connection"),service:ids}),
+  z.strictObject({action:z.literal("attach"),...attachment,peers:z.array(peer).min(1).max(16)}),
+  z.strictObject({action:z.literal("detach"),...attachment}),
   z.strictObject({action:z.literal("retire"),name:workloadName,image:imageId}),
   z.object({action:z.literal("rescan"),image:imageId}).strict(),
   z.object({action:z.literal("provision"),parent,vlan:zone.shape.vlan,address:z.string().max(18).regex(/^[0-9.]+\/[0-9]{1,2}$/)}).strict(),
@@ -197,7 +202,8 @@ function review(input:Review | {action:"monitor"}) {
 export function registerReviews(app:FastifyInstance, send=review) {
   app.route({
     method:["GET","PUT","POST"], url:"/api/ops/workloads/images",
-    preHandler:requirePermission("system.view"), bodyLimit:720000,
+    preHandler:requirePermission(req=>["connection","attach","detach","provision"].includes(
+      (req.body as {action?:string}|null)?.action??"")?"network.manage":"system.view"), bodyLimit:720000,
     async handler(req,reply){
       const user=req.account;
       if(user?.role!=="ADMINISTRATOR" || user.id==="fleet-relay")
@@ -214,7 +220,10 @@ export function registerReviews(app:FastifyInstance, send=review) {
         const parsed=reviewAction.safeParse(req.body);
         if(!parsed.success) return reply.badRequest("Check the image name, resource limits and network rules.");
         const cmd=parsed.data;
-        const ref=cmd.action==="retire"?cmd.name:cmd.action==="rescan"?cmd.image:cmd.action==="begin"?cmd.name+"/"+cmd.publisher:cmd.action==="provision"?cmd.parent+"/"+cmd.vlan+"/"+cmd.address:cmd.id;
+        if(cmd.action==="connection"){
+          return z.strictObject({vlan:zone.shape.vlan.nullable(),revision:digest,policy:z.enum(["aligned","review"]).nullable()}).parse(await send({...cmd,actor}));
+        }
+        const ref="service" in cmd?cmd.service+"/"+cmd.vlan:cmd.action==="retire"?cmd.name:cmd.action==="rescan"?cmd.image:cmd.action==="begin"?cmd.name+"/"+cmd.publisher:cmd.action==="provision"?cmd.parent+"/"+cmd.vlan+"/"+cmd.address:cmd.id;
         const target="images/"+cmd.action+"/"+ref+(cmd.action==="approve"?"/"+cmd.sha256:"");
         req.auditTarget=target;
         await app.users.addAudit({username:user.username,method:"CONTROL",route:req.routeOptions.url!,target,status:202});

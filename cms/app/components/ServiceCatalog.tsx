@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Boxes, Building2, RadioTower, KeyRound, RefreshCw } from "lucide-react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { api } from "../lib/api";
+import {ServiceNetwork} from "./ServiceNetwork";
 import {ImageReview,NetworkProposal} from "./ImageReview";
 import type {ServiceZone} from "../lib/workload-plan";
 import s from "./serviceCatalog.module.css";
@@ -129,6 +130,7 @@ export default function ServiceCatalog() {
                 {row.starts ?? "—"}
               </div>
             </div>
+            {admin&&<ServiceNetwork service={id} name={id}/>}
             {state === "unavailable" ? (
               <p>Check installation and the private control volume.</p>
             ) : (
@@ -344,6 +346,7 @@ function CustomContainers() {
             <div><small>Limits</small>{row.cpu} CPU, {row.memory} MiB</div>
             <div><small>Storage</small>{row.persistent ? "Persistent" : "Temporary"}</div>
           </div>
+          {admin && <ServiceNetwork name={row.name} fixed={row.serviceZone?.zone} network={row.network}/>}
           {admin && row.serviceZone && <NetworkProposal name={row.name} spec={row.serviceZone}/>}
           {row.network !== "none" && !row.serviceZone && <p>Network name · hotel-addon-{row.name}</p>}
           {row.forwards?.map(f=><p key={f.protocol+f.host}>{f.bind}:{f.host} → {f.target}/{f.protocol}</p>)}

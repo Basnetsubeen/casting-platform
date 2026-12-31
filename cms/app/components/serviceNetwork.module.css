@@ -1,0 +1,28 @@
+.preview {border-radius:10px;padding:14px;background:#edf8f5;color:#164f49;line-height:1.6}
+.preview ul {padding-left:20px;margin:6px 0 0}
+.steps {display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;counter-reset:step;list-style:none}
+.steps li {display:flex;align-items:center;gap:6px;color:#324d66;font-size:13px}
+.steps li::before {counter-increment:step;content:counter(step);background:#e2edf6;border-radius:50%;width:23px;line-height:23px;text-align:center;font-weight:600}
+.ledger {background:#f4f8fc;border-radius:10px;padding:4px 12px}
+.ledger p {padding:6px 0}
+.box {margin-top:18px;min-width:0}
+.box>button {width:100%;justify-content:flex-start;background:#f2f8fa;color:#15455a;border:1px solid #b7d1d9;font-weight:600}
+.box>button svg:last-child {margin-left:auto}
+.box>button[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
+.panel,.attachment,.panel fieldset {display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.panel {padding:16px 0 6px;font-size:14px;overflow-wrap:anywhere}
+.panel nav,.bar,.panel strong {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bar {justify-content:space-between}
+.bar span {background:#ddf4f0;color:#175951;padding:7px 10px;border-radius:8px}
+.panel nav a {display:inline-flex;align-items:center;gap:6px;color:#13483f;padding:9px;border:1px solid #b8d3d1;border-radius:8px;text-decoration:none}
+.panel nav a:hover {background:#e7f9f3}
+.panel fieldset,.attachment {margin:0;border:1px solid #d3e0e7;padding:14px;border-radius:12px}
+.panel legend,.panel summary {font-weight:600}
+.panel summary {cursor:pointer;padding:10px 0}
+.panel label {min-width:0;font-size:13px;display:grid;gap:6px}
+.panel select,.panel input {display:block;min-width:0;box-sizing:border-box;width:100%;border:1px solid #bfcfd9;border-radius:8px;background:white;padding:10px;color:inherit;font:inherit}
+.panel input:disabled,.panel select:disabled {background:#f1f5f8}
+.grid {display:grid;align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px;background:#f3f7fa;border-radius:10px;padding:12px}
+.panel .note,.panel [role=alert] {padding:12px;background:#fff3df;color:#773914;border-radius:10px}
+.panel button {justify-content:center}
+.panel .apply {background:#10685d;color:white}

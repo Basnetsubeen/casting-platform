@@ -313,6 +313,11 @@ def manage(action="list", name=None, profile=None):
     with (STORE / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if action == "review":
+            if profile.get("action") in ("connection", "attach", "detach"):
+                import catalog_network
+                require(profile["actor"]["id"] and profile["actor"]["id"] != "fleet-relay",
+                        "Use a named property administrator")
+                return catalog_network.handle(sys.modules[__name__], profile)
             if profile == {"action": "monitor"}:
                 return [{k: v for k, v in row.items() if k != "error"}
                         for row in image_monitor.overview(sys.modules[__name__])]
