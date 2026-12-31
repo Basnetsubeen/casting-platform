@@ -124,3 +124,4 @@
 .bars i[data-state="none"] { height: 0; }
 .scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; }
 .day figcaption { margin-top: 8px; font-size: 14px; }
+.solid { display: grid; height: clamp(320px, 46vh, 520px); margin-bottom: 14px; }

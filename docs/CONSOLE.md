@@ -24,7 +24,7 @@ Addresses follow the menu, such as `/security/policies`. Old addresses such as `
 The first page says what is wrong and why, not only what is offline.
 
 - **Causes.** Every fault is traced to what it shares with others: an internet line, a switch, a socket, a network, a firmware version, a model or a floor. One dead switch is one row that explains all the rooms behind it. Each row says how sure it is, what was ruled out, which setting changed shortly before, and what to do first.
-- **The building.** One window for every room. Hold the pointer over a cause to light up its rooms.
+- **The building.** One window for every room. Hold the pointer over a cause to light up its rooms. It opens [in 3D](#3d-views).
 - **The last 24 hours.** Internet, guests, casting and faults on one line of time. Move along it to see the building at that moment. A time before the oldest kept event shows as not checked.
 - **Side panel.** Click a room, device or cause. A room shows the path from the internet to its TV, and where it breaks. **Check again** and **Restart** work from there. The address in the browser keeps the panel, so it can be sent to a colleague.
 - **Service lights, the [command line](#command-line) and the bell** stay in the top bar on every page.
@@ -39,6 +39,15 @@ Each person sees only what their role may read. What could not be read is named,
 - **What it can do:** read a room, the last events and a line's history. It can't change anything, and it can only point to steps the rules already offer.
 - **Limits:** 20 questions an hour for each person and 200 a day for the hotel.
 - It has been tested against a stand-in, not yet with a real key.
+
+### 3D views
+
+Two pages show live readings in 3D. Drag to turn, use the buttons to turn or move closer, and use **3D view** to go back to the plain view. The choice is kept in that browser.
+
+- **The hotel**, on the overview. A bright window is casting, and dots run to it from the roof. A sign marks each room that fails a check or gives no answer. Click a window to open the room. The sky follows the clock, and the time chosen on the day chart.
+- **The device**, under **System > Ports, light and console**. It has the real ports, cables only where there is a link, and the status light with its real colour and blinking. Dots on a cable are measured traffic: no reading, no dots. Click a port for its details, then **Port settings** to change it.
+
+The pictures are drawn by the viewer's own computer, so they add no work to the hotel's device. The 3D code loads only when a view opens, and drawing stops when the view is out of sight. A slow computer gets a simpler picture by itself. Without 3D support the plain view is shown. With reduced motion switched on, nothing moves. A keyboard and a screen reader reach every room and port.
 
 ### Review
 

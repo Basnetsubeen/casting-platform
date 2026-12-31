@@ -8,7 +8,7 @@ import { api } from "../../lib/api";
 import { addUsb, assign, address, freePorts, gatewayOf, isSocket, joinedTo, lentTo, lineNow, lines, networksOf, portNumber, removeUsb, setLine, ROLES, SUBNET, usedBy, USB_PORT, type Port, type Role, type State, type Tag } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
-import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
+import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, useOpened, WithPlan } from "./kit";
 
 const where = (p: Port, given: State["given"]) => p.subnet ? gatewayOf({ subnet: p.subnet, settings: p }) + "/" + p.subnet.split("/")[1]
   : p.role === "WAN" ? lineNow(p, given).text : (p.role === "MGMT" ? "10.254.254.1/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? p.tags.length + (p.tags.length === 1 ? " VLAN" : " VLANs") : "—");
@@ -29,6 +29,7 @@ function Ports() {
   const { plan, state, update, locked } = useGateway();
   const { current, stale } = useLive();
   const edit = useEditing<string>();
+  useOpened(edit.open);
   const live = (id: string) => (current ?? state!).ports.find((v) => v.portId === id);
   const p = plan!.ports.find((v) => v.portId === edit.key);
   const set = (change: (v: Port) => void) => update((d) => change(d.ports.find((v) => v.portId === edit.key)!));
