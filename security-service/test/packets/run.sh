@@ -298,6 +298,20 @@ policy "{$OPEN,\"threats\":\"block\"}"
 want "office: ordinary site works with every threat rule" "$(opened code https://www.example.org/)" 200
 want "office: harmful address inside HTTPS is blocked" "$(opened code "https://$EVIL/")" 403
 sleep 1; want "the report names the device and the website" "$(get /events "sorted({(t['device']['ip'], t['host'], t['remote'], t['blocked']) for t in d['threats']})")" "[('10.10.40.50', '$EVIL', '198.51.100.9', True)]"
+# The company's own authority signs the gateway's request. The office device trusts only the company's.
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/co.key -out /tmp/co.pem -days 90 -subj "/C=NP/O=Example Hotels/CN=Company root" 2>/dev/null
+cp /tmp/hotel.pem /tmp/before.pem
+api POST /certificate/request | python3 -c "import json,sys; print(json.load(sys.stdin)['csr'])" > /tmp/ask.csr
+want "own authority: until it is signed, the old one works" "$(opened code https://www.example.org/)" 200
+printf 'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > /tmp/co.ext
+openssl x509 -req -in /tmp/ask.csr -CA /tmp/co.pem -CAkey /tmp/co.key -CAcreateserial -days 60 -sha256 -extfile /tmp/co.ext -out /tmp/signed.pem 2>/dev/null
+api PUT /certificate "$(python3 -c "import json; print(json.dumps({'pem': open('/tmp/signed.pem').read()}))")" >/dev/null
+for _ in $(seq 20); do [ "$(get /status 'd["tls"]["state"]')" = running ] && break; sleep .5; done; cp /tmp/co.pem /tmp/hotel.pem
+want "own authority: a device that trusts only the company opens websites" "$(opened code https://www.example.org/)" 200
+want "own authority: devices with the old certificate no longer do" "$(opened code https://www.example.org/ /tmp/before.pem)" 000
+want "own authority: the status names it" "$(get /status 'd["certificate"]["signedBy"]')" "Company root"
+api POST /certificate >/dev/null; api GET /certificate | python3 -c "import json,sys; print(json.load(sys.stdin)['pem'])" > /tmp/hotel.pem; cat /tmp/hotel.pem /tmp/root.pem > /tmp/both.pem
+for _ in $(seq 20); do [ "$(get /status 'd["tls"]["state"]')" = running ] && break; sleep .5; done
 api POST /isolate '{"ip":"10.10.40.50","minutes":5}' >/dev/null; want "isolated: opened connections stop too" "$(opened code https://www.example.org/)" 000
 api DELETE "/isolate/$(get /status 'd["isolated"][0]["mac"]')" >/dev/null; want "released: works again" "$(opened code https://www.example.org/)" 200
 systemctl kill -s KILL security-tls; sleep 2.5; want "opener crashed: it comes back" "$(opened who https://www.example.org/ | sed 's/ [0-9A-F]*$//')" "200 Hotel network security"
@@ -343,7 +357,8 @@ want "a new device gets nowhere" "$(page office https://www.example.org/) $(cons
 round
 want "and is waiting for approval" "$(get /status '[(w["mac"], w["network"]) for w in d["waiting"]]')" "[('02:00:00:aa:bb:cc', 'port5')]"
 want "guests never wait" "$(page guest https://www.example.org/)" 200
-api POST /waiting/02:00:00:aa:bb:cc '{"admit":true,"by":"test"}' >/dev/null
+ticket=$(get /status 'd["waiting"][0]["id"]')
+api POST /waiting/02:00:00:aa:bb:cc "{\"id\":\"$ticket\",\"decision\":\"admit\",\"by\":\"test\"}" >/dev/null
 want "approved: it works at once" "$(page office https://www.example.org/) $(console office 10.10.40.1)" "200 200"
 # A visitor from the internet that attacked.
 quiet '{"visitors":"block"}'

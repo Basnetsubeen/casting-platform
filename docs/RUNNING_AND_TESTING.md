@@ -171,7 +171,7 @@ npx tsx test/print-switches.mts /tmp/sw
 docker run --rm --privileged -v /tmp/sw:/c:ro -v "$PWD/test/switches.sh:/t.sh:ro" debian:12-slim timeout 170 bash /t.sh
 ```
 
-`test/auto-lines.sh` does the same for internet lines: a real PPPoE provider on a VLAN and a DHCP modem, which back each other up. Its first lines hold the commands.
+`test/auto-lines.sh` does the same for internet lines: a real PPPoE provider on a VLAN and a DHCP modem, which back each other up. `test/network-sockets.sh` puts one network on a trunk and two more ports, with real DHCP clients. `test/containers.sh` puts containers on the gateway's networks with a real Docker and firewall, moves them and cuts the power. Their first lines hold the commands.
 
 ---
 
@@ -200,7 +200,7 @@ The *Overview* home shows fleet health and what needs attention.
 
 **CLI:** `hotelctl` on the appliance (over SSH), same API: `hotelctl summary`, `hotelctl devices
 --status offline`, `hotelctl diag 321`, `hotelctl action 321 screenshot --out s.png`, and
-`hotelctl --help` for the rest. Every command takes `--json`.
+`hotelctl --help` for the rest. Every command takes `--json`. For the device itself, use the [command line in the console](CONSOLE.md#command-line).
 
 ### Running it locally
 
@@ -313,6 +313,16 @@ What it does and how to run it without hardware: [DEVICE_STATUS.md](DEVICE_STATU
 ### Guest test (`hotel-guest-check`) and switch power
 
 `npm ci --prefix network-config-service`, then `bash os-image/tests/guest-check/run.sh`, runs the pretend guest against the real firewall rules and address service in a container, with working and broken networks. It takes about a minute and runs in CI.
+
+For an offline appliance check, use a raw Aurora ext4 test root, its matching kernel and initrd, and a host with Python 3 and QEMU x86-64. Run the following from the repository root after installing the network and portal service dependencies.
+
+```sh
+fixture=$(mktemp -d)
+node --import ./network-config-service/node_modules/tsx/dist/loader.mjs os-image/tests/guest-check/print.mts "$fixture"
+python3 -B os-image/tests/guest-check/qualify.py "$ROOT_EXT4" "$KERNEL" "$INITRD" "$fixture"
+```
+
+By default the test uses the packaged guest monitor. Append `--candidate os-image/live-build-config/config/includes.chroot/usr/local/sbin/hotel-guest-check` to evaluate a change before packaging. The guest boots a temporary snapshot with no network card. It uses the kernel and a test shell, generated gateway rules, dnsmasq and local HTTP and TLS fixtures. It verifies both networks, removes certificate trust, restores it, takes down the portal, restores it and disconnects the simulated uplink. Retry delays are shortened inside the test only. Exit zero requires all checks and cleanup assertions to pass. This drill does not verify the bootloader, systemd sandbox, signed installation or real upstream connectivity.
 
 `sh device-manager/test/snmpd.sh` reads and switches a socket's power on a real `snmpd` over SNMPv3. It needs the `device-manager` image and is not in CI.
 

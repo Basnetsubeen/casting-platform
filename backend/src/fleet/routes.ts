@@ -1,5 +1,7 @@
 import { reportLifetime as lifetime, reportingService } from "./guest-policy.js";
 import { registerGuestSettings } from "./guest-settings.js";
+import { registerAuditExport } from "./audit-export.js";
+import { contain, registerRelease } from "./containment.js";
 import { registerSecurity } from "./security.js";
 import { registerGateways } from "./assistant.js";
 import { issue } from "./licensing.js";
@@ -9,17 +11,26 @@ import { readUptime, searchUptime } from "./uptime.js";
 import { registerFleetTrends, saveUsage } from "./trends.js";
 import { detailJourneys, journeySearch, listJourneys } from "./journeys.js";
 import { readQuality, searchQuality } from "./quality.js";
+import { mediaInsights,mediaQuery } from "./media-insights.js";
 import { history,historySearch,saveHours } from "./history.js";
 import { record,registerAutomation,guestDrops } from "./automation.js";
 import { assess, clearHealth } from "./health.js";
 import { serviceId } from "../alerts/signals.js";
 import { registerAlertRules } from "./alert-rules.js";
+import type { InventoryCache } from "./inventory-cache.js";
+import { recordImages } from "./image-security.js";
+import { registerAdminCentre } from "./admin-centre.js";
 import { registerDevices } from "./devices.js";
 import { registerDirectory } from "./directory.js";
 import { fingerprint, registerStandards, standardFor } from "./standards.js";
 import { chosenRelease, registerReleases } from "./releases.js";
+import { protectTransfers, setActor } from "./transfer.js";
 import { findPlace, locked, placement, registerUnits, unitId } from "./units.js";
+import type { DeviceTrust } from "./transport.js";
 import { branch, visibility } from "./access.js";
+import { registerImprovements } from "./improvements.js";
+import { registerBrief } from "../operations-brief.js";
+import { registerEnrollment } from "./enrollment.js";
 import { registerRemote } from "./remote.js";
 import { registerCauses } from "./causes.js";
 import { registerBatches } from "./batches.js";
@@ -116,16 +127,22 @@ function guard(write: boolean) {
   };
 }
 
-export function registerFleet(app: FastifyInstance, db: PrismaClient) {
+export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: DeviceTrust, cache?: InventoryCache) {
   app.decorate("fleetDb", db);
   const read = { preHandler: guard(false) },
     manage = { preHandler: guard(true) };
   app.addHook("onRequest", async (_, reply) => {
     reply.header("cache-control", "no-store");
   });
+  registerEnrollment(app,db,manage,trust);
+  registerBrief(app,db,true,guard(false));
+  registerImprovements(app,db,guard(false),guard(true));
   registerDirectory(app,db,guard(false));
-  registerDevices(app, db, guard(false), guard(true));
+  registerDevices(app, db, guard(false), guard(true), cache);
+  registerAdminCentre(app, db, guard(true), cache);
   registerUnits(app, db, guard(true));
+  registerRelease(app, db, guard(true));
+  registerAuditExport(app, db, guard(true));
   app.get("/api/fleet/access-options", manage, async () =>
     db.$queryRaw<{ brand: string | null; region: string; count: number }[]>`
       SELECT brand, region, count(*)::int AS count FROM "FleetHotel"
@@ -156,7 +173,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     const id = site(req);
     const info = z.object({ brand: brandName, region: regionName.optional(), siteGroup: groupName.optional() }).strict().safeParse(req.body);
     if (!info.success || !hotelId.safeParse(id).success) return reply.badRequest("Invalid hotel or brand.");
+    if (protectTransfers()) return reply.conflict("Use Organisation to review and approve this transfer.");
     const changed = await locked(db, async (tx, units) => {
+      await setActor(tx, req.account!.username);
       const old = await tx.fleetHotel.findUnique({ where: { id }, select: { region: true, siteGroup: true } });
       return old ? tx.fleetHotel.updateMany({ where: { id }, data: await findPlace(tx, units, { ...old, ...info.data }) }) : { count: 0 };
     });
@@ -183,6 +202,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       const id = site(req);
       const key = action === "rotate" ? randomBytes(32).toString("hex") : null;
       const changed = await db.$transaction(async (tx) => {
+        await setActor(tx, req.account!.username);
         const updated = await tx.fleetHotel.updateMany({
           where: { id },
           data: { keyHash: key && hash(key), received: null, ...clearHealth, healthReport: Prisma.DbNull },
@@ -205,6 +225,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
 
   // Check the sender before parsing a potentially large hotel inventory.
   async function sender(req: FastifyRequest, reply: FastifyReply) {
+    // Also covers requests reaching the normal HTTP listener. Never trust
+    // client certificate headers supplied by a browser or reverse proxy.
+    if (trust && !trust.accepts(req.raw, site(req))) return reply.unauthorized();
     const key = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? "")?.[1];
     if (!key || !hotelId.safeParse(site(req)).success) return reply.unauthorized();
     const found = await db.fleetHotel.findFirst({
@@ -213,6 +236,11 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     });
     if (!found) return reply.unauthorized();
   }
+  app.get("/api/fleet/media-insights",read,async(req,reply)=>{
+    const query=mediaQuery.safeParse(req.query);
+    if(!query.success)return reply.badRequest("Invalid media filters.");
+    return mediaInsights(db,req.account!,query.data);
+  });
   app.get("/api/fleet/guest-history",read,async(req,reply)=>{
     const query=historySearch.safeParse(req.query);
     if(!query.success)return reply.badRequest("Invalid guest history filters.");
@@ -267,8 +295,8 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     // Serialize only reports for this property, including key changes. Never
     // read the full room inventory unless the device manager has gone quiet.
     const updated = await db.$transaction(async tx => {
-      const [last] = await tx.$queryRaw<{ healthWindow: unknown; prior: unknown; previous: typeof parsed.data.devices }[]>`
-        SELECT "healthWindow", "healthReport"->'journeys' AS prior, CASE WHEN ${parsed.data.devices === null}
+      const [last] = await tx.$queryRaw<{ supportHeldAt: Date | null; supportEvidenceAt: Date | null; healthSimulated: boolean; healthWindow: unknown; prior: unknown; previous: typeof parsed.data.devices }[]>`
+        SELECT "supportHeldAt", "supportEvidenceAt", "healthSimulated", "healthWindow", "healthReport"->'journeys' AS prior, CASE WHEN ${parsed.data.devices === null}
           THEN inventory->'devices' END AS previous
         FROM "FleetHotel" WHERE id=${id} AND "keyHash"=${keyHash}
           AND (captured IS NULL OR captured < ${captured}) FOR UPDATE`;
@@ -276,28 +304,35 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       const counts = inventory(parsed.data, last.previous);
       const scores = assess(parsed.data.signals, counts, last.healthWindow, received.getTime());
       const sample=parsed.data.quality;
+      // A restarted reporter first negotiates extensions with a minimal inventory.
+      // Keep simulated sites out of live scores and containment until a fresh sample.
+      const simulated = !!(parsed.data.signals?.simulated || sample?.simulated || parsed.data.journeys?.simulated ||
+        (scores.healthScore == null && last.healthSimulated));
+      scores.healthSimulated = simulated;
       const recent=sample && sample.at<=+received+10000 && +received-sample.at<=90000;
       const sec = parsed.data.security;
       const current = sec && +received-sec.at <= 90000 && sec.at <= +received+10000;
       const scored = parsed.data.casting ? { ...scores.healthReport, casting: { ...parsed.data.casting,
-        ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scores.healthReport;
-      const known = parsed.data.uptime ? { ...scored, uptime: { ...parsed.data.uptime, ...(parsed.data.signals?.simulated ? { simulated: true } : {}) } } : scored;
+        ...(simulated ? { simulated: true } : {}) } } : scores.healthReport;
+      const known = parsed.data.uptime ? { ...scored, uptime: { ...parsed.data.uptime, ...(simulated ? { simulated: true } : {}) } } : scored;
       const gate = parsed.data.gateway;
       const wrong = parsed.data.causes;
       const withGateway = gate && +received-gate.at <= 90000 && gate.at <= +received+10000 ? { ...known, gateway: gate } : known;
       const withCauses = wrong && wrong.at <= +received + 10000 ? { ...withGateway, causes: wrong } : withGateway;
       const reportBase = current ? { ...withCauses, security: sec } : withCauses;
       const baseHealth=recent ? {...reportBase,quality:{...sample,
-        ...(parsed.data.signals?.simulated?{simulated:true}:{})}}:reportBase;
+        ...(simulated?{simulated:true}:{})}}:reportBase;
       // Replace the whole window. Polling twice cannot increment totals.
       // Keep room details out of the fleet-wide comparison query.
       const j=parsed.data.journeys;
       const fresh=j && j.at<=+received+10000 && +received-j.at<=90000;
-      const reading=fresh?{at:j.at,paths:j.paths,retryEnabled:j.retryEnabled,
-        ...(parsed.data.signals?.simulated || parsed.data.quality?.simulated || j.simulated?{simulated:true as const}:{})}:undefined;
-      const healthReport=reading?{...baseHealth,journeys:reading}:baseHealth;
+      const reading=fresh?{at:j.at,paths:j.paths,retryEnabled:j.retryEnabled,...(j.profile && {profile:j.profile}),
+        ...(simulated?{simulated:true as const}:{})}:undefined;
+      const response = current && !simulated
+        ? await contain(tx, id, sec, received, last) : {};
+      const healthReport = { ...baseHealth, ...(reading && { journeys: reading }),
+        ...(last.supportHeldAt && response.supportEvidenceAt && sec?.suspicious === 0 && sec.changed === 0 && sec.firewall === "drop" && { supportVerified: true }) };
       if(reading){
-        const simulated=!!reading.simulated;
         if(parsed.data.history) await saveHours(tx,id,simulated,parsed.data.history);
         await guestDrops(tx,id,last.prior,reading,received);
       }
@@ -313,20 +348,25 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
       }
       const result = await tx.fleetHotel.updateMany({
         where: { id, keyHash },
-        data: { ...counts, inventory:inventoryData, standard: applied.data ?? null, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
+        data: { ...counts, ...response, inventory:inventoryData, standard: applied.data ?? null, ...scores, healthReport, captured, received, directory: parsed.data.directory ?? Prisma.DbNull,
           issues: counts.issues || scores.flagged.length > 0 || (scores.healthScore ?? 100) < 80 },
       });
       const newest = parsed.data.usage;
       if (newest && newest.at <= +received + 10000 && +received - newest.at <= 600000)
-        await saveUsage(tx, id, newest, { score: scores.healthScore ?? null, delay: "gateway" in withGateway ? gate!.latencyMs : null }, !!parsed.data.signals?.simulated);
-      const place = await tx.fleetHotel.findUnique({ where: { id }, select: { units: true } });
-      return { count: result.count, license, standards: fingerprint(await standardFor(tx, place?.units ?? [])), updates: await chosenRelease(tx, { id, units: place?.units ?? [] }) };
+        await saveUsage(tx, id, newest, { score: scores.healthScore ?? null, delay: "gateway" in withGateway ? gate!.latencyMs : null }, simulated);
+      const place = await tx.fleetHotel.findUniqueOrThrow({ where: { id }, select: { units: true, accessRevision:true } });
+      const patches=await recordImages(tx,id,place.accessRevision,simulated,parsed.data.images,captured,received);
+      return { count: result.count, license, patches, standards: fingerprint(await standardFor(tx, place?.units ?? [])), updates: await chosenRelease(tx, { id, units: place?.units ?? [] }) };
     });
     if (!updated.count) return reply.conflict("Report expired or superseded.");
     if ("license" in updated && updated.license?.revision)
       reply.header("x-fleet-license", issue(updated.license, req.headers["x-fleet-signature"] === "pq1"));
+    reply.header("x-fleet-images","1");
+    if ("patches" in updated && updated.patches) reply.header("x-fleet-patches",updated.patches);
+    reply.header("x-fleet-routing","1");
+    reply.header("x-fleet-timeouts","1").header("x-fleet-checks","1").header("x-fleet-engine","1").header("x-fleet-rule-count","1").header("x-fleet-relay","1");
     if ("standards" in updated) reply.header("x-standards", updated.standards).header("x-updates", updated.updates);
-    return reply.header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-causes","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
+    return reply.header("x-fleet-displays","1").header("x-fleet-profiles","1").header("x-fleet-history","1").header("x-fleet-journeys","1").header("x-fleet-security","1").header("x-fleet-gateway","1").header("x-fleet-protection","1").header("x-fleet-directory","1").header("x-fleet-quality","1").header("x-fleet-usage","1").header("x-fleet-uptime","1").header("x-fleet-causes","1").header("x-fleet-casting","1").header("x-fleet-recovery", "1").header("x-fleet-alerts", "1").header("x-fleet-details", "1").header("x-fleet-health", "1").header("x-fleet-repair", "1").code(204).send();
   });
 
   app.get("/api/fleet/hotels", read, async (req, reply) => {
@@ -450,6 +490,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient) {
     if (row.healthReport && typeof row.healthReport === "object" && !Array.isArray(row.healthReport))
       {
         delete row.healthReport.security;
+        delete row.healthReport.supportVerified;
         delete row.healthReport.gateway;
         delete row.healthReport.journeys;
         delete row.healthReport.casting;

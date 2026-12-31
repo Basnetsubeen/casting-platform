@@ -53,6 +53,8 @@ export function FleetCasting({ showHotel }: { showHotel: (id: string) => void })
     return () => { live = false; clearTimeout(timer); };
   }, [token, url, page, revision]);
   const data = result?.url === url ? result.data : undefined;
+  const [date, setDate] = useState("");
+  const day = data?.days.find(d => d.date === date);
   const max = Math.max(1, ...(data?.days.map((d) => d.starts) ?? []));
   const filters = [
     ["all", "All hotels", data?.hotels], ["falling", "Casting fell", data?.falling],
@@ -69,24 +71,32 @@ export function FleetCasting({ showHotel }: { showHotel: (id: string) => void })
         </div>
       </header>
       {!data ? (error ? <p role="alert">{error}</p> : <p>Loading casting reports…</p>) : <>
+        <div className="wf-report"><strong>{num(data.reporting)} of {num(data.hotels)} hotels reporting</strong>
+          <button type="button" className="fl-btn" aria-pressed={filter === "missing"} onClick={() => { select(filter === "missing" ? "all" : "missing"); go(1); }}>
+            {filter === "missing" ? "Show all hotels" : "Missing reports · " + num(data.missing)}
+          </button>
+        </div>
         <div className={css.panels}>
           <div className={css.panel}>
             <h2>Casts this week</h2>
-            <strong className={css.big}>{num(data.week)}</strong>
-            <p>{change(data.week, data.prior)}</p>
-            <ul className={css.plot} aria-label="Casts each day">
+            <strong className={css.big}>{data.reporting ? num(data.week) : "—"}</strong>
+            {data.reporting > 0 && <p>{change(data.week, data.prior)}</p>}
+            {data.reporting > 0 ? <><ul className={css.plot} aria-label="Casts each day">
               {data.days.map((d, i) => (
-                <li key={d.date} tabIndex={0} data-prior={i < 7} aria-label={label(d.date) + ", " + num(d.starts) + " casts"}>
+                <li key={d.date} data-prior={i < 7} data-zero={d.starts === 0}>
+                  <button type="button" aria-label={label(d.date) + ", " + num(d.starts) + " casts"}
+                    aria-pressed={date === d.date} onClick={() => setDate(date === d.date ? "" : d.date)} />
                   <i style={{ height: (100 * d.starts) / max + "%" }} />
                   <span aria-hidden="true">{label(d.date)}<b>{num(d.starts)}</b></span>
                 </li>
               ))}
             </ul>
-            <div className={css.weeks}><span data-prior="true">Week before, {num(data.prior)}</span><span>This week, {num(data.week)}</span></div>
+            <div className="wf-day" role="status">{day ? label(day.date) + " · " + num(day.starts) + " casts" : "Select a day for its count"}</div>
+            <div className={css.weeks}><span data-prior="true">Week before, {num(data.prior)}</span><span>This week, {num(data.week)}</span></div></> : <p>Waiting for the first hotel report. No trend is available yet.</p>}
           </div>
           <div className={css.panel}>
             <h2>Guests who cast</h2>
-            {data.stays.hotels ? <>
+            {data.stays.hotels && data.stays.occupied > 0 ? <>
               <strong className={css.big}>{share(data.stays)}</strong>
               <meter value={data.stays.cast} max={data.stays.occupied} aria-label="Stays that have cast" />
               <p>{num(data.stays.cast)} of {num(data.stays.occupied)} rooms occupied now have cast during this stay
@@ -112,7 +122,7 @@ export function FleetCasting({ showHotel }: { showHotel: (id: string) => void })
                 <small>{[r.brand, r.region, r.simulated && "Simulated"].filter(Boolean).join(", ")}</small></div>
               <div>{r.week === null ? "Unknown" : <><strong>{num(r.week)} casts</strong><small>{change(r.week, r.prior!)}</small></>}</div>
               <div>{r.week !== null && <>
-                {r.stays ? share(r.stays) + " of current stays have cast" : "Current stays unknown"}
+                {r.stays?.occupied ? share(r.stays) + " of current stays have cast" : "Current stays unknown"}
                 <small>{r.apps?.length ? r.apps.map(([app, n]) => app + " " + num(n)).join(", ") : "No app reports"}</small></>}</div>
               <div className={quality.flags}>{r.flag && <strong data-flag={r.flag}>{flags[r.flag]}</strong>}</div>
             </article>

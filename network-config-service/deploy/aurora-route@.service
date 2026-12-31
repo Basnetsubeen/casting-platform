@@ -1,0 +1,18 @@
+[Unit]
+Description=Aurora private transit router (%i)
+After=network.target
+Conflicts=frr.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/frr/%i -P 0 -f /run/aurora-routing/%i.conf
+Restart=on-failure
+RestartSec=3
+# Give routing heartbeats priority over background work without real-time scheduling.
+Nice=-5
+CPUWeight=500
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+PrivateTmp=yes
+TimeoutStopSec=5

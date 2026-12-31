@@ -1,0 +1,21 @@
+# Opt in on a private, networkless test VM only. Never expose the Docker socket to the API.
+services:
+  workload-manager:
+    build:
+      context: ./os-image/workloads
+      dockerfile: Dockerfile.local
+    image: aurora-local:workload-manager
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    tmpfs: [/tmp]
+    volumes:
+      - ${WORKLOAD_SPOOL:?Set the private VM mailbox directory}:/spool
+      - workload-control:/run/casting-workloads
+  backend:
+    volumes:
+      - workload-control:/run/casting-workloads:ro
+volumes:
+  workload-control:

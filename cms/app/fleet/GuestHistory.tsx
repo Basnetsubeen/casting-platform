@@ -165,7 +165,7 @@ function HotelTrend({
           <b>Recurring</b>
           {recurring.map((issue) => (
             <button key={issue.service + issue.problem} onClick={() => focus(issue.service)}>
-              {labels[issue.service]}, {issue.problem === "slow" ? "slow confirmations" : "failures"} in{" "}
+              {labels[issue.service]}, {issue.problem === "slow" ? "slow confirmations" : issue.problem === "timeouts" ? "missing confirmations" : "failures"} in{" "}
               {issue.hours} hours, latest {stamp(issue.last)} UTC
             </button>
           ))}
@@ -314,7 +314,7 @@ export function GuestHistory({ admin }: { admin: boolean }) {
         <summary>How recurring issues and staff alerts work</summary>
         <p>
           By default, a warning hour has at least three failures affecting 5% or more of completed journeys,
-          or at least 10 confirmations with 25% or more slow. A service with the same warning in two or more
+          at least 10 confirmations with 25% or more slow, or 3 timeouts at 25% or more (80% for app launches). A service with the same warning in two or more
           hours is marked recurring.
         </p>
         <p>

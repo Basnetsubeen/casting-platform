@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as time } from "../../lib/local-time";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import library from "../../lib/app-library.json";
@@ -35,19 +36,23 @@ export type Status = {
   networks: { id: string; role: string; subnet: string; name?: string; mayOpen: boolean; mayApprove?: boolean }[];
   catalog: { id: string; name: string; group: string; note?: string }[];
   categories: Named[]; fileTypes: Named[];
-  traffic: { mbps: number | null; loaded: number } | null;
+  traffic: { mbps: number | null; loaded: number; failed?: number } | null;
+  reloadUnconfirmed?: boolean;
+  containmentPending?: boolean;
+  ruleShortfall?: number | null;
   rules: { count: number; blocking: number; updated: number | null; error: string | null };
   isolated: { mac: string; ip: string | null; /** Null until someone decides. */ until: number | null; by: "staff" | "automatic"; reason: string }[];
   /** Missing on an older security service. */
   waiting?: { mac: string }[]; banned?: { ip: string; until: number; times: number; reason: string }[]; paused?: { at: number; reason: string } | null;
   tls: { state: "off" | "starting" | "running" | "down"; counts: Record<string, Record<string, number>>; problems: { host: string; network: string; action: string; reason: string | null; count: number; last: number }[]; groups: (Named & { domains: string[] })[] };
-  certificate: { name: string; fingerprint: string; from: number; until: number } | null;
+  /** The last is missing on an older security service. */
+  certificate: { name: string; fingerprint: string; from: number; until: number; signedBy?: string | null } | null; certificateAsked?: boolean;
 };
 export type Data = { status: Status; events: { threats: Threat[]; apps: { network: string; app: string; count: number }[] } };
 
 const MORE = new Map(library.apps.map((a) => [a.id, a.name])), CATEGORY = new Map(library.categories.map((c) => [c.id, c.name]));
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Local network", IPTV: "TV network", PMS: "Property system" };
-export const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+export { time };
 export const ACTIONS: Record<Action, string> = { off: "Off", watch: "Report only", block: "Block" };
 /** Staff paste whole addresses. Keep the website name, which covers everything under it. */
 export const siteNames = (text: string) => [...new Set(text.split(/[\s,]+/).map((v) => v.toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:?#].*$/, "").replace(/^(\*\.|www\.)+/, "")).filter(Boolean))];

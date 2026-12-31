@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import {ArrowUpRight as PortalArrow} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -37,7 +38,7 @@ export default function PlansPanel() {
       <div className="panel-head">
         <div>
           <h2 className="panel-title">Plans</h2>
-          <div className="cx-hint">Choose where each plan is offered under <Link href="/gateway/areas">Service areas</Link>. A price goes on the guest’s room bill.</div>
+          <div className="cx-hint">Choose where each plan is offered under <Link className="btn btn-sm pp-areas" href="/gateway/areas">Service areas <PortalArrow size={15}/></Link>. A price goes on the guest’s room bill.</div>
         </div>
         <button type="button" className="btn btn-primary btn-sm" style={{ whiteSpace: "nowrap" }} onClick={() => setEditing("new")}>
           <Icon name="plus" /> Add plan
@@ -166,7 +167,7 @@ function PlanDrawer({ token, currency, plan, onClose, onSaved }: { token: string
           <label className="field span-2">
             <span>Price on the room bill ({currency})</span>
             <input className="input mono" type="number" required min={0} max={10000} step={0.01} value={price} onChange={(e) => setPrice(e.target.value)} />
-            <small className="cx-hint">0 is free. Change the currency under <Link href="/gateway/portals">Sign-in pages</Link>, on the hotel page.</small>
+            <small className="cx-hint">0 is free. Change the currency under <Link className="btn btn-sm pp-areas" href="/gateway/portals">Sign-in pages <PortalArrow size={15}/></Link>, on the hotel page.</small>
           </label>
           <label className="field">
             <span>Download (Mbps)</span>

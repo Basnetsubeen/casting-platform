@@ -76,17 +76,20 @@ It needs no port of its own. The firewall sends the start of each internet conne
 | What happens | What the gateway does | Where it stops |
 |---|---|---|
 | A device talks to malware, scans a decoy, claims the gateway's address, hands out addresses, attacks the console, guesses casting codes, or reaches three stages of an attack | Cuts it off | 10 devices an hour and 3 for the same cause in a day. After that it only reports |
-| An unapproved device joins a network that needs approval | Gives it an address and nothing else | Guest Wi-Fi and the management network never wait |
+| An unapproved device joins a network that needs approval | Allows DHCP requests to the gateway and blocks other input and forwarding there | Guest Wi-Fi and the management network never wait |
 | An internet address attacks a forwarded service | Drops everything new from it | The hotel's own connections to it continue |
 
 - **The answers** are keep it out, let it back in, or let it in and never cut it off again. Threats from a trusted device are still reported.
-- **Turning on approval** admits every device connected at that moment. One that is switched off then has to be approved later.
+- **Turning on approval** automatically approves devices visible in the gateway neighbour table on that interface and subnet, except isolated devices. Check the inventory before enabling it. Offline devices may need approval when they return. Toggling the policy off and on repeats this step.
+- **New devices** can be approved for one hour or indefinitely in **Review**. Check the interface before deciding. Approval is tied to that interface, role, subnet and MAC. Changing the assignment or removing protection clears the grant. Refusing a device isolates it across eligible networks. To withdraw permission on just one network use **Review → Automatic actions → Approved devices → Revoke**.
+- **Enforcement** uses an interface and MAC pair in nftables. Its timer expires temporary access even if the service stops. A restart uses the remaining time. Keep the appliance clock accurate. A pending firewall change means the previous rules may still be active. Check again after the automatic retry before reporting success.
+- **Upgrade warning** — Old approvals contain only a MAC. They are discarded and networks already requiring approval stay protected. Schedule a maintenance window with separate management access and an inventory of authorised devices. Upgrade the security service, backend and console together. Expect interruptions until staff reapprove devices as they reconnect. Old review requests must be refreshed.
 - **Guest devices** can be set to come back after one hour, for hotels with nobody on duty at night.
 - **Someone is told** through the usual alert emails and the hub. Those never name a device or an address.
 
 What it can't do:
 
-- A device that copies an approved device's hardware address gets past approval. Keep Wi-Fi passwords and locked switch ports. The hotel's own devices can [sign in with a name](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x) instead, which a copied address doesn't get past.
+- A device that copies an approved device's hardware address on the same network gets past approval. Keep Wi-Fi passwords and locked switch ports. The hotel's own devices can [sign in with a name](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x) instead, which a copied address doesn't get past.
 - Where DHCP is off on a network, another address server is expected there. A false one on that network goes unnoticed.
 - An attacker on the same network can send traffic with another device's hardware address and get that one cut off. Add devices that must never stop to **Never cut off**.
 - The gateway can't stop two devices on the same switch or access point from reaching each other. Turn on client isolation there.
@@ -115,7 +118,23 @@ Off until staff choose a network. The hotel gets its own certificate authority, 
 - QUIC is refused on an opened network, so browsers fall back to a connection that can be read.
 - The opened traffic then goes through the same signatures, app rules and download rules.
 
-Limits: IPv4 only. A client that speaks only HTTP/2 is read, but gets no block page and no match by file name. A device could claim the name of a closed site to stay closed. A hotel can't upload its own authority or write its own signatures yet.
+Limits: IPv4 only. A client that speaks only HTTP/2 is read, but gets no block page and no match by file name. A device could claim the name of a closed site to stay closed.
+
+### Your company's own certificate authority
+
+If your computers already trust a certificate authority of yours, such as Active Directory Certificate Services, let it sign this gateway's certificate. Then there is nothing to install on them.
+
+1. Under **Security → SSL inspection → Your company's own certificate authority**, choose **Download request**.
+2. Have your certificate server sign it as a subordinate certificate authority. On Windows Server, choose the Subordinate Certification Authority template and download the result as Base-64.
+3. Choose **Upload signed certificate**. If your authority is itself signed by another, put its certificate in the same file.
+
+- The key is made on this gateway and never leaves it, so there is no key to email or upload. A file that holds a private key is refused.
+- The gateway refuses a certificate that isn't from its own request, may not sign others, isn't allowed for websites, or ends within 30 days. The current one stays in use until a good one arrives.
+- Inspected connections restart once when it changes. Devices that trusted only the previous certificate stop accepting websites.
+- **Review** reminds you 30 days before the certificate ends, while inspection is on. To renew, download a new request.
+- **Replace certificate** goes back to one made here.
+
+Limits: tested with certificates signed by OpenSSL, not with a real Windows certificate server. The gateway signs websites with P-256 keys, which every current device accepts.
 
 Log export over UDP can lose messages, and TCP can lose the last few when the link drops. An alert that reopens is not sent again.
 
@@ -160,3 +179,9 @@ cd security-service && npm test && npm run build && bash test/packets.sh
 `packets.sh` runs the real units on systemd in two containers and sends real traffic through them: TLS, QUIC, HTTP, hidden names, look-alike names, attacks, an engine crash, service restarts and automatic isolation. All 52 checks passed on 2026-12-23 with 26,754 threat rules. The engine used 719 MB. On 2026-12-25 the longer set (`fence`, `apps`, `threats`, `tls`, `files` and `guard`) passed 150 checks. Speed was not measured again with the longer app list.
 
 `bash test/packets.sh speed` measures throughput, and `tls-speed` measures SSL inspection. Results and sizing are in [HARDWARE.md](HARDWARE.md).
+
+### Offline device admission drill
+
+From the security-service directory with development dependencies installed, run `node --import tsx test/packets/admission.mts <empty-output-directory>`. Copy the resulting three .nft files and [admission.sh](../security-service/test/packets/admission.sh) to a disposable Linux VM with no external NIC. Use an isolated boot with `init=/bin/bash`, mounted /proc and /sys, writable temporary storage, nftables, iproute2 and Python 3. Run `bash admission.sh` from the fixture directory inside that VM only. It changes forwarding and creates virtual interfaces, namespaces and listeners. Discard the VM afterwards.
+
+The same client MAC appears on two links. Check access to both the gateway and a routed test server before enabling approval. With the ongoing grant, only the TV link should work. It should stop working after revocation, reopen for the five-second test grant, then close without any controller running. The short test duration replaces the normal hour in the fixture. The link named vlan30 is a virtual Ethernet pair. This drill does not exercise a physical tagged trunk.

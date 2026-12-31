@@ -150,6 +150,28 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     await db.siteConfig.deleteMany({ where: { id: "till" } }); clock = 0; deaf = null;
   });
 
+  it("lets the paired TV revoke only its own room once per displayed code", async () => {
+    const expires = new Date(Date.now() + 60_000);
+    await db.room.update({ where: { id: room.id }, data: { pairingCodeUntil: expires } });
+    const other = await db.room.create({ data: { roomNumber: tag+"2", chromecastIp: "", pairingCode: "1234", pairingCodeUntil: expires } });
+    const command = { type: "reset-casting", expiresAt: expires.toISOString() };
+    try {
+      expect((await state()).canResetCasting).toBe(true);
+      await db.castSession.createMany({ data: [room,room,other].map((r,i) => ({
+        roomId:r.id, stayId:r.stayId, guestSessionId:tag+i, guestDeviceId:tag+i, expiresAt:expires
+      })) });
+      expect((await tv(command,"previous")).statusCode).toBe(403);
+      expect((await tv({...command,roomId:other.id})).statusCode).toBe(400);
+      const results = await Promise.all([tv(command), tv(command)]);
+      expect(results.map(r=>r.statusCode).sort()).toEqual([200,409]);
+      expect(await db.castSession.count({where:{roomId:room.id,status:"TERMINATED"}})).toBe(2);
+      expect(await db.castSession.count({where:{roomId:other.id,status:"ACTIVE"}})).toBe(1);
+      expect((await db.room.findUniqueOrThrow({where:{id:room.id}})).pairingCodeUntil.getTime()).toBe(0);
+      expect(await db.auditEvent.count({where:{route:"tv/reset-casting",target:tag+" · 2 sessions"}})).toBe(1);
+    } finally {
+      await db.room.delete({where:{id:other.id}});
+    }
+  });
   it("bills an order once, when it is delivered", async () => {
     expect((await tv({ type: "order", lines: [{ id: club, qty: 2 }, { id: pie, qty: 1 }], note: "No onion", totalCents: 4600 })).statusCode).toBe(200);
     const [mine] = (await state()).orders;
@@ -196,7 +218,10 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     const [a] = (await state()).orders;
     await db.room.update({ where: { id: room.id }, data: { guestDisplayName: "Grace", reservationId: "R2" } });
     room = await db.room.findUniqueOrThrow({ where: { id: room.id } });
-    expect((await state()).orders).toEqual([]);
+    const pending = await state();
+    expect(pending).toMatchObject({ occupied:false, stay:null, orders:[] });
+    expect((await req("POST", "/api/tv/room/reset", { resetId:pending.resetId }, {"x-room-tv":token})).statusCode).toBe(200);
+    expect(await state()).toMatchObject({occupied:true,orders:[]});
     expect((await req("POST", `/api/ops/orders/${a.id}/state`, { state: "DELIVERED" })).statusCode).toBe(200);
     expect(await db.wifiCharge.findMany({ where: { roomNumber: tag } })).toMatchObject([{ state: "MANUAL", reservationId: "R1", message: "The guest who ordered has checked out." }]);
   });
@@ -218,6 +243,7 @@ describe.skipIf(!url)("orders, messages, screens and waiting TV actions on Postg
     expect((await state()).messages[0]).toMatchObject({ title: `Hi Grace`, body: `Bus at 9, room ${tag}` });
     await db.room.update({ where: { id: room.id }, data: { guestDisplayName: "Alan", reservationId: "R3" } });
     room = await db.room.findUniqueOrThrow({ where: { id: room.id } });
+    expect((await req("POST", "/api/tv/room/reset", {resetId:(await state()).resetId}, {"x-room-tv":token})).statusCode).toBe(200);
     expect((await req("GET", "/api/ops/guest-groups")).json().groups.find((g: { id: string }) => g.id === id)).toMatchObject({ rooms: [], left: 1 });
     expect((await req("POST", `/api/ops/guest-groups/${id}/message`, hello)).statusCode).toBe(409);
     expect((await req("POST", "/api/ops/guest-groups", { name: tag + " b", rooms: ["nowhere"] })).statusCode).toBe(400);

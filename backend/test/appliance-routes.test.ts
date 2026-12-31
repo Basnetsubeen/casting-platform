@@ -33,7 +33,8 @@ describe("appliance routes", () => {
   it("need network.manage", async () => {
     const { app, tokenFor } = await build();
     const { token } = await tokenFor("FRONT_DESK");
-    for (const [method, url] of [["GET", "/api/appliance"], ["POST", "/api/appliance/locate"], ["POST", "/api/appliance/test"], ["PUT", "/api/appliance/pin"]] as const) {
+    for (const [method, url] of [["GET", "/api/appliance"], ["POST", "/api/appliance/locate"], ["POST", "/api/appliance/test"], ["PUT", "/api/appliance/pin"],
+      ["GET", "/api/appliance/services"], ["GET", "/api/appliance/processes"], ["GET", "/api/appliance/logs"], ["POST", "/api/appliance/services/cms/restart"], ["POST", "/api/appliance/restart"]] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(401);
       expect((await app.inject({ method, url, headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
     }
@@ -47,7 +48,20 @@ describe("appliance routes", () => {
     expect([refused.statusCode, refused.json().message]).toEqual([409, "This port can’t blink."]);
     await app.inject({ method: "PUT", url: "/api/appliance/pin", headers, payload: { pin: "482913" } });
     expect(seen.at(-1)).toBe('PUT /pin {"pin":"482913"}');
-    for (const url of ["/api/appliance/restart", "/api/appliance/network/reset"]) expect((await app.inject({ method: "POST", url, headers, payload: {} })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: "/api/appliance/network/reset", headers, payload: {} })).statusCode).toBe(404);
+  });
+  it("let network staff read what runs, and only administrators restart it", async () => {
+    await listen();
+    const { app, tokenFor } = await build();
+    const as = async (role: "IT_TECHNICIAN" | "ADMINISTRATOR") => ({ authorization: `Bearer ${(await tokenFor(role)).token}` });
+    const technician = await as("IT_TECHNICIAN"), admin = await as("ADMINISTRATOR");
+    await app.inject({ url: "/api/appliance/logs?service=backend&lines=20", headers: technician });
+    expect(seen).toEqual(["GET /logs?service=backend&lines=20 "]);
+    for (const url of ["/api/appliance/services/cms/restart", "/api/appliance/restart"]) expect((await app.inject({ method: "POST", url, headers: technician, payload: {} })).statusCode).toBe(403);
+    expect(seen).toHaveLength(1);
+    await app.inject({ method: "POST", url: "/api/appliance/services/..%2Fnetwork%2Freset/restart", headers: admin, payload: {} });
+    await app.inject({ method: "POST", url: "/api/appliance/restart", headers: admin, payload: { from: "reset button" } });
+    expect(seen.slice(1)).toEqual(["POST /services/..%2Fnetwork%2Freset/restart {}", 'POST /restart {"from":"staff console"}']);
   });
   it("say so when the service is not running", async () => {
     const { app, tokenFor } = await build();

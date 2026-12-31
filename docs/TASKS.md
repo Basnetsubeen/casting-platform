@@ -4,7 +4,13 @@ Updated 2026-12-31. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `usb-backup` (not merged): [backup internet over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb) from an Android phone or a USB modem. It also fixes backups, which failed at every hotel with a PPPoE line, and network changes, which restarted every internet line and could leave one without an address. No migration. Needs a new appliance image. Update the hub first
+- [ ] `joined` (not merged, built on `network-form`): brings in the second line of work, `adaptive-bfd` (58 commits: live routing with OSPF, BGP and BFD, reviewed container images, room turnover, fleet sessions and transfers, image monitoring, troubleshooting). 12 more migrations. Migrate the hub first. Needs a new appliance image
+- [ ] `network-form` (not merged, built on `command-line`): [one form for each network](PROPERTY_NETWORK_AND_CASTING.md#one-form-for-each-network) with its gateway address, bridge, DHCP, NAT and service area, plus [DHCP servers and leases](PROPERTY_NETWORK_AND_CASTING.md#dhcp-servers) and [every route](PROPERTY_NETWORK_AND_CASTING.md#routes). It also fixes saving a service area, which failed for every area. No migration. Needs a new appliance image
+- [ ] `os-shell` (not merged, built on `joined`): a [root shell](CONSOLE.md#system-shell) in the console for administrators. No migration. Needs a new appliance image. Also [3D views](CONSOLE.md#3d-views) of the hotel, the device, its traffic and, on the hub, every hotel
+- [ ] `command-line` (not merged, built on `container-networks`): a [command line](CONSOLE.md#command-line) in the console for status, processes, logs, tests, settings and restarts. No migration. Needs a new appliance image
+- [ ] `container-networks` (not merged, built on `own-ca`): [networks for containers](PROPERTY_NETWORK_AND_CASTING.md#networks-for-containers), chosen and switched on in the console. No migration. Needs a new appliance image. Update the hub first
+- [ ] `own-ca` (not merged): [your company's own certificate authority](SECURITY_GATEWAY.md#your-companys-own-certificate-authority) for SSL inspection, a reminder before that certificate ends, and [one setup file for iPhone, iPad and Mac](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x). No migration. Needs a new appliance image
+- [x] `usb-backup` (PR #51, merged; its image passed the boot test on 2026-12-31): [backup internet over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb) from an Android phone or a USB modem. It also fixes backups, which failed at every hotel with a PPPoE line, and network changes, which restarted every internet line and could leave one without an address. No migration. Needs a new appliance image. Update the hub first
 - [x] `device-certificates` (PR #50, merged; its image passed the boot test on 2026-12-31): [a certificate for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), [learned routes over IPsec](PROPERTY_NETWORK_AND_CASTING.md#over-an-ipsec-link), the room iPad in nine languages, and room status to Oracle Hospitality. No migration. Needs a new appliance image
 - [x] `ipv6-wpa3` (PR #49, merged): [IPv6](PROPERTY_NETWORK_AND_CASTING.md#ipv6) and WPA3 for device passwords
 - [x] `finish-gaps` (PR #48, merged): [TV menus in the guest's language and writing to reception](GUEST_SERVICES.md#the-tv-in-the-guests-language), [orders sent to a till](GUEST_SERVICES.md#a-till), [802.1X](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), and [OSPF and BGP](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Two migrations and a new appliance image
@@ -31,6 +37,7 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Bridge an unused port onto a VLAN of the real switch port. See a laptop on it get an address, and the TVs on the same trunk stay up
 - [ ] Print a test and a real order on each receipt printer model. Pull the paper out and see the order wait, then print
 - [ ] Turn on room status for one FIAS and one Oracle hotel, mark one room, and see it change in the property system
 - [ ] On each switch brand you use, take a guest VLAN off one access point's socket at a quiet hour. See it named under **Switches and access points**, then added back. If the switch shows **Not known**, it does not offer the standard VLAN list
@@ -79,7 +86,7 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [x] Expected TVs and iPads, new device list, address following and the hotel, floor and room tree (`device-setup`). See [DEVICE_SETUP.md](DEVICE_SETUP.md)
 - [ ] Check what each hotel TV model reports, and claim a room with a real iPad through device management
 - [ ] Build the iPad app in Xcode. The new code was only checked for syntax
-- [ ] Add expected devices from the hub
+- [x] Add expected devices from the hub: [open the hotel's controller](FLEET.md#open-a-hotels-controller-from-the-hub) and add them there. `backend/test/fleet-remote.test.ts` keeps it open
 - [x] Show the switch port of each device (`network-equipment`)
 - [x] Warn when a TV is in the wrong room (`steady-rollout`)
 - [x] Firmware targets for each model, with a list of devices that are behind (`any-line`)
@@ -98,7 +105,8 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [x] Send threat reports to a central log system (`console-design`)
 - [ ] Try log export against a real TLS log server
 - [ ] Measure SSL inspection on the test unit, and try it with real staff laptops and phones
-- [ ] Upload the hotel's own certificate authority, and custom signatures
+- [x] The hotel's own certificate authority (`own-ca`). Still to try with Active Directory Certificate Services
+- [x] Custom signatures
 - [ ] Watch traffic between local devices through a mirrored switch port
 - [ ] Adult content list, with a licence that allows commercial use
 
@@ -154,7 +162,10 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] A real mail provider for alert emails
 - [ ] Real Microsoft Entra and Google Workspace sign-in (needs test app registrations)
 - [ ] Authenticator setup with a real phone app
-- [ ] End-to-end integration against a hotel PMS
+- [ ] End-to-end integration against a real hotel PMS. On 2026-12-31 a stand-in that speaks FIAS connected, synced, checked a guest in and out, and the rooms followed
+- [ ] The TV checkout against a real Stripe test account. On 2026-12-31 its requests passed Stripe's own mock server, which checks every field but keeps nothing
+- [x] Going back to the version before `os-shell`, on copies of a console's and a hub's data (2026-12-31). Every table and every settings file came back
+- [x] 3D views in Safari on a simulated iPhone 18 Pro (2026-12-31), with live TV signals. A real phone is still untested
 
 ## Feature gaps against other platforms
 

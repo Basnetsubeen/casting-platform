@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { lineName, lines, groupText, listOf, networksOf, remotes, SERVICE_GROUPS, SERVICES, serviceName, type Net, type Plan, type Rule, type Service, type ServiceGroup } from "../../lib/gateway";
 import Drawer from "../Drawer";
 import { useGateway } from "./GatewayProvider";
@@ -42,6 +42,14 @@ export function Pick({ label, value, onChange, options, hint, wide, none }: { la
 }
 export function Tick({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: React.ReactNode }) {
   return <label className="cx-tick span-2"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span>{label}{hint && <small className="cx-hint">{hint}</small>}</span></label>;
+}
+export const hours = (s: number) => s % 86400 === 0 ? s / 86400 + (s === 86400 ? " day" : " days") : s % 3600 === 0 ? s / 3600 + (s === 3600 ? " hour" : " hours") : Math.round(s / 60) + " min";
+const LEASES = [900, 3600, 14400, 43200, 86400, 259200, 604800];
+export const LeasePick = ({ value, onChange }: { value: number; onChange: (v: number) => void }) => <Pick label="Lease time" value={String(value)} options={[...new Set([...LEASES, value])].sort((a, b) => a - b).map((v) => [String(v), hours(v)])} onChange={(v) => onChange(Number(v))} hint="How long a device keeps its address. Shorter suits busy guest networks." />;
+/** Opens the thing another page linked to, such as /network/networks?open=vlan30. */
+export function useOpened(open: (id: string) => void) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { const id = new URLSearchParams(location.search).get("open"); if (id) { open(id); history.replaceState(null, "", location.pathname); } }, []);
 }
 /** `groups` and `onGroup` add service groups to the list: the hotel's own, then the ready-made ones. */
 export function ServicePick({ value, onChange, groups, onGroup }: { value: Partial<Rule>; onChange: (v: Service) => void; groups?: ServiceGroup[]; onGroup?: (g: ServiceGroup) => void }) {
@@ -91,14 +99,18 @@ export function useEditing<K>() {
 }
 /** Edits one thing in a side panel. The table behind shows it straight away. Cancel puts back what was there before. */
 export function Editor({ title, edit, onRemove, blocked, children }: { title: string; edit: { before?: Plan; close: () => void }; onRemove?: () => void; blocked?: string[]; children: React.ReactNode }) {
-  const { replace, locked } = useGateway();
-  return <Drawer title={title} onClose={edit.close}>
+  const { replace, locked, saveDraft, unsaved, failed } = useGateway();
+  return <Drawer title={title} onClose={() => { if (!locked) edit.close(); }}>
     <fieldset className="cx-plain" disabled={locked}><div className="form-grid">{children}</div></fieldset>
+    {unsaved && <p className="cx-hint">Save all network edits together on the gateway. The running rules stay unchanged until you review, apply and confirm.</p>}
+    {failed && <p role="alert" className="notice notice-error">{failed}</p>}
     <div className="cx-actions">
       {onRemove && <button type="button" className="btn btn-danger" disabled={locked || !!blocked?.length} onClick={() => { edit.close(); onRemove(); }}>Remove</button>}
       <span className="cx-grow" />
-      <button type="button" className="btn" onClick={() => { if (edit.before) replace(edit.before); edit.close(); }}>Cancel</button>
-      <button type="button" className="btn btn-primary" onClick={edit.close}>Done</button>
+      <button type="button" className="btn" disabled={locked} onClick={() => { if (edit.before) replace(edit.before); edit.close(); }}>Cancel</button>
+      <button type="button" className="btn" disabled={locked} onClick={edit.close}>{unsaved ? "Continue editing" : "Done"}</button>
+      {unsaved && <button type="button" className="btn btn-primary" disabled={locked}
+        onClick={async () => { if (await saveDraft()) edit.close(); }}>Save draft</button>}
     </div>
     {!!blocked?.length && onRemove && <p className="cx-hint">To remove this, first change: {blocked.join(", ")}.</p>}
   </Drawer>;

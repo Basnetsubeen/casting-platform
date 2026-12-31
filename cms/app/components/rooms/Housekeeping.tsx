@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useAct } from "../../hooks/useAct";
 import { usePoll } from "../console/bits";
+import RoomWall from "../console/RoomWall";
 import Drawer from "../Drawer";
 import { Panel, Pick, Table, Text } from "../gateway/kit";
 import Said from "../Said";
@@ -11,6 +12,8 @@ import { when } from "../wifi/shared";
 type State = "CLEAN" | "INSPECTED" | "DIRTY";
 type Data = { people: { id: string; name: string }[]; rooms: { room: string; occupied: boolean; leaves: boolean; state: State | null; at: string | null; by: string | null; refill: number }[] };
 const SAYS: Record<State, string> = { DIRTY: "To be cleaned", CLEAN: "Clean", INSPECTED: "Inspected" }, STATES = Object.entries(SAYS) as [State, string][];
+
+const onWall = (r: Data["rooms"][number]) => ({ id: r.room, room: r.room, state: r.state === "DIRTY" ? "warn" as const : r.state ? "ok" as const : "none" as const, text: `${r.state ? SAYS[r.state] : "Not marked yet"}, ${r.leaves ? "leaves today" : r.occupied ? "staying" : "empty"}` });
 
 /** Rooms and devices → Rooms → Housekeeping: which rooms are clean, and who may say so on the room’s TV. */
 export default function Housekeeping() {
@@ -24,7 +27,9 @@ export default function Housekeeping() {
   return <>
     {!codes && <Said said={said} />}
     <Panel title="Rooms" note="A room is to be cleaned again when its guest leaves, and each morning of a stay." action={<div className="cx-buttons" style={{ alignItems: "end" }}><button type="button" className="btn" onClick={() => setCodes(true)}>Staff codes ({data.people.length})</button><Pick label="Show" value={only} none={`All rooms (${data.rooms.length})`} onChange={setOnly} options={[...STATES.map(([s, t]): [string, string] => [s, `${t} (${n(s)})`]), ["none", `Not marked yet (${n(null)})`]]} /></div>}>
-      <Table head={["Room", "Guest", "Cleaning", "Minibar", ""]} empty="No rooms here.">{rooms.map((r) => <tr key={r.room} style={{ cursor: "default" }}><td><strong>{r.room}</strong></td>
+      {!!data.rooms.length && <RoomWall names={{ ok: "Clean", warn: "To be cleaned", none: "Not marked yet" }} empty="" plain={null} open={(room) => { setOnly(""); requestAnimationFrame(() => document.getElementById("hk-" + room)?.scrollIntoView({ block: "center" })); }}
+        {...{ all: data.rooms.map(onWall), rooms: rooms.map(onWall) }} />}
+      <Table head={["Room", "Guest", "Cleaning", "Minibar", ""]} empty="No rooms here.">{rooms.map((r) => <tr key={r.room} id={"hk-" + r.room} style={{ cursor: "default" }}><td><strong>{r.room}</strong></td>
         <td>{r.leaves ? "Leaves today" : r.occupied ? "Staying" : "Empty"}</td>
         <td>{r.state ? SAYS[r.state] : "Not marked yet"}{r.at && <><br /><small className="cx-hint">{r.by}, {when(r.at)}</small></>}</td><td>{r.refill ? "To refill" : ""}</td>
         <td><div className="cx-buttons">{STATES.filter(([s]) => s !== r.state).map(([s, t]) => <button key={s} type="button" className="btn btn-sm" aria-label={`${t}: room ${r.room}`} disabled={busy}

@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as format, localTime as shortTime } from "../lib/local-time";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Bell, BellRing, CircleCheck, CircleHelp, CircleAlert, RefreshCw, ChevronDown, ArrowRight, Radio } from "lucide-react";
 import Link from "next/link";
@@ -20,7 +21,6 @@ type Report = { diagnostics?: Diagnostics; quality?: Quality; checkedAt: number 
   services: { id: string; name: string; state: keyof typeof states; detail: string }[];
   events: { name: string; action: keyof typeof actions; at: number }[]; open: Incident[]; history: Incident[] };
 const url = "/api/ops/monitor";
-const format = (t: number | string) => new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const preference = "hotel-service-notifications";
 function enabled() {
   try { return typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(preference) === "on"; }
@@ -78,7 +78,6 @@ const destinations: Record<string, [string,string]> = {
   backup: ["maintenance", "Review backups"],
 };
 const feedLabels = { primary:"Primary healthy", standbyLost:"Backup lost", backup:"Backup needed", down:"No signal", unchecked:"Incomplete" };
-const shortTime = (t:number) => new Date(t).toLocaleTimeString(undefined, {hour:"2-digit",minute:"2-digit"});
 function ServiceHistory({report, stale, visit}: {report: Report; stale:boolean; visit:(section:string)=>void}) {
   const {can} = useCmsAuth();
   const [filter,setFilter] = useState<State | "all">("all");
@@ -193,12 +192,24 @@ export default function ServiceMonitor({ token, visit }: { token: string; visit:
     } catch { setMessage("Could not change browser notifications."); }
   }
   const stale = error || report?.stale;
+  const attention = report?.open.filter(i => !i.ackAt).length ?? 0;
+  const urgent = report?.open.filter(i => i.severity === "critical").length ?? 0;
+  const online = report?.services.filter(item => item.state==="up").length ?? 0;
+  function showIncidents(criticalOnly:boolean) {
+    setSection("Open");
+    setSearch("");
+    setCritical(criticalOnly);
+  }
   const incidents = ((section === "Open" ? report?.open : report?.history) ?? []).filter(i =>
     (!critical || i.severity==="critical") && [i.title,i.detail,i.ackBy].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   return <section className={styles.monitor}>
     <header>
       <div>
-        <p>{report?.checkedAt ? "Last check " + format(report.checkedAt) : "Waiting for a reading"}, Every 30 seconds</p>
+        <small>PROPERTY HEALTH</small>
+        <h2 className={styles.headline}>{stale ? "Waiting for a fresh reading" : !report ? "Checking services" :
+          urgent ? urgent + (urgent === 1 ? " critical incident" : " critical incidents") :
+          report.open.length ? report.open.length + (report.open.length===1?" open incident":" open incidents") : "No open incidents"}</h2>
+        <p>{report?.checkedAt ? "Checked " + format(report.checkedAt) : "Waiting for a reading"} · Every 30 seconds</p>
       </div>
       <div className={styles.controls}>
         <button onClick={toggle} aria-pressed={notify}><Bell size={16}/> Browser alerts {notify ? "on" : "off"}</button>
@@ -208,8 +219,16 @@ export default function ServiceMonitor({ token, visit }: { token: string; visit:
     {stale && <p className={styles.notice} role="alert">Checks are delayed. Previous readings may be out of date.</p>}
     {message && <p role="status">{message}</p>}
     {report && <>
-      <div className={styles.strip}><Activity size={20}/><strong>{stale ? "Recovery status unknown" : modes[report.recovery]}</strong>
-        <span>{report.open.filter(i => !i.ackAt).length} awaiting staff</span>
+      <div className={styles.summary}>
+        <div>
+          <strong>{stale ? "—" : online} / {report.services.length}</strong>Services online
+          <div aria-hidden className={styles.meter}>{report.services.map(item=><i key={item.id} data-state={stale?"unknown":item.state}/>)}</div>
+        </div>
+        <button onClick={()=>showIncidents(false)}><strong>{attention}</strong>Awaiting staff <ArrowRight size={16}/></button>
+        <button data-alarm={!!urgent} onClick={()=>showIncidents(true)}><strong>{urgent}</strong>Critical <ArrowRight size={16}/></button>
+        {can("network.manage") && <Link href="/network#cables"><Activity size={19}/>Cable protection <ArrowRight size={16}/></Link>}
+      </div>
+      <div className={styles.strip}><strong>{stale ? "Recovery status unknown" : modes[report.recovery]}</strong>
         <span>{stale ? report.services.length : report.services.filter(s => s.state === "unknown").length} unverified</span>
       </div>
       <nav aria-label="Monitor sections">{["Open", "Resolved", "Recovery log"].map(label =>

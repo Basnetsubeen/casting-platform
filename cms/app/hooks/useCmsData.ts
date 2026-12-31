@@ -1,63 +1,43 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { backendUrl } from "../lib/cms-config";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../lib/api";
 
-export function useCmsData(token: string | null) {
-  const [menus, setMenus] = useState<any[]>([]);
-  const [services, setServices] = useState<any[]>([]);
-  const [pages, setPages] = useState<any[]>([]);
-  const [schedules, setSchedules] = useState<any[]>([]);
-  const [media, setMedia] = useState<any[]>([]);
+export function revision(row: { updatedAt: string }) {
+  return "?revision=" + encodeURIComponent(row.updatedAt);
+}
 
-  const reloadMenus = useCallback(async () => {
+// Only read the collection this page needs. Older polls must never replace
+// the result of a refresh following a write.
+export function useCmsData<T>(token: string, collection: "menus"|"services"|"pages"|"schedules"|"media") {
+  const [rows, setRows] = useState<T[]>([]);
+  const [error, setError] = useState("");
+  const [ready, setReady] = useState(false);
+  const current = useRef<AbortController | null>(null);
+  const reload = useCallback(async () => {
+    current.current?.abort();
+    const request = new AbortController();
+    current.current = request;
     try {
-      const res = await fetch(`${backendUrl}/api/admin/menus`, { headers: { Authorization: `Bearer ${token}` } });
-      if (res.ok) setMenus(await res.json());
-    } catch (e) {
-      console.error(e);
+      const data = await api<T[]>(token, "/api/admin/" + collection, {noCache:true, signal:request.signal});
+      if (!request.signal.aborted) { setRows(data); setError(""); setReady(true); }
+    } catch {
+      if (!request.signal.aborted) setError("Couldn’t refresh " + collection + ". Check the latest records before making another change.");
+    } finally {
+      if (current.current===request) current.current=null;
     }
-  }, [token]);
-
-  const loadAllData = useCallback(async () => {
-    try {
-      const [
-        menusRes,
-        servicesRes,
-        pagesRes,
-        schedulesRes,
-        mediaRes,
-      ] = await Promise.all([
-        fetch(`${backendUrl}/api/admin/menus`, { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${backendUrl}/api/services`),
-        fetch(`${backendUrl}/api/admin/pages`, { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${backendUrl}/api/schedules`),
-        fetch(`${backendUrl}/api/media`),
-      ]);
-      if (menusRes.ok) setMenus(await menusRes.json());
-      if (servicesRes.ok) setServices(await servicesRes.json());
-      if (pagesRes.ok) setPages(await pagesRes.json());
-      if (schedulesRes.ok) setSchedules(await schedulesRes.json());
-      if (mediaRes.ok) setMedia(await mediaRes.json());
-    } catch (error) {
-      console.error("Data load error:", error);
-    }
-  }, [token]);
+  }, [token, collection]);
 
   useEffect(() => {
-    if (!token) return;
-    loadAllData();
-    const interval = setInterval(loadAllData, 15000);
-    return () => clearInterval(interval);
-  }, [token, loadAllData]);
-
-  return {
-    menus,
-    services,
-    pages,
-    schedules,
-    media,
-    reloadMenus,
-    loadAllData,
-  };
+    void reload();
+    const poll = () => { if (!document.hidden && !current.current) void reload(); };
+    const timer = setInterval(poll, 15000);
+    document.addEventListener("visibilitychange",poll);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange",poll);
+      current.current?.abort();
+    };
+  }, [reload]);
+  return { rows, error, ready, reload };
 }

@@ -1,0 +1,13 @@
+.box { padding:16px 20px; margin:0 0 18px; }
+.title,.visit,.dialog label.consent { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.title strong { font-size:16px; }
+.icon,.live { display:grid; place-items:center; width:44px; height:44px; border-radius:12px; color:#415577; background:#edf2fb; }
+.live { color:#086956; background:#dcf7eb; }
+.note { font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
+.visit { border-top:1px solid var(--line); padding-top:12px; margin-top:12px; }
+.dialog label { display:grid; gap:6px; }
+.dialog label.consent { display:grid; grid-template-columns:20px 1fr; }
+.dialog form { margin-bottom:14px; }
+.dialog pre { overflow-wrap:anywhere; white-space:pre-wrap; user-select:all; }
+.dialog input[type=checkbox] { width:18px; min-height:18px; }
+.dialog p { margin:14px 0; }

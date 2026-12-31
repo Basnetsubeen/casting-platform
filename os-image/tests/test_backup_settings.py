@@ -67,6 +67,15 @@ class BackupSettings(unittest.TestCase):
         self.assertEqual((new / RULES).read_text(), "first start")
         self.assertFalse((new / VPN).exists())
 
+    def test_routing_identity_remains_private(self):
+        name = "etc/network-config-service/routing.key"
+        self.put(self.dir / "old", {name: "test identity"})
+        stage, _ = self.read(self.archive(backup.read_settings(self.dir / "old")))
+        backup.write_settings(self.dir / "new", stage)
+        key = self.dir / "new" / name
+        self.assertEqual(key.read_text(), "test identity")
+        self.assertEqual(stat.S_IMODE(key.stat().st_mode), 0o600)
+
     def test_older_archive_still_restores(self):
         stage, _ = self.read(self.archive({}))
         self.assertEqual(backup.write_settings(self.dir / "new", stage), {})

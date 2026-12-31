@@ -1,5 +1,5 @@
 import { nameOf } from "../cast-live.js";
-import { activeApp, receiverRequest } from "../castv2.js";
+import { activeApp, hasAppSnapshot, receiverRequest } from "../castv2.js";
 import { httpJson, tcpOpen } from "../net.js";
 import type { Device } from "../types.js";
 import { UnknownActionError, type ActionDef, type Adapter, type ProbeResult } from "./types.js";
@@ -63,6 +63,7 @@ export const castAdapter: Adapter = {
 
     try {
       const status = await receiverRequest(device.ip, { type: "GET_STATUS" });
+      if (!hasAppSnapshot(status)) throw new Error("No complete app status");
       const app = activeApp(status);
       result.state!.nowPlaying = app ? { appId: app.appId, title: nameOf(app) } : null;
       result.state!.volume =
@@ -103,9 +104,13 @@ export const castAdapter: Adapter = {
     switch (actionId) {
       case "stop-casting": {
         const status = await receiverRequest(device.ip, { type: "GET_STATUS" });
+        if (!hasAppSnapshot(status)) return { ok: false, message: "Could not verify the active casting session." };
         const app = activeApp(status);
         if (!app?.sessionId) return { ok: true, message: "Nothing is casting." };
         await receiverRequest(device.ip, { type: "STOP", sessionId: app.sessionId });
+        const after = await receiverRequest(device.ip, { type: "GET_STATUS" });
+        if (!hasAppSnapshot(after) || activeApp(after)?.sessionId === app.sessionId)
+          return { ok: false, message: "Stop requested. The receiver has not confirmed the session ended." };
         return { ok: true, message: `Stopped ${app.displayName ?? app.appId}.` };
       }
       case "set-volume": {

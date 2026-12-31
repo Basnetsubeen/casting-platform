@@ -8,6 +8,15 @@ compare = runpy.run_path(str(Path(__file__).with_name("signed-rollback.py")))["c
 
 
 class EvidenceTest(unittest.TestCase):
+    def test_nft_policy_with_live_counters(self):
+        drops = runpy.run_path(str(Path(__file__).with_name("full-appliance.py")))["drops_tcp"]
+        rule = 'iifname "port2" tcp dport 9001 counter packets 234 bytes 90382 drop comment "policy 0"'
+        self.assertTrue(drops(rule, 9001))
+        self.assertTrue(drops("tcp dport 9001 drop", 9001))
+        self.assertFalse(drops(rule, 9002))
+        self.assertFalse(drops(rule.replace("drop", "accept"), 9001))
+        self.assertFalse(drops(rule.replace("tcp", "udp"), 9001))
+
     def test_evidence_chain(self):
         with tempfile.TemporaryDirectory() as root:
             logs = []

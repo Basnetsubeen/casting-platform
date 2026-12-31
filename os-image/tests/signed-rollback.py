@@ -75,7 +75,7 @@ def network():
     management = "port5" if vm["six_port"]() else "port4"
     assert f"10.99.0.0/24 via 10.10.40.2 dev {management}" in run("ip", "route")
     assert "PoolSize=16" in Path(f"/etc/systemd/network/10-{management}.network").read_text()
-    assert "tcp dport 9001 drop" in run("nft", "list", "table", "inet", "hotelgw")
+    assert vm["drops_tcp"](run("nft", "list", "table", "inet", "hotelgw"), 9001)
     return digest(json.dumps(config, sort_keys=True).encode())
 
 

@@ -1,3 +1,4 @@
+import { roomTvFor } from "../guest-services/token.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -10,7 +11,7 @@ import { zodMessage } from "../zod-message.js";
 
 /** Channel groups each TV class does not get, and the groups that ask for a PIN. "" is a channel without a group. */
 type Packages = { hidden: Record<string, string[]>; locked: string[]; pinHash: string | null };
-type Asked = { room?: string | null; tv?: string | null; phone?: boolean; unlock?: unknown };
+type Asked = { room?: string | null; tv?: string | null; phone?: boolean; unlock?: unknown; scope?: string };
 type Grouped = { category?: string | null };
 export type ChannelRules = { offers(c: Grouped): boolean; locked(c: Grouped): boolean };
 
@@ -28,8 +29,14 @@ const ask = z.strictObject({ channelId: z.string().regex(/^[\w-]{1,64}$/), pin: 
 const read = async (db: PrismaClient): Promise<Packages> => stored.parse((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload ?? {});
 
 // Kept in memory: a restart only means typing the PIN again.
-const unlocked = new Map<string, number>();
-const open = (token: unknown) => typeof token === "string" && (unlocked.get(token) ?? 0) > Date.now();
+type Enrollment = Awaited<ReturnType<typeof roomTvFor>>;
+const scopeOf = (req: FastifyRequest, tv: Enrollment) => tv
+  ? JSON.stringify([tv.tv.id, tv.room.stayId]) : req.ip;
+const unlocked = new Map<string, { until: number; scope: string }>();
+function open(token: unknown, scope?: string) {
+  const grant = typeof token === "string" && unlocked.get(token);
+  return !!grant && grant.scope === scope && grant.until > Date.now();
+}
 
 /** What one TV or phone may see. A TV names its own room, so this decides what is offered. Only the PIN is a lock. */
 export async function channelRules(db: PrismaClient, asked: Asked): Promise<ChannelRules> {
@@ -45,7 +52,7 @@ export async function channelRules(db: PrismaClient, asked: Asked): Promise<Chan
     const cls = own.find((id) => live.some((c) => c.id === id)) ?? live.find((c) => c.isDefault)?.id;
     hidden = new Set(cls ? p.hidden[cls] ?? [] : []);
   }
-  const through = !asked.phone && open(asked.unlock);
+  const through = !asked.phone && open(asked.unlock, asked.scope);
   return {
     // A phone has no PIN screen, so locked groups stay on the TV.
     offers: (c) => !hidden.has(key(c.category)) && !(asked.phone && locked.has(key(c.category))),
@@ -55,9 +62,10 @@ export async function channelRules(db: PrismaClient, asked: Asked): Promise<Chan
 
 const text = (v: unknown) => (typeof v === "string" && v && v.length <= 128 ? v : null);
 /** The rules for a request from a TV, from what it says about itself. */
-export const tvRules = (db: PrismaClient, req: FastifyRequest) => {
+export const tvRules = async (db: PrismaClient, req: FastifyRequest, enrollment?: Enrollment) => {
+  const tv = enrollment === undefined ? await roomTvFor(db, req) : enrollment;
   const q = (req.query ?? {}) as { room?: unknown; tv?: unknown };
-  return channelRules(db, { room: text(q.room), tv: text(q.tv), unlock: req.headers["x-live-unlock"] });
+  return channelRules(db, { room: tv?.room.roomNumber ?? text(q.room), tv: text(q.tv), scope: scopeOf(req, tv), unlock: req.headers["x-live-unlock"] });
 };
 
 /** The hotel's one TV PIN, for channels and films. `check` answers null when it is right. */
@@ -106,14 +114,17 @@ export function registerChannelPackages(app: FastifyInstance, db: PrismaClient):
     reply.header("Cache-Control", "no-store");
     const parsed = ask.safeParse(req.body);
     if (!parsed.success) return tries.blocked(req.ip) ? reply.code(429).send({ message: "Too many tries. Wait 15 minutes, or call reception." }) : reply.badRequest("Enter the PIN.");
+    const tv = await roomTvFor(db, req);
+    if (req.headers["x-room-tv"] !== undefined && (!tv?.room.isActive || tv.tv.resetId || (req.headers["x-room-stay"] && req.headers["x-room-stay"] !== tv.room.stayId)))
+      return reply.forbidden("Check the TV assignment.");
     const wrong = await pin.check(req.ip, parsed.data.pin);
     if (wrong) return reply.code(wrong.status).send({ message: wrong.message });
     const row = await db.iptvChannel.findUnique({ where: { id: parsed.data.channelId }, select: { isActive: true, source: true, backupSource: true } });
     if (!row?.isActive) return reply.notFound();
     const now = Date.now(), token = randomUUID();
-    for (const [t, until] of unlocked) if (until <= now) unlocked.delete(t);
+    for (const [t, { until }] of unlocked) if (until <= now) unlocked.delete(t);
     if (unlocked.size >= 5000) unlocked.delete(unlocked.keys().next().value!);
-    unlocked.set(token, now + UNLOCK_MS);
+    unlocked.set(token, { until: now + UNLOCK_MS, scope: scopeOf(req, tv) });
     return { token, source: row.source, backupSource: row.backupSource };
   });
   return pin;

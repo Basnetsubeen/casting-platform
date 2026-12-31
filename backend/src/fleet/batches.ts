@@ -8,6 +8,7 @@ import { z } from "zod";
 import { hotelId } from "./report.js";
 import type { Configuration } from "./commands.js";
 import { changes, nextMark, resolveLineup, sameRoom, type Mark, type Release } from "./editions.js";
+import { screenChecks } from "./displays.js";
 import { expireMany } from "./tasks.js";
 
 const compress = promisify(gzip);
@@ -47,21 +48,22 @@ async function catalog(tx: Prisma.TransactionClient, ids: string[], lock = false
   const ordered = ids.slice().sort();
   const byId = new Map<
     string,
-    { id: string; name: string; received: Date | null; config: Configuration | null }
+    { id: string; name: string; received: Date | null; supportHeldAt: Date | null; config: Configuration | null }
   >();
   for (let i = 0; i < ordered.length; i += 25) {
     const data = await tx.$queryRaw<
-      { id: string; name: string; received: Date | null; config: Configuration | null }[]
+      { id: string; name: string; received: Date | null; supportHeldAt: Date | null; config: Configuration | null }[]
     >`
    WITH sites AS (
-     SELECT id,name,received,inventory FROM "FleetHotel"
+     SELECT id,name,received,"supportHeldAt",inventory FROM "FleetHotel"
      WHERE id IN (${Prisma.join(ordered.slice(i, i + 25))}) AND "keyHash" IS NOT NULL ORDER BY id COLLATE "C" ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}
    )
-   SELECT id,name,received, ${wifi ? Prisma.sql`jsonb_build_object('wifi', inventory->'configuration'->'wifi')` : Prisma.sql`(inventory->'configuration') - 'wifi'`} AS config FROM sites`;
+   SELECT id,name,received,"supportHeldAt", ${wifi ? Prisma.sql`jsonb_build_object('wifi', inventory->'configuration'->'wifi')` : Prisma.sql`(inventory->'configuration') - 'wifi'`} AS config FROM sites`;
     for (const hotel of data) byId.set(hotel.id, hotel);
   }
   return (id: string) => {
     const h = byId.get(id);
+    if (h?.supportHeldAt) throw new Conflict(id + " has a security hold. Check Fleet Security.");
     if (!h?.received || Date.now() - h.received.getTime() > 180000 || !(wifi ? h.config?.wifi : h.config?.publishing))
       throw new Conflict(id + " is offline or has not enabled bulk publishing.");
     return { id, name: h.name, rooms: h.config?.publishing ?? [], channels: h.config?.channels ?? [], wifi: h.config?.wifi };
@@ -202,6 +204,7 @@ const soak = 10 * 60000;
 async function holdOf(
   db: Prisma.TransactionClient,
   batch: Pick<FleetBatch, "id" | "submitted" | "baseline">,
+  lock = false,
 ): Promise<string | null | undefined> {
   if (!batch.baseline) return undefined;
   if (await db.fleetBatch.count({ where: { rollbackOf: batch.id, submitted: { not: null } } }))
@@ -233,6 +236,18 @@ async function holdOf(
       return name + "'s health fell from " + before[id] + " to " + hotel.healthScore + ".";
     if (incidents.some((i) => i.hotelId === id)) return name + " has an open incident.";
     settled = Math.max(settled, task.finished.getTime());
+  }
+  const [meta] = await db.$queryRaw<{ landing: boolean }[]>`
+    SELECT plan->'changes' ? 'landing' AS landing FROM "FleetBatch" WHERE id=${batch.id}`;
+  if (meta?.landing) {
+    const checks = await screenChecks(db, batch.id, ids.sort(), lock);
+    if (checks.length !== ids.length) return "Waiting for the pilot screen reports.";
+    const site = checks.find(s => !s.rooms || s.ready !== s.rooms);
+    if (site) {
+      const first = site.blocked[0];
+      return site.name + " · " + site.ready + " of " + site.rooms + " rooms confirmed." +
+        (first ? " Room " + first.room + " · " + first.reason + ". Check TV delivery below." : "");
+    }
   }
   const left = Math.ceil((settled + soak - Date.now()) / 60000);
   return left > 0 ? "Watching the first hotels for " + left + (left === 1 ? " more minute." : " more minutes.") : null;
@@ -323,6 +338,12 @@ export function registerBatches(
       select: fields,
     });
     return { rows: rows.slice(0, 25), more: rows.length > 25 };
+  });
+  app.get(root + "/history/:id/displays/:hotel", access, async (req, reply) => {
+    const { hotel } = req.params as { hotel: string };
+    const [result] = await screenChecks(db, idOf(req), [hotel]);
+    if (!result) return reply.notFound("No completed landing page for this hotel.");
+    return reply.header("Cache-Control", "no-store").send(result);
   });
   // Poll only per-hotel outcomes, not the entire immutable room manifest.
   app.get(root + "/history/:id/results", access, async (req, reply) => {
@@ -429,7 +450,7 @@ export function registerBatches(
         async (tx) => {
           await tx.$queryRaw`SELECT id FROM "FleetBatch" WHERE id=${id} FOR UPDATE`;
           const batch = await tx.fleetBatch.findUnique({ where: { id } });
-          const hold = batch && (await holdOf(tx, batch));
+          const hold = batch && (await holdOf(tx, batch, true));
           if (!batch || hold === undefined) throw new Conflict("No hotels are waiting for this publication.");
           if (hold) throw new Conflict(hold);
           const first = Object.keys(batch.baseline as object);

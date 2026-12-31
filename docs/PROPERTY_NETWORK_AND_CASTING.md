@@ -4,7 +4,7 @@
 
 Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for policies, NAT, SD-WAN and VPN. Edits collect in one bar at the bottom of the page. **Review** lists each change in plain words before you apply it. Keep the management path available while confirming an appliance change. The existing trial and automatic revert workflow covers the new fields. Localhost uses the simulator. Its preview does not configure the host network.
 
-- Each LAN, management and IPTV access network and each tagged IPTV network can have a separate DHCP pool and lease. Only enable a pool if this appliance should serve DHCP on that segment. The first usable address belongs to the gateway. A VLAN can carry a guest, private or TV network. A private VLAN takes the options of any other network.
+- Each LAN, management and IPTV access network and each tagged IPTV network can have a separate DHCP pool and lease. Only enable a pool if this appliance should serve DHCP on that segment. The gateway has the first usable address unless you [choose another](#one-form-for-each-network). A VLAN can carry a guest, private or TV network. A private VLAN takes the options of any other network.
 - Each Guest Wi-Fi interface has a separate dnsmasq scope. Customising its range and lease leaves one DHCP owner. When customisation is off, automatic guest DHCP remains enabled. Deploy the matching portal service and network service together.
 - **Address lists** and **Policies** let staff reuse named IPv4 address lists and populate a rule from a service preset. The rule stores the actual protocol and port. An allow from management stays inside the selected PMS, LAN or IPTV subnet. WAN blocks require an enabled internet path. Existing sessions may continue.
 - **Port forwarding** (Security → NAT and port forwarding) lets the internet reach one device, such as a camera recorder. Fill in **Allowed from** so that only known addresses can connect. The target can be on the staff, private, booking system or TV headend network, never the guest network, and needs a fixed address. With more than one internet line, choose the line it arrives on.
@@ -15,8 +15,8 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 - **Test connection** sends four pings from the gateway and lists the routers on the way. It works while a change waits for confirmation. No reply does not prove a fault, because some hosts ignore pings.
 - **Export** saves the active gateway settings as a file. **Import** checks a file on the gateway and opens it as unsaved edits for review. Nothing is applied until you apply it. The file must list the same physical ports. It holds network addresses, so store it safely.
 - **Websites guests can open before sign-in** lists up to 64 names per guest port, such as a payment page. Each name includes its subdomains. The gateway learns addresses from its own DNS answers and opens TCP 443 only, never private addresses. Other sites on the same shared server become reachable too. Only names looked up through the gateway open.
-- **DNS** sets up to three DNS servers and points hotel names at servers inside the hotel. Changing it restarts the guest network for a few seconds, under the usual two-minute confirm or revert.
-- **DHCP options** (Network → DHCP) send extra settings by option number, such as a time server or an access point controller. A reserved address always goes to the same device.
+- **DNS** lists which name servers each network uses. It also sets up to three DNS servers for guests and points hotel names at servers inside the hotel. Changing it restarts the guest network for a few seconds, under the usual two-minute confirm or revert.
+- **DHCP options** (Network → DHCP) send extra settings by option number, such as a time server or an access point controller. A reserved address always goes to the same device. See [DHCP servers](#dhcp-servers).
 - **Policies** are checked from top to bottom and the first match decides. Networks stay closed to each other unless a policy opens them.
 - **Source NAT** (Security → NAT and port forwarding) sends a network out from its own public address.
 - **SD-WAN** chooses which internet line a network or service uses. A rule can fall back to another line or never leave the chosen one. It needs two or more internet lines. On a guest network a rule can name apps and websites, such as films on the cheaper line. The guest DNS learns their addresses as devices look them up, so:
@@ -26,7 +26,49 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 - **SD-WAN by quality.** Set the most delay, jitter and loss a line may have. A line over its limit is left while another is better, and used again once it recovers. When every line is over, all stay in use.
 - **VPN** uses WireGuard on UDP 51821. Create one profile for each person and device, and choose the networks it can reach. The private key is shown once. **Linked sites** join another hotel or a head office. IPsec and shared-key VPNs are not supported.
 - **Pre-login HTTPS passthrough** permits TCP 443 to explicit public IPv4 addresses on the guest WAN path before authentication. Leave it blank unless a dedicated endpoint is needed. Shared IPs permit access to all services on that address and port, outside plan limits. This does not open other room networks. Wi-Fi plans and per-device shaping still govern authenticated clients.
-- **Routing** can distribute traffic for a static destination across two on-link routers with equal weights using [networkd multipath routes](https://man7.org/linux/man-pages/man5/systemd.network.5.html). Both routers need a usable path. Keep next hops outside DHCP pools. Those destination-specific routes stay fixed. Automatic health checks apply to the multi-WAN default route. The fenced active/passive VM pair in `os-image/ha` covers appliance ownership separately.
+- **Routes** shows [every route](#routes). It can also distribute traffic for a static destination across two on-link routers with equal weights using [networkd multipath routes](https://man7.org/linux/man-pages/man5/systemd.network.5.html). Both routers need a usable path. Keep next hops outside DHCP pools. Those destination-specific routes stay fixed. Automatic health checks apply to the multi-WAN default route. The fenced active/passive VM pair in `os-image/ha` covers appliance ownership separately.
+
+## One form for each network
+
+**Network → Networks and VLANs → Add network** has every setting in one form. Click a network later to change any of them.
+
+| Part | What you choose |
+|---|---|
+| Type and name | Guest, private, TV or container network, and whether it is on |
+| Interface | The port, and its VLAN number. Whether devices on that port need no VLAN number. **Bridge**: other unused ports that join the same network |
+| Addresses | The network, and the **default gateway**: this device's own address there |
+| DHCP | On or off, first and last address, lease time, name servers, and **Only known devices may connect** |
+| Internet and NAT | Internet on or off, NAT on or off, the public address it leaves as, and a speed limit for the whole network |
+| Hotspot | Guest networks only: the captive portal, the **service area**, and websites that open before sign-in |
+| May open connections to | Each network you tick becomes a policy |
+
+- **Bridge.** A plain device on a bridged port joins this network only. It can't reach another VLAN, even if it sends that VLAN's number. The bridge starts from a port that carries VLANs. Changing it interrupts the networks on that port for a few seconds.
+- **Service area.** It is saved once you keep the change. If you close the page before that, choose the area again.
+- **Only known devices** are the ones with a reserved address. Any other gets no address and reaches nothing past this network. Two devices on the same switch can still reach each other, and someone can copy a known device's hardware address. For proof of who connects, use [802.1X](#devices-that-sign-in-with-a-name-8021x).
+- **Speed limit** is for all devices together. Guest networks share a budget between guests instead.
+
+Not possible yet: several addresses for this device on one network, or a network that takes this device's address from another DHCP server.
+
+### DHCP servers
+
+**Network → DHCP** has a row for each network: whether its server runs, the range, how much of it is in use, the lease time and who may connect. A network where you ticked DHCP is in the list at once.
+
+- **Add DHCP** starts a server on a network that has none, or makes a new network with one.
+- **Addresses in use** shows who has an address and for how long. Click a device to give it a name, always give it this address, or let it into a guest network without signing in.
+- A guest network keeps leases for 4 hours unless you choose otherwise. A new private or TV network keeps them for 1 day.
+- A phone often makes up its hardware address, and the page says so. A name or reserved address stops fitting when it makes up a new one.
+- After this device restarts, private networks list a device once it renews its address or sends traffic.
+- Guests ask this device for website names. Other networks get the internet line's own name servers, unless you set some.
+
+### Routes
+
+**Network → Routes** lists every route: internet lines, each hotel network, static routes, VPNs and what other routers told this device. Each row says whether it is in use.
+
+- Type an address to see which way traffic to it goes.
+- **Add static route** sends a destination to a router on any network except a guest one, or on an internet line with a fixed address. You can name a route and switch it off without deleting it.
+- A route only shows the way. A policy still decides who may use it.
+
+`network-config-service/test/network-sockets.sh` checks the gateway address, bridge, DHCP, known devices and speed limit with a real kernel and real clients.
 
 ## Switches on each network
 
@@ -41,7 +83,7 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 
 Ticking **Captive portal** on another kind of network makes it a guest network, and its devices can no longer reach other networks.
 
-**Network → Networks and VLANs → Works together** follows each guest network to its service area, sign-in page, plans and codes, and says what would stop a guest.
+**Guest gateway → Service areas → What guests get on each network** follows each guest network to its service area, sign-in page, plans and codes, and says what would stop a guest.
 
 ## Automatic WAN selection
 
@@ -110,9 +152,9 @@ If a change closed something on purpose, such as moving the Chromecasts away, it
 
 ## A pretend guest
 
-A pretend guest joins every guest network each hour, and half a minute after each network change. **Network → Guest test** shows what it found and the last 48 hours. **Test now** asks for one at once.
+**Network → Guest test** shows the latest result and the last 48 samples for each guest network. A full check runs after startup, hourly and 25 seconds after port settings change. **Test now** requests another full check. Failed visits get a second attempt after 20 seconds. The gateway schedules follow-ups for affected networks with local DHCP after one minute, five minutes, then every 15 minutes until verified. Each network keeps its own timestamp. A follow-up cannot refresh an untouched network.
 
-It gets an address, looks up a website, waits for the sign-in page, and checks that there is no internet before sign-in, that staff pages and other networks are closed to it, and that enough addresses are left. A failed test raises an alert that names the network and what a guest would see.
+The probe checks the assigned address against the pool and verifies the DHCP server, router, mask and DNS options. It also checks name resolution, available leases and whether guests can connect to the appliance’s staff ports. It releases its address after a normal visit.
 
 ### Break-in attempts
 
@@ -131,6 +173,16 @@ It opens a connection and hangs up. It sends no attack, guesses no password and 
 - It never signs in, so it can't test codes, room sign-in or speed after sign-in.
 - It uses one address on each network for a few seconds.
 - A network that could not be tested shows as **Not tested**, never as working.
+- On a captive network, the probe expects the redirect for that network’s gateway and requests the local sign-in page. It checks pre-login TCP access to a fixed destination on port 443, skipping explicit pre-login IP exceptions. If both test destinations are exempt, that check is unverified.
+- On an open network it sends a certificate-verified HTTPS HEAD request to 1.1.1.1. It accepts success or redirect status without following the redirect. A site blocking that destination can fail this check even if other websites work.
+- The appliance uses TCP checks against 1.1.1.1 and 8.8.8.8 to distinguish a missing uplink from a guest path failure. When neither answers, a blocked connection cannot establish isolation. External DHCP, missing evidence and results older than 75 minutes also appear as unverified. A coverage warning alone cannot clear a confirmed failure.
+- These tests start at the gateway. They do not check the access point, switch, guest credentials, post-login speed or actual device rendering.
+
+### Casting and IPTV confirmation
+
+Volume-only Cast replies, missing session identifiers and ambiguous foreground apps cannot confirm a checkout or start a diagnostic clip. A live receiver refreshes its app list periodically and after incomplete replies. A pending stop applies only to the previously recorded receiver, room and session. Device-specific account logout still needs receiver or broker confirmation.
+
+**IPTV → Playback** counts reported player recoveries over the last hour separately from starts and backup switches. Time starts at the automatic player retry, excluding detection time. Compatible TV players report a fresh presented frame after playback resumes. Radio players report a moving media clock and increasing decoded audio bytes where available. Clock-only reports are labelled separately. None of these observations verifies the physical display or speaker. Guest-initiated language changes do not count. Measurements are in memory and expire on service restart.
 
 Update the hub before the hotels. An older hub refuses the reports of a hotel that sends this check.
 
@@ -170,6 +222,26 @@ To add it from here, the switch needs SNMPv3:
 - It reads the socket again just before and after. At most five changes on one switch in an hour, and three tries for one socket.
 - The switch may forget the change when it restarts. Save it on the switch too.
 - A switch that doesn't offer the standard list shows **Not known**. Some brands only have a list of their own.
+
+## Networks for containers
+
+Software of your own can run on this device, such as a link to the property system or a door lock server. Each piece runs in a container, and each container is on a network the gateway protects.
+
+1. **Network → Networks → Add network → Container network.** Give it a name. The addresses are filled in, and it needs no port, VLAN number or bridge. Tick what it may do: use the internet, share the hotel's address (NAT), open connections to other networks.
+2. **Review and apply**, like any other network change.
+3. **Network → Containers.** Open the container, choose the network, tick **Container is on** and save.
+
+A container gets the next free address, or the one you type. It keeps that address, so a policy can name it. Everything it sends passes the gateway: policies, port forwards, source addresses, speed and inspection work as they do for a private network. Until a policy allows it, other networks can't reach it. Containers can't reach each other either, even on one network. Put two that need each other on two networks and add a policy.
+
+When you change the network of a running container it stops for a few seconds, and its data goes with it. If the addresses of a network change, its containers say **Its network has other addresses now**. Open one, save it, and all of them on that network move together. If the network is removed, they say so and stay cut off until you choose another.
+
+After a power cut the containers that were on come back by themselves, and the others stay off.
+
+An engineer has to approve each image once, on the device: see [Custom containers](SERVICE_CONTAINERS.md#custom-containers-on-the-installed-appliance). Only property administrators can change a container here.
+
+Not possible: a guest network or a TV network for containers, DHCP, IPv6, or a container on a network that also has cables. Containers run on the device they were approved on. A [spare device](SITE_CONTINUITY.md#a-spare-device) needs its own approval, and that has not been tried.
+
+How it works: `port8` and `apps` are the two ends of one virtual cable. The gateway treats `port8` as a shared port. Docker puts containers on the VLANs of `apps` with macvlan in private mode, which adds no firewall rules or address translation of its own. The test with a real Docker and firewall is `network-config-service/test/containers.sh`.
 
 ## Joined ports (LAG)
 
@@ -247,7 +319,7 @@ Limits: one line gives IPv6, and not a PPPoE line. Devices need IPv4 as well, be
 
 ## Guest separation and QoS
 
-Give each guest port a different aligned IPv4 network from /16 to /27. Use the first usable address as its gateway. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.
+Give each guest port a different aligned IPv4 network from /16 to /27. Its gateway is the first usable address unless you choose another. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.
 
 Enable **Share a bandwidth budget** to set total signed-in download and upload limits separately for each guest interface. Device plans cap each direction. The download speed threshold selects the higher priority group in both directions when borrowing unused bandwidth. HTB and fair queuing separate clients, with a dedicated upload interface for each guest port. The budget excludes pre-login exceptions and control traffic. If a device’s queue fails to install, access stays blocked until reconciliation succeeds.
 
@@ -282,8 +354,9 @@ For the hotel's own tills, office computers and staff phones. Each gets a name a
 - It lasts two years. **Review** reminds you a month before the end.
 - A new certificate replaces the old one, and removing the device ends it, both within the hour.
 - The gateway keeps no copy of the file. It can only be made at the hotel, not from the hub.
+- **iPhone, iPad and Mac** have a setup file of their own on the same screen. It installs the certificate and trust in the hotel's, and joins the Wi-Fi when you enter its name. The password is not in the file, and the device should ask for it. A new file replaces the old one on the device. The device shows the file as unsigned.
 
-Limits: accounts from Microsoft or Google can't be used, and certificates from another authority aren't accepted. The file was not tried on a real phone or computer. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
+Limits: accounts from Microsoft or Google can't be used, and certificates from another authority aren't accepted. The Apple setup file sets up Wi-Fi, not a wired sign-in on a Mac. Apple's own tools on a Mac read it, but it was not installed on a real iPhone, iPad or Mac, and the other file was not tried on a real device either. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
 
 ## Wi-Fi welcome pages
 

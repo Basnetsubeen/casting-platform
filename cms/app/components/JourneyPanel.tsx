@@ -21,6 +21,7 @@ type Path = {
   slow: number;
   pending: number;
   unconfirmed: number;
+  timedOut?: number;
   retried: number;
   restored: number;
   p95: number | null;
@@ -45,6 +46,7 @@ export function JourneyPanel({ report }: { report: JourneyReport }) {
           p.retried > p.restored ||
           p.status === "Check devices" ||
           p.status === "Check dependency" ||
+          p.status === "Missing confirmations" ||
           p.status === "Slow confirmations";
         return (
           <details key={p.id} className={css.path} data-risk={risk}>
@@ -65,6 +67,7 @@ export function JourneyPanel({ report }: { report: JourneyReport }) {
                 Failed: p.failed,
                 "Awaiting feedback": p.pending,
                 Unconfirmed: p.unconfirmed,
+                ...(p.timedOut !== undefined && { "Of these, timed out": p.timedOut }),
                 Slow: p.slow,
                 "95th percentile": time(p.p95),
                 "Retries succeeded": p.restored + " / " + p.retried,
@@ -83,7 +86,7 @@ export function JourneyPanel({ report }: { report: JourneyReport }) {
         );
       })}
       <p>
-        Confirmation covers the step shown. Missing feedback stays unconfirmed. Timing includes only confirmed
+        Confirmation covers the step shown. Timeouts are part of the unconfirmed count. Only a matching response confirms recovery. Timing includes only confirmed
         journeys. A successful retry records the service response.
       </p>
       {!report.paths.some((p) => p.id === "launch") && (

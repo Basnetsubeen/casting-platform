@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { IptvChannel } from "../types/tvHome";
 import { API_BASE } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
-import { setUnlock } from "../utils/liveUnlock";
+import { setUnlock, playbackHeaders } from "../utils/liveUnlock";
 import { isBack } from "../utils/mediaUrl";
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Delete", "0", "OK"];
@@ -13,7 +13,7 @@ const NAMES: Record<string, string> = { ArrowUp: "-3", ArrowDown: "3", ArrowLeft
 export function usePin(open: (channel: IptvChannel, token: string) => void) {
   useEffect(() => () => setUnlock(""), []);
   return usePinPad<IptvChannel>(async (asking, pin, wanted) => {
-    const res = await fetchWithTimeout(`${API_BASE}/api/iptv/unlock`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId: asking.id, pin }) }, 10_000);
+    const res = await fetchWithTimeout(`${API_BASE}/api/iptv/unlock`, { method: "POST", headers: { "Content-Type": "application/json", ...playbackHeaders() }, body: JSON.stringify({ channelId: asking.id, pin }) }, 10_000);
     const body = await res.json().catch(() => null) as { token?: string; source?: string; backupSource?: string | null; message?: string } | null;
     if (!wanted()) return null;
     if (!res.ok || !body?.token) return body?.message || "That didn’t work. Try again.";

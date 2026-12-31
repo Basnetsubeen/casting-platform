@@ -185,6 +185,25 @@ it("admin lineup reports the streaming status, or null when the service doesn't 
   expect((await build(async () => null)).json().streaming).toBeNull();
 });
 
+it("joins live protection by channel and configured source, keeping worker details private", async () => {
+  const a = { ...body, source:"udp://239.1.1.5:1234", backupSource:"udp://239.1.1.6:1234" };
+  channels.findMany.mockResolvedValue(["a","b","c","d"].map(id => ({ ...a, id })));
+  const protection = { standby:"recovering", switches:1, restarts:2 };
+  const feed = { id:"a", state:"ready", source:a.backupSource, protection:{ ...protection, private:"test-secret" } };
+  const status = async () => ({ running:3, max:4, channels:[
+    { ...feed, id:"b", source:"obsolete" }, feed, { ...feed, id:"c", state:"failed" },
+    { ...feed, id:"d", protection:{ ...protection, switches:-1 } }
+  ] });
+  const { app, tokenFor } = await buildTestApp(a => registerIptvRoutes(a,
+    { iptvChannel:channels, siteConfig:{findUnique:async () => null} } as unknown as PrismaClient, noHealth, { status }));
+  const res = await app.inject({ method:"GET", url, headers:bearer((await tokenFor("CONTENT_EDITOR")).token) });
+  expect(res.statusCode).toBe(200);
+  expect(res.json().channels.map((c:any) => c.protection)).toEqual([
+    { ...protection, serving:"backup" }, undefined, undefined, undefined
+  ]);
+  expect(res.body).not.toContain("test-secret");
+});
+
 it("the admin list carries conversion status, and copes with an old-shape status", async () => {
   channels.findMany.mockResolvedValue([]);
   const build = async (st: unknown) => {

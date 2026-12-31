@@ -143,6 +143,9 @@ StateDirectory=
 ReadWritePaths=/srv/casting/$name
 EOF
 done
+# The reset above replaces each service's private state path. Security also
+# shares guest DNS records with the portal, outside its private state.
+printf 'StateDirectory=guest-names\n' >> "$root/etc/systemd/system/security-service.service.d/state.conf"
 case "${CASTING_SSH_KEX:-default}" in
   default) ;;
   hybrid)

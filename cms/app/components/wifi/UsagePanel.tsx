@@ -1,5 +1,6 @@
 "use client";
 
+import { localDay as isoDay } from "../../lib/local-time";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -11,7 +12,6 @@ type Usage = {
   topDevices: { mac: string; bytesDown: number; bytesUp: number }[];
 };
 
-const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const daysAgo = (n: number) => {
   const d = new Date();
   d.setDate(d.getDate() - n);
@@ -27,14 +27,22 @@ export default function UsagePanel() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let current = true;
+    setUsage(null);
+    setError(null);
     if (!token || !from || !to) return;
+    if (from > to) {
+      setError("Choose an end date on or after the start date.");
+      return;
+    }
     api<Usage>(token, `/api/wifi/usage?from=${from}&to=${to}`).then(
       (u) => {
-        setUsage(u);
+        if (current) setUsage(u);
         setError(null);
       },
-      (e) => setError((e as Error).message),
+      (e) => { if (current) setError((e as Error).message); },
     );
+    return () => { current = false; };
   }, [token, from, to]);
 
   const max = Math.max(1, ...(usage?.days ?? []).map((d) => d.bytesDown + d.bytesUp));

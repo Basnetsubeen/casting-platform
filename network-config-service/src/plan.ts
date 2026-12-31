@@ -1,12 +1,13 @@
+import { routing, compile } from "./live-routing.js";
 import { z } from "zod";
 import { behind, members, remote } from "./objects.js";
 import { checkSix } from "./ipv6.js";
 import { OURS, sideOf } from "./routing.js";
-import { ipsecName, MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, USB_PORT, type PortsConfig, type ZoneConfig } from "./types.js";
+import { APPS_PORT, ipsecName, MANAGEMENT_SUBNET, networks, PHYSICAL_PORTS, PORT_ROLES, USB_PORT, type PortsConfig, type ZoneConfig } from "./types.js";
 
 const ip = z.ipv4();
 const net = z.string().regex(/^[0-9.]{7,15}\/(?:[1-9]|[12]\d|3[012])$/);
-const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6", USB_PORT]);
+const id = z.enum(["port1", "port2", "port3", "port4", "port5", "port6", USB_PORT, APPS_PORT]);
 const vid = z.number().int().min(1).max(4094);
 const label = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 &'()/._-]{0,39}$/, "Use letters, numbers and spaces for the name");
 const network = z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/, "Choose a network");
@@ -81,7 +82,7 @@ const qos = z
   .strict()
   .optional();
 const preAuth = { qos, preAuthHttps: z.array(ip).max(32).optional(), preAuthSites: z.array(host).max(64).optional() };
-const switches = { off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
+const switches = { relay: z.array(ip).min(1).max(2).optional(), gateway: ip.optional(), known: z.boolean().optional(), limit: qos.unwrap().omit({ priorityKbps: true }).strict().optional(), off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
 const portNumber = z.number().int().min(1).max(65535);
 const service = { port: portNumber.optional(), portEnd: portNumber.optional() };
 const publicKey = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/, "Paste the whole public key");
@@ -102,11 +103,12 @@ const schema = z
         z
           .object({
             portId: id,
-            interfaceName: z.string().regex(/^(port[1-7]|pppoe[1-6])$/),
+            interfaceName: z.string().regex(/^(port[1-8]|pppoe[1-6])$/),
             role: z.enum(PORT_ROLES),
             mode: z.enum(["ACCESS", "TRUNK"]),
             vlanIds: z.array(vid).max(64),
             bond: z.object({ with: z.array(id).min(1).max(3), mode: z.enum(["LACP", "BACKUP"]) }).strict().optional(),
+            native: vid.optional(),
             subnet: net.optional(),
             uplink: z
               .object({
@@ -124,7 +126,7 @@ const schema = z
             name: label.optional(),
             tags: z
               .array(
-                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...switches, ...preAuth }).strict(),
+                z.object({ id: vid, subnet: net, ports: z.array(id).min(1).max(5).optional(), pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...switches, ...preAuth }).strict(),
               )
               .max(64)
               .optional(),
@@ -174,14 +176,17 @@ const schema = z
       )
       .max(32)
       .optional(),
-    zones: z.array(z.object({ name: label, networks: z.array(network).min(1, "Choose at least one network").max(32) }).strict()).max(32).optional(),
+    zones: z.array(z.object({ name: label, networks: z.array(network).min(1, "Choose at least one network").max(128) }).strict()).max(64).optional(),
     services: z.array(z.object({ name: label, tcp: ports, udp: ports, ping: z.boolean().optional() }).strict().refine((s) => s.tcp || s.udp || s.ping, "Add at least one port, or ping")).max(64).optional(),
-    schedules: z.array(z.object({ name: label, days: z.array(z.number().int().min(0).max(6)).min(1, "Choose at least one day").max(7), from: clock, to: clock, timeZone: z.string().max(64).refine(knownZone, "Choose a time zone that exists") }).strict()).max(32).optional(),
+    schedules: z.array(z.object({ name: label, days: z.array(z.number().int().min(0).max(6)).min(1, "Choose at least one day").max(7), from: clock, to: clock, timeZone: z.string().max(64).refine(knownZone, "Choose a time zone that exists") }).strict()).max(128).optional(),
+    dynamic: routing.optional(),
     routes: z
       .array(
         z
           .object({
-            portId: id,
+            name: label.optional(),
+            off: z.boolean().optional(),
+            portId: z.union([id, z.string().regex(/^vlan[1-9]\d{0,3}$/)], "Choose a network"),
             destination: net,
             alternate: ip.optional(),
             gateway: ip,
@@ -201,6 +206,8 @@ const schema = z
             port: portNumber,
             portEnd: portNumber.optional(),
             to: ip,
+            targetNetwork: network.optional(),
+            sourceList: listName.optional(),
             toPort: z.number().int().min(1).max(65535),
             sources: z.array(z.union([ip, net])).min(1).max(32).optional(),
             wan: id.optional(),
@@ -233,10 +240,10 @@ const schema = z
       )
       .max(128),
     mappings: z
-      .array(z.object({ name: label, wan: id, address: ip, to: ip, tcp: ports, udp: ports, sources: z.array(z.union([ip, net])).min(1).max(32).optional() }).strict())
+      .array(z.object({ name: label, wan: id, address: ip, to: ip, tcp: ports, udp: ports, sourceList: listName.optional(), sources: z.array(z.union([ip, net])).min(1).max(32).optional() }).strict())
       .max(64)
       .optional(),
-    nat: z.array(z.object({ name: label, from: network, wan: id, address: ip }).strict()).max(32).optional(),
+    nat: z.array(z.object({ name: label, from: network, wan: z.union([id, z.literal("routed"), z.literal("relay")]), address: ip }).strict()).max(32).optional(),
     steering: z
       .array(
         z
@@ -311,32 +318,8 @@ const schema = z
   })
   .strict();
 
-export function numberOf(addr: string) {
-  return addr.split(".").reduce((v, n) => v * 256 + Number(n), 0);
-}
-export function dotted(n: number) {
-  return [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
-}
-export function range(cidr: string) {
-  const [ipText, prefix] = cidr.split("/");
-  const bits = Number(prefix),
-    value = numberOf(ipText),
-    size = 2 ** (32 - bits),
-    start = Math.floor(value / size) * size;
-  return {
-    bits,
-    value,
-    start,
-    end: start + size - 1,
-    valid:
-      ip.safeParse(ipText).success &&
-      ipText === dotted(value) &&
-      value >= 2 ** 24 &&
-      value < 224 * 2 ** 24 &&
-      value >>> 24 !== 127 &&
-      !ipText.startsWith("169.254."),
-  };
-}
+import { numberOf, dotted, range } from "./ipv4.js";
+export { numberOf, dotted, range };
 export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
   if (c.version === 2) return c;
   return {
@@ -397,6 +380,19 @@ export function checkPlan(c: PortsConfig): string[] {
     const reject = (msg: string) => errors.push(name + " · " + msg);
     if (p.interfaceName !== (p.pppoe ? "pppoe" + name.slice(4) : name)) reject("Invalid interface");
     if (name === USB_PORT && (role !== "WAN" || p.staticWan || p.pppoe)) reject("USB only takes an internet line with an automatic address");
+    if (name === APPS_PORT && (role !== "VLAN_TRUNK" || p.bond || p.tags?.some((t) => t.service !== "LAN" || t.pool || t.access)))
+      reject("The port inside this device is only for containers, which need no DHCP, sign-in or joined ports");
+    for (const scope of [p, ...(p.tags ?? [])]) {
+      if (!scope.relay) continue;
+      if (!(scope === p ? role === "HOTSPOT" : "service" in scope && scope.service === "GUEST") || scope.dhcp !== false)
+        reject("DHCP relay requires a guest interface with its local DHCP server off");
+      const staff = ports.find(v => v.role === "CORPORATE");
+      const subnet = staff?.subnet && range(staff.subnet);
+      if (!subnet || scope.relay.some(ip => numberOf(ip) <= subnet.start + 1 || numberOf(ip) >= subnet.end ||
+          (staff.pool && staff.dhcp !== false && numberOf(ip) >= numberOf(staff.pool.start) && numberOf(ip) <= numberOf(staff.pool.end))))
+        reject("Choose fixed DHCP relay targets on the staff network outside its address pool");
+      if (new Set(scope.relay).size !== scope.relay.length) reject("Duplicate DHCP relay target");
+    }
     if (p.qos && role !== "HOTSPOT") reject("QoS requires a guest interface");
     if (p.uplink && (role !== "WAN" || wans.length === 1)) reject("Uplink probes require multiple WANs");
     if (role === "WAN" && wans.length > 1 && !p.uplink) reject("Set an address to check for each internet line");
@@ -407,6 +403,14 @@ export function checkPlan(c: PortsConfig): string[] {
       once("joined port " + other.slice(4));
       if (ports.find((v) => v.portId === other)?.role !== "SPARE") reject("Port " + other.slice(4) + " must be unused before it can be joined");
     }
+    if (p.native !== undefined && (!trunk || name === APPS_PORT || !p.vlanIds.includes(p.native))) reject("Devices without a VLAN number need one of the networks on this port");
+    for (const t of p.tags ?? [])
+      for (const other of t.ports ?? []) {
+        once("socket " + other.slice(4));
+        if (name === APPS_PORT) reject("Containers have no sockets");
+        else if (other === USB_PORT || other === APPS_PORT || ports.find((v) => v.portId === other)?.role !== "SPARE" || ports.some((v) => v.bond?.with.includes(other)))
+          reject("Port " + other.slice(4) + " must be unused before VLAN " + t.id + " can use it");
+      }
     const access = !trunk && !["SPARE", "WAN", "MGMT", "PAIR"].includes(role);
     if (
       p.mode !== (trunk ? "TRUNK" : "ACCESS") ||
@@ -424,7 +428,9 @@ export function checkPlan(c: PortsConfig): string[] {
       (p.access && !["LAN", "IPTV", "CORPORATE"].includes(role)) ||
       ((p.nat !== undefined || p.dhcp !== undefined) && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
       (p.off !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT", "PMS"].includes(role)) ||
-      (p.signIn !== undefined && role !== "HOTSPOT")
+      (p.signIn !== undefined && role !== "HOTSPOT") ||
+      (p.gateway !== undefined && !access) ||
+      ((p.limit || p.known) && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role))
     )
       reject("Incompatible settings for " + role);
     if (p.off && role === "CORPORATE") reject("The staff network can’t be turned off. It is the way back in");
@@ -453,7 +459,19 @@ export function checkPlan(c: PortsConfig): string[] {
         );
       if (p.staticWan && (!host(numberOf(p.staticWan.gateway)) || numberOf(p.staticWan.gateway) === r.value))
         reject("Choose a different gateway on the WAN subnet");
-      const scope = p.pool ?? p.tags?.find((t) => t.subnet === cidr)?.pool;
+      const n = p.subnet === cidr ? p : p.tags?.find((t) => t.subnet === cidr), guests = guestSubnets.includes(cidr);
+      const ours = n?.gateway ? numberOf(n.gateway) : r.start + 1;
+      if (n?.gateway && name === APPS_PORT) reject(cidr + " · Containers always use the first address as their gateway");
+      else if (n?.gateway) {
+        // Without a range of their own, guests get addresses from the whole network.
+        const from = n.pool ? numberOf(n.pool.start) : guests ? r.start + 10 : 0, to = n.pool ? numberOf(n.pool.end) : guests ? r.end - 5 : -1;
+        if (!host(ours) || (ours >= from && ours <= to)) reject("Choose a gateway address inside " + cidr + ", outside the range given to devices");
+      }
+      if (n?.limit && guests) reject(cidr + " · Guests share a speed budget instead of a speed limit");
+      if (n?.known && guests) reject(cidr + " · For guests, use Allowed devices");
+      else if (n?.known && name === APPS_PORT) reject(cidr + " · Containers are chosen under Containers");
+      else if (n?.known && !n.pool?.reserved?.length) reject(cidr + " · Reserve an address for a device first, or nothing can connect");
+      const scope = n?.pool;
       if (scope) {
         const start = numberOf(scope.start),
           end = numberOf(scope.end);
@@ -464,7 +482,7 @@ export function checkPlan(c: PortsConfig): string[] {
         for (const d of scope.reserved ?? []) {
           once(cidr + " device " + d.mac);
           once("fixed address " + d.address);
-          if (!host(numberOf(d.address)) || numberOf(d.address) === r.start + 1)
+          if (!host(numberOf(d.address)) || numberOf(d.address) === ours)
             reject(d.name + " · Choose a fixed address inside " + cidr);
         }
       }
@@ -517,20 +535,20 @@ export function checkPlan(c: PortsConfig): string[] {
         errors.push("Pre-login HTTPS requires a public, non-site IPv4 address");
     }
   for (const [i, route] of routes.entries()) {
-    const p = ports.find((p) => p.portId === route.portId);
-    const link = p?.subnet ?? p?.staticWan?.address;
+    const p = ports.find((p) => p.portId === route.portId), n = networks(parsed.data).find((v) => v.id === route.portId);
+    const link = n?.subnet ?? p?.subnet ?? p?.staticWan?.address, pool = (n ?? p)?.pool;
     const dest = range(route.destination);
     const fail = (msg: string) => errors.push("Route " + (i + 1) + " · " + msg);
-    if (!link || p?.role === "HOTSPOT") fail("Choose a static non-guest access port");
+    if (!link || (n ?? p)?.role === "HOTSPOT") fail("Choose a network that isn’t for guests, or a line with a fixed address");
     else {
       const r = range(link);
       if (route.alternate === route.gateway) fail("Choose two distinct next hops");
       for (const addr of [route.gateway, route.alternate]) {
         if (!addr) continue;
         const hop = numberOf(addr);
-        if (hop <= r.start || hop >= r.end || hop === (p?.staticWan ? r.value : r.start + 1))
+        if (hop <= r.start || hop >= r.end || hop === (p?.staticWan ? r.value : n?.gateway ? numberOf(n.gateway) : r.start + 1))
           fail("Next hop must be another host on the selected link");
-        if (p?.pool && hop >= numberOf(p.pool.start) && hop <= numberOf(p.pool.end))
+        if (pool && hop >= numberOf(pool.start) && hop <= numberOf(pool.end))
           fail("Next hop overlaps the DHCP pool");
       }
     }
@@ -598,11 +616,14 @@ export function checkPlan(c: PortsConfig): string[] {
   }
   const { forwards = [], mappings = [], nat = [], steering = [], vpn, tunnels = [] } = parsed.data;
   /** The device inside, and who may reach it. */
-  const reachable = (r: { to: string; sources?: string[] }, fail: (msg: string) => void) => {
+  const reachable = (r: { to: string; targetNetwork?: string; sourceList?: string; sources?: string[] }, fail: (msg: string) => void) => {
     const n = numberOf(r.to);
     const home = inside.find((p) => FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
     if (!home) fail("Choose a device on the staff, IPTV, PMS or private network");
+    else if (r.targetNetwork && r.targetNetwork !== home.id) fail("Device is outside the selected network");
     else if (n <= range(home.subnet).start + 1 || n >= range(home.subnet).end) fail("Enter the address of another device, not this one");
+    if (r.sourceList && !lists.has(r.sourceList)) fail("Unknown source address list " + r.sourceList);
+    if (r.sourceList && r.sources) fail("Choose either an address list or individual sources");
     const blocks = (r.sources ?? []).map((s) => range(s.includes("/") ? s : s + "/32")).sort((a, b) => a.start - b.start);
     if (blocks.some((b, k) => !b.valid || b.value !== b.start || (k && blocks[k - 1].end >= b.start)))
       fail("Enter each allowed source once, as an address or a network");
@@ -614,8 +635,15 @@ export function checkPlan(c: PortsConfig): string[] {
     if (!f.off) once("outside port " + at(f) + " " + f.port);
     if (f.portEnd && f.portEnd <= f.port) fail("Enter a port range from low to high");
     if (f.portEnd && f.toPort !== f.port) fail("A range keeps the same port numbers inside");
-    const taken = !f.off && forwards.slice(0, i).find((o) => !o.off && o.port !== f.port && at(o) === at(f) && o.port <= end && (o.portEnd ?? o.port) >= f.port);
+    const earlier = f.off ? [] : forwards.slice(0, i).filter((o) => !o.off && o.port <= end && (o.portEnd ?? o.port) >= f.port);
+    const taken = earlier.find((o) => o.port !== f.port && at(o) === at(f));
     if (taken) fail("These ports are already forwarded by " + taken.name);
+    if (earlier.some((o) => o.protocol === f.protocol && wanOf(o.wan)?.portId === wan?.portId && !!o.address !== !!f.address))
+      fail("A line-wide port conflicts with a specific VIP on the same line");
+    if (!f.off && !f.address && mappings.some((m) => m.wan === wan?.portId && m[f.protocol]?.some((p) => {
+      const [a, b = a] = p.split("-").map(Number);
+      return a <= end && f.port <= b;
+    }))) fail("A line-wide port conflicts with a one-to-one service. Choose a specific public address");
     if (!wan) fail("Choose an internet line");
     const own = !f.address || f.address === wan?.staticWan?.address.split("/")[0];
     if (f.address) {
@@ -641,8 +669,35 @@ export function checkPlan(c: PortsConfig): string[] {
   for (const [i, n] of nat.entries()) {
     const fail = (msg: string) => errors.push("Source address " + (i + 1) + " · " + msg);
     once("source address for " + n.from + " on " + n.wan);
-    if (!find(n.from)) fail("Choose an inside network");
-    else if (!find(n.from)!.nat) fail("NAT is off for this network. Turn it on, or remove this rule");
+    const source = find(n.from);
+    if (!source) fail("Choose an inside network");
+    else if (!source.nat) fail("NAT is off for this network. Turn it on, or remove this rule");
+    if (n.wan === "routed" || n.wan === "relay") {
+      if (n.wan === "relay") {
+        if (n.address !== "10.254.246.2" || !source?.internet) fail("Relay needs internet access and its private tunnel address");
+        if (wans.filter(w => w.uplink).length < 2) fail("Monitor both internet lines before using the relay");
+        if (vpn && vpn.port >= 51901 && vpn.port <= 51903) fail("The relay reserves UDP ports 51901 to 51903");
+        if (source && forwards.some(f => !f.off && numberOf(f.to) >= range(source.subnet).start && numberOf(f.to) <= range(source.subnet).end))
+          fail("Remove inbound port forwards to this network before selecting the relay");
+        if (steering.some(s => s.from === n.from)) fail("Remove line steering before selecting the relay");
+        // It has no relay of its own, so it would leave the hotel directly.
+        if (parsed.data.ipv6?.networks.some((v) => v.network === n.from)) fail("Turn IPv6 off for this network before selecting the relay");
+        const block = range("10.254.246.0/29");
+        if (segments.some(s => s.start <= block.end && s.end >= block.start)) fail("The relay subnet overlaps a connected network");
+      }
+      // This /32 is delivered by routing, never by ARP on a particular WAN.
+      if (wans.length < 2) fail("A shared routed address requires multiple internet lines");
+      const addr = range(n.address + "/32");
+      if (!addr.valid || segments.some(s => addr.value >= s.start && addr.value <= s.end) ||
+          wans.some(w => w.uplink?.target === n.address))
+        fail("Use a routed unicast address outside all connected networks and probe addresses");
+      if (nat.some(other => other !== n && other.from === n.from))
+        fail("Remove other source addresses for this network before using all lines");
+      const subnet = source && range(source.subnet);
+      if (subnet && mappings.some(m => numberOf(m.to) >= subnet.start && numberOf(m.to) <= subnet.end))
+        fail("A one-to-one address would override the shared source address");
+      continue;
+    }
     const problem = publicAddress(n.address, wans.find((w) => w.portId === n.wan));
     if (problem) fail(problem);
   }
@@ -779,6 +834,7 @@ export function checkPlan(c: PortsConfig): string[] {
   const shared = parsed.data.routing;
   if (shared) {
     const fail = (msg: string) => errors.push("Dynamic routing · " + msg);
+    if (c.dynamic) fail("Learned transit routes are on as well. Use one of the two");
     if (!shared.ospf && !shared.bgp) fail("Choose OSPF or BGP");
     const linked = (id: string) => id.startsWith("ipsec") && !!sideOf(c, id);
     for (const id of [...shared.share, ...(shared.ospf?.networks ?? []).filter((v) => !linked(v))]) {
@@ -798,6 +854,14 @@ export function checkPlan(c: PortsConfig): string[] {
       else if (at <= link!.start || at >= link!.end || p.address === side.address) fail(p.name + " · Its address must be another one on " + side.subnet);
       else if (pool && at >= numberOf(pool.start) && at <= numberOf(pool.end)) fail(p.name + " · Its address is one that DHCP hands out");
     }
+  }
+  for (const n of nat.filter(n => n.wan === "routed" || n.wan === "relay")) {
+    const block = range(n.wan === "relay" ? "10.254.246.0/29" : n.address + "/32");
+    if (areas.slice(segments.length).some(area => block.start <= area.end && block.end >= area.start))
+      errors.push("The shared source address overlaps a VPN network");
+  }
+  if (c.dynamic && !errors.length) {
+    try { compile(c); } catch (error) { errors.push((error as Error).message); }
   }
   return errors;
 }

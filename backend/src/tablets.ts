@@ -1,3 +1,4 @@
+import { pendingScreens } from "./guest-services/turnover.js";
 import {mediaPolicy,roomMedia} from "./fleet/editions.js";
 import { show } from "./campaigns.js";
 import { readPolicy } from "./fleet/execute.js";
@@ -204,7 +205,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { title: true } }),
       roomOrders(db, room, new Date()), money(),
     ]);
-    const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{publication:{select:roomMedia},wakeUpCall:{select:{at:true,snoozedUntil:true,answeredAt:true}}}} } });
+    const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{tvs:pendingScreens,publication:{select:roomMedia},wakeUpCall:{select:{at:true,snoozedUntil:true,answeredAt:true}}}} } });
     if (!current || current.stay !== tablet.stay || !occupied(current.room)) return { ...base, stay: null };
     const pub = current.room.publication;
     const features = mediaPolicy(pub,policy);
@@ -219,7 +220,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
       weather: weather ? Math.round(weather.temp) + (info.units === "fahrenheit" ? "°F" : "°C") + " · " + weather.text : hotel?.weatherDisplay,
       attribution: info.attribution, flights: info.flights?.departures.slice(0, 8),
       wifi: ssid ? { ssid, password: process.env.TABLET_WIFI_PASSWORD || "" } : null,
-      pairingHost: features.cast ? hotel?.pairingSiteHost : null, pairingCode: features.cast && room.pairingCodeUntil > new Date() ? room.pairingCode : null };
+      pairingHost: features.cast ? hotel?.pairingSiteHost : null, pairingCode: features.cast && !current.room.tvs.length && current.room.pairingCodeUntil > new Date() ? current.room.pairingCode : null };
   });
 
   app.post("/api/tablet/actions", async (req, reply) => {
@@ -287,7 +288,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
                 return reply.badRequest("Channel unavailable.");
               }
             }
-            if (!await controls.send(room.roomNumber, command)) return reply.conflict("Control unavailable in this room.");
+            if (!await controls.send(room.roomNumber, command, room.stayId)) return reply.conflict("Control unavailable in this room.");
         }
         return { ok: true };
       });

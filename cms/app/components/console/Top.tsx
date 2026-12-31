@@ -12,7 +12,7 @@ export function Services() {
   const { found } = useLive();
   if (found === undefined) return null;
   if (!found) return <p className="tp-none"><Mark state="none" /> Live state can’t be read</p>;
-  return <ul className="tp-services" aria-label="Services">{services(found).map((s) => <li key={s.id}><Link href={s.href} title={s.label + ": " + s.say}><Mark state={s.state} /><span>{s.label}</span></Link></li>)}</ul>;
+  return <ul className="tp-services" aria-label="Services">{services(found).map((s) => <li key={s.id}><Link href={s.href} aria-label={s.label + ": " + s.say}><span aria-hidden className="tp-reading"><b>{s.label}</b>{s.say}</span><Mark state={s.state} /><span>{s.label}</span></Link></li>)}</ul>;
 }
 
 /** What needs someone, from any page, without pushing the page down. */

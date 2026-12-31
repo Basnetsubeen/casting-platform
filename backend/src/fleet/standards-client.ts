@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { WifiStore } from "../wifi-store.js";
-import { EMPTY, standardSettings, type StandardSettings } from "./standards.js";
+import { EMPTY, fingerprint, standardSettings, type StandardSettings } from "./standards.js";
 
-const kept = z.object({ hash: z.string().regex(/^(?:none|[a-z0-9]{3,64})$/), settings: standardSettings });
+const kept = z.object({ clearing: z.boolean().optional(), hash: z.string().regex(/^(?:none|[a-z0-9]{3,64})$/), settings: standardSettings });
 interface Parts {
   wifi: Pick<WifiStore, "saveStandardHours">;
   load: () => Promise<unknown>; save: (value: object) => Promise<void>;
@@ -19,7 +19,7 @@ export class StandardsClient {
   get answer() { return this.has.hash + (this.failed ? "!security" : ""); }
   async start() {
     const saved = kept.safeParse(await this.parts.load().catch(() => null));
-    if (!saved.success) return;
+    if (!saved.success || fingerprint(saved.data.settings) !== saved.data.hash) return;
     this.has = saved.data;
     await this.apply();
   }
@@ -28,20 +28,38 @@ export class StandardsClient {
     if (!hash) return;
     if (hash !== this.has.hash) {
       const next = kept.safeParse(await this.parts.fetch().catch(() => null));
-      if (!next.success) return;
+      if (!next.success || next.data.hash !== hash) return;
+      if (fingerprint(next.data.settings) !== hash) return;
+      if (!next.data.settings.firewall?.length && (this.has.settings.firewall?.length || this.has.clearing))
+        next.data.clearing = true;
       await this.parts.save(next.data);
       this.has = next.data;
-    } else if (!this.failed) return;
+    } else if (!this.failed) {
+      if (this.has.settings.firewall?.length) await this.reconcile();
+      return;
+    }
     await this.apply();
   }
   private async apply() {
-    const { busy, ...rules } = this.has.settings;
+    const { busy } = this.has.settings;
+    this.failed = true;
     await this.parts.wifi.saveStandardHours(busy.map((w) => ({ ...w, planIds: [] })));
-    this.failed = !(await this.parts.security(rules).catch(() => false)) && this.needsSecurity();
+    await this.reconcile();
+  }
+  private async reconcile() {
+    const { busy: _, ...rules } = this.has.settings;
+    if (this.has.clearing) rules.firewall = [];
+    const applied = await this.parts.security(rules).catch(() => false);
+    this.failed = !applied && (!!this.has.clearing || this.needsSecurity());
+    if (applied && this.has.clearing) {
+      const { clearing: _, ...done } = this.has;
+      await this.parts.save(done);
+      this.has = done;
+    }
   }
   /** A hotel without the security service still follows a standard that asks nothing of it. */
   private needsSecurity() {
     const { threats, guests, hotel, countries, safeSearch } = this.has.settings;
-    return threats !== "off" || countries.length > 0 || safeSearch.search || safeSearch.youtube !== "off" || [guests, hotel].some((b) => b.apps.length + b.sites.length + b.files.length + b.categories.length > 0);
+    return !!this.has.settings.firewall?.length || threats !== "off" || countries.length > 0 || safeSearch.search || safeSearch.youtube !== "off" || [guests, hotel].some((b) => b.apps.length + b.sites.length + b.files.length + b.categories.length > 0);
   }
 }

@@ -1,12 +1,15 @@
 "use client";
 
+import { minute, clock } from "./lib/local-time";
 import { useState } from "react";
 import { usePoll } from "./components/console/bits";
 import { money } from "./components/wifi/shared";
 import { Panel, Table, Text } from "./components/gateway/kit";
+import { revision } from "./hooks/useCmsData";
 import { api } from "./lib/api";
 
 type MenuItem = {
+  updatedAt:string;
   id: string;
   name: string;
   description?: string | null;
@@ -18,7 +21,8 @@ type MenuItem = {
   isAvailable?: boolean;
 };
 
-type HotelMenu = {
+export type HotelMenu = {
+  updatedAt:string;
   id: string;
   name: string;
   description?: string | null;
@@ -45,6 +49,9 @@ export default function MenuEditor({
   menus,
   onMenusUpdated,
 }: Props) {
+  const [editing,setEditing]=useState<HotelMenu|null>(null);
+  const [dish,setDish]=useState<{menuId:string;item:MenuItem}|null>(null);
+  const [savingDish,setSavingDish]=useState(false);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newCategory, setNewCategory] = useState("Restaurant");
@@ -71,43 +78,59 @@ export default function MenuEditor({
     }
   };
 
+  const editMenu = (row:HotelMenu|null) => {
+    setEditing(row);
+    setNewName(row?.name ?? "");
+    setNewCategory(row?.category ?? "Restaurant");
+    setNewDesc(row?.description ?? "");
+    setError(null);
+  };
   const createMenu = async () => {
     if (!newName.trim()) return;
     setCreating(true);
-    const ok = await run("POST", "/api/menus", {
+    const ok = await run(editing?"PUT":"POST", editing?"/api/menus/"+editing.id+revision(editing):"/api/menus", {
       name: newName.trim(),
       category: newCategory.trim() || "Restaurant",
-      description: newDesc.trim() || undefined,
+      description: newDesc.trim(),
     });
-    if (ok) {
-      setNewName("");
-      setNewDesc("");
-    }
+    if (ok) editMenu(null);
     setCreating(false);
   };
 
-  const deleteMenu = async (id: string) => {
+  const deleteMenu = async (row:HotelMenu) => {
     if (!confirm("Delete this menu and all its items?")) return;
-    await run("DELETE", `/api/menus/${id}`);
+    if(await run("DELETE", "/api/menus/"+row.id+revision(row))) {
+      if(editing?.id===row.id) editMenu(null);
+      if(dish?.menuId===row.id) setDish(null);
+    }
   };
 
+  const editItem = (menuId:string,item?:MenuItem) => {
+    setDish(item?{menuId,item}:null);
+    setError(null);
+    setItemForms(m=>({...m,[menuId]:{name:item?.name??"",description:item?.description??"",price:item?.price??""}}));
+  };
   const addItem = async (menuId: string) => {
     const form = itemForms[menuId] ?? { name: "", price: "", description: "" };
     if (!form.name.trim()) return;
-    const ok = await run("POST", `/api/menus/${menuId}/items`, {
+    const original=dish?.menuId===menuId?dish.item:null;
+    setSavingDish(true);
+    const ok = await run(original?"PUT":"POST", original?"/api/menus/items/"+original.id+revision(original):`/api/menus/${menuId}/items`, {
       name: form.name.trim(),
-      price: form.price.trim() || undefined,
-      description: form.description.trim() || undefined,
+      price: form.price.trim(),
+      description: form.description.trim(),
     });
+    setSavingDish(false);
+    if(ok && original) setDish(null);
     if (ok) setItemForms((m) => ({ ...m, [menuId]: { name: "", price: "", description: "" } }));
   };
 
   // Switched-off menus and sold-out dishes stay here for staff but disappear from guest screens.
   const update = (path: string, body: object) => run("PUT", path, body);
 
-  const deleteItem = async (itemId: string) => {
+  const deleteItem = async (menuId:string,item:MenuItem) => {
     if (!confirm("Remove this dish from the menu?")) return;
-    await run("DELETE", `/api/menus/items/${itemId}`);
+    if(await run("DELETE", "/api/menus/items/"+item.id+revision(item)) && dish?.item.id===item.id) editItem(menuId);
   };
 
   const form = (id: string) => itemForms[id] ?? { name: "", price: "", description: "" };
@@ -115,48 +138,65 @@ export default function MenuEditor({
 
   return <>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
-    <Panel title="New menu" note="Guests see it on the TV, the room iPad and the Wi-Fi page.">
+    <Panel title={editing?"Edit menu":"New menu"} note="Guests see it on the TV, the room iPad and the Wi-Fi page.">
       <form className="cx-pad" onSubmit={(e) => { e.preventDefault(); void createMenu(); }}>
         <div className="form-grid">
           <Text label="Name" value={newName} onChange={setNewName} placeholder="In-room dining" />
           <Text label="Category" value={newCategory} onChange={setNewCategory} placeholder="Restaurant" />
           <Text label="Description (optional)" wide value={newDesc} onChange={setNewDesc} />
         </div>
-        <div className="cx-actions"><span className="cx-grow" /><button className="btn btn-primary" disabled={creating || !newName.trim()}>{creating ? "Adding…" : "Add menu"}</button></div>
+        <div className="cx-actions"><span className="cx-grow" />{editing && <button type="button" className="btn" disabled={creating} onClick={()=>editMenu(null)}>Cancel</button>}<button className="btn btn-primary" disabled={creating || !newName.trim()}>{creating ? "Saving…" : editing ? "Save menu":"Add menu"}</button></div>
       </form>
     </Panel>
     {!menus.length && <Panel title="Menus"><div className="empty">No menus yet. Add one above, then add its dishes.</div></Panel>}
     {menus.map((menu) => <Panel key={menu.id} title={menu.name} note={menu.category + (menu.description ? " · " + menu.description : "")}
       action={<div className="cx-buttons">
-        <label className="toggle"><input type="checkbox" checked={menu.isActive !== false} onChange={(e) => void update(`/api/menus/${menu.id}`, { isActive: e.target.checked })} /><span>Show to guests</span></label>
-        <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteMenu(menu.id)}>Delete menu</button></div>}>
+        <button type="button" className="btn btn-sm" disabled={creating} onClick={()=>editMenu(menu)}>Edit menu</button>
+        <label className="toggle"><input type="checkbox" checked={menu.isActive !== false} onChange={(e) => void update(`/api/menus/${menu.id}`+revision(menu), { isActive: e.target.checked })} /><span>Show to guests</span></label>
+        <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteMenu(menu)}>Delete menu</button></div>}>
       <Table head={["Dish", "Description", "Price", ...(menu.ordering ? ["Till code"] : []), "State", ""]} empty="No dishes yet.">
         {(menu.items ?? []).map((it) => { const out = it.isAvailable === false; return <tr key={it.id} className={out ? "cx-off" : undefined} style={{ cursor: "default" }}>
-          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering || menu.minibar ? <Price item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}`, body)} /> : it.price || "—"}</td>{menu.ordering && <td><TillCode key={it.tillCode} item={it} onSave={(tillCode) => update(`/api/menus/items/${it.id}`, { tillCode })} /></td>}<td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
-          <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={out ? `Mark ${it.name} available` : `Mark ${it.name} sold out`} onClick={() => void update(`/api/menus/items/${it.id}`, { isAvailable: out })}>{out ? "Available again" : "Sold out"}</button>
-            <button type="button" className="btn btn-sm btn-danger" aria-label={`Remove ${it.name}`} onClick={() => deleteItem(it.id)}>Remove</button></div></td></tr>; })}
+          <td><strong>{it.name}</strong></td><td style={{ whiteSpace: "normal" }}>{it.description || "—"}</td><td>{menu.ordering || menu.minibar ? <Price key={JSON.stringify([it.priceCents, it.price])} item={it} currency={currency} onSave={(body) => update(`/api/menus/items/${it.id}` + revision(it), body)} /> : it.price || "—"}</td>{menu.ordering && <td><TillCode key={it.tillCode} item={it} onSave={(tillCode) => update(`/api/menus/items/${it.id}` + revision(it), { tillCode })} /></td>}<td><span className={"status " + (out ? "status-degraded" : "status-online")}>{out ? "Sold out" : "Available"}</span></td>
+          <td><div className="cx-buttons"><button type="button" className="btn btn-sm" aria-label={out ? `Mark ${it.name} available` : `Mark ${it.name} sold out`} onClick={() => void update(`/api/menus/items/${it.id}`+revision(it), { isAvailable: out })}>{out ? "Available again" : "Sold out"}</button>
+            <button type="button" className="btn btn-sm" disabled={savingDish || (!!dish && dish.menuId!==menu.id)} aria-label={`Edit ${it.name}`} onClick={()=>editItem(menu.id,it)}>Edit dish</button>
+            <button type="button" className="btn btn-sm btn-danger" aria-label={`Remove ${it.name}`} onClick={() => deleteItem(menu.id,it)}>Remove</button></div></td></tr>; })}
       </Table>
-      <Ordering key={[menu.ordering, menu.minibar, menu.opensAt, menu.closesAt, menu.readyMinutes].join()} menu={menu} unpriced={menu.items.filter((i) => i.priceCents == null).length} onSave={(body) => update(`/api/menus/${menu.id}`, body)} />
+      <Ordering key={[menu.ordering, menu.minibar, menu.opensAt, menu.closesAt, menu.readyMinutes].join()} menu={menu} unpriced={menu.items.filter((i) => i.priceCents == null).length} onSave={(body) => update(`/api/menus/${menu.id}` + revision(menu), body)} />
       <form className="cx-sub cx-add" onSubmit={(e) => { e.preventDefault(); void addItem(menu.id); }}>
-        <Text label="New dish" value={form(menu.id).name} onChange={(name) => type(menu.id, { name })} placeholder="Club sandwich" />
+        <Text label={dish?.menuId===menu.id?"Dish name":"New dish"} value={form(menu.id).name} onChange={(name) => type(menu.id, { name })} placeholder="Club sandwich" />
         <Text label="Description" value={form(menu.id).description} onChange={(description) => type(menu.id, { description })} />
         <Text label="Price" value={form(menu.id).price} onChange={(price) => type(menu.id, { price })} placeholder="$18" />
-        <button className="btn" disabled={!form(menu.id).name.trim()}>Add dish</button>
+        {dish?.menuId===menu.id && <button type="button" className="btn" disabled={savingDish} onClick={()=>editItem(menu.id)}>Cancel</button>}
+        <button className="btn" disabled={savingDish||!form(menu.id).name.trim()}>{dish?.menuId===menu.id?"Save dish":"Add dish"}</button>
       </form>
     </Panel>)}
   </>;
 }
 
-const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
-const minute = (v: string) => { const [h, m] = v.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 
 /** The price guests pay. What was typed before as text is offered as a start, never used without saving. */
 function Price({ item, currency, onSave }: { item: MenuItem; currency?: string; onSave: (body: object) => Promise<boolean> }) {
   const was = item.priceCents != null ? (item.priceCents / 100).toFixed(2) : "", [value, setValue] = useState(was || (/\d+([.,]\d{1,2})?/.exec(item.price ?? "")?.[0].replace(",", ".") ?? ""));
-  const cents = value.trim() === "" ? null : Math.round(Number(value) * 100), ok = cents === null || (Number.isFinite(cents) && cents >= 0 && cents <= 10_000_000);
-  return <form className="cx-buttons" onSubmit={(e) => { e.preventDefault(); void onSave({ priceCents: cents, ...(cents !== null && currency ? { price: money(cents, currency) } : {}) }); }}>
-    <input className="input" style={{ width: 92 }} inputMode="decimal" aria-label={`Price of ${item.name}` + (currency ? ` in ${currency}` : "")} value={value} onChange={(e) => setValue(e.target.value)} />
-    {value !== was && <button className="btn btn-sm btn-primary" disabled={!ok || !currency}>Save price</button>}</form>;
+  const amount = value.trim().replace(",", ".");
+  const cents = amount ? Math.round(Number(amount) * 100) : null;
+  const ok = cents === null || (/^\d+(\.\d{1,2})?$/.test(amount) && cents <= 10_000_000);
+  const [saving, setSaving] = useState(false);
+  const changed = cents !== (item.priceCents ?? null);
+  return <form className="cx-buttons" onSubmit={async e => {
+    e.preventDefault();
+    if (!currency || !ok || !changed || saving) return;
+    setSaving(true);
+    try {
+      // Clear the display price too, otherwise the next load suggests it again.
+      await onSave({ priceCents: cents, price: cents === null ? "" : money(cents, currency) });
+    } finally { setSaving(false); }
+  }}>
+    <input className="input" style={{ width: 92 }} inputMode="decimal" aria-label={`Price of ${item.name}` + (currency ? ` in ${currency}` : "")}
+      disabled={saving} aria-invalid={!ok} value={value} onChange={e => setValue(e.target.value)} />
+    {!ok && <small role="alert">Enter a price from 0 to 100,000 with up to two decimal places.</small>}
+    {ok && changed && <button className="btn btn-sm btn-primary" disabled={saving || !currency}
+      aria-label={`${cents === null ? "Clear" : "Save"} price for ${item.name}`}>{cents === null ? "Clear price" : "Save price"}</button>}
+  </form>;
 }
 
 /** The number the hotel's till knows this dish by. Only needed when a till is connected. */

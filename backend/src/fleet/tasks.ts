@@ -1,3 +1,9 @@
+import { expire, expireMany } from "./task-expiry.js";
+export { expire, expireMany } from "./task-expiry.js";
+import {managedEquipment} from "./equipment.js";
+import { managedDefaults, validAlignment } from "./admin-centre.js";
+import { registerRoutingBatches } from "./routing-batches.js";
+import { refusal } from "./routing.js";
 import { issue, licensedChange } from "./licensing.js";
 import { record, validRepair } from "./automation.js";
 import { artIds, assetId, type Wireless } from "./wireless.js";
@@ -16,31 +22,6 @@ const request = z.object({ id: z.guid(), payload: operation }).strict();
 const senderHash = (req: FastifyRequest) =>
   createHash("sha256").update(req.headers.authorization!.slice(7)).digest("hex");
 const now = () => new Date();
-export async function expire(tx: Prisma.TransactionClient, hotelId: string, revoked = false) {
-  return closeTasks(tx, { hotelId, slot: hotelId }, revoked);
-}
-export async function expireMany(tx: Prisma.TransactionClient, ids: string[]) {
-  if (ids.length) await closeTasks(tx, { slot: { in: ids } }, false);
-}
-async function closeTasks(tx: Prisma.TransactionClient, scope: Prisma.FleetTaskWhereInput, revoked: boolean) {
-  const where = { ...scope, ...(!revoked && { expires: { lte: now() } }) };
-  for (const state of ["queued", "claimed"])
-    await tx.fleetTask.updateMany({
-      where: { ...where, state },
-      data: {
-        state: state === "claimed" ? "unconfirmed" : revoked ? "cancelled" : "expired",
-        slot: null,
-        finished: now(),
-        outcome:
-          state === "claimed"
-            ? "Result not received. Check the hotel before retrying."
-            : revoked
-              ? "Reporting key changed."
-              : "Not collected before expiry.",
-      },
-    });
-}
-
 const pollHints = z.object({ knownArt: z.array(assetId).max(2) });
 
 // A content hash identifies immutable bytes. Share in-flight reads across hotel
@@ -65,6 +46,7 @@ export function artworkReader(db: PrismaClient) {
 }
 
 export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Check, sender: Check) {
+  registerRoutingBatches(app,db,admin,expireMany);
   const artwork = artworkReader(db);
   const endpoint = "/api/fleet/hotels/:id/actions";
   app.get(endpoint, { preHandler: admin }, async (req) => {
@@ -89,6 +71,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       // Serialize enrollment changes, validation and queue admission for this hotel.
       await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${hotelId} FOR UPDATE`;
       const hotel = await tx.fleetHotel.findUnique({ where: { id: hotelId } });
+      if (hotel?.supportHeldAt) return "Remote support suspended by security policy.";
       if (!hotel?.keyHash || !hotel.received || Date.now() - hotel.received.getTime() > 180000)
         return "Hotel is not reporting.";
       if (licensedChange(payload.kind) && await tx.siteLicense.count({where:{hotelId,expires:{lte:now()}}}))
@@ -96,13 +79,22 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
       const inv = hotel.inventory as ReturnType<typeof inventory>["inventory"];
       if (!inv?.configuration) return "Remote management is disabled at this hotel.";
       let target = "Room iPads";
-      if ("device" in payload) {
+      if (payload.kind === "routing") {
+        if(payload.rollout) return "Use the batch endpoint.";
+        const denied=refusal(inv.configuration.routing,payload);
+        if (denied) return denied;
+        target="Gateway "+payload.change.action+" "+payload.base.slice(0,12);
+      } else if ("device" in payload) {
         const d = inv.devices.find((d) => d.id === payload.device && d.room === payload.room);
         if (!d || hotel.managerDown) return "Device is no longer assigned or the device manager is offline.";
         if (payload.kind === "restart" && !["android-tv", "chromecast"].includes(d.platform))
           return "Restart unavailable for this platform.";
+        if (payload.kind==="restart"&&await managedEquipment(tx,hotel.units,d.kind))
+          return "Managed devices require independent review in Admin centre → Equipment.";
         target = (d.room ? "Room " + d.room : "Unassigned") + " · " + d.id;
       } else if (payload.kind === "policy") {
+        if (await managedDefaults(tx, hotel.units))
+          return "These iPad defaults are centrally managed. Request a correction in Admin centre → Compliance.";
         if (payload.settings.version !== inv.configuration.policy.version)
           return "Reload the hotel settings.";
       } else {
@@ -147,11 +139,14 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
     const candidate = await db.fleetTask.findUnique({ where: { slot: hotelId } });
     if (!candidate || candidate.state !== "queued") return reply.code(204).send();
     const job = await db.$transaction(async (tx) => {
+      // Do not race a policy activation or a move between units at pickup.
+      if (candidate.kind === "alignment" || candidate.kind === "policy" || candidate.kind === "restart")
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(813382561)`;
       const valid = await tx.$queryRaw<
         { id: string }[]
-      >`SELECT id FROM "FleetHotel" WHERE id=${hotelId} AND "keyHash"=${senderHash(req)} FOR UPDATE`;
+      >`SELECT id FROM "FleetHotel" WHERE id=${hotelId} AND "supportHeldAt" IS NULL AND "keyHash"=${senderHash(req)} FOR UPDATE`;
       if (!valid.length) return null;
-      if (licensedChange(candidate.kind)) {
+      if (candidate.kind==="alignment" || licensedChange(candidate.kind)) {
         const license = await tx.siteLicense.findUnique({ where: { hotelId } });
         if (license && license.expires <= now()) {
           await tx.fleetTask.updateMany({
@@ -172,6 +167,20 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         where: { id: candidate.actorId },
         select: { role: true, active: true, fleetHotels: true, siteRights: true },
       });
+      let blockedRestart=false;
+      if(candidate.kind==="restart"){
+        const h=await tx.fleetHotel.findUniqueOrThrow({where:{id:hotelId},select:{units:true,inventory:true}});
+        const d=(h.inventory as ReturnType<typeof inventory>["inventory"])?.devices?.find(x=>x.id===(candidate.payload as {device:string}).device);
+        blockedRestart=!d||await managedEquipment(tx,h.units,d.kind);
+      }
+      const blockedByPolicy = candidate.kind === "policy" && await managedDefaults(tx,
+        (await tx.fleetHotel.findUniqueOrThrow({ where: { id: hotelId }, select: { units: true } })).units);
+      if (blockedRestart || blockedByPolicy || (candidate.kind==="alignment" && !await validAlignment(tx,candidate))) {
+        const cancelled = await tx.fleetTask.updateMany({where:{id:candidate.id,state:"queued"},
+          data:{state:"cancelled",slot:null,finished:now(),outcome:"The reviewed policy, hotel or administrator changed."}});
+        if(cancelled.count) await record(tx,"Alignment blocked",hotelId+" · "+candidate.id,409);
+        return null;
+      }
       if (candidate.kind==="repair" && !(await validRepair(tx,candidate))) {
         const cancelled=await tx.fleetTask.updateMany({where:{id:candidate.id,state:"queued"},
           data:{slot:null,state:"cancelled",finished:now(),outcome:"Policy, authority or local evidence changed."}});
@@ -200,6 +209,7 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         await expire(tx, hotelId);
         return null;
       }
+      if (candidate.kind==="alignment") await record(tx,"Alignment claimed",hotelId+" · "+candidate.id);
       if (candidate.kind==="repair") await record(tx,"Repair claimed",hotelId+" · "+candidate.id);
       const { id, actor, payload, expires } = candidate;
       return { id, hotelId, actor, payload, expires };
@@ -244,8 +254,11 @@ export function registerTasks(app: FastifyInstance, db: PrismaClient, admin: Che
         where: { id, hotelId, slot: hotelId, state: "claimed", expires: { gt: now() } },
         data: { state, outcome, finished: now(), slot: null },
       });
-      if (updated.count && (await tx.fleetTask.findUnique({where:{id},select:{kind:true}}))?.kind==="repair")
-        await record(tx,"Repair result",hotelId+" · "+id+" · "+state,state==="completed"?202:409);
+      if (updated.count) {
+        const kind = (await tx.fleetTask.findUnique({where:{id},select:{kind:true}}))?.kind;
+        if (kind === "repair" || kind === "alignment")
+          await record(tx,kind === "repair" ? "Repair result" : "Alignment result",hotelId+" · "+id+" · "+state,state==="completed"?202:409);
+      }
       return updated;
     });
     if (!done.count) return reply.conflict("Action already closed.");

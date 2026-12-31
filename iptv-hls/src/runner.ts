@@ -45,6 +45,7 @@ type Channel = {
   first?: NodeJS.Timeout;
   retiring?: Promise<void>;
   pair?: Standby;
+  waiting?: { done: Promise<void>; finish: () => void };
   /** The last minutes, when the hotel lets guests pause live TV. */
   rewind?: Rewind;
   seen?: Buffer;
@@ -167,6 +168,26 @@ export class Runner {
     return this.channels.get(id)?.state ?? "stopped";
   }
 
+  // Once the first segment exists, hold one shared wait for the public
+  // timeline. Avoid a retry round trip per viewer. Silent starts return
+  // 503 immediately and the worker never publishes a partial segment.
+  waitForPlaylist(id: string): Promise<void> | undefined {
+    const ch = this.channels.get(id);
+    if (ch?.state !== "starting" || !ch.pair?.warming) return;
+    if (!ch.waiting) {
+      let wake!: () => void;
+      const done = new Promise<void>(resolve => { wake = resolve; });
+      const finish = () => {
+        clearTimeout(timer);
+        ch.waiting = undefined;
+        wake();
+      };
+      const timer = setTimeout(finish, 2400);
+      ch.waiting = { done, finish };
+    }
+    return ch.waiting.done;
+  }
+
   playlist(id: string) {
     const ch = this.channels.get(id);
     return ch?.state === "ready" ? ch.rewind?.playlist() ?? ch.pair?.playlist : undefined;
@@ -239,7 +260,7 @@ export class Runner {
   }
 
   status(): { running: number; max: number; encoder: Encoder["encoder"]; encoderReason?: string; converting: number; maxConversions: number; autoMaxConversions: number;
-    channels: { id: string; state: string; source: string; converted: boolean; failover?: true; rewindSeconds?: number }[] } {
+    channels: { id: string; state: string; source: string; converted: boolean; failover?: true; protection?: ReturnType<Standby["protection"]>; rewindSeconds?: number }[] } {
     return {
       running: this.running(),
       max: this.max,
@@ -251,6 +272,7 @@ export class Runner {
       channels: [...this.channels.values()].map((c) => {
         const i = Math.min(c.index, c.req.sources.length - 1);
         return { id: c.id, state: c.state, source: c.req.sources[i].url, converted: converts(c.req, i),
+          ...(c.pair ? { protection: c.pair.protection(this.now()) } : {}),
           ...(c.state !== "failed" && i > 0 ? { failover: true as const } : {}), ...(c.rewind ? { rewindSeconds: c.rewind.held().seconds } : {}) };
       }),
     };
@@ -277,6 +299,7 @@ export class Runner {
   }
 
   private clearTimers(ch: Channel): void {
+    ch.waiting?.finish();
     clearInterval(ch.poll);
     clearTimeout(ch.first);
   }
@@ -300,6 +323,7 @@ export class Runner {
       if (result === "primary" || result === "backup") {
         ch.index = result === "backup" ? 1 : 0;
         ch.state = "ready";
+        ch.waiting?.finish();
         // The snapshot is replaced only when a segment was added.
         if (pair.playlist && pair.playlist !== ch.seen) this.remember(ch, (ch.seen = pair.playlist).toString());
         return;

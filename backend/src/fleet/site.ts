@@ -79,6 +79,7 @@ export function registerSite(app: FastifyInstance, db: PrismaClient) {
       await tx.$queryRaw`SELECT id FROM "FleetHotel" WHERE id=${hotelId} FOR UPDATE`;
       const hotel = await tx.fleetHotel.findUnique({ where: { id: hotelId } });
       if (!hotel) return 404;
+      if (hotel.supportHeldAt) return "Remote support suspended by security policy.";
       if (!mayRun(effectiveRights(me, hotel), request.action)) return "Your access to this hotel doesn't include this.";
       if (!hotel.keyHash || !hotel.received || Date.now() - hotel.received.getTime() > 180000) return "The hotel isn't reporting right now.";
       const inv = hotel.inventory as { configuration?: unknown } | null;

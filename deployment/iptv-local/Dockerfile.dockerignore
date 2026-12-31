@@ -9,3 +9,4 @@
 !headend-service/tsconfig.json
 !headend-service/src/**
 !deployment/iptv-local/*.mjs
+!network-config-service/src/kept.ts

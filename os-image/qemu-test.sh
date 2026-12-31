@@ -106,7 +106,7 @@ check_backend_to_daemon() {
     out=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' 2>&1 <<'REMOTE' || true
 BE=$(docker ps -q --filter name=backend | head -1)
 [ -n "$BE" ] || { echo "RESULT error=no-backend-container"; exit 0; }
-docker exec "$BE" npx tsx -e 'import("./src/network-config-client.ts").then(async (m) => { const r = await m.fetchPorts("/run/network-config-service/network-config.sock"); console.log("RESULT status=" + r.status + " ports=" + (Array.isArray(r.body.ports) ? r.body.ports.length : "none")); await m.closeNetworkConfigAgents(); }).catch((e) => { console.log("RESULT error=" + ((e.cause && e.cause.code) || e.message)); })' 2>&1 | tail -3
+docker exec "$BE" node -e 'import("./dist/network-config-client.js").then(async (m) => { const r = await m.fetchPorts("/run/network-config-service/network-config.sock"); console.log("RESULT status=" + r.status + " ports=" + (Array.isArray(r.body.ports) ? r.body.ports.length : "none")); await m.closeNetworkConfigAgents(); }).catch((e) => { console.log("RESULT error=" + ((e.cause && e.cause.code) || e.message)); })' 2>&1 | tail -3
 REMOTE
 )
     if echo "$out" | grep -q "^RESULT status=200 ports=$BACKEND_PORTS_EXPECTED$"; then
@@ -219,6 +219,23 @@ for i in $(seq 1 12); do
 done
 [ -n "$DM_OK" ] && echo "PASS: device-manager /health OK over its socket" \
   || { echo "FAIL: device-manager /health did not answer" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u device-manager --no-pager -l | tail -30" >&2 || true; exit 1; }
+SHELL_SAID=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 -" 2>/dev/null <<'EOF' || true
+import base64, http.client, json, os, signal, socket, stat
+signal.alarm(60)
+P = "/run/os-shell/shell.sock"
+def ask(method, path, body=None):
+    c = http.client.HTTPConnection("localhost", timeout=20); c.sock = socket.socket(socket.AF_UNIX); c.sock.settimeout(20); c.sock.connect(P)
+    c.request(method, path, body and json.dumps(body)); return c.getresponse()
+key = json.loads(ask("POST", "/shells?owner=t", {"cols": 80, "rows": 24}).read())["id"]
+out, text = ask("GET", f"/shells/{key}/output?owner=t"), ""
+ask("POST", f"/shells/{key}/input?owner=t", {"text": 'touch /etc/shell-check && rm /etc/shell-check && systemctl is-active portal-service && docker ps -q >/dev/null && echo "uid=$(id -u) all=works"\r'}).read()
+while "uid=0 all=works" not in text: text += base64.b64decode(json.loads(out.readline()).get("data", "")).decode(errors="replace")
+ask("DELETE", f"/shells/{key}?owner=t").read()
+print("root", oct(stat.S_IMODE(os.stat(P).st_mode)), oct(stat.S_IMODE(os.stat("/run/os-shell").st_mode)))
+EOF
+)
+[ "$SHELL_SAID" = "root 0o600 0o700" ] && echo "PASS: the console's shell has full control of the device, and only root can reach it" \
+  || { echo "FAIL: the console's shell said '$SHELL_SAID'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u os-shell --no-pager -l | tail -20" >&2 || true; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "hotelctl summary --json" | grep -q '"total"' \
   && echo "PASS: hotelctl summary" \
   || { echo "FAIL: hotelctl summary" >&2; exit 1; }
@@ -311,8 +328,8 @@ EOF
 [ "$(echo $SEC)" = "health idle running opened stopped" ] && echo "PASS: security-service is off by default, inspects when an app is blocked, opens HTTPS for a staff network, and stops cleanly" \
   || { echo "FAIL: security-service only reached '$(echo $SEC)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u security-service -u security-engine -u security-tls --no-pager -l | tail -40; journalctl -t security-check --no-pager -o cat" >&2 || true; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "journalctl -t security-check --no-pager -o cat" 2>/dev/null || true
-# The backend can start during the check above, after the first freeze, and has then emptied the list.
-ssh "${SSH_OPTS[@]}" root@localhost 'B=$(docker ps -q --filter name=backend --filter status=running); [ -z "$B" ] || docker pause $B' >/dev/null 2>&1 || true
+# The backend can start during or just after the check above and then empties the list, so wait for it before freezing it.
+ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 90); do B=$(docker ps -q --filter name=backend); [ -z "$B" ] || break; sleep 2; done; docker pause $B; docker inspect -f "backend frozen: {{.State.Paused}}" $B' 2>/dev/null || true
 ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $PS_SOCK -H 'content-type: application/json' -d '{\"entries\":[{\"mac\":\"02:00:0a:0a:14:25\",\"ip\":\"10.10.20.37\",\"downKbps\":10000,\"upKbps\":5000}]}' http://localhost/allowlist" \
   || { echo "FAIL: PUT /allowlist was refused before re-applying ports" >&2; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $NCS_SOCK -H 'content-type: application/json' -d '{\"role\":\"HOTSPOT\",\"mode\":\"ACCESS\",\"vlanIds\":[20]}' http://localhost/ports/port2" >/dev/null \
@@ -550,6 +567,24 @@ done
 
 echo "==> Checking the real backend client reaches network-config-service over the bind-mounted socket (fetchPorts inside the backend container)"
 check_backend_to_daemon "initial"
+
+echo "==> Checking what the console's command line reads and restarts"
+CLI=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
+ask() { curl -s -m 40 --unix-socket /run/device-status/status.sock "$@"; }
+up() { ask http://x/services | grep -o "{\"id\":\"$1\"[^}]*}" | grep -q '"state":"running"'; }
+up backend && up portal-service && up nftables && up db && echo services
+P=$(ask http://x/processes); grep -q '"owner":"backend"' <<<"$P" && grep -q '"owner":"device-status"' <<<"$P" && grep -q '"place":"/"' <<<"$P" && echo processes
+n=0; for s in backend device-status kernel system; do ask "http://x/logs?service=$s&lines=5" | grep -q '"lines":\["' && n=$((n + 1)); done; [ $n = 4 ] && echo logs
+post() { ask -X POST -o /dev/null -w '%{http_code}' "http://x/services/$1/restart"; }
+[ "$(post nftables)$(post db)$(post nothing)" = 409409409 ] && echo refused
+old=$(systemctl show -p MainPID --value iptv-probe); box=$(docker inspect -f '{{.State.StartedAt}}' casting-platform_tv-landing_1)
+[ "$(post iptv-probe)$(post iptv-probe)$(post tv-landing)" = 200409200 ] && for i in $(seq 30); do sleep 2
+  new=$(systemctl show -p MainPID --value iptv-probe); [ "$new" != 0 ] && [ "$new" != "$old" ] && [ "$(docker inspect -f '{{.State.StartedAt}}' casting-platform_tv-landing_1)" != "$box" ] && up iptv-probe && up tv-landing && curl -sf -m 5 -o /dev/null http://localhost:5173/ && echo restarted && break
+done
+EOF
+)
+[ "$(echo $CLI)" = "services processes logs refused restarted" ] && echo "PASS: the command line sees services, processes and logs, restarts a service and a container, and leaves the firewall and database alone" \
+  || { echo "FAIL: the command line only reached '$(echo $CLI)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "for p in services processes 'logs?service=backend&lines=3' 'logs?service=kernel&lines=3'; do curl -s -m 40 --unix-socket /run/device-status/status.sock \"http://x/\$p\" | head -c 1500; echo; done; docker ps --format '{{.Names}} {{.Status}}'; journalctl -u device-status --no-pager -n 20" >&2 || true; exit 1; }
 
 echo "==> Checking container logs are rotated"
 LOGS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker inspect -f '{{index .HostConfig.LogConfig.Config \"max-size\"}}' \$(docker ps -q) | sort -u" 2>/dev/null || true)

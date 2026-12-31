@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, mkdir, open, readdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 const MAX_SIZE = 4 * 1024 ** 3;
 const MAX_CHUNK = 8 * 1024 ** 2;
@@ -18,6 +18,12 @@ export class UploadError extends Error {
 export type OpenUpload = { id: string; name: string; size: number; received: number; startedAt: number };
 type Options = { now?: () => number; freeBytes?: () => Promise<number> };
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
+
+/** Flush directory entries as well as the bytes in each upload. */
+export async function syncDirectory(dir: string) {
+  const handle = await open(dir, "r");
+  try { await handle.sync(); } finally { await handle.close(); }
+}
 
 export class Uploads {
   private readonly dir: string;
@@ -52,11 +58,12 @@ export class Uploads {
     if (size > MAX_SIZE) throw new UploadError(400, "Files can be up to 4 GB.");
     return this.lock("reservations", async () => {
       if (!(await this.hasRoom(size))) throw new UploadError(507, NO_SPACE);
-      await mkdir(this.dir, { recursive: true });
+      if (await mkdir(this.dir, { recursive: true })) await syncDirectory(dirname(this.dir));
       const id = randomUUID();
       const startedAt = this.now();
-      await writeFile(this.part(id), "");
-      await writeFile(this.meta(id), JSON.stringify({ name, size, startedAt }));
+      await writeFile(this.part(id), "", { flush: true });
+      await writeFile(this.meta(id), JSON.stringify({ name, size, startedAt }), { flush: true });
+      await syncDirectory(this.dir);
       return { id, name, size, received: 0, startedAt };
     });
   }

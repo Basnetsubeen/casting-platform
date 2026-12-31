@@ -16,13 +16,15 @@ export type ProbeResults = {
 export type ProbeTargets = { interfaceName: string | null; sources: string[]; pairs?: [string,string,string][] };
 
 const STALE_MS = 15 * 60_000;
+const FULL_MS = 10000, LIVE_MS = 750;
+
 const TIMEOUT_MS = 2000;
 const unchecked: Health = { status: "unchecked", checkedAt: null };
 
 /** What the probe should watch: every active channel's sources plus the saved interface. */
 export const dbTargets = (db: PrismaClient) => async (): Promise<ProbeTargets> => {
   const rows = await db.iptvChannel.findMany({ where: { isActive: true }, select: { source: true, backupSource: true, kind:true } });
-  return { interfaceName: (await getIptvSettings(db)).interfaceName, pairs: rows.flatMap(r=>r.backupSource ? [[r.source,r.backupSource,r.kind] as [string,string,string]] : []), sources: rows.flatMap((r) => (r.backupSource ? [r.source, r.backupSource] : [r.source])) };
+  return { interfaceName: (await getIptvSettings(db)).interfaceName, pairs: rows.flatMap(r=>r.backupSource ? [[r.source,r.backupSource,r.kind] as [string,string,string]] : []), sources: [...new Set(rows.flatMap((r) => (r.backupSource ? [r.source, r.backupSource] : [r.source])))] };
 };
 
 const withTimeout = <T>(p: Promise<T>) => {
@@ -42,6 +44,8 @@ export class ProbeHealth implements ChannelHealth {
   private iface:string|null|undefined;
   private watched: Set<string> | null = null; // sources of the last pushed targets; null until the first push
   private lastSuccess: number;
+  private lastFull: number;
+  private running = false;
   private found: boolean | null = null;
   private pushed = false; // the probe holds our latest targets
   private targetCount = 0;
@@ -63,7 +67,7 @@ export class ProbeHealth implements ChannelHealth {
     pushTargets?: (t: ProbeTargets) => Promise<void>;
   }) {
     this.now = opts.now ?? Date.now;
-    this.lastSuccess = this.now();
+    this.lastFull = this.lastSuccess = this.now();
     this.base = opts.url?.replace(/\/$/, "") || "http://localhost";
   }
 
@@ -88,35 +92,51 @@ export class ProbeHealth implements ChannelHealth {
     const key=JSON.stringify([c.id,...sources]);
     const old=this.live.get(key);
     if (!old && this.live.size>=64) return;
+    const idle = this.live.size === 0;
     this.live.set(key,{sources,expires:this.now()+12000, notify:notify ?? old?.notify});
+    if (idle && !this.busy) this.schedule(50); // Coalesce a group of guests tuning in.
+  }
+
+  // Idle controllers need just a lineup sweep. A live pair temporarily speeds up checks.
+  private schedule(delay:number) {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => { void this.tick(); }, delay);
+    this.timer.unref();
   }
 
   private async tick() {
-    if (this.busy) return;
+    if (!this.running || this.busy) return;
     const now=this.now();
     for (const [key,lease] of this.live) if (lease.expires<=now) this.live.delete(key);
     this.busy=true;
     try {
-      if (now>=this.fullDue) {
-        this.fullDue=now+10000;
+      if (now>=this.fullDue || this.fullDue-now>FULL_MS) {
+        this.fullDue=now+FULL_MS;
         await this.poll();
       }
-      if (this.live.size && now>=this.fastRetry) {
+      if (this.running && this.live.size && now>=this.fastRetry) {
         const sources=[...new Set([...this.live.values()].flatMap(lease=>lease.sources))];
         await this.poll(sources);
       }
-    } finally { this.busy=false; }
+    } finally {
+      this.busy=false;
+      const full = Math.max(10, Math.min(FULL_MS,this.fullDue-this.now()));
+      const live = Math.max(10, now + LIVE_MS - this.now(), this.fastRetry - this.now());
+      this.schedule(this.live.size ? Math.min(full, live) : full);
+    }
   }
 
   start() {
-    if (this.timer) return;
-    this.timer = setInterval(() => void this.tick(), 750);
-    this.timer.unref();
+    if (this.running) return;
+    this.running=true;
+    this.fullDue=0;
     void this.refreshTargets().then(() => this.tick());
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer);
+    this.running=false;
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.live.clear();
   }
@@ -131,6 +151,8 @@ export class ProbeHealth implements ChannelHealth {
       if (!raw || typeof raw.results !== "object" || raw.results === null) throw new Error("bad probe answer");
       const suspects = new Set<string>();
       if (raw.interfaceFound===false) this.readings.clear();
+      if (!focused || raw.interfaceFound===false) this.from.clear();
+      else for (const s of focused) this.from.delete(s);
       // A compact live response is not a replacement for the full lineup.
       const next = focused ? this.readings : new Map<string, Health>();
       if (focused) for (const s of focused) if (!Object.hasOwn(raw.results,s)) next.delete(s);
@@ -144,7 +166,7 @@ export class ProbeHealth implements ChannelHealth {
               this.now() - Date.parse(r.checkedAt) <= 30000) suspects.add(source);
           next.set(source,{status:r.status,checkedAt:r.checkedAt,...(quality && {quality})});
         }
-        if (Array.isArray(r?.senders)) this.from.set(source, r.senders.filter((s): s is string => typeof s === "string" && isIPv4(s)).slice(0, 8));
+        if (raw.interfaceFound!==false && Array.isArray(r?.senders)) this.from.set(source, r.senders.filter((s): s is string => typeof s === "string" && isIPv4(s)).slice(0, 8));
         // Merged, not replaced: a window without a PMT reads null/null and a restarted probe reads nothing; keep what we knew.
         // An answer older than the last push may still list a source that was pruned since: skip it.
         if ((r?.video || r?.audio) && (!this.watched || this.watched.has(source))) {
@@ -155,6 +177,7 @@ export class ProbeHealth implements ChannelHealth {
       this.readings = next;
       this.found = typeof raw.interfaceFound === "boolean" ? raw.interfaceFound : null;
       this.lastSuccess = this.now();
+      if (!focused) this.lastFull=this.lastSuccess;
       if (this.found) for (const lease of this.live.values()) {
         if (lease.expires>this.now()) lease.notify?.();
       }
@@ -208,6 +231,7 @@ export class ProbeHealth implements ChannelHealth {
       if (this.iface!==undefined && (this.iface!==targets.interfaceName || this.network!==network)) {
         this.readings.clear();
         this.formats.clear();
+        this.from.clear();
       }
       this.live.clear();
       this.pairs=targets.pairs ?? [];
@@ -265,7 +289,8 @@ export class ProbeHealth implements ChannelHealth {
   }
 
   probeStale() {
-    return this.now() - this.lastSuccess > STALE_MS;
+    // An active channel can keep /focus answering while the full monitor is down.
+    return this.now() - this.lastFull > 45000;
   }
 
   interfaceFound() {

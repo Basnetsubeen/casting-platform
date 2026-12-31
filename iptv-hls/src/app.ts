@@ -56,6 +56,7 @@ export function buildApp(runner: Runner, recorder?: Recorder) {
   });
   app.get<{ Params: { id: string; file: string } }>("/channels/:id/:file", async (req, reply) => {
     const { id, file } = req.params;
+    if (file === "index.m3u8") await runner.waitForPlaylist(id);
     const state = runner.state(id);
     if (!FILE.test(file) || state === "stopped") return reply.notFound();
     runner.touch(id); // any fetch, including a 503 while starting, keeps the channel alive

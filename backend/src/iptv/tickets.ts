@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 
 const hour = 60 * 60_000;
-type Entry = { channelId: string; ip: string; phone: boolean; expiresAt: number; verifiedAt: number; lastSeen: number; past?: Past; /** The language this guest chose. */ sound?: string };
+export type Viewer = { wifiSessionId?: string; room: string; tvId?: string; stayId?: string; codeId?: string };
+type Entry = { viewer?: Viewer; channelId: string; ip: string; phone: boolean; expiresAt: number; verifiedAt: number; lastSeen: number; past?: Past; /** The language this guest chose. */ sound?: string };
 /** An earlier programme: its ticket opens these times and never keeps the live channel going. */
 export type Past = { from: number; to: number };
 
@@ -19,11 +20,11 @@ export class Tickets {
     if (!silent) this.onLeave(e.channelId);
   }
 
-  issue(channelId: string, ip: string, phone: boolean, past?: Past, sound?: string): string {
+  issue(channelId: string, ip: string, phone: boolean, past?: Past, sound?: string, viewer?: Viewer): string {
     const now = this.now();
     const ticket = randomBytes(18).toString("base64url");
     // Added before evicting, so re-watching the evicted channel doesn't report it as unused.
-    this.entries.set(ticket, { channelId, ip, phone, expiresAt: now + (phone ? 2 : 6) * hour, verifiedAt: now, lastSeen: 0, ...(past && { past }), ...(sound && { sound }) });
+    this.entries.set(ticket, { channelId, ip, phone, viewer, expiresAt: now + (phone ? 2 : 6) * hour, verifiedAt: now, lastSeen: 0, ...(past && { past }), ...(sound && { sound }) });
     const mine: string[] = [];
     for (const [t, e] of this.entries) {
       if (e.expiresAt <= now) this.remove(t);
@@ -79,6 +80,26 @@ export class Tickets {
     const left = new Set<string>();
     for (const [t, e] of this.entries) if (e.ip === ip && e.channelId !== channelId) { left.add(e.channelId); this.remove(t, true); }
     return [...left].filter((c) => !this.hasChannel(c));
+  }
+
+  bindings(): [string, Viewer][] {
+    const result: [string, Viewer][] = [];
+    const now = this.now();
+    for (const [key, e] of this.entries) {
+      if (e.expiresAt <= now) this.remove(key);
+      else if (e.viewer) result.push([key, e.viewer]);
+    }
+    return result;
+  }
+
+  viewer(ticket: string) {
+    const e = this.entries.get(ticket);
+    return e && e.expiresAt > this.now() ? e.viewer : undefined;
+  }
+
+  endRoom(room: string) {
+    for (const [ticket, entry] of this.entries)
+      if (entry.viewer?.room === room) this.remove(ticket);
   }
 
   drop(ticket: string): void {

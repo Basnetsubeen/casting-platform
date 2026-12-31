@@ -218,6 +218,17 @@ describe("POST /api/pms/webhook", () => {
     expect(store.byRoom.get("101")!.reservationId).toBeNull();
   });
 
+  it.each([
+    [{language:"es-MX",bookingLocale:"en-US",bookingCountry:"JP"}, "es-MX"],
+    [{language:"",bookingLocale:"ne_NP",bookingCountry:"JP"}, "ne_NP"],
+    [{bookingCountry:"jp"}, "und-JP"],
+    [{}, null],
+  ] as const)("keeps the most specific booking language for %j", async (fields, expected) => {
+    const res = await webhook({ ...checkIn, guest:{ ...checkIn.guest, ...fields } }, await newToken());
+    expect(res.statusCode).toBe(202);
+    expect(store.byRoom.get("101")!.guestLanguage).toBe(expected);
+  });
+
   it("applies a valid check-in", async () => {
     const res = await webhook(checkIn, await newToken());
     expect(res.statusCode).toBe(202);

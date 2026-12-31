@@ -6,6 +6,7 @@ import struct
 import socket
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1] / "live-build-config/config"
@@ -75,7 +76,12 @@ class GuestCheck(unittest.TestCase):
     def test_a_dead_internet_line_is_not_blamed_on_the_guest_network(self):
         bad = [*good("address", "page"), {"id": "names", "ok": False, "say": "No names."}]
         found, _ = test([bad, bad], up=lambda: False)
-        self.assertEqual((found["state"], [c["ok"] for c in found["checks"]]), ("ok", [True, True, None, True]))
+        self.assertEqual((found["state"], [c["ok"] for c in found["checks"]]), ("skipped", [True, True, None, True]))
+
+    def test_cached_dns_does_not_prove_firewall_enforcement_during_outage(self):
+        found, _ = test([good("address", "names", "closed")], up=lambda: False)
+        self.assertEqual(found["state"], "skipped")
+        self.assertIsNone(found["checks"][2]["ok"])
 
     def test_what_could_not_be_tested_is_never_called_fine(self):
         self.assertEqual(test([], link=lambda _: False)[0]["state"], "skipped")
@@ -93,7 +99,55 @@ class GuestCheck(unittest.TestCase):
         self.assertIsNone(g.first_address(b"\0" * 6 + b"\0\1" + b"\0" * 4 + b"\3abc"))
         self.assertIsNone(g.fetch("file:///etc/passwd"))
 
-    def test_the_last_two_days_are_kept_and_say_when_a_fault_began(self):
+    def test_only_damaged_networks_recheck_and_superseded_settings_do_not_publish(self):
+        nets = [NET, {**NET, "id": "vlan50"}, {**NET, "id": "external", "dhcp": False}]
+        calls = []
+        def visit(n):
+            calls.append(n["id"])
+            return {"state": "skipped" if not n["dhcp"] else "failed" if n["id"] == "vlan50" and len(calls) < 5 else "ok"}
+        with tempfile.TemporaryDirectory() as folder, patch.object(g.time, "monotonic", return_value=100) as clock:
+            schedule, memory = g.Schedule(), g.Memory(folder + "/history")
+            first = schedule.measure(nets, "hour", memory, visit)["networks"]
+            self.assertEqual(schedule.following(), (160, "retry"))
+            clock.return_value = 160
+            schedule.measure(nets, "retry", memory, visit)
+            self.assertEqual(schedule.following(), (460, "retry"))
+            clock.return_value = 460
+            last = schedule.measure(nets, "retry", memory, visit)["networks"]
+            self.assertEqual(calls, ["port2", "vlan50", "external", "vlan50", "vlan50"])
+            self.assertEqual(first[0], last[0])
+            self.assertEqual(last[1]["checkedAt"], last[1]["recoveredAt"])
+            self.assertEqual([s[1] for s in memory.data["vlan50"]], [0, 0, 1])
+            self.assertEqual(schedule.following(), (3700, "hour"))
+            self.assertIsNone(schedule.measure(nets, "asked", memory, visit, current=lambda: False))
+            self.assertEqual(len(memory.data["port2"]), 1)
+
+    def test_dhcp_identity_options_and_pool(self):
+        host = NET["gateway"]
+        options = {i:socket.inet_aton(host) for i in (3, 6, 54)}
+        options[1] = socket.inet_aton("255.255.255.0")
+        self.assertIsNone(g.lease_error(NET, NET["start"], host, options))
+        for code in options:
+            self.assertTrue(g.lease_error(NET, NET["start"], host, {**options, code: bytes(4)}))
+        self.assertTrue(g.lease_error(NET, "10.10.20.180", host, options))
+        self.assertTrue(g.lease_error(NET, NET["start"], "10.10.20.2", options))
+
+    def test_never_follows_an_unexpected_redirect_or_tests_an_allowed_host_for_blocking(self):
+        host = NET["gateway"]
+        options = {i:socket.inet_aton(host) for i in (3, 6, 54)}
+        options[1] = socket.inet_aton("255.255.255.0")
+        checks = []
+        with patch.object(g, "lease", return_value=(NET["start"], host, options)), \
+             patch.object(g, "bring_up"), patch.object(g, "settle"), patch.object(g, "release"), \
+             patch.object(g, "open_doors", return_value=[]) as doors, patch.object(g, "look_up", return_value="10.10.40.1"), \
+             patch.object(g, "fetch", return_value=(302, "http://10.10.40.1:5173/?view=portal")) as fetch:
+            g.visit("guest0", {**NET, "exempt":[g.ANYWHERE]}, checks.append)
+            # The other request is the try on the staff controls. The unexpected address itself is never opened.
+            self.assertEqual([c.args[0] for c in fetch.call_args_list], ["http://1.1.1.1/hotspot-detect.html", "http://{}:{}{}".format(host, *g.CONTROL)])
+            self.assertEqual({a for a, _ in doors.call_args_list[0].args[0]}, {"8.8.8.8"})
+        self.assertFalse(next(c for c in checks if c["id"] == "page")["ok"])
+
+    def test_the_last_48_results_are_kept_and_say_when_a_fault_began(self):
         with tempfile.TemporaryDirectory() as folder:
             m = g.Memory(folder + "/h.json")
             for at, state in enumerate(["ok"] * 50 + ["failed", "skipped", "failed"]):

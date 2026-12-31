@@ -20,7 +20,7 @@ const make = () => new Inspector({
     const code = fail?.test(line) || (line.includes("is-active") && !args.slice(2).every((u) => up.has(u))) ? 1 : 0;
     if (!code && cmd === "systemctl") for (const unit of args.slice(1)) /^(re)?start$/.test(args[0]) ? up.add(unit) : args[0] === "stop" && up.delete(unit);
     const wanted = cmd === "nft" && line.includes(" list set ") ? lists[args.at(-1)!] : undefined;
-    const stdout = wanted ?? (hits && line.includes("decoy_hits") && line.includes("list") ? hits : counters && line.includes("reset counters") ? counters : cmd === "ip" ? '[{"dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "");
+    const stdout = wanted ?? (hits && line.includes("decoy_hits") && line.includes("list") ? hits : counters && line.includes("reset counters") ? counters : cmd === "ip" ? '[{"dev":"port5","dst":"10.10.20.50","lladdr":"02:00:00:00:00:50"}]' : cmd === "tar" ? rules : "");
     return { code, stdout: Buffer.from(stdout), stderr: code ? "E: bad rule" : "", timedOut: false, missing: false };
   },
 }, async () => ports, { stateDir: dir, now: () => now, download: async () => { downloads++; return Buffer.from("archive"); }, own: () => [OWN], cpus: 4,
@@ -67,6 +67,23 @@ describe("applying a policy", () => {
     await inspector.setPolicy(blockNetflix); await inspector.idle();
     now += 120_000; await inspector.onEvent(stats("second"));
     expect(inspector.status()).toMatchObject({ applying: false, error: expect.stringMatching(/new rules/) });
+  });
+  test("retries a missing rule reload once and waits for a fresh clean engine report", async () => {
+    await inspector.setPolicy(blockNetflix); await inspector.idle(); await inspector.onEvent(stats());
+    await inspector.setPolicy({ networks: { port2: { mode: "block", apps: ["tiktok"], sites: [] } } });
+    await inspector.idle();
+    calls = [];
+    for (let i=0;i<3;i++) {
+      now += 100_000;
+      await inspector.onEvent(stats());
+      await inspector.tick();
+      expect(inspector.status().reloadUnconfirmed).toBe(true);
+    }
+    expect([ran("restart security-engine"), ran("reload security-engine")]).toEqual([0,1]);
+    await inspector.onEvent(stats("next").replace('"rules_failed":0', '"rules_failed":1'));
+    expect(inspector.status().reloadUnconfirmed).toBe(true);
+    await inspector.onEvent(stats("next"));
+    expect(inspector.status()).toMatchObject({reloadUnconfirmed:false, error:null});
   });
   test("rules the engine rejects never replace the working ones", async () => {
     await inspector.setPolicy(blockNetflix); await inspector.idle();
@@ -169,6 +186,35 @@ describe("threat rules", () => {
     now += 25 * 3_600_000; await inspector.tick();
     expect(downloads).toBe(2);
   });
+  test("cancels a count-based reload if a complete report arrives before the next tick", async () => {
+    await inspector.setPolicy({ threats: "watch" }); await inspector.idle();
+    await inspector.onEvent(stats()); await inspector.onEvent(stats());
+    expect(inspector.status().ruleShortfall).toBe(6000);
+    await inspector.onEvent(stats().replace('"rules_loaded":5', '"rules_loaded":6000'));
+    await inspector.tick();
+    expect(ran("reload security-engine")).toBe(0);
+    expect(inspector.status()).toMatchObject({ ruleShortfall: null, reloadUnconfirmed: false });
+  });
+  test("detects partial coverage on a running engine and only retries once per incident", async () => {
+    await inspector.setPolicy({ threats: "watch" }); await inspector.idle();
+    calls = [];
+    await inspector.onEvent(stats());
+    expect(inspector.status().ruleShortfall).toBeNull();
+    await inspector.onEvent(stats());
+    await inspector.tick();
+    expect(inspector.status()).toMatchObject({ ruleShortfall: 6000, reloadUnconfirmed: true });
+    for (const version of ["second", "third", "fourth"]) {
+      now += 100_000;
+      await inspector.onEvent(stats(version)); await inspector.tick();
+    }
+    expect(ran("reload security-engine")).toBe(1);
+    expect(ran("restart security-engine")).toBe(0);
+    expect(inspector.status().ruleShortfall).toBe(6000);
+    await inspector.onEvent(stats("healthy").replace('"rules_loaded":5', '"rules_loaded":6050'));
+    expect(inspector.status()).toMatchObject({ ruleShortfall: null, reloadUnconfirmed: false });
+    now -= 90_000;
+    expect(inspector.status()).toMatchObject({state:"down", traffic:null});
+  });
   test("a damaged or shrunken download keeps yesterday's rules", async () => {
     await inspector.setPolicy({ threats: "watch" }); await inspector.idle();
     rules = feed(10); await inspector.updateRules();
@@ -199,6 +245,52 @@ describe("events", () => {
 });
 
 describe("isolation", () => {
+  const signal = (sid:number, tactic:string, action="allowed") => alert({}, {
+    signature_id:sid, signature:"Independent alert", action,
+    metadata:{confidence:["High"], signature_severity:["Critical"], mitre_tactic_name:[tactic]}
+  });
+  test("contains a confirmed sequence only with automatic isolation and blocking enabled", async () => {
+    await inspector.setPolicy({autoIsolate:true, threats:"watch"}); await inspector.idle();
+    await inspector.onEvent(signal(2000010,"command_and_control"));
+    now += 1000; await inspector.onEvent(signal(2000011,"exfiltration"));
+    expect(inspector.status().isolated).toEqual([]);
+    now += 12 * 60_000;
+    await inspector.setPolicy({autoIsolate:true, threats:"block"}); await inspector.idle();
+    await inspector.onEvent(signal(2000011,"exfiltration"));
+    expect(inspector.status().isolated).toEqual([]);
+    now += 1000; await inspector.onEvent(signal(2000010,"command_and_control"));
+    now += 1000; await inspector.onEvent(signal(2000011,"exfiltration","blocked"));
+    expect(inspector.status().isolated).toEqual([]);
+    now += 1000; await inspector.onEvent(signal(2000011,"exfiltration"));
+    expect(inspector.status().isolated).toMatchObject([{signal:"incident",network:"port2"}]);
+    expect(inspector.status().decided[0]).toMatchObject({decision:"contain",by:"Aurora"});
+    expect(firewall()).toContain("02:00:00:00:00:50");
+  });
+  test("retries a failed containment on the next monitor cycle and records automatic release", async () => {
+    await inspector.setPolicy({autoIsolate:true, threats:"block", respond:{guests:"hour"}}); await inspector.idle();
+    fail = /nft -f .*security\.nft/;
+    await expect(inspector.onEvent(alert())).rejects.toThrow();
+    expect(inspector.status().containmentPending).toBe(true);
+    calls = [];
+    await inspector.onEvent(alert());
+    expect(ran("nft -f")).toBe(0);
+    fail = null; now += 30000; await inspector.tick();
+    expect(inspector.status().containmentPending).toBe(false);
+    expect(ran("nft -f")).toBeGreaterThan(0);
+    now += 3600000; await inspector.tick();
+    expect(inspector.status().decided.map(d=>d.decision)).toEqual(["expired","contain"]);
+  });
+  test("restarting the inspector cannot reset the same-cause isolation limit", async () => {
+    await inspector.setPolicy({autoIsolate:true, threats:"block"}); await inspector.idle();
+    for (let i=0;i<3;i++) {
+      await inspector.onEvent(alert());
+      await inspector.release("02:00:00:00:00:50");
+      now += 1000;
+    }
+    const restarted = make(); await restarted.start();
+    await restarted.onEvent(alert());
+    expect(restarted.status()).toMatchObject({isolated:[],paused:{reason:"ET MALWARE T"}});
+  });
   test("cuts a device off by its hardware address for a set time, and can be undone", async () => {
     await inspector.isolate({ ip: "10.10.20.50" }, 60);
     expect(firewall()).toContain("02:00:00:00:00:50 timeout 3600s");
@@ -244,7 +336,7 @@ describe("defending by itself", () => {
     expect(await inspector.told("10.10.20.50", "probe")).toEqual({ held: true });
     expect(firewall()).toContain(MAC);
     await inspector.decide(MAC, "release", "sam", "It was our tester");
-    expect(inspector.status()).toMatchObject({ isolated: [], decided: [{ by: "sam", decision: "release" }] });
+    expect(inspector.status()).toMatchObject({ isolated: [], decided: [{ by: "sam", decision: "release" }, { by:"Aurora", decision:"contain" }] });
     await inspector.tick();
     expect(inspector.status().isolated).toEqual([]);
     await inspector.told("10.10.20.50", "staff");
@@ -258,13 +350,68 @@ describe("defending by itself", () => {
     fail = /neigh show/;
     await expect(inspector.setPolicy({ approve: ["port5"] })).rejects.toThrow(/nothing was changed/);
     fail = null; await inspector.setPolicy({ approve: ["port5"] }); await inspector.idle();
-    expect(firewall()).toMatch(/set admitted \{\s+type ether_addr;\s+elements = \{ 02:00:00:00:00:50 \}/);
+    expect(firewall()).toMatch(/set admitted \{\s+type ifname \. ether_addr; flags timeout;\s+elements = \{ "port5" \. 02:00:00:00:00:50 \}/);
     lists = { newcomers: set("newcomers", ["port5", "02:00:00:00:00:77"]) }; await inspector.tick(); lists = {};
     expect(inspector.status().waiting).toMatchObject([{ mac: "02:00:00:00:00:77", network: "port5" }]);
-    await inspector.answer("02:00:00:00:00:77", true, "sam", "");
-    expect(firewall()).toContain("02:00:00:00:00:50, 02:00:00:00:00:77");
+    await inspector.answer("02:00:00:00:00:77", inspector.status().waiting[0].id, "admit", "sam", "");
+    expect(firewall()).toContain('02:00:00:00:00:50, "port5" . 02:00:00:00:00:77' );
     inspector = make(); await inspector.start();
     expect(firewall()).toContain("02:00:00:00:00:77");
+  });
+  test("upgrading MAC-only grants keeps approval enabled without guessing the network", async () => {
+    ports.push({ role: "CORPORATE", interfaceName: "port5", subnet: "10.10.40.0/24" });
+    await inspector.tick();
+    await inspector.setPolicy({ approve: ["port5"] });
+    await inspector.idle();
+    await inspector.persist();
+    const file = path.join(dir, "state.json");
+    const mac = "02:00:00:00:00:50";
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...saved, admitted: [mac], waiting: [{ mac, network: "port5", at: now }] }));
+    inspector = make();
+    await inspector.start();
+    expect(inspector.approvals("", 0).total).toBe(0);
+    expect(inspector.status().waiting).toHaveLength(0);
+    expect(firewall()).toContain("iifname . ether saddr != @admitted drop");
+    expect(firewall()).not.toContain(mac);
+  });
+  test("the same MAC on two networks needs two decisions, the timer survives restart and revocation retries", async () => {
+    const mac = "02:00:00:00:00:77";
+    ports.push({ role:"CORPORATE",interfaceName:"port5",subnet:"10.10.40.0/24" },
+      {role:"VLAN_TRUNK",interfaceName:"port3",vlanIds:[30]});
+    await inspector.tick();
+    await inspector.setPolicy({approve:["port5","vlan30"]}); await inspector.idle();
+    for (const network of ["port5","vlan30"]) {
+      lists = {newcomers:set("newcomers",[network,mac])};
+      await inspector.tick();
+    }
+    lists = {};
+    const [a,b] = inspector.status().waiting;
+    const app = buildApp(inspector);
+    const send = (payload:object) => app.inject({method:"POST",url:"/waiting/"+mac,payload});
+    expect((await send({admit:true,by:"tech"})).statusCode).toBe(400);
+    const action = {decision:"temporary",by:"tech",id:b.id};
+    expect((await send(action)).statusCode).toBe(200);
+    expect((await send(action)).statusCode).toBe(404);
+    expect(firewall()).toContain('"vlan30" . ' + mac + " timeout 3600s");
+    expect(firewall()).not.toContain('"port5" . ' + mac);
+    now += 100_000;
+    inspector = make(); await inspector.start();
+    expect(firewall()).toContain("timeout 3500s");
+    const grant = inspector.approvals("vlan30",0).items[0];
+    expect(grant).toMatchObject({network:"vlan30",by:"tech"});
+    fail = /nft -f .*security.nft/;
+    await expect(inspector.revoke(grant.id,"admin")).rejects.toThrow();
+    expect(inspector.approvals("",0).pending).toBe(true);
+    now += 31_000; fail = null; await inspector.tick();
+    expect(inspector.approvals("",0)).toMatchObject({pending:false,total:0});
+    expect(firewall()).not.toContain(mac);
+    expect(inspector.status().decided[0]).toMatchObject({decision:"revoke",by:"admin"});
+    ports[2].subnet = "10.10.90.0/24";
+    await expect(inspector.answer(mac,a.id,"admit","tech","")).rejects.toThrow(/changed/);
+    await inspector.tick();
+    expect(inspector.status().waiting).toEqual([]);
+    await app.close();
   });
   test("an attacker from the internet is shut out, a website that answers badly is not", async () => {
     await inspector.setPolicy({ threats: "block", visitors: "block" }); await inspector.idle();
@@ -340,6 +487,9 @@ describe("SSL inspection", () => {
     const app = buildApp(inspector);
     for (const url of ["/status", "/certificate"]) expect((await app.inject(url)).body).not.toMatch(/PRIVATE/);
     expect((await app.inject("/certificate")).json().pem).toMatch(/BEGIN CERTIFICATE/);
+    const asked = await app.inject({ method: "POST", url: "/certificate/request" });
+    expect([asked.body.includes("PRIVATE"), asked.json().csr]).toEqual([false, expect.stringMatching(/BEGIN CERTIFICATE REQUEST/)]);
+    expect((await app.inject({ method: "PUT", url: "/certificate", payload: { pem: "hello" } })).json()).toMatchObject({ statusCode: 400, message: expect.stringMatching(/no certificate/) });
   });
   test("a threat in an opened connection names the device and the website, and the connection is closed", async () => {
     await inspector.setPolicy(on()); await inspector.idle();
@@ -387,7 +537,7 @@ describe("countries, safe search and decoys", () => {
     expect(names()).toContain("216.239.38.120 www.youtube.com\n");
     expect(names()).not.toMatch(/ (google\.com|mail\.google\.com)$/m);
     expect(firewall()).toMatch(/iifname \{ "port2" \} meta l4proto \{ tcp, udp \} th dport 53 redirect/);
-    expect(ran("HUP dnsmasq")).toBeGreaterThan(0);
+    expect(ran("systemctl try-reload-or-restart dnsmasq")).toBeGreaterThan(0);
     await inspector.setPolicy({}); await inspector.idle();
     expect(names().trim()).toBe("");
     expect(firewall()).not.toContain("redirect");
@@ -516,4 +666,28 @@ describe("habits and own signatures", () => {
     expect(own.incidents().map((i) => [i.device.ip, i.stages])).toEqual([["10.10.40.9", ["Exfiltration"]]]);
     await own.forgetHabits("00:11:22:33:44:55"); expect(own.habitsOf()).toEqual([]);
   });
+});
+test("renders fleet policy by zone, retries failed installs and clears on removal", async () => {
+  const standard = {firewall:[{name:"Service",addresses:["192.0.2.0/24","203.0.113.5"],rules:[
+    {zone:"guest",protocol:"tcp",port:25,action:"drop"},
+    {zone:"wan",protocol:"udp",port:5010,action:"count"},
+  ]}]};
+  fail = /nft -f .*security.nft/;
+  await inspector.setStandard(standard);
+  await inspector.idle();
+  expect(inspector.status().error).toBeTruthy();
+  fail = null;
+  await inspector.setStandard(standard);
+  await inspector.idle();
+  expect(inspector.status().error).toBeNull();
+  expect(firewall()).toContain('iifname { "port2" } fib daddr type != local ip daddr @fleet_0 meta l4proto tcp th dport 25 counter drop');
+  expect(firewall()).toContain('iifname { "port1" } ct state new ip saddr @fleet_0 meta l4proto udp ct original proto-dst 5010 counter comment');
+  const before = ran("nft -f");
+  // The runner answers with an existing table whose fleet rules are absent.
+  await inspector.tick();
+  expect(ran("nft -f")).toBeGreaterThan(before);
+  await expect(inspector.setStandard({firewall:[{...standard.firewall[0], addresses:["0.0.0.0/0"]}]})).rejects.toThrow();
+  await inspector.setStandard({});
+  await inspector.idle();
+  expect(firewall()).not.toContain("fleet_0");
 });

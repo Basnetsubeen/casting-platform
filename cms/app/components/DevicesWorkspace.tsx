@@ -49,7 +49,7 @@ const QUICK: Quick[] = ["online", "offline", "degraded", "unknown", "weak", "att
 const ONLY = { cast: (d: Device) => d.platform === "chromecast" || d.castBuiltIn, tv: (d: Device) => d.kind !== "cast-dongle" };
 
 /** Every device page. `only` narrows the list to one product's devices; `?status=` and `?device=` open it on a filter or a device. */
-export default function DevicesWorkspace({ token, view, only }: { token: string; view: "list" | "rooms" | "setup" | "discover" | "activity" | "cli"; only?: "cast" | "tv" }) {
+export default function DevicesWorkspace({ token, view, only }: { token: string; view: "list" | "rooms" | "setup" | "discover" | "activity"; only?: "cast" | "tv" }) {
   const { can } = useCmsAuth();
   const params = useSearchParams();
   const { devices: all, summary, error, loaded, reload } = useDevices(token);
@@ -78,7 +78,6 @@ export default function DevicesWorkspace({ token, view, only }: { token: string;
     {view === "setup" && <DeviceSetup token={token} onChanged={reload} />}
     {view === "discover" && <Discovery token={token} onAdd={(d) => setAdding(fromDiscovery(d))} onOpen={setSelectedId} />}
     {view === "activity" && <ActivityLog token={token} devices={all} />}
-    {view === "cli" && <CliHelp />}
     {selected && <DeviceDrawer key={selected.id} token={token} device={selected} onClose={() => setSelectedId(null)} onChanged={reload} />}
     {adding && <DeviceForm token={token} initial={adding} onClose={() => setAdding(null)} onSaved={(d) => { setAdding(null); reload(); setSelectedId(d.id); }} />}
   </>;
@@ -924,45 +923,6 @@ function ActivityLog({ token, devices }: { token: string; devices: Device[] }) {
       <div style={{ padding: "0 20px" }}>
         {!events ? <p className="muted">Loading…</p> : events.length === 0 ? <div className="empty">No activity yet.</div> : <EventList events={events} names={names} />}
       </div>
-    </section>
-  );
-}
-
-const CLI_EXAMPLES: [string, string][] = [
-  ["hotelctl summary", "Fleet health at a glance"],
-  ["hotelctl devices --status offline", "Every offline device"],
-  ["hotelctl show 321", "One device by room, IP, MAC, name or id"],
-  ["hotelctl add --ip 10.20.0.41 --platform android-tv --kind tv --room 321", "Register a TV"],
-  ["hotelctl discover --add --room-from-name", "Find Cast devices and register new ones"],
-  ["hotelctl diag 321", "Run diagnostics and print the next step"],
-  ["hotelctl action 321 reboot", "Reboot a device"],
-  ["hotelctl action 321 screenshot --out room321.png", "Capture what the guest sees"],
-  ["hotelctl action 321 logs --out room321.log", "Pull recent Android logs"],
-  ["hotelctl refresh --all", "Re-check every device now"],
-  ["hotelctl events --limit 50", "Recent activity"],
-];
-
-function CliHelp() {
-  return (
-    <section className="panel">
-      <div className="panel-head">
-        <div>
-          <h2 className="panel-title">Useful commands</h2>
-          <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-            Everything about devices is also available over SSH as <span className="mono">hotelctl</span>. Add <span className="mono">--json</span> to any command for scripts.
-          </div>
-        </div>
-      </div>
-      <div className="table-wrap"><table className="dtable">
-        <tbody>
-          {CLI_EXAMPLES.map(([cmd, what]) => (
-            <tr key={cmd} style={{ cursor: "default" }}>
-              <td className="mono">{cmd}</td>
-              <td className="muted">{what}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table></div>
     </section>
   );
 }

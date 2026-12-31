@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
-import { withLanding } from "../fleet/editions.js";
+import { registerLandingReceipts } from "./delivery.js";
+import { withLanding, mark } from "../fleet/editions.js";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from "fastify";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -39,7 +40,11 @@ const roomSelect = z.union([
   z.object({ from: z.number().int(), to: z.number().int() }).strict(),
   z.object({ prefix: z.string().min(1).max(64) }).strict(),
 ]);
-const roomsAssign = z.object({ select: roomSelect, tvClassId: z.string().nullable() });
+const roomsAssign = z.object({
+  select: roomSelect, tvClassId: z.string().nullable(),
+  clearOverrides: z.array(z.object({ deviceId, tvClassId: z.string().min(1).max(128) }).strict()).max(5000)
+    .refine(rows => new Set(rows.map(r => r.deviceId)).size === rows.length, "Repeated TV override").optional(),
+});
 const tvAssign = z.object({ tvClassId: z.string().nullable() });
 type RoomSelect = z.infer<typeof roomSelect>;
 
@@ -251,6 +256,7 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
     });
   });
 
+  if (db) registerLandingReceipts(app, db);
   // ---- public home, preview, assignments
   app.get("/api/tv/home", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -260,12 +266,15 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
     const theme = c?.published ? (await app.tv.theme(c.published.themeId))?.published : null;
     if (!c?.published || !theme) return bad(reply, "TV home not set up", 503);
     const page = q.room && db ? await db.room.findUnique({ where:{roomNumber:q.room},
-      select:{isActive:true,publication:{select:{landing:{select:{landing:true}}}}} }) : null;
-    const now = new Date(), content = await app.tv.content(), own = db ? await roomTvFor(db, req) : null;
+      select:{id:true,roomNumber:true,isActive:true,publication:{select:{revision:true,landingId:true,lineupId:true,tabletId:true,landing:{select:{landing:true}}}}} }) : null;
+    const now = new Date(), content = await app.tv.content(), tv = db ? await roomTvFor(db, req) : null, own = tv?.tv.resetId ? null : tv;
     const announcements = show(content.announcements, { roomNumber: own?.room.roomNumber ?? q.room, guest: own?.room ?? null, groups: own ? await db!.guestGroup.findMany({ select: { id: true, stays: true } }) : [] }, now);
     if (own && occupied(own.room) && c.published.showAnnouncements) await countViews(db!, announcements.map((a) => a.id), own.room.stayId, now);
-    return withLanding(buildHome(c.name, c.published, theme, { ...content, announcements }),
+    const home = withLanding(buildHome(c.name, c.published, theme, { ...content, announcements }),
       page?.isActive && page.publication?.landing?.landing);
+    if (!page?.isActive || !page.publication) return home;
+    const { ref, revision, landingId } = mark(page);
+    return { ...home, delivery: { ref, revision, landingId } };
   });
 
   app.get("/api/tv/preview", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
@@ -283,7 +292,10 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
   app.put("/api/tv/assignments/rooms", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
     const b = parse(roomsAssign, req.body, reply); if (!b) return;
     if (b.tvClassId && !(await app.tv.cls(b.tvClassId))) return bad(reply, "Unknown class");
-    return guard(reply, "class", async () => ({ updated: await app.tv.setRoomClass(selectRooms(await app.tv.rooms(), b.select), b.tvClassId) }));
+    const numbers = selectRooms(await app.tv.rooms(), b.select);
+    if (b.clearOverrides && (!("roomNumbers" in b.select) || !numbers.length || numbers.length !== b.select.roomNumbers.length))
+      return bad(reply, "The room selection changed. Reload before copying.", 409);
+    return guard(reply, "class", async () => ({ updated: await app.tv.setRoomClass(numbers, b.tvClassId, b.clearOverrides) }));
   });
 
   app.put("/api/tv/assignments/tvs/:deviceId", { preHandler: requirePermission("content.manage") }, async (req, reply) => {

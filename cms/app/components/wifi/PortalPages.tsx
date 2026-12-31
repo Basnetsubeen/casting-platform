@@ -1,5 +1,6 @@
 "use client";
 
+import {ArrowUpRight, Copy, Languages, Layers3, MapPin, Paintbrush, Plus, Sparkles, Wifi} from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
@@ -35,6 +36,7 @@ function Likeness({ look }: { look: PortalSettings }) {
 export default function PortalPages() {
   const { token } = useCmsAuth();
   const [data, setData] = useState<{ hotel: PortalSettings; pages: SignInPage[]; plans: Plan[]; areas: Area[] }>();
+  const [search,find] = useState("");
   const [error, setError] = useState(""), [open, setOpen] = useState<string | null>(null), [making, setMaking] = useState<{ name: string; design: PortalDesign; template: number } | null>(null);
   const load = useCallback(async () => {
     if (!token) return;
@@ -55,23 +57,44 @@ export default function PortalPages() {
     try { await api(token!, "/api/wifi/portals/" + p.id, { method: "DELETE" }); await load(); } catch (e) { setError((e as Error).message); }
   };
   const languages = (look: PortalSettings) => 1 + Object.keys(look.translations).length;
+  const matches = pages.filter(p=>[p.name,...used(p.id)].some(v=>v.toLowerCase().includes(search.trim().toLowerCase())));
   const card = (p: SignInPage | null) => {
     const look = { ...hotel, ...p?.design }, where = used(p?.id ?? null), name = p?.name ?? "Hotel page";
-    return <li key={p?.id ?? "hotel"} className="panel pp-card">
+    return <li key={p?.id ?? "hotel"} className={"panel pp-card"+(!p?" pp-feature":"")}>
       <button type="button" className="pp-open" aria-label={"Design " + name} onClick={() => setOpen(p?.id ?? "hotel")}><Likeness look={look} /></button>
-      <div className="pp-about"><h2>{name}</h2>
+      <div className="pp-about">
+        <span className="pp-type"><Wifi size={15}/>{!p?"Default portal":where.length?"Assigned":"Unassigned"}</span>
+        <h2>{name}</h2>
         <p>{p ? (where.length ? "Shown in " + where.join(", ") : "Not shown anywhere yet") : where.length ? "Shown in " + where.join(", ") + " and on every network without an area" : "Shown on every network without a page of its own"}</p>
-        <p>{languages(look) === 1 ? "One language" : languages(look) + " languages"}{look.blocks.length ? `, ${look.blocks.length} ${look.blocks.length === 1 ? "offer" : "offers"}` : ""}</p>
-        <div className="cx-buttons"><button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(p?.id ?? "hotel")}>Design</button>
-          <button type="button" className="btn btn-sm" onClick={() => setMaking({ name: name + " copy", design: p?.design ?? {}, template: -1 })}>Duplicate</button>
+        <p className="pp-language"><Languages size={15}/>{languages(look) === 1 ? "One language" : languages(look) + " languages"}{look.blocks.length ? `, ${look.blocks.length} ${look.blocks.length === 1 ? "offer" : "offers"}` : ""}</p>
+        <div className="cx-buttons"><button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(p?.id ?? "hotel")}><Paintbrush size={15}/>Design</button>
+          <button type="button" className="btn btn-sm" onClick={() => setMaking({ name: name + " copy", design: p?.design ?? {}, template: -1 })}><Copy size={15}/>Duplicate</button>
           {p && <button type="button" className="btn btn-sm btn-danger" disabled={!!where.length} title={where.length ? "Choose another page under Service areas first" : undefined} onClick={() => void remove(p)}>Delete</button>}</div>
       </div>
     </li>;
   };
   return <>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
-    <div className="pp-bar"><p>Choose where each page is shown under <Link href="/gateway/areas">Service areas</Link>.</p><button type="button" className="btn btn-primary" onClick={() => setMaking({ name: "", design: {}, template: 0 })}>Add a page</button></div>
-    <ul className="pp-cards">{card(null)}{pages.map(card)}</ul>
+    <div className="pp-routing">
+      <div><strong><Layers3 size={18}/>Portal library</strong><span>{pages.length+1} {pages.length?"pages":"page"} · {areas.length} service {areas.length===1?"area":"areas"}</span></div>
+      <Link className="btn pp-areas" href="/gateway/areas"><MapPin size={17}/>Service areas <ArrowUpRight size={17}/></Link>
+      <button type="button" className="btn btn-primary" onClick={() => setMaking({ name: "", design: {}, template: 0 })}><Plus size={17}/>Add a page</button>
+    </div>
+    <ul className="pp-primary">{card(null)}</ul>
+    {pages.length>0 && <>
+      <div className="pp-bar"><strong>Custom pages</strong>
+        <input className="input" type="search" aria-label="Find a page or service area" placeholder="Find a page or service area" value={search} onChange={e=>find(e.target.value)}/>
+      </div>
+      <ul className="pp-cards">{matches.map(card)}</ul>
+      {search && !matches.length&&<p role="status">No matching pages. <button type="button" className="btn btn-sm" onClick={()=>find("")}>Clear search</button></p>}
+    </>}
+    <section className="pp-start">
+      <h2><Sparkles size={18}/>Start from a template</h2>
+      <p>Keep your hotel’s photos, logo and terms. Choose a design to customise before assigning it.</p>
+      <div>{TEMPLATES.slice(1).map(([name,use,design],i)=><button type="button" key={name} onClick={()=>setMaking({name,design,template:i+1})}>
+        <span style={{background:design.brandColor}}/><strong>{name}</strong><ArrowUpRight size={17}/><small>{use}</small>
+      </button>)}</div>
+    </section>
     {making && <SaveDrawer title={making.template < 0 ? "Duplicate a page" : "Add a page"} action={making.template < 0 ? "Duplicate" : "Add page"} onClose={() => setMaking(null)}
       save={async () => { const made = await api<SignInPage>(token!, "/api/wifi/portals", { method: "POST", body: { name: making.name, design: making.design } }); await load(); setOpen(made.id); }}>
       <Text label="Page name" value={making.name} placeholder="Meeting rooms" hint="For staff. Guests don’t see it." onChange={(name) => setMaking({ ...making, name })} />

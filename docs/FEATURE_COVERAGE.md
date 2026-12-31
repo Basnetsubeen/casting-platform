@@ -55,6 +55,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Picture of what a TV shows now | Partly. Android TVs only |
 | Device list with serial numbers | Have |
 | Warranty and end-of-support dates | Have, new. With a reminder 60 days before |
+| Command line in the browser: status, processes, logs, tests, settings, restarts | [Have](CONSOLE.md#command-line), new. Administrators also have a full Linux shell |
 | Handover document of how a hotel was built | Have, new. Read from the live system |
 | Speed test from the TV itself | Have, new. From the hotel's server to the TV, started by staff on the TV |
 
@@ -62,7 +63,8 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 
 | Step in a leading firewall | Ours |
 | --- | --- |
-| Interfaces, VLANs, joined ports, DHCP | Have |
+| Interfaces, VLANs, joined ports, DHCP | Have. One form sets the port, VLAN, bridge, gateway address, DHCP, NAT and hotspot of a network |
+| Route table for every network, static routes | Have, with a search for the way to one address |
 | Zones | Have, new. A zone can't mix guest and hotel networks |
 | Address lists | Have |
 | Service groups | Have, new. Eleven ready-made ones, all editable |
@@ -75,13 +77,14 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Unused, hidden and too wide policies | Have, with a fix for each |
 | Port forwarding, ranges, one-to-one, source NAT | Have. Ranges, end times and use counts are new |
 | Undo a change that broke something | Have. It is watched, then undone |
-| IPS, applications, websites, countries, SSL inspection | Have |
+| IPS, applications, websites, countries, SSL inspection | Have. SSL inspection can use [your company's own certificate authority](SECURITY_GATEWAY.md#your-companys-own-certificate-authority) |
 | Site-to-site and staff VPN, SD-WAN, backup internet over USB, spare device | Have |
+| Own software in containers on the device, each on a network the firewall controls | [Have](PROPERTY_NETWORK_AND_CASTING.md#networks-for-containers) |
 | Different protection per policy | Have, new. Look for threats, or don't inspect |
 | Host names in an address list | Have, new. Looked up every minute, for policies to the internet |
 | A VPN as a side of a policy | Have, new. Staff VPN and links to other hotels |
 | OSPF and BGP | Have, new. [For IPv4](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Also over IPsec links. Tried with FRR, not with another maker's router |
-| 802.1X | Have, new. [A name and password, or a certificate, for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x) |
+| 802.1X | Have, new. [A name and password, or a certificate, for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), with one setup file for Apple devices |
 | IPv6 | Have, new. [With the same sign-in, limits and blocks as IPv4](PROPERTY_NETWORK_AND_CASTING.md#ipv6). Tried with a simulated provider |
 | WPA3 with a password for each device | Have, new. [For devices the gateway knows](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room) |
 | Unknown files in a sandbox | Missing |

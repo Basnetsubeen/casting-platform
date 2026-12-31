@@ -134,6 +134,11 @@ describe("classMinor", () => {
 describe("nftRuleset", () => {
   const rules = nftRuleset(net, [A]);
 
+  it("checks guest credentials on the encrypted relay as well as physical WANs", () => {
+    expect(rules).toContain('iifname "port2" oifname "au-relay" ether saddr . ip saddr != @allowed drop');
+    expect(rules).toContain("aurora-relay-guard");
+  });
+
   it("resets only its own table", () => {
     expect(rules.startsWith("table inet hotelgw_portal {}\ndelete table inet hotelgw_portal;")).toBe(true);
     expect(rules).not.toMatch(/table inet hotelgw[ ;{]/);

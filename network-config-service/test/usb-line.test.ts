@@ -92,6 +92,27 @@ it("asks a waiting USB line rarely, because each check costs mobile data, and of
     expect(lines.snapshot().links[1]).toMatchObject({ healthy: false });
   } finally { vi.useRealTimers(); }
 });
+it("replaces the rules of a USB line when lines change, and leaves none behind", async () => {
+  const c = plan(), dead = new Set<string>(), policy = new Map<string, string>();
+  const run = async (_: string, a: string[]) => {
+    if (a.includes("rule") && a.includes("add")) {
+      if (policy.has(a[4])) throw Error("RTNETLINK answers: File exists");
+      policy.set(a[4], a.slice(3).join(" "));
+    }
+    if (a.includes("rule") && a.includes("del")) policy.delete(a[4]);
+    return { stderr: "", stdout: a.includes("rule") ? [...policy.values()].join("\n")
+      : a.includes("addr") ? JSON.stringify(["port1", "port7"].map((ifname, i) => ({ ifname, addr_info: [{ local: `192.168.${i}.20`, scope: "global" }] })))
+      : a.includes("route") && a.includes("-j") ? JSON.stringify([["port1", "12401"], ["port7", "12407"]].map(([dev, table], i) => ({ dst: "default", gateway: `192.168.${i}.1`, dev, table }))) : "" };
+  };
+  const lines = new Uplinks({ run }, async (ports) => ports.map((p) => (dead.has(p.portId) ? null : 10)), 0);
+  const tick = async (n: number) => { for (let i = 0; i < n; i++) await lines.refresh(c); expect(lines.snapshot().error).toBeNull(); return [...policy.keys()].sort(); };
+  const both = ["12300", "12311", "12317", "12321", "12327"];
+  expect(await tick(2)).toEqual(both);
+  dead.add("port1"); expect(await tick(3)).not.toContain("12311");
+  dead.clear(); expect(await tick(5)).toEqual(both);
+  await lines.refresh(fresh());
+  expect([...policy.keys()]).toEqual([]);
+});
 it("leaves the USB line out of the nightly speed test", async () => {
   const tested: (string | null)[] = [], night = new Date(2026, 5, 1, 1, 59).getTime();
   let now = night;

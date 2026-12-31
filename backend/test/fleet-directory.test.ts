@@ -25,10 +25,10 @@ it.skipIf(!url)(
     const headers = bearer(tech.token);
     const get = (suffix: string) => app.inject({ url: root + suffix, headers });
     const sites = [
-      ["APAC", "Accor", "Sofitel"],
-      ["APAC", "Accor", "Mantra"],
-      ["Europe", "Accor", "Sofitel"],
-      ["APAC", "Other", "Sofitel"],
+      ["APAC", "Harbour Group", "Harbour Grand"],
+      ["APAC", "Harbour Group", "Mantra"],
+      ["Europe", "Harbour Group", "Harbour Grand"],
+      ["APAC", "Other", "Harbour Grand"],
     ].map(([region, siteGroup, brand], i) => ({
       id: randomUUID(),
       name: "qa-site-" + i,
@@ -43,7 +43,7 @@ it.skipIf(!url)(
         headers: admin,
         payload: {
           role: "IT_TECHNICIAN",
-          fleetAccess: { mode: "limited", groups, regions, sites: ids, brands: ["Sofitel"] },
+          fleetAccess: { mode: "limited", groups, regions, sites: ids, brands: ["Harbour Grand"] },
         },
       });
       expect(r.statusCode).toBe(200);
@@ -90,10 +90,10 @@ it.skipIf(!url)(
         expect(res.headers["x-fleet-directory"]).toBe("1");
         expect(res.headers["x-fleet-details"]).toBe("1");
       }
-      await assign(["Accor"], [], []);
+      await assign(["Harbour Group"], [], []);
       const ids = async () => (await get("/portfolio/tree")).json().rows.map((r: { id: string }) => r.id);
       expect(await ids()).toEqual([sites[0].id, sites[2].id]);
-      expect((await get("?region=APAC&group=Accor")).json().summary.hotels).toBe(1);
+      expect((await get("?region=APAC&group=Harbour Group")).json().summary.hotels).toBe(1);
       expect((await get("?group=Other")).json().total).toBe(0);
       expect((await get("?q=Mantra")).json().total).toBe(0);
       expect((await get("/" + sites[1].id)).statusCode).toBe(404);
@@ -118,7 +118,7 @@ it.skipIf(!url)(
       expect((await get(inRoom + "10")).json().rows).toEqual([]);
       expect((await app.inject({ url: "/api/audit", headers })).statusCode).toBe(403);
       expect((await app.inject({ url: "/api/users", headers })).statusCode).toBe(403);
-      await assign(["Accor"], ["APAC"], [sites[0].id]);
+      await assign(["Harbour Group"], ["APAC"], [sites[0].id]);
       expect(await ids()).toEqual([sites[0].id]);
       expect((await get("/" + sites[2].id)).statusCode).toBe(404);
       expect((await get("?site=" + sites[2].id)).json().total).toBe(0);
@@ -132,7 +132,7 @@ it.skipIf(!url)(
             url: root + "/" + sites[0].id + "/brand",
             headers: admin,
             method: "POST",
-            payload: { region: "APAC", siteGroup: "Accor", brand: "Mantra" },
+            payload: { region: "APAC", siteGroup: "Harbour Group", brand: "Mantra" },
           })
         ).statusCode,
       ).toBe(200);

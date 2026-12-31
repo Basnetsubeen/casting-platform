@@ -11,6 +11,10 @@ export function registerSecurityRoutes(app: FastifyInstance, target: HostTarget)
   }));
   app.put("/api/security/policy", { preHandler: requirePermission("network.manage") }, (req, reply) =>
     answer(req, reply, () => call("/policy", "PUT", req.body ?? {})));
+  app.get("/api/security/approvals", { preHandler: requirePermission("network.manage") }, (req, reply) =>
+    answer(req, reply, () => call("/approvals?" + new URLSearchParams(req.query as Record<string, string>))));
+  app.delete("/api/security/approvals/:id", { preHandler: requirePermission("network.manage") }, (req, reply) =>
+    answer(req, reply, () => call("/approvals/" + encodeURIComponent((req.params as {id:string}).id) + "/revoke", "POST", { by:req.account!.username })));
   app.get("/api/security/traffic", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/traffic")));
   app.get("/api/security/signatures", { preHandler: requirePermission("network.manage") }, (req, reply) =>
     answer(req, reply, () => call("/signatures?" + new URLSearchParams(req.query as Record<string, string>))));
@@ -27,6 +31,9 @@ export function registerSecurityRoutes(app: FastifyInstance, target: HostTarget)
   // The public half only, for devices to trust. The key never leaves the security service.
   app.get("/api/security/certificate", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/certificate")));
   app.post("/api/security/certificate", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/certificate", "POST")));
+  // A request for the hotel's own certificate server, and what it signed. Neither holds a key.
+  app.post("/api/security/certificate/request", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/certificate/request", "POST")));
+  app.put("/api/security/certificate", { preHandler: requirePermission("network.manage") }, (req, reply) => answer(req, reply, () => call("/certificate", "PUT", req.body ?? {})));
   app.post("/api/security/rules/update", { preHandler: requirePermission("network.manage") }, (req, reply) =>
     answer(req, reply, () => call("/rules/update", "POST")));
   app.post("/api/security/isolate", { preHandler: requirePermission("network.manage") }, (req, reply) =>

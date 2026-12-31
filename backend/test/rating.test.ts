@@ -64,6 +64,10 @@ describe("security rating", () => {
 describe("policy review", () => {
   const list = (rules: object[], hits: Record<number, { packets: number }> | null = null, more = {}) => reviewPolicies({ ports, rules, ...more } as never, hits).map((v) => [v.index, v.kind]);
   const base = { from: "port3", to: "vlan120", protocol: "tcp", port: 554, action: "accept" };
+  it("keeps the fallback outside a policy's hours", () => {
+    expect(list([{ ...base, when: "Office" }, base])).toEqual([]);
+    expect(list([base, { ...base, when: "Office" }])).toEqual([[1, "repeat"]]);
+  });
   it("finds policies an earlier one hides", () => {
     expect(list([{ from: "port3", to: "vlan120", protocol: "any", action: "drop" }, base])).toEqual([[1, "hidden"]]);
     expect(list([{ ...base, port: 500, portEnd: 600 }, base])).toEqual([[1, "repeat"]]);

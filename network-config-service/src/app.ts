@@ -1,12 +1,16 @@
+import { connectionCapacity } from "./capacity.js";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { routingKey } from "./live-routing.js";
+import { simulatePolicy } from "./route-simulation.js";
+import { routingPreview } from "./routing-preview.js";
 import { networkNames } from "./describe.js";
 import { Gateway, inventory, type GatewayOptions } from "./gateway.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { reach, reachSchema, ReachError } from "./reach.js";
-import { capture, captureSchema, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
+import { capture, captureSchema, leases, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
 import { LineLog, type LineOptions } from "./lines.js";
 import { askPair, pairCommand } from "./pair.js";
 import { speedTest } from "./speed.js";
@@ -91,6 +95,15 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       gateway.close();
     });
     const simulation = options.gateway.simulation, config = () => loadPortsConfig(options.paths.portsConfigPath);
+    app.post("/live-routing-key",async(_,reply)=>simulation ? reply.conflict("Routing identities require an appliance.") :
+      serial(async()=>({publicKey:await routingKey()})));
+    app.post("/routing-preview", async (req, reply) => {
+      const {profile,scenario}=(req.body??{}) as {profile?:unknown;scenario?:unknown};
+      const live=await config();
+      const result = scenario===undefined ? routingPreview(live,profile):simulatePolicy(live,profile,scenario);
+      if (result.error) return reply.badRequest(result.error);
+      return result;
+    });
     const lines = new LineLog({
       file: path.join(path.dirname(options.paths.portsConfigPath), "lines.json"),
       counters: async (id) => { const c = (await inventory(false)).find((p) => p.portId === id)?.counters; return c ? [c.rx, c.tx] : null; },
@@ -107,7 +120,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.post("/lines", async (req, reply) => {
       const parsed = z.union([z.strictObject({ test: z.string().max(20) }), z.strictObject({ nightly: z.boolean() })]).safeParse(req.body);
       if (!parsed.success) return reply.badRequest("Choose an internet line.");
-      if (simulation) return reply.conflict("The local simulator has no internet line to test.");
+      if (simulation && "test" in parsed.data) return reply.conflict("The local simulator has no internet line to test.");
       const c = await config();
       if ("nightly" in parsed.data) await lines.nightly(parsed.data.nightly);
       else {
@@ -121,9 +134,20 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     app.get("/guest-check", async () => {
       const report = simulation ? null : await gateway.guestCheck();
       if (!report) return { report };
-      const names = networkNames(await config()), name = (id: string) => names.get(id) ?? id;
-      return { report: { ...report, last: report.last && { ...report.last, networks: report.last.networks.map((n) => ({ ...n, name: name(n.id) })) },
-        servers: report.servers && { ...report.servers, found: report.servers.found.map((f) => ({ ...f, name: name(f.network) })) } } };
+      const plan = await config(), names = networkNames(plan), named = (id: string) => names.get(id) ?? id;
+      const servers = report.servers && { ...report.servers, found: report.servers.found.map((f) => ({ ...f, name: named(f.network) })) };
+      if (!report.last) return { report: { ...report, servers } };
+      const measured = new Map(report.last.networks.map(n => [n.id, n]));
+      // A newly added VLAN must not disappear behind the previous successful round.
+      const expected = plan.ports.flatMap(p => p.tags
+        ? p.tags.filter(t => t.service === "GUEST" && !t.off).map(t => ({ id: "vlan" + t.id, signIn: t.signIn !== false }))
+        : p.role === "HOTSPOT" && !p.off ? [{ id: p.interfaceName, signIn: p.signIn !== false }] : []);
+      const networks = expected.map(({ id, signIn }) => {
+        const n = measured.get(id), name = names.get(id) ?? id;
+        if (n && n.signIn === signIn) return { ...n, name };
+        return { id, name, signIn, state: "skipped", say: "Waiting for a test of this network.", since: null, checks: [], history: [] };
+      });
+      return { report: { ...report, servers, last: { ...report.last, networks } } };
     });
     // It tests on its own. This only says "now".
     app.post("/guest-check", async (req, reply) => {
@@ -181,12 +205,13 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   });
 
   app.get("/tables", () => tables(runner));
+  app.get("/leases", async () => leases(runner, await loadPortsConfig(options.paths.portsConfigPath)));
   // null means "could not be read", never "no traffic".
   app.get("/live", async () => {
     if (options.gateway?.simulation) return { policies: null, forwards: null, seen: null, peers: null, tunnels: null, routing: null };
     const config = await loadPortsConfig(options.paths.portsConfigPath);
     const [counted, connected, links, routes] = await Promise.all([policyHits(runner), peers(runner), tunnels(runner, config), routing(runner, config)]);
-    return { ...counted, peers: connected, tunnels: links, routing: routes };
+    return { ...counted, peers: connected, tunnels: links, routing: routes, capacity: await connectionCapacity() };
   });
   // The private half is returned once for the person's own device and kept nowhere.
   app.post("/vpn-key", async () => ({ ...newKeys(), gatewayKey: await ensureVpnKey(options.gateway?.vpnKeyPath) }));

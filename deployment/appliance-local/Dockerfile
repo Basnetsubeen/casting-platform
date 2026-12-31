@@ -1,6 +1,8 @@
 FROM node:22-bookworm-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends openssl
 WORKDIR /sim
+COPY network-config-service/src/kept.ts network-config-service/src/kept.ts
+COPY shared-local/runner.ts shared-local/runner.ts
 COPY device-manager/ device-manager/
 COPY device-status/ device-status/
 COPY portal-service/ portal-service/

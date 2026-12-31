@@ -1,11 +1,13 @@
 "use client";
 
+import {MediaTrends} from "../console/MediaTrends";
+import type {Audience} from "../../lib/media-trends";
 import { useState } from "react";
 import { usePoll } from "../console/bits";
 import { Panel, Table } from "../gateway/kit";
 
 type Channel = { id: string; number: number; name: string; kind: "TV" | "RADIO"; category: string | null; isActive: boolean; starts: number; minutes: number; last: string | null };
-type View = { from: string; since: string | null; channels: Channel[]; days: { day: string; minutes: number; starts: number }[] };
+type View = { audience?: Audience[]; from: string; since: string | null; channels: Channel[]; days: { day: string; minutes: number; starts: number }[] };
 const RANGE: [number, string][] = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "A year"]];
 const time = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60).toLocaleString()} h`);
 const date = (day: string) => new Date(day + "T12:00").toLocaleDateString([], { day: "numeric", month: "short" });
@@ -25,6 +27,7 @@ export default function Viewing() {
         <td><strong>{c.number} {c.name}</strong>{c.kind === "RADIO" && <small className="cx-hint" style={{ display: "block" }}>Radio</small>}</td><td>{c.category || "—"}</td><td className="cx-num">{time(c.minutes)}</td>
         <td><span className="cx-meter"><span>{total ? Math.round((c.minutes / total) * 100) : 0}%</span><i aria-hidden><b style={{ width: (c.minutes / most) * 100 + "%" }} /></i></span></td><td className="cx-num">{c.starts.toLocaleString()}</td><td>{c.last ? date(c.last) : "Not in this period"}</td></tr>)}</Table>
     </Panel>
-    {!!data.since && !late && idle.length > 0 && <Panel title="Nobody watched these" note="Worth checking before you renew what they cost."><p className="cx-pad">{idle.map((c) => `${c.number} ${c.name}`).join(", ")}</p></Panel>}
+    {data.audience&&<MediaTrends kind="channel" samples={data.audience}/>}
+    {!!data.since && !late && idle.length > 0 && <Panel title="No recorded viewing" note="Worth checking before you renew what they cost."><p className="cx-pad">{idle.map((c) => `${c.number} ${c.name}`).join(", ")}</p></Panel>}
   </>;
 }

@@ -1,0 +1,27 @@
+.desk { border:1px solid #ccdeda; border-radius:18px; overflow:hidden; background:white; color:#123039; margin-bottom:20px; }
+.desk header, .desk article { display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between; }
+.desk header { padding:22px 26px; background:radial-gradient(ellipse at top right,#176762,transparent 65%),#102e3d; color:#fff; }
+.desk header small { letter-spacing:.17em; font-weight:700; color:#89e8d0; }
+.desk h2 { font-size:1.45rem; margin:.25em 0 0; color:inherit; }
+.desk header strong { border:1px solid #a6e1d1; padding:7px 12px; border-radius:20px; font-size:.85rem; }
+.body { padding:20px 26px; }
+.body p { margin:0 0 16px; line-height:1.55; }
+.body summary { cursor:pointer; font-weight:600; color:#07695e; padding:10px; border:1px solid #bdd8d5; border-radius:9px; }
+.body details p { margin:14px 0 0; overflow-wrap:anywhere; }
+.body form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr)); align-items:end; gap:16px; }
+.body label { display:grid; gap:6px; font-weight:600; font-size:.9rem; }
+.body form :is(select,input,button) { width:100%; min-width:0; height:44px; border-radius:10px; }
+.body article, .body [role=status]:not(:empty) { border-top:1px solid #d8e3e4; padding-top:16px; margin-top:16px; overflow-wrap:anywhere; }
+.body article small { display:block; color:#526974; }
+.body article strong { color:#086459; }
+
+.hotel { margin:14px 0; }
+.body .editor { grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); margin-top:18px; align-items:start; }
+.editor fieldset, .preview { display:grid; gap:14px; min-width:0; border:1px solid #d3e4e4; padding:20px; border-radius:14px; }
+.editor legend { padding:0 8px; font-weight:650; }
+.body .editor input[type=checkbox] { width:19px; height:19px; accent-color:#00695e; }
+.body .editor label:has(input[type=checkbox]) { grid-template-columns:auto 1fr; align-items:center; }
+.preview { overflow-wrap:anywhere; background:#10323c; color:white; }
+.preview b { color:#ade8d8; }
+.preview h3 { margin:0; font:normal 24px Georgia,serif; color:inherit; }
+.body .editor > div:last-child { grid-column:1/-1; }

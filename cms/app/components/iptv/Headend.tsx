@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useNetworkPorts } from "../../hooks/useNetworkPorts";
 import { api } from "../../lib/api";
@@ -8,6 +9,8 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
 import { Num, Open, Panel, Pick, Table, Text, Tick } from "../gateway/kit";
 import LineChart from "../LineChart";
+import { Flow3d, toneOf, useSolid } from "../scene/View";
+import type { Stop } from "../scene/flow";
 import Drawer from "../Drawer";
 import SaveDrawer from "../wifi/SaveDrawer";
 import { aerial, channelState, CHECKS, download, mbps, newId, place, satellite, signalState, sourceName, SYSTEMS, tunerKey, useHeadend, VIDEO, type Channel, type Found, type Headend, type Point, type Signal, type Source, type System, type Tuner, type Tuning, type Use } from "./headend-data";
@@ -44,6 +47,7 @@ function Setup({ d, manage, onAdd }: { d: Headend; manage: boolean; onAdd: () =>
 /** TV and IPTV → Headend → Signals. */
 export function Signals() {
   const use = useHeadend(), { manage } = use;
+  const router = useRouter(), { solid, lost, button } = useSolid();
   const [open, setOpen] = useState<string | null>(null), [adding, setAdding] = useState<Partial<Signal> | null>(null), [search, setSearch] = useState(false);
   return <Ready use={use}>{(d) => {
     const live = new Map(d.live?.inputs.map((i) => [i.id, i])), on = d.inputs.filter((i) => i.enabled), tuners = d.live?.tuners ?? [];
@@ -57,6 +61,9 @@ export function Signals() {
         <div className="kpi" data-tone={d.live && air.length < d.services.length ? "warn" : undefined}><div className="kpi-label">Channels on air</div><div className="kpi-value">{d.live ? air.length : "—"}<span className="muted" style={{ fontSize: 16 }}> / {d.services.length}</span></div><div className="kpi-note">{d.live && !d.live.sending && d.services.length ? "The port to the TVs is down" : spare ? count(spare, "channel") + " on a backup" : "Sent to the TV network"}</div></div>
         <div className="kpi"><div className="kpi-label">Data to the TVs</div><div className="kpi-value">{d.live ? (air.reduce((n, s) => n + s.bitrate, 0) / 1e6).toFixed(1) : "—"}</div><div className="kpi-note">Mbps, if every channel is watched</div></div>
       </div>}
+      {!!d.inputs.length && button && <Panel title="From the aerial to the TVs" note="Dots are TV data now." action={button}>{solid && <Flow3d centre="Headend" lost={lost} open={(id) => id.startsWith("out:") ? router.push("/iptv/headend-channels") : setOpen(id)} stops={[
+        ...d.inputs.map((i): Stop => { const l = live.get(i.id), [text, as] = signalState(l?.state); return { id: i.id, side: "in", name: i.name, note: [text, l?.bitrate ? mbps(l.bitrate) : ""].filter(Boolean).join(", "), tone: toneOf(as), flow: l ? l.bitrate / 1e6 : null, dim: !i.enabled }; }),
+        ...d.services.map((c): Stop => { const l = d.live?.services.find((x) => x.id === c.id), [text, as] = channelState(l?.state); return { id: "out:" + c.id, side: "out", name: c.name, note: text, tone: toneOf(as), flow: l ? l.bitrate / 1e6 : null }; })]} />}</Panel>}
       <Panel title="Signals" note="Everything the hotel receives. Open one to see its checks and history."
         action={manage && <div className="cx-buttons">{tuners.length > 0 && <button type="button" className="btn btn-sm" onClick={() => setSearch(true)}>Search for channels</button>}<button type="button" className="btn btn-primary btn-sm" onClick={() => setAdding({})}>Add signal</button></div>}>
         <Table head={["Signal", "State", "Strength", "Quality", "Data", "Channels", "Checks"]} empty="No signals yet. Search for channels on a tuner, or add a signal you know.">

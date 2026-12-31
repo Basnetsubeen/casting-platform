@@ -1,4 +1,5 @@
-import { factorVersion, protectedAccount, verifyFactor } from "./fleet/authority.js";
+import { manageFleetUser } from "./fleet/privilege.js";
+import { authority, factorVersion, protectedAccount, verifyFactor } from "./fleet/authority.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -63,7 +64,7 @@ let dummyHash: Promise<string> | undefined;
 
 /**
  * `mfaKey` turns on authenticator codes for every sign-in (the hub passes it).
- * `sso` means Microsoft or Google sign-in is configured, so accounts may turn password sign-in off.
+ * `sso` means work directory sign-in is configured, so accounts may turn password sign-in off.
  */
 export function registerUserRoutes(
   app: FastifyInstance,
@@ -118,7 +119,7 @@ export function registerUserRoutes(
       });
       return fail(reply, username, 401, "Invalid credentials");
     }
-    if (!user.passwordLogin) return fail(reply, username, 403, "Sign in with Microsoft or Google.");
+    if (!user.passwordLogin) return fail(reply, username, 403, "Sign in through your work identity provider.");
 
     // The failure count is only cleared after the code, so a known password can't reset code guessing.
     if (mfaKey) return challenge(user, req);
@@ -158,14 +159,14 @@ export function registerUserRoutes(
     return open(user);
   });
 
-  // The next step after a password or Microsoft/Google sign-in: a code, or first-time setup.
+  // The next step after a password or work directory sign-in: a code, or first-time setup.
   // Recovery operators never set one up here: their secret lives on the fleet host.
   function challenge(user: UserRecord, req: FastifyRequest) {
     const secret = user.mfaSecret || protectedAccount(user.id) ? undefined : newSecret();
     // A passkey only works on the address it was made on.
     const passkey = randomBytes(32).toString("base64url"), ids = secret ? [] : user.passkeys.filter((k) => k.origin === req.headers.origin).map((k) => k.id);
     const ticket = app.jwt.sign(
-      { sub: user.id, purpose: "mfa", ...(secret ? { setup: secret.toString("base64url") } : {}), ...(ids.length && { passkey }) } satisfies MfaTicket,
+      { sub: user.id, purpose: "mfa", version: credentialVersion(user), ...(secret ? { setup: secret.toString("base64url") } : {}), ...(ids.length && { passkey }) } satisfies MfaTicket,
       { expiresIn: "5m" },
     );
     return secret
@@ -190,13 +191,13 @@ export function registerUserRoutes(
     }
   };
 
-  // Microsoft and Google sign-in end with a bare ticket; this turns it into the code or setup step.
+  // Work directory sign-in ends with a bare ticket; this turns it into the code or setup step.
   if (mfaKey) app.post("/api/auth/mfa/challenge", async (req, reply) => {
     const parsed = ticketBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const ticket = readTicket(parsed.data.ticket);
     const user = ticket && (await users().findById(ticket.sub));
-    if (!user || !user.active) return reply.unauthorized("Sign in again.");
+    if (!user || !user.active || !ticket || ticket.version !== credentialVersion(user)) return reply.unauthorized("Sign in again.");
     return challenge(user, req);
   });
 
@@ -207,14 +208,14 @@ export function registerUserRoutes(
     const ticket = readTicket(parsed.data.ticket);
     if (!ticket) return reply.unauthorized("Sign in again.");
     const user = await users().findById(ticket.sub);
-    if (!user || !user.active) return reply.unauthorized("Sign in again.");
+    if (!user || !user.active || ticket.version !== credentialVersion(user)) return reply.unauthorized("Sign in again.");
     const route = "/api/auth/mfa";
     if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
       const minutes = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
       return fail(reply, user.username, 423, `Too many failed sign-ins. Try again in ${minutes} minutes.`, route);
     }
 
-    // shortcut: two requests with the same code in the same instant can both pass; needs a conditional update to close.
+    // The production Fleet session store consumes the factor in the issuance transaction.
     const code = "code" in parsed.data ? parsed.data.code : "";
     let patch: UserPatch | null = null;
     let recoveryCodes: string[] | undefined;
@@ -247,6 +248,12 @@ export function registerUserRoutes(
       return fail(reply, user.username, 401, "passkey" in parsed.data ? "That passkey didn't work." : user.passkeyOnly ? "This account signs in with a passkey. A recovery code works too." : "That code didn't work.", route);
     }
 
+    if(app.staffSessions){
+      const issued=await app.staffSessions.issue(req,reply,user,patch);
+      if(!issued)return fail(reply,user.username,401,"Sign in again.",route);
+      await audit(user.username,200,route);
+      return {...issued,...(recoveryCodes?{recoveryCodes}:{})};
+    }
     const updated = await users().update(user.id, { ...patch, failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() }, patch.passkeys && user.passkeys).catch(unlessChanged);
     if (!updated) return fail(reply, user.username, 401, "That passkey didn't work.", route);
     await audit(user.username, 200, route);
@@ -332,6 +339,8 @@ export function registerUserRoutes(
 
   const manage = { preHandler: requirePermission("users.manage") };
 
+  if (fleet) app.get("/api/users/approval", manage, async req => ({ mode: authority(req.account!) }));
+
   app.get("/api/users", manage, async () =>
     (await users().list()).sort((a, b) => a.username.localeCompare(b.username)).map(toPublicUser),
   );
@@ -343,21 +352,23 @@ export function registerUserRoutes(
     const signInProblem = signInRules(mail ?? null, passwordLogin);
     if (signInProblem) return reply.badRequest(signInProblem);
     // An account without password sign-in still gets an unusable random hash.
-    const password = passwordLogin ? parsed.data.password ?? "" : randomBytes(24).toString("base64url");
+    const reviewOnly = fleet && parsed.data.role === "ADMINISTRATOR" && authority(req.account!) === "review";
+    const password = passwordLogin && !reviewOnly ? parsed.data.password ?? "" : randomBytes(24).toString("base64url");
     const problem = passwordProblem(password);
     if (problem) return reply.badRequest(problem);
     const scope = assignment(fleet, parsed.data.role, parsed.data.fleetAccess, parsed.data.siteAccess);
     if (!scope) return reply.badRequest("Choose a valid role and hotel access.");
     try {
-      const user = await users().create({
+      const data = {
         ...scope,
         ...(fleet ? { email: mail ?? null, passwordLogin } : {}),
         username: parsed.data.username,
         displayName: parsed.data.displayName,
         role: parsed.data.role,
         passwordHash: await hashPassword(password),
-      });
-      return reply.code(201).send(toPublicUser(user));
+      };
+      if (fleet) return await manageFleetUser(app, req, reply, { operation: "create", data });
+      return reply.code(201).send(toPublicUser(await users().create(data)));
     } catch (error) {
       if (error instanceof DuplicateUsernameError) return reply.conflict(mail ? "That username or email is taken." : "That username is taken.");
       throw error;
@@ -367,7 +378,7 @@ export function registerUserRoutes(
   // Email and password-off accounts are for the hub, and password-off needs somewhere else to sign in.
   function signInRules(mail: string | null, passwordLogin: boolean) {
     if (!fleet && (mail || !passwordLogin)) return "Email sign-in is only available on the fleet hub.";
-    if (!passwordLogin && !sso) return "Configure Microsoft or Google sign-in before turning passwords off.";
+    if (!passwordLogin && !sso) return "Configure work single sign-on before turning passwords off.";
     if (!passwordLogin && !mail) return "Add an email before turning password sign-in off.";
     return null;
   }
@@ -398,7 +409,7 @@ export function registerUserRoutes(
       );
       if (signInProblem) return reply.badRequest(signInProblem);
     }
-    // A new email is a new invitation: the old Microsoft or Google link no longer applies.
+    // A new email is a new invitation: the old work directory link no longer applies.
     const relink = changes.email !== undefined && changes.email !== target.email ? { ssoProvider: null, ssoSubject: null } : {};
     const losesAdmin =
       target.role === "ADMINISTRATOR" &&
@@ -409,7 +420,9 @@ export function registerUserRoutes(
       if (otherAdmins.length === 0) return reply.conflict("At least one active Administrator is required.");
     }
     try {
-      return toPublicUser(await users().update(target.id, { ...changes, ...scope, ...relink }));
+      const data = { ...changes, ...scope, ...relink };
+      if (fleet) return await manageFleetUser(app, req, reply, { operation: "edit", target, data });
+      return toPublicUser(await users().update(target.id, data));
     } catch (error) {
       if (error instanceof DuplicateUsernameError) return reply.conflict("That email is already used by another account.");
       throw error;
@@ -419,21 +432,21 @@ export function registerUserRoutes(
   app.post("/api/users/:id/password", manage, async (req, reply) => {
     const parsed = resetBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
-    const problem = passwordProblem(parsed.data.password);
-    if (problem) return reply.badRequest(problem);
     const target = await findTarget((req.params as { id: string }).id, reply);
     if (!target) return;
-    await users().update(target.id, {
-      passwordHash: await hashPassword(parsed.data.password),
-      failedLogins: 0,
-      lockedUntil: null,
-    });
+    const reviewOnly = fleet && target.role === "ADMINISTRATOR" && authority(req.account!) === "review";
+    const problem = passwordProblem(parsed.data.password);
+    if (!reviewOnly && problem) return reply.badRequest(problem);
+    const data = { ...(reviewOnly ? {} : { passwordHash: await hashPassword(parsed.data.password) }), failedLogins: 0, lockedUntil: null };
+    if (fleet) return await manageFleetUser(app, req, reply, { operation: "password", target, data });
+    await users().update(target.id, data);
     return reply.code(204).send();
   });
 
   app.post("/api/users/:id/unlock", manage, async (req, reply) => {
     const target = await findTarget((req.params as { id: string }).id, reply);
     if (!target) return;
+    if (fleet) return await manageFleetUser(app, req, reply, { operation: "unlock", target, data: { failedLogins: 0, lockedUntil: null } });
     await users().update(target.id, { failedLogins: 0, lockedUntil: null });
     return reply.code(204).send();
   });
@@ -443,7 +456,9 @@ export function registerUserRoutes(
     const target = await findTarget((req.params as { id: string }).id, reply);
     if (!target) return;
     if (target.id === req.account!.id) return reply.forbidden("Ask another administrator to reset your authenticator.");
-    await users().update(target.id, { mfaSecret: null, mfaLastStep: null, mfaRecovery: [], passkeys: [], passkeyOnly: false });
+    const data = { mfaSecret: null, mfaLastStep: null, mfaRecovery: [], passkeys: [], passkeyOnly: false };
+    if (fleet) return await manageFleetUser(app, req, reply, { operation: "authenticator", target, data });
+    await users().update(target.id, data);
     return reply.code(204).send();
   });
 

@@ -1,5 +1,5 @@
 /** Counts failed attempts per source (an IP) and blocks it after `max` in `windowMs`. */
-// shortcut: in-memory, resets on restart; fine for one server.
+// In-memory per server. Entries stay in order of their last failure.
 export class AttemptLimiter {
   private readonly failures = new Map<string, number[]>();
   constructor(private readonly max: number, private readonly windowMs: number) {}
@@ -14,6 +14,12 @@ export class AttemptLimiter {
     return this.recent(key, now).length >= this.max;
   }
   fail(key: string, now = Date.now()) {
-    this.failures.set(key, [...this.recent(key, now), now]);
+    const entries = [...this.recent(key, now), now].slice(-this.max);
+    this.failures.delete(key);
+    for (const [source, times] of this.failures) {
+      if (now - times[times.length - 1] < this.windowMs) break;
+      this.failures.delete(source);
+    }
+    this.failures.set(key, entries);
   }
 }

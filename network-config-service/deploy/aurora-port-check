@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Check for local patch cables without changing links or reading guest payloads."""
+import argparse
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import selectors
+import socket
+import time
+
+TYPE = 0x88B5
+DEST = bytes.fromhex("0180c200000e")
+PORTS = ["port" + str(i) for i in range(1, 7)]
+
+
+def identity(name):
+    device = Path("/sys/class/net") / name
+    if not device.exists() or (device / "master").exists() or (device / "bridge").exists():
+        return None
+    if (device / "operstate").read_text().strip() != "up":
+        return None
+    return [int((device / field).read_text()) for field in ("ifindex", "carrier_down_count")]
+
+
+def scan(names):
+    with ExitStack() as stack:
+        poll = stack.enter_context(selectors.DefaultSelector())
+        links = {}
+        sockets = {}
+        for name in names:
+            link = identity(name)
+            if link is None:
+                continue
+            links[name] = link
+            sock = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(TYPE)))
+            sock.bind((name, TYPE))
+            sock.setblocking(False)
+            sockets[name] = sock
+            poll.register(sock, selectors.EVENT_READ, name)
+
+        evidence = []
+        for _ in range(2):
+            frames = {}
+            for name, sock in sockets.items():
+                frame = DEST + sock.getsockname()[4] + TYPE.to_bytes(2, "big") + os.urandom(46)
+                frames[frame] = name
+                if sock.send(frame) != len(frame):
+                    raise OSError("Incomplete probe")
+            seen = set()
+            deadline = time.monotonic() + 0.20
+            while sockets and time.monotonic() < deadline:
+                for key, _ in poll.select(max(0, deadline - time.monotonic())):
+                    data, addr = key.fileobj.recvfrom(128)
+                    other = frames.get(data[:60])
+                    if addr[2] != socket.PACKET_OUTGOING and other:
+                        seen.add((key.data, other))
+            evidence.append(seen)
+        for name, link in links.items():
+            if identity(name) != link:
+                raise OSError("Link changed during probe")
+        both = evidence[0] & evidence[1]
+        return dict(links=links, pairs=sorted((a, b) for a, b in both if a < b and (b, a) in both),
+                    seen=sorted({p for edge in evidence[0] | evidence[1] for p in edge}))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scan", action="store_true")
+    parser.add_argument("ports", nargs="+", choices=PORTS)
+    args = parser.parse_args()
+    if len(set(args.ports)) != len(args.ports) or (not args.scan and len(args.ports) != 2):
+        parser.error("Specify distinct physical interfaces")
+    try:
+        result = scan(args.ports)
+        if args.scan:
+            # Debian's minimal Python omits json. Only allowlisted port names and integers.
+            for name, link in result["links"].items():
+                print("link", name, *link)
+            for pair in result["pairs"]:
+                print("pair", *pair)
+            print("seen", *result["seen"])
+        elif len(result["links"]) != 2:
+            parser.error("Select two standalone ports with link up")
+        elif result["pairs"]:
+            print("Unexpected two-way link between " + " and ".join(args.ports) + ". Check cabling. No ports disabled.")
+            raise SystemExit(1)
+        else:
+            print("No reciprocal probe seen. External loops and filtered probes cannot be ruled out.")
+    except OSError as error:
+        parser.error(str(error))

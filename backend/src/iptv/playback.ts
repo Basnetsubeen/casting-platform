@@ -9,26 +9,30 @@ import type { ChannelViewing } from "./viewing.js";
 const target = z.object({ traceId: z.string().uuid().optional(), channelId: z.string().regex(/^[\w-]{1,64}$/), source: z.enum(["primary", "backup"]) });
 const reason = z.enum(["tune_failed", "no_signal"]);
 const schema = z.discriminatedUnion("event", [
-  target.extend({ event: z.literal("started") }).strict(),
+  target.omit({traceId:true}).extend({event:z.literal("recovered"), evidence:z.enum(["frame","audio","clock"]), elapsedMs:z.number().int().min(0).max(1_200_000)}).strict(),
+  target.extend({ event: z.literal("started"), retried:z.literal(true).optional() }).strict(),
+  target.extend({ event: z.literal("cancelled"), traceId:z.string().uuid() }).strict(),
   target.extend({ event: z.literal("source_error"), reason }).strict(),
   target.extend({ event: z.literal("fallback"), reason }).strict(),
   target.extend({ event: z.literal("unavailable"), reason }).strict(),
   target.extend({ event: z.literal("watching") }).strict(),
 ]);
-type Report = Exclude<z.infer<typeof schema>, { event: "watching" }>;
+type Report = Exclude<z.infer<typeof schema>, { event: "watching" | "cancelled" }>;
 type Sample = { at: number; report: Report };
 type Summary = {
   starts: number;
   backupStarts: number;
   fallbackSwitches: number;
   unavailable: number;
+  recoveries: number;
+  lastRecovery: { evidence:"frame"|"audio"|"clock"; elapsedMs:number; at:string } | null;
   lastSourceError: { source: Report["source"]; reason: z.infer<typeof reason>; at: string } | null;
 };
 const playerBin = () => ({ started:0, unavailable:0, fallback:0, at:0 });
 export const playerWindow = () => ({ current:playerBin(), previous:playerBin() });
 const windowMs = 60 * 60_000;
 const capacity = 12_000;
-const empty = (): Summary => ({ starts: 0, backupStarts: 0, fallbackSwitches: 0, unavailable: 0, lastSourceError: null });
+const empty = (): Summary => ({ starts: 0, backupStarts: 0, fallbackSwitches: 0, unavailable: 0, recoveries: 0, lastRecovery: null, lastSourceError: null });
 
 /** Reports live in memory only (1 h ring buffer); a restart forgets them. */
 export class IptvPlaybackDiagnostics {
@@ -47,7 +51,7 @@ export class IptvPlaybackDiagnostics {
     for (const sample of this.samples) {
       if (!sample || sample.at > now || sample.at <= now - 30*60_000) continue;
       const { channelId, event } = sample.report;
-      if (!allowed.has(channelId) || event === "source_error") continue;
+      if (!allowed.has(channelId) || event === "source_error" || event === "recovered") continue;
       const row = rows.get(channelId) ?? playerWindow();
       const bin = sample.at > now - 15*60_000 ? row.current : row.previous;
       bin[event]++;
@@ -64,7 +68,11 @@ export class IptvPlaybackDiagnostics {
       if (!sample || sample.at <= cutoff || !allowed.has(sample.report.channelId)) continue;
       const { at, report } = sample;
       const row = rows.get(report.channelId) ?? { summary: empty(), lastErrorAt: -1 };
-      if (report.event === "started") {
+      if (report.event === "recovered") {
+        row.summary.recoveries++;
+        if (!row.summary.lastRecovery || at >= Date.parse(row.summary.lastRecovery.at))
+          row.summary.lastRecovery = { evidence: report.evidence, elapsedMs: report.elapsedMs, at: new Date(at).toISOString() };
+      } else if (report.event === "started") {
         row.summary.starts++;
         if (report.source === "backup") row.summary.backupStarts++;
       } else if (report.event === "fallback") {
@@ -106,10 +114,19 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
     sources.set(req.ip, used + 1);
     const channel = await channels.findUnique({
       where: { id: parsed.data.channelId },
-      select: { isActive: true, backupSource: true },
+      select: { isActive: true, backupSource: true, kind: true },
     });
     if (!channel?.isActive || (parsed.data.source === "backup" && !channel.backupSource)) {
       return reply.notFound("Channel is unavailable");
+    }
+    if (parsed.data.event === "recovered") {
+      if ((channel.kind === "TV") !== (parsed.data.evidence === "frame")) return reply.badRequest("Evidence does not match channel kind");
+      diagnostics.record(parsed.data);
+      return reply.code(204).send();
+    }
+    if (parsed.data.event==="cancelled") {
+      app.experience?.cancel("iptv",JSON.stringify([parsed.data.channelId,req.ip,parsed.data.traceId]));
+      return reply.code(204).send();
     }
     if (parsed.data.event === "watching") {
       viewing?.watching(parsed.data.channelId, req.ip);
@@ -118,7 +135,9 @@ export function registerIptvPlayback(app: FastifyInstance, db: PrismaClient, hea
     if (parsed.data.event === "started") viewing?.started(parsed.data.channelId);
     const {traceId,...report}=parsed.data;
     if (traceId && (report.event==="started" || report.event==="unavailable")) {
-      app.experience?.finish("iptv",JSON.stringify([report.channelId,req.ip,traceId]),report.event==="started");
+      const key=JSON.stringify([report.channelId,req.ip,traceId]);
+      if(report.event==="started" && report.retried) app.experience?.markRetried("iptv",key);
+      app.experience?.finish("iptv",key,report.event==="started");
     }
     diagnostics.record(report);
     return reply.code(204).send();

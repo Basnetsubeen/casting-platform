@@ -1,3 +1,6 @@
+import { registerTvRoom } from "../src/guest-services/room-state.js";
+import { hashToken } from "../src/guest-services/token.js";
+import { Readable } from "node:stream";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerIptvGuide } from "../src/iptv/guide.js";
@@ -23,8 +26,9 @@ beforeAll(async () => {
   await db.room.createMany({ data: [{ roomNumber: T + "1", tvClassId: suite, chromecastIp: "10.0.0.1", pairingCode: "p1", pairingCodeUntil: new Date() }, { roomNumber: T + "2", tvClassId: basic, chromecastIp: "10.0.0.2", pairingCode: "p2", pairingCodeUntil: new Date() }] });
   await db.iptvChannel.createMany({ data: [["News", null], ["Film", "Films"], ["Late", "Adult"]].map(([name, category], i) => ({ number: 9001 + i, name: `${T} ${name}`, kind: "TV" as const, source: `udp://239.8.8.${i + 1}:1234`, category, guideId: "g" + i, isActive: true })) });
   const built = await buildTestApp((a) => {
+    registerTvRoom(a, db);
     registerChannelPackages(a, db); registerIptvRoutes(a, db, health); registerIptvGuide(a, db);
-    registerIptvHls(a, db, health, { start: async () => "started", stop: async () => {} } as unknown as HlsClient);
+    registerIptvHls(a, db, health, { start: async () => "started", stop: async () => {}, fetchFile: async () => ({ status: 200, headers: {}, body: Readable.from(["segment"]) }) } as unknown as HlsClient);
   });
   app = built.app; headers = bearer((await built.tokenFor("CONTENT_EDITOR")).token);
 });
@@ -65,4 +69,43 @@ it.skipIf(!url)("keeps a locked channel's address, programmes and stream until t
   // A new PIN ends what the old one opened.
   await save({ hidden: {}, locked: ["Adult"], pin: "13579" });
   expect((await watch(token)).statusCode).toBe(403);
+});
+
+it.skipIf(!url)("clears enrolled playback, PIN and cast access between consecutive stays", async () => {
+  await save({ hidden: {}, locked: ["Adult"], pin: "13579" });
+  const late = (await lineup("1")).find(c => c.name.endsWith("Late"))!;
+  const where = { roomNumber: T + "1" }, device = "b".repeat(64);
+  const first = await db.room.update({ where, data: { reservationId:"first", guestDisplayName:"Guest one",
+    tvs:{create:{label:"Room TV",tokenHash:hashToken(device)}} } });
+  const expires = new Date(Date.now() + 60000);
+  await db.room.update({where, data:{pairingCodeUntil:expires, castSessions:{create:{
+    guestDeviceId:T,guestSessionId:T,stayId:first.stayId,expiresAt:expires
+  }}}});
+  const post = (stay: string, grant?: string) => app.inject({ method:"POST", remoteAddress:TV,
+    url: grant ? "/api/iptv/watch" : "/api/iptv/unlock",
+    headers: {"x-room-tv":device,"x-room-stay":stay,...(grant && {"x-live-unlock":grant})},
+    payload:{channelId:late.id,...(!grant && {pin:"13579"})} });
+  const grant = (await post(first.stayId)).json().token;
+  expect(grant).toBeTruthy();
+  const segment = (await post(first.stayId,grant)).json().url.replace("index.m3u8","seg1.ts");
+  const read = () => app.inject({remoteAddress:TV,url:segment});
+  expect((await read()).statusCode).toBe(200);
+  const vacant = await db.room.update({where,data:{reservationId:null,guestDisplayName:null}});
+  expect(vacant.pairingCodeUntil.getTime()).toBe(0);
+  expect(await db.castSession.count({where:{roomId:first.id,status:"ACTIVE"}})).toBe(0);
+  expect((await read()).statusCode).toBe(403);
+  const second = await db.room.update({where,data:{reservationId:"second",guestDisplayName:"Guest two"}});
+  expect((await post(first.stayId,grant)).statusCode).toBe(403);
+  expect((await post(second.stayId,grant)).statusCode).toBe(403);
+  // A new PIN cannot replace the physical TV's checkout receipt.
+  expect((await post(second.stayId)).statusCode).toBe(403);
+  const { resetId } = await db.roomTv.findFirstOrThrow({where:{roomId:first.id}});
+  expect(resetId).toBeTruthy();
+  const receipt = await app.inject({method:"POST",url:"/api/tv/room/reset",remoteAddress:TV,
+    headers:{"x-room-tv":device},payload:{resetId}});
+  expect(receipt.statusCode).toBe(200);
+  const fresh = (await post(second.stayId)).json().token;
+  expect(fresh).toBeTruthy();
+  expect((await post(second.stayId,fresh)).statusCode).toBe(200);
+  expect((await read()).statusCode).toBe(403);
 });

@@ -29,6 +29,25 @@ function sample(payload: unknown, name = gateway) {
   body = payload;
   return collect(db, noHealth, [{name, url, path:"/"}], now, 600);
 }
+it("flags overdue TV and Cast cleanup, clears on confirmation and exports no receipt to fleet", async () => {
+  const row = {lastSeen:new Date(now), resetId:"private-value" as string | null, resetRequestedAt:new Date(now - 120001)};
+  let occupied = 0;
+  const local = {...db, roomTv:{findMany:async()=>[row],count:async()=>occupied}} as unknown as PrismaClient;
+  const check = () => collect(local, noHealth, [], now, 600);
+  const pending = await check();
+  expect(pending.conditions.some(c => c.key === "turnover:tv")).toBe(true);
+  const telemetry = new Telemetry();
+  telemetry.record(now,pending);
+  expect(telemetry.signals(now)?.services).toContainEqual({id:"room-tvs",state:"warning"});
+  expect(JSON.stringify(pending)).not.toContain(row.resetId);
+  expect(pending.conditions.find(c => c.key === "turnover:tv")?.severity).toBe("warning");
+  occupied = 1;
+  expect((await check()).conditions.find(c => c.key === "turnover:tv")?.severity).toBe("critical");
+  row.resetId = null;
+  expect((await check()).conditions.some(c => c.key === "turnover:tv")).toBe(false);
+  const failed = await sample({ok:true,overdueStops:1},"device-manager");
+  expect(failed.services).toContainEqual(expect.objectContaining({id:"device-manager",state:"warning"}));
+});
 function wan(a = true, b = true, checked = now) {
   const ids = ["private-a", "private-b"];
   return {

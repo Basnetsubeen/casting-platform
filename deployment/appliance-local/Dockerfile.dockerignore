@@ -13,3 +13,5 @@
 !security-service/src/**
 **/* 2.ts
 !deployment/appliance-local/*.mjs
+!network-config-service/src/kept.ts
+!shared-local/runner.ts

@@ -1,12 +1,13 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
+import { logQuery, type Inside } from "./inside.js";
 import { Refused, type Monitor } from "./monitor.js";
 
 export const locateBody = z.strictObject({ minutes: z.number().int().min(0).max(30), portId: z.string().regex(/^port[1-6]$/).optional() });
 const pin = z.string().regex(/^\d{6,12}$/, "Use 6 to 12 digits.");
 
 /** Control API on the root-only Unix socket. Its clients are the backend and the console port menu. */
-export function buildApp(monitor: Monitor, update?: (method: "GET" | "POST", path: string, body?: unknown) => Promise<{ status: number; body: unknown }>): FastifyInstance {
+export function buildApp(monitor: Monitor, update?: (method: "GET" | "POST", path: string, body?: unknown) => Promise<{ status: number; body: unknown }>, inside?: Inside): FastifyInstance {
   const app = Fastify({ logger: false });
   app.setErrorHandler((error, _req, reply) => {
     if (error instanceof Refused) return reply.code(409).send({ message: error.message });
@@ -25,7 +26,16 @@ export function buildApp(monitor: Monitor, update?: (method: "GET" | "POST", pat
     await monitor.settleNetwork(b.pin, b.id, b.keep);
     return { ok: true };
   });
-  app.post("/restart", async () => { await monitor.restart(); return { ok: true }; });
+  app.post("/restart", async (req) => {
+    await monitor.restart(z.strictObject({ from: z.literal("staff console").optional() }).parse(req.body ?? {}).from);
+    return { ok: true };
+  });
+  if (inside) {
+    app.get("/services", async () => inside.services());
+    app.get("/processes", async () => inside.processes());
+    app.get("/logs", async (req) => ({ lines: await inside.logs(logQuery.parse(req.query)) }));
+    app.post("/services/:id/restart", async (req) => { await inside.restart((req.params as { id: string }).id); return { ok: true }; });
+  }
   // hotel-update runs beside this service, because it needs the system partition and this one doesn't.
   for (const [method, url, path] of [["GET", "/update", "/status"], ["POST", "/update", "/offer"], ["POST", "/update/restart", "/restart"]] as const)
     app.route({ method, url, handler: async (req, reply) => {

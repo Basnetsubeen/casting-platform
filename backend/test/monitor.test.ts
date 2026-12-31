@@ -224,6 +224,17 @@ it("reports traffic inspection without naming devices, and never calls it health
     expect((await sample({ state: "running" })).services[0].state).toBe("up");
     expect((await sample({ infected: 2 })).services[0]).toMatchObject({ state: "warning", detail: expect.stringContaining("2 devices") });
     expect((await sample({ infected: 0, rules: { error: "Update failed" } })).services[0].state).toBe("warning");
+    const rules = {count: 25000, updated: Date.now(), error: null};
+    expect((await sample({policy:{threats:"off"}, standard:{threats:"block"}, rules})).services[0].state).toBe("up");
+    for (const patch of [{count:0},{updated:null},{updated:Date.now()+180000},{updated:Date.now()-49*3600000}]) {
+      expect((await sample({rules:{...rules,...patch}})).services[0].state).toBe("warning");
+    }
+    expect((await sample({rules,traffic:{loaded:16000,failed:1}})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:0,failed:0}})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:100,failed:0},ruleShortfall:200})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:100,failed:0},ruleShortfall:null,reloadUnconfirmed:true})).services[0].state).toBe("warning");
+    expect((await sample({traffic:{loaded:100,failed:0},reloadUnconfirmed:false})).services[0].state).toBe("up");
+    expect((await sample({standard:{threats:"off"}})).services[0].state).toBe("up");
     expect((await sample({ state: "down" })).services[0].state).toBe("down");
   } finally { server.closeAllConnections(); server.close(); }
 });
@@ -253,9 +264,18 @@ it("a failing guest network raises one alert, and a test that couldn’t run rai
     const net = (id: string, state: string, ...bad: string[]) => ({ id, name: "Private name", signIn: true, state, say: "Private words", checks: [{ id: "address", ok: true, say: "" }, ...bad.map(id => ({ id, ok: false, say: "10.1.2.3" }))] });
     const sample = async (networks: unknown[] | null, read = true) => { body = { report: networks && { last: { read, networks } } }; return collect(db, noHealth, [{ name:"guest-check", url, path:"/guest-check" }], Date.now()); };
     const alert = (s: Awaited<ReturnType<typeof sample>>) => s.conditions.find(c => c.key === "service:guest-check");
-    const ok = await sample([net("a", "ok"), net("b", "skipped")]);
-    expect(ok.services[0]).toMatchObject({ name: "Guest networks", state: "up", detail: "A new guest gets in on the 1 network tested, 1 not tested" });
+    const ok = await sample([net("a", "ok")]);
+    expect(ok.services[0].state).toBe("up");
     expect(ok.skipped).not.toContain("service:guest-check");
+    const old = { ...net("b", "ok"), checks: [{ id: "names", ok: null }] };
+    for (const list of [[net("a", "ok"), net("b", "skipped")], [old], [net("a", "skipped")]]) {
+      const partial = await sample(list);
+      expect(partial.services[0].state).toBe("warning");
+      expect(partial.skipped).toContain("service:guest-check");
+      expect(partial.conditions).toContainEqual(expect.objectContaining({ key: "coverage:guest", severity: "warning", page: "guest-test" }));
+      expect(alert(partial)).toBeUndefined();
+    }
+    expect(alert(await sample([old, net("a", "failed", "staff")]))?.severity).toBe("critical");
 
     const bad = await sample([net("a", "failed", "page", "closed"), net("b", "failed", "page"), net("c", "ok")]);
     expect(alert(bad)).toMatchObject({ severity: "critical", title: "Guest networks need attention", page: "guest-test",
@@ -264,7 +284,7 @@ it("a failing guest network raises one alert, and a test that couldn’t run rai
     expect(alert(await sample([net("a", "failed", "space")]))).toMatchObject({ severity: "warning" });
 
     // Nothing learned: an open alert stays open and no new one appears.
-    for (const none of [await sample(null), await sample([net("a", "skipped")]), await sample([], false)]) {
+    for (const none of [await sample(null), await sample([], false)]) {
       expect(none.services[0].state).toBe("unknown");
       expect(none.skipped).toContain("service:guest-check");
     }
@@ -281,4 +301,54 @@ it("a failing guest network raises one alert, and a test that couldn’t run rai
     t.record(now, await sample(null));
     expect(t.signals(now)?.services.some(s => s.id === "guest-check")).toBe(false);
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+it("raises a separate cable incident during a WAN outage and preserves it when the gateway stops answering", async () => {
+  const now = Date.now();
+  let connected = true;
+  const server = createServer((_req, res) => {
+    if (!connected) {
+      res.writeHead(503).end();
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        simulation: false,
+        pending: null,
+        ports: [{ portId: "port1", state: "down" }],
+        config: {
+          ports: [
+            { portId: "port1", role: "WAN" },
+            { portId: "port2", role: "HOTSPOT" },
+          ],
+        },
+        loopGuard: {
+          phase: "live",
+          sampledAt: now,
+          checked: ["port1", "port2"],
+          rows: [{ port: "port2", peer: "port1", status: "isolated" }],
+        },
+      }),
+    );
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const url = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+    const db = {
+      iptvChannel: { findMany: async () => [] },
+      roomTablet: { count: async () => 0 },
+      roomTv: { findMany: async () => [] },
+      alert: { findFirst: async () => null },
+    } as unknown as PrismaClient;
+    const inspect = () => collect(db, noHealth, [{ name: "network-config-service", url, path: "/gateway" }], now);
+    const sample = await inspect();
+    expect(sample.services[0].state).toBe("down");
+    expect(sample.cableImpact?.cast?.key).toBe("cable:pair:port1:port2");
+    expect(sample.conditions.map((c) => c.key)).toContain("cable:pair:port1:port2");
+    connected = false;
+    expect((await inspect()).skipped).toContain("cable:");
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

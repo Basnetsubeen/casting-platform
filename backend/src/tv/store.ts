@@ -5,6 +5,8 @@ import { jsonOrNull } from "../prisma-json.js";
 import type { ClassJson, ThemeJson } from "./schema.js";
 import type { LandingSeed } from "./migrate.js";
 
+type Override = { deviceId: string; tvClassId: string };
+
 export class VersionConflict extends Error {
   constructor() { super("Someone else changed this — reload"); }
 }
@@ -24,7 +26,7 @@ export type PublicEvent = { id: string; title: string; description: string | nul
 export type PublicPage = { id: string; title: string; slug: string; backgroundColor: string | null; textColor: string | null; isActive: boolean; sortOrder: number };
 export type PublicMedia = { id: string; title: string; description: string | null; url: string; type: string; category: string; isActive: boolean; sortOrder: number; posterUrl: string | null };
 export type PublicPlaylist = { id: string; name: string; kind: "VIDEO" | "AUDIO"; items: PublicMedia[] };
-export type PublicAnnouncement = { id: string; title: string; message: string; priority: string; isActive: boolean; startDate: Date | null; endDate: Date | null; backgroundColor: string | null; textColor: string | null; tile?: string | null; imageUrl?: string | null };
+export type PublicAnnouncement = { updatedAt?: Date; id: string; title: string; message: string; priority: string; isActive: boolean; startDate: Date | null; endDate: Date | null; backgroundColor: string | null; textColor: string | null; tile?: string | null; imageUrl?: string | null };
 export type Content = { menus: PublicMenu[]; services: PublicService[]; events: PublicEvent[]; pages: PublicPage[]; gallery: PublicMedia[]; announcements: PublicAnnouncement[]; playlists: PublicPlaylist[]; documents: PublicMedia[] };
 
 export type ContentIds = Record<"menus" | "services" | "events" | "pages" | "gallery" | "playlists" | "documents", Set<string>>;
@@ -44,7 +46,7 @@ export interface TvStore {
   setDefault(id: string): Promise<void>;
   rooms(): Promise<RoomAssign[]>;
   /** Returns rows changed. */
-  setRoomClass(roomNumbers: string[], tvClassId: string | null): Promise<number>;
+  setRoomClass(roomNumbers: string[], tvClassId: string | null, clear?: Override[]): Promise<number>;
   overrides(): Promise<{ deviceId: string; tvClassId: string }[]>;
   /** null deletes. */
   setOverride(deviceId: string, tvClassId: string | null): Promise<void>;
@@ -105,8 +107,12 @@ export class MemoryTvStore implements TvStore {
   }
 
   async rooms() { return this.roomRows.map((r) => ({ ...r })); }
-  async setRoomClass(roomNumbers: string[], tvClassId: string | null) {
+  async setRoomClass(roomNumbers: string[], tvClassId: string | null, clear?: Override[]) {
     const hit = this.roomRows.filter((r) => roomNumbers.includes(r.roomNumber));
+    if (clear) {
+      if (hit.length !== roomNumbers.length || clear.some(o => this.over.get(o.deviceId) !== o.tvClassId)) throw new VersionConflict();
+      for (const o of clear) this.over.delete(o.deviceId);
+    }
     for (const r of hit) r.tvClassId = tvClassId;
     return hit.length;
   }
@@ -186,8 +192,20 @@ export class PrismaTvStore implements TvStore {
   }
 
   async rooms() { return this.db.room.findMany({ select: { roomNumber: true, isActive: true, tvClassId: true }, orderBy: { roomNumber: "asc" } }); }
-  async setRoomClass(roomNumbers: string[], tvClassId: string | null) {
-    return (await this.db.room.updateMany({ where: { roomNumber: { in: roomNumbers } }, data: { tvClassId } })).count;
+  async setRoomClass(roomNumbers: string[], tvClassId: string | null, clear?: Override[]) {
+    const update = { where: { roomNumber: { in: roomNumbers } }, data: { tvClassId } };
+    if (!clear) return (await this.db.room.updateMany(update)).count;
+    return this.db.$transaction(async tx => {
+      const rooms = await tx.room.updateMany(update);
+      if (rooms.count !== roomNumbers.length) throw new VersionConflict();
+      // A room copy and its optional TV resets must commit together, even on power loss.
+      for (let i = 0; i < clear.length; i += 100) {
+        const group = clear.slice(i, i + 100);
+        const removed = await tx.tvOverride.deleteMany({ where: { OR: group } });
+        if (removed.count !== group.length) throw new VersionConflict();
+      }
+      return rooms.count;
+    });
   }
   async overrides() { return this.db.tvOverride.findMany({ select: { deviceId: true, tvClassId: true } }); }
   async setOverride(deviceId: string, tvClassId: string | null) {

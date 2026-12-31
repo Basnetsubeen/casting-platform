@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { localDateTime as when } from "../../lib/local-time";
 import { useCallback, useEffect, useState } from "react";
+import { Cable, Cloud, Download, Network, RadioTower, Router, Server, Wifi } from "lucide-react";
+import { networkReport } from "../../lib/network-report";
 import { api } from "../../lib/api";
 import { KIND, span, tree, worked, type Days, type Item, type Kind, type Node, type Paths, type Port, type View, type Where } from "../../lib/equipment";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -11,9 +14,24 @@ import Drawer from "../Drawer";
 import { mbps } from "../wifi/shared";
 import { Num, Open, Panel, Pick, Table, Text, Tick } from "./kit";
 
+const icons = { switch: Network, ap: Wifi, controller: RadioTower, router: Router, gateway: Server, isp: Cloud, other: Cable };
+function AssetIcon({kind}:{kind:string | null}) {
+  const Icon = icons[kind as Kind] ?? Cable;
+  return <Icon aria-hidden size={19} style={{verticalAlign:"middle", marginRight:8,color:"var(--accent, #167572)"}}/>;
+}
+function inventory(items: Item[], links: View["links"]) {
+  const byId = new Map(items.map(i=>[i.id,i.name]));
+  networkReport("network-as-built",[
+    ["Name","Type","Asset tag","Address","Location","Model","Serial","Software","State","Last seen UTC","Cabling","Notes","Document"],
+    ...items.map(i=>[i.name,KIND[i.kind],i.asBuilt?.tag,i.address,i.place || i.system?.location,i.system?.model,i.system?.serial,
+      i.system?.software,i.status,i.lastSeen ? new Date(i.lastSeen).toISOString() : "",
+      links.filter(l=>l.from===i.id).map(l=>l.port+" → "+(l.to && byId.get(l.to) || l.name)).join(" | "),
+      i.asBuilt?.notes,i.asBuilt?.document])
+  ]);
+}
+
 type Detail = Item & { list: Port[] };
 const STATUS = { online: ["Working", "status-online"], offline: ["Not answering", "status-offline"], unknown: ["Not read yet", ""] } as const;
-const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const share = (n: number | null) => (n === null ? "No checks yet" : n + "%");
 const speed = (p: Port) => (!p.up ? "—" : p.mbps >= 1000 ? p.mbps / 1000 + " Gbps" : p.mbps ? p.mbps + " Mbps" : "Up");
 const kbit = (v: number | null) => (v === null ? "—" : mbps(v * 1000));
@@ -24,6 +42,7 @@ export default function Equipment() {
   const view = usePoll<View>("/api/dm/equipment" + q, 30_000), days = usePoll<Days>("/api/dm/equipment/days?days=30&n=" + turn, 300_000);
   const [open, setOpen] = useState<string | null>(null), [form, setForm] = useState<Item | "new" | null>(null), [busy, setBusy] = useState(""), [note, say] = useState<{ text: string; bad?: boolean }>();
   useEffect(() => { setOpen(new URLSearchParams(window.location.search).get("id")); }, []);
+  const [filter,filterBy] = useState(""), [search,searchFor] = useState("");
   const close = useCallback(() => setOpen(null), []), done = useCallback(() => setForm(null), []);
   if (!view) return <Panel title="Switches and access points"><div className="empty">{view === null ? <p role="alert">The service that reads switches isn’t answering. Update this server, or look at it under System, Services.</p> : "Loading…"}</div></Panel>;
   const { items, suggested } = view, off = items.filter((i) => i.status === "offline"), unread = items.filter((i) => i.status === "unknown"), faults = items.flatMap((i) => i.issues.map((f) => ({ ...f, item: i })));
@@ -34,6 +53,9 @@ export default function Equipment() {
     catch (e) { say({ text: (e as Error).message, bad: true }); }
     again((n) => n + 1); setBusy("");
   };
+  const query = search.trim().toLowerCase();
+  const matches = items.filter(i=>(!filter || i.kind===filter) && (!query ||
+    [i.name,i.address,i.place,i.system?.model,i.system?.serial,i.asBuilt?.tag,i.asBuilt?.notes].some(v=>v?.toLowerCase().includes(query))));
   const chosen = items.find((i) => i.id === open);
   return <>
     {note && <p className={"notice" + (note.bad ? " notice-error" : " notice-ok")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
@@ -48,9 +70,23 @@ export default function Equipment() {
     {suggested.length > 0 && <Panel title="Found on your network" note="Other equipment named these as neighbours. Adding one uses the same sign-in.">
       <Table head={["Name", "Address", "Plugged into", ""]} empty="">{suggested.map((s) => <tr key={s.address} style={{ cursor: "default" }}><td>{s.name}<small className="cx-hint">{KIND[s.kind]}</small></td><td className="mono">{s.address}</td><td>{s.on}, {s.port}</td>
         <td className="cx-num"><button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => void accept(s.address)}>{busy === s.address ? "Reading it…" : "Add"}</button></td></tr>)}</Table></Panel>}
-    <Panel id="list" title="All equipment" action={<button type="button" className="btn btn-primary" onClick={() => setForm("new")}>Add equipment</button>}>
-      <Table head={["Name", "State", "Model", "Sockets in use", "Last 30 days", "Running for"]} empty={<><p>Add your main switch first. The equipment connected to it is then found for you.</p><p className="cx-hint">It needs a read-only SNMP user on the switch.</p></>}>
-        {items.map((i) => <tr key={i.id} onClick={() => setOpen(i.id)}><td><Open onClick={() => setOpen(i.id)}>{i.name}</Open><small className="cx-hint">{[KIND[i.kind], i.place].filter(Boolean).join(", ")}</small></td>
+    <Panel id="list" title="Network assets" action={<button type="button" className="btn btn-primary" onClick={() => setForm("new")}>Add equipment</button>}>
+      <div className="cx-pad">
+        <div className="cx-actions" style={{flexWrap:"wrap",justifyContent:"flex-start",gap:8}}>
+          {["",...Object.keys(KIND)].map(k=><button key={k} type="button" aria-pressed={filter===k}
+            className={"btn btn-sm"+(filter===k?" btn-primary":"")} onClick={()=>filterBy(k)}>
+            {!!k && <AssetIcon kind={k}/>}{k?KIND[k as Kind]:"All"} · {k?items.filter(i=>i.kind===k).length:items.length}
+          </button>)}
+        </div>
+        <div className="form-grid" style={{alignItems:"end",marginTop:12}}>
+          <Text label="Find an asset" value={search} onChange={searchFor} placeholder="Name, serial, tag, location or IP" />
+          <button className="btn" type="button" disabled={!matches.length} onClick={()=>inventory(matches,view.links)}>
+            <Download aria-hidden size={17}/> Export as-built CSV ({matches.length})
+          </button>
+        </div>
+      </div>
+      <Table head={["Name", "State", "Model", "Sockets in use", "Last 30 days", "Running for"]} empty={items.length ? "No assets match these filters." : <><p>Add your main switch first. The equipment connected to it is then found for you.</p><p className="cx-hint">It needs a read-only SNMP user on the switch.</p></>}>
+        {matches.map((i) => <tr key={i.id} onClick={() => setOpen(i.id)}><td><AssetIcon kind={i.kind}/><Open onClick={() => setOpen(i.id)}>{i.name}</Open><small className="cx-hint">{[KIND[i.kind], i.place].filter(Boolean).join(", ")}</small></td>
           <td><span className={"status " + (i.issues.length ? "status-degraded" : STATUS[i.status][1])}>{i.issues.length ? (i.issues.length === 1 ? "1 fault" : i.issues.length + " faults") : STATUS[i.status][0]}</span></td>
           <td>{i.system?.model || "—"}{i.system?.software && <small className="cx-hint">{i.system.software}</small>}</td><td className="cx-num">{i.ports ? `${i.ports.up} of ${i.ports.total}` : "—"}</td>
           <td><Strip days={days?.[i.id]} /></td><td className="cx-num">{i.system ? span(i.system.uptime) : "—"}</td></tr>)}</Table></Panel>
@@ -81,7 +117,7 @@ function Carried() {
 }
 
 function Tree({ nodes, onOpen }: { nodes: Node[]; onOpen: (id: string) => void }) {
-  return <ul className="eq-tree">{nodes.map((n, i) => <li key={(n.id ?? n.name) + i}><div>{n.port && <small>{n.port}{n.back ? " to " + n.back : ""}</small>}{n.id ? <Open onClick={() => onOpen(n.id!)}>{n.name}</Open> : <span>{n.name}</span>}<em>{n.id ? KIND[n.kind as Kind] : "Not added"}</em></div>{n.under.length > 0 && <Tree nodes={n.under} onOpen={onOpen} />}</li>)}</ul>;
+  return <ul className="eq-tree">{nodes.map((n, i) => <li key={(n.id ?? n.name) + i}><div>{n.port && <small>{n.port}{n.back ? " to " + n.back : ""}</small>}<AssetIcon kind={n.kind}/>{n.id ? <Open onClick={() => onOpen(n.id!)}>{n.name}</Open> : <span>{n.name}</span>}<em>{n.id ? KIND[n.kind as Kind] : "Not added"}</em></div>{n.under.length > 0 && <Tree nodes={n.under} onOpen={onOpen} />}</li>)}</ul>;
 }
 
 /** Which socket a device is plugged into, from its hardware address. */
@@ -107,6 +143,10 @@ function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: D
   return <Drawer title={item.name} onClose={onClose}>
     {now.problem && <p className="notice notice-error" role="alert">{now.problem}</p>}{error && <p className="notice notice-error" role="alert">{error}</p>}{done && <p className="notice notice-ok" role="status">{done}</p>}
     {now.issues.map((i) => <p key={i.id} className="notice notice-error">{i.text}</p>)}
+    {now.asBuilt && <section className="cx-pad"><strong>As-built {now.asBuilt.tag}</strong>
+      {now.asBuilt.notes && <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{now.asBuilt.notes}</p>}
+      {now.asBuilt.document?.startsWith("https://") && <a className="btn btn-sm" href={now.asBuilt.document} target="_blank" rel="noopener noreferrer">Open documentation</a>}
+    </section>}
     <dl className="facts">{facts.map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
     {d && d.list.length > 0 && <><h3 className="eq-h">Sockets</h3>
       <div className="eq-face" role="group" aria-label="Sockets">{d.list.map((p) => { const bad = now.issues.some((i) => i.id.endsWith(":" + p.index) && !i.id.startsWith("power")); return <button key={p.index} type="button" aria-pressed={picked === p.index} data-state={bad ? "bad" : p.up ? "up" : p.enabled ? "empty" : "off"} aria-label={`${p.name}, ${bad ? "fault" : p.up ? speed(p) : p.enabled ? "nothing plugged in" : "switched off"}`} onClick={() => pick(picked === p.index ? null : p.index)}>{p.name.replace(/^.*?(\d+(?:\/\d+)*)$/, "$1").split("/").pop()!.slice(0, 5)}</button>; })}</div>
@@ -120,12 +160,12 @@ function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: D
 }
 
 function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; onSaved: (i: Item) => void }) {
-  const { token } = useCmsAuth(), [v, set] = useState({ name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", restarts: item?.restarts ?? false, closes: item?.closes ?? false, networks: item?.networks ?? false, auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
+  const { token } = useCmsAuth(), [v, set] = useState({ tag: item?.asBuilt?.tag ?? "", notes: item?.asBuilt?.notes ?? "", document: item?.asBuilt?.document ?? "", name: item?.name ?? "", kind: item?.kind ?? "switch" as Kind, place: item?.place ?? "", address: item?.address ?? "", port: item?.port ?? 161, version: item?.version ?? "3" as "2c" | "3", user: item?.user ?? "", restarts: item?.restarts ?? false, closes: item?.closes ?? false, networks: item?.networks ?? false, auth: item?.auth ?? "sha256", authKey: "", priv: item?.priv ?? "aes", privKey: "", community: "" });
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), put = (more: Partial<typeof v>) => set({ ...v, ...more }), keep = item && item.version === v.version && item.address === v.address.trim() ? "Leave empty to keep the one in use." : undefined;
   const save = async () => {
     setBusy(true); setError("");
     const { name, kind, place, address, port, version, restarts, closes, networks, user, auth, authKey, priv, privKey, community } = v;
-    const body = { name, kind, place, address, port, version, ...(version === "3" ? { restarts: kind === "switch" && restarts, closes: kind === "switch" && closes, networks: kind === "switch" && networks, user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
+    const body = { name, kind, place, asBuilt: { tag: v.tag, notes: v.notes, document: v.document }, address, port, version, ...(version === "3" ? { restarts: kind === "switch" && restarts, closes: kind === "switch" && closes, networks: kind === "switch" && networks, user, auth, priv, ...(authKey && { authKey }), ...(privKey && { privKey }) } : community ? { community } : {}) };
     try { onSaved(await api<Item>(token!, "/api/dm/equipment" + (item ? "/" + encodeURIComponent(item.id) : ""), { method: item ? "PATCH" : "POST", body })); } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   const secret = (label: string, key: "authKey" | "privKey" | "community", hint?: string) => <label className="field"><span>{label}</span><input className="input" type="password" autoComplete="new-password" value={v[key]} required={!keep} minLength={key === "community" ? 1 : 8} onChange={(e) => put({ [key]: e.target.value })} />{(keep ?? hint) && <small className="cx-hint">{keep ?? hint}</small>}</label>;
@@ -133,6 +173,9 @@ function Form({ item, onClose, onSaved }: { item?: Item; onClose: () => void; on
     <div className="form-grid">
       <Text label="Name" value={v.name} onChange={(name) => put({ name })} required placeholder="Core switch" /><Pick label="Kind" value={v.kind} options={Object.entries(KIND)} onChange={(kind) => put({ kind: kind as Kind })} />
       <Text label="Place" value={v.place} onChange={(place) => put({ place })} placeholder="Floor 3 riser" /><Text label="IP address" mono value={v.address} onChange={(address) => put({ address })} required placeholder="10.10.10.2" />
+      <Text label="Asset tag" value={v.tag} onChange={tag=>put({tag})} placeholder="Rack / inventory number" />
+      <Text label="As-built document" value={v.document} onChange={document=>put({document})} placeholder="https://…" hint="Permanent HTTPS link without tokens or credentials." />
+      <label className="span-2">Installation notes<textarea rows={3} maxLength={2000} style={{display:"block",width:"100%"}} value={v.notes} onChange={e=>put({notes:e.target.value})} placeholder="Rack, patch panel, circuit and support reference. Leave out passwords." /></label>
       <Pick label="SNMP version" value={v.version} options={[["3", "3, encrypted"], ["2c", "2c, not encrypted"]]} onChange={(version) => put({ version: version as "3" })} /><Num label="Port" value={v.port} min={1} max={65535} onChange={(port) => put({ port })} />
       {v.version === "3" ? <><Text label="User name" value={v.user} onChange={(user) => put({ user })} required wide />
         <Pick label="Sign-in type" value={v.auth} options={[["sha256", "SHA-256"], ["sha512", "SHA-512"], ["sha", "SHA-1"]]} onChange={(auth) => put({ auth })} />{secret("Sign-in password", "authKey", "At least 8 characters.")}

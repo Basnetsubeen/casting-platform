@@ -28,7 +28,17 @@ const EXPECTED: Record<string, string> = {
   "POST /api/appliance/locate": "network.manage",
   "POST /api/appliance/test": "network.manage",
   "POST /api/appliance/update": "network.manage",
+  "GET /api/appliance/services": "network.manage",
+  "GET /api/appliance/processes": "network.manage",
+  "GET /api/appliance/logs": "network.manage",
+  "POST /api/appliance/services/:id/restart": "network.manage",
+  "POST /api/appliance/restart": "network.manage",
   "PUT /api/appliance/pin": "network.manage",
+  "POST /api/os-shell": "system.shell",
+  "GET /api/os-shell/:id/output": "system.shell",
+  "POST /api/os-shell/:id/input": "system.shell",
+  "PUT /api/os-shell/:id/size": "system.shell",
+  "DELETE /api/os-shell/:id": "system.shell",
   "PUT /api/security/policy": "network.manage",
   "GET /api/security/incidents": "network.manage",
   "PUT /api/security/incidents/:id": "network.manage",
@@ -40,6 +50,10 @@ const EXPECTED: Record<string, string> = {
   "GET /api/security/signatures": "network.manage",
   "GET /api/security/certificate": "network.manage",
   "POST /api/security/certificate": "network.manage",
+  "POST /api/security/certificate/request": "network.manage",
+  "PUT /api/security/certificate": "network.manage",
+  "GET /api/security/approvals": "network.manage",
+  "DELETE /api/security/approvals/:id": "network.manage",
   "DELETE /api/security/banned/:ip": "network.manage",
   "POST /api/security/isolate": "network.manage",
   "DELETE /api/security/isolate/:mac": "network.manage",
@@ -81,6 +95,9 @@ const EXPECTED: Record<string, string> = {
   "PUT /api/services/:id": "content.manage",
   "DELETE /api/services/:id": "content.manage",
   "POST /api/pages": "content.manage",
+  "GET /api/admin/services": "content.manage",
+  "GET /api/admin/schedules": "content.manage",
+  "GET /api/admin/media": "content.manage",
   "GET /api/admin/pages": "content.manage",
   "GET /api/admin/menus": "content.manage",
   "PUT /api/pages/:id": "content.manage",
@@ -133,7 +150,7 @@ const EXPECTED: Record<string, string> = {
 
 describe("console route permissions", () => {
   it("guards every protected route with the permission the spec assigns", () => {
-    const source = ["index.ts", "campaigns.ts", "rating.ts", "traffic-history.ts", "events.ts", "shield.ts", "security-routes.ts", "appliance-routes.ts", "casting-insights.ts", "tablets.ts", "backup-status.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
+    const source = ["index.ts", "campaigns.ts", "rating.ts", "traffic-history.ts", "events.ts", "shield.ts", "security-routes.ts", "appliance-routes.ts", "os-shell.ts", "casting-insights.ts", "tablets.ts", "backup-status.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
     expect(guardedRoutes(source)).toEqual(EXPECTED);
   });
 

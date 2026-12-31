@@ -5,7 +5,10 @@ import { fetchWithTimeout } from "./fetchWithTimeout";
 export const WATCHING_MS = 5 * 60_000;
 
 export function report(body: {
-  event: "started" | "source_error" | "fallback" | "unavailable" | "watching";
+  retried?: true;
+  evidence?: "frame" | "audio" | "clock";
+  elapsedMs?: number;
+  event: "recovered" | "cancelled" | "started" | "source_error" | "fallback" | "unavailable" | "watching";
   channelId: string;
   traceId?: string;
   source: "primary" | "backup";

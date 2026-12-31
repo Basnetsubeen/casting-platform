@@ -5,9 +5,12 @@ import { z } from "zod";
 import { AttemptLimiter } from "../attempt-limiter.js";
 import { fromGuestWifi } from "../guest-network.js";
 import { languageOf } from "./language.js";
+import { pendingScreen, pendingScreens } from "./turnover.js";
+import { personalizedWelcome } from "../pms/settings.js";
 import { occupied } from "./occupied.js";
 import { billState } from "./bill.js";
 import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack, type Money } from "./orders.js";
+import type { registerExpress } from "./express.js";
 import { roomTvFor } from "./token.js";
 import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
 
@@ -15,6 +18,7 @@ const id = z.string().min(1).max(80);
 const command = z.discriminatedUnion("type", [
   orderCommand,
   cancelOrder,
+  z.object({ type: z.literal("reset-casting"), expiresAt: z.string().datetime() }).strict(),
   z.object({ type: z.literal("request"), optionId: id }).strict(),
   // Control and text-direction characters could disguise a message on the staff's screen.
   z.object({ type: z.literal("write"), text: z.string().max(600).transform((s) => s.replace(/[\p{Cc}\p{Cf}]/gu, "").trim()).pipe(z.string().min(1).max(300)) }).strict(),
@@ -31,8 +35,53 @@ const WRITTEN = "Message from the guest";
 const stayKey = (surveyId: string, stayId: string) => createHash("sha256").update(surveyId + ":" + stayId).digest("hex");
 
 /** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
-export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null) {
+export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null,
+  checkout?: ReturnType<typeof registerExpress>["forTv"]) {
   const commands = new AttemptLimiter(60, 60_000);
+
+  // A URL or a trusted subnet alone cannot identify a room TV.
+  app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const { roomNumber } = req.params as { roomNumber: string };
+    const [room, landing, screen] = await Promise.all([
+      db.room.findUnique({ where: { roomNumber }, select: { id:true, stayId:true, isActive:true } }),
+      db.hotelLandingPage.findFirst({ select: { hotelName: true } }),
+      fromGuestWifi(req.ip) ? null : roomTvFor(db, req),
+    ]);
+    if (!room?.isActive) return reply.notFound("Room not found");
+    const hotelName = landing?.hotelName ?? "Hotel";
+    const generic = {roomNumber, hotelName, guestDisplayName:null, checkedIn:false, personalizedWelcome:null, cmsFallbackGuestName:null};
+    if (!screen || screen.tv.resetId || screen.room.id !== room.id || screen.room.stayId !== room.stayId ||
+        !occupied(screen.room)) return generic;
+    const guestDisplayName = screen.room.guestDisplayName?.trim();
+    if (!guestDisplayName) return generic;
+    const welcome = await personalizedWelcome(app.pmsStore, guestDisplayName, hotelName);
+    // A checkout or a device reassignment can race the settings read.
+    const valid = await db.roomTv.findFirst({
+      where: { id:screen.tv.id, tokenHash:screen.tv.tokenHash, resetId:null,
+        room:{ id:room.id, roomNumber, stayId:room.stayId, isActive:true, guestDisplayName:screen.room.guestDisplayName } },
+      select:{ id:true },
+    });
+    return valid ? { ...generic, guestDisplayName, checkedIn:true, personalizedWelcome:welcome } : generic;
+  });
+
+  // A reset receipt belongs to one enrolled screen and one checkout. Do not
+  // let an old browser tab clear a later turnover, or trust a supplied room.
+  app.post("/api/tv/room/reset", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
+    const body = z.object({ resetId: z.string().uuid() }).strict().safeParse(req.body);
+    if (!body.success) return reply.badRequest("Invalid reset receipt.");
+    const found = await roomTvFor(db, req);
+    if (!found) return reply.unauthorized("Set up this TV.");
+    const { tv } = found;
+    const { count } = await db.roomTv.updateMany({
+      where: { id: tv.id, roomId: tv.roomId, tokenHash: tv.tokenHash, resetId: body.data.resetId, resetConfirmedAt: null },
+      data: { resetConfirmedAt: new Date(), resetId: null },
+    });
+    if (!count) return reply.code(409).send({ message: "Refresh the room state." });
+    return { ok: true };
+  });
 
   app.get("/api/tv/room", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -41,12 +90,13 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     if (!found) return reply.unauthorized("Set up this TV.");
     const { room } = found;
     const now = new Date();
-    const vacant = { room: room.roomNumber, now, occupied: false, stay: null, language: null as string | null, options: [], requests: [], messages: [], orders: [],
+    const vacant = { ...(found.tv.resetId && { resetId: found.tv.resetId }), room: room.roomNumber, now, occupied: false, stay: null, language: null as string | null, options: [], requests: [], messages: [], orders: [],
       currency: null as string | null,
       wifi: null, wakeUp: null, survey: null, bill: "off", checkOut: null, album: null as null | { name: string; pictures: { id: string; url: string; title: string }[] } };
     const staff = await db.housekeeper.count() > 0;
-    if (!occupied(room)) return { ...vacant, staff };
-    const [options, requests, messages, call, survey, orders, cash, ownWifi, bill, group] = await Promise.all([
+    // Reset receipts are per screen. A new arrival must never release a pending screen.
+    if (found.tv.resetId || !occupied(room)) return { ...vacant, staff };
+    const [options, requests, messages, call, survey, orders, cash, ownWifi, bill, group, express] = await Promise.all([
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
       db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },
         orderBy: { createdAt: "desc" }, take: 30, select: { id: true, title: true, note: true, createdAt: true, doneAt: true, source: true } }),
@@ -60,15 +110,23 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
       // Orders, messages and wake-up calls work without the bill.
       billState(app, db, room, now).catch(() => ({ bill: "off" as const, checkOut: null })),
       db.guestGroup.findFirst({ where: { stays: { has: room.stayId }, NOT: { pictures: { isEmpty: true } } }, orderBy: { name: "asc" } }),
+      checkout?.(room.id, room.stayId),
     ]);
     const shown = group ? await db.mediaGallery.findMany({ where: { id: { in: group.pictures }, type: "IMAGE", uploaded: true, isActive: true }, select: { id: true, url: true, title: true } }) : [];
     const album = shown.length ? { name: group!.name, pictures: group!.pictures.flatMap((id) => shown.find((p) => p.id === id) ?? []) } : null;
     const answered = survey && await db.surveyResponse.findUnique({
       where: { surveyId_stayKey: { surveyId: survey.id, stayKey: stayKey(survey.id, room.stayId) } } });
+    // A slow request for Wi-Fi details can outlive the original stay.
+    const current = await db.room.findUniqueOrThrow({ where: { id: room.id }, select: { stayId: true, roomNumber: true, tvs: pendingScreens } });
+    if (current.stayId !== room.stayId || current.roomNumber !== room.roomNumber)
+      return reply.code(409).send({ message: "Refresh the room state." });
+    if (bill && !await db.roomTv.findFirst({ where: { id: found.tv.id, tokenHash: found.tv.tokenHash, resetId: null,
+      room: { id: room.id, stayId: room.stayId, isActive: true } }, select: { id: true } }))
+      return reply.conflict("Refresh the room state.");
     const state = wakeState(call, now);
     const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
     const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
-    return { ...vacant, staff, occupied: true, stay: room.stayId, language: languageOf(room.guestLanguage), options, requests, messages, orders, currency: cash.currency, wifi: ownWifi, ...bill, album,
+    return { ...vacant, staff, occupied: true, stay: room.stayId, canResetCasting: !room.meeting && !current.tvs.length, language: languageOf(room.guestLanguage), options, requests, messages, orders, currency: cash.currency, wifi: ownWifi, ...bill, album, ...(express && { express }),
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
   });
@@ -80,20 +138,40 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     if (!parsed.success) return reply.badRequest("Invalid room action.");
     const found = await roomTvFor(db, req);
     if (!found) return reply.unauthorized("Set up this TV.");
+    if (found.tv.resetId) return reply.conflict("Finish resetting this TV before using guest services.");
     if (commands.blocked(found.tv.id)) return reply.tooManyRequests("Please wait before trying again.");
     commands.fail(found.tv.id);
     const { stay, command } = parsed.data;
     const roomId = found.room.id;
     const cash = command.type === "order" ? await money() : null;
     try {
-      return await db.$transaction(async tx => {
+      let ended: string[] = [];
+      const result = await db.$transaction(async tx => {
       // Serialize with checkout (which rotates stayId) and with other TVs in the room.
       const rows = await tx.$queryRaw<{ id: string; stayId: string }[]>`SELECT r.id, r."stayId" FROM "Room" r WHERE r.id = ${roomId} FOR UPDATE`;
       if (rows[0]?.stayId !== stay) return reply.forbidden("This stay has ended.");
       const room = await tx.room.findUniqueOrThrow({ where: { id: roomId } });
       if (!occupied(room)) return reply.forbidden("Guest services open when you check in.");
+      if (!await tx.roomTv.findFirst({ where: { id: found.tv.id, roomId, tokenHash: found.tv.tokenHash, resetId: null }, select: { id:true } }))
+        return reply.forbidden("Refresh this TV before using guest services.");
       const now = new Date();
       switch (command.type) {
+        case "reset-casting": {
+          // Bind confirmation to the displayed code generation. A delayed
+          // double press must never disconnect a newly paired device.
+          if (room.meeting || await tx.roomTv.count({where:{roomId,...pendingScreen}}))
+            return reply.forbidden("This TV cannot reset casting.");
+          if (+room.pairingCodeUntil <= +now || +room.pairingCodeUntil !== Date.parse(command.expiresAt))
+            return reply.conflict("The code changed. Review the current code before resetting.");
+          // Expire now. The normal code endpoint issues a different value on refresh.
+          await tx.room.update({ where: { id: roomId }, data: { pairingCodeUntil: new Date(0) } });
+          const where = { roomId, status: "ACTIVE" as const };
+          ended = (await tx.castSession.findMany({ where, select: { guestSessionId: true } })).map(s => s.guestSessionId);
+          const cleared = await tx.castSession.updateMany({ where, data: { status: "TERMINATED", endedAt: now } });
+          await tx.auditEvent.create({ data: { username: "room-tv/" + found.tv.id, method: "POST",
+            route: "tv/reset-casting", target: room.roomNumber + " · " + cleared.count + " sessions", status: 200 } });
+          break;
+        }
         case "request": {
           const option = await tx.requestOption.findFirst({ where: { id: command.optionId, isActive: true } });
           if (!option) return reply.badRequest("Request unavailable.");
@@ -160,6 +238,11 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
       }
       return { ok: true };
       });
+      for (const session of ended) {
+        app.experience?.cancel("cast", session);
+        app.experience?.cancel("launch", session);
+      }
+      return result;
     } catch (err) {
       // Another TV in the room answered the survey at the same moment.
       if (command.type === "survey" && (err as { code?: string }).code === "P2002") return reply.conflict("Already answered.");

@@ -1,3 +1,4 @@
+import { ExpressCheckout } from "./ExpressCheckout";
 import { t } from "../i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
@@ -164,6 +165,7 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
     const requests = [...state.requests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     body = (
       <>
+        {state.express && <ExpressCheckout key={state.express.expiresAt} bill={state.express} clockOffsetMs={clockOffsetMs} />}
         {state.bill && state.bill !== "off" && (
           <section className="gs-section" aria-label={t("Your bill")}>
             <h2 className="gs-heading">{t("Your bill")}</h2>

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import {JoinAdmin} from "./SecondAdmin";
+import { useCallback, useEffect, useState } from "react";
 import AuthGate from "../components/AuthGate";
 import AccountMenu from "../components/AccountMenu";
 import UsersPanel from "../components/UsersPanel";
@@ -11,6 +12,7 @@ import { Dashboard, type Client } from "./Dashboard";
 import { SiteConsole } from "./Site";
 import "../shell.css";
 import "./fleet.css";
+import "./actions.css";
 
 function Console() {
   const { user, token, backendUrl, signOut } = useCmsAuth();
@@ -23,12 +25,11 @@ function Console() {
         headers: { Authorization: "Bearer " + token, ...(body ? { "Content-Type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       });
-      if (response.status === 401 || response.status === 403) signOut();
       const result = await response.json().catch(() => null);
       if (!response.ok || !result) throw Error(result?.message ?? "Cannot reach the fleet service.");
       return result;
     },
-    [token, backendUrl, signOut],
+    [token, backendUrl],
   );
   if (user?.role === "SITE_STAFF" && token) return <SiteConsole token={token} account={<AccountMenu />} />;
   if (!user || !["ADMINISTRATOR", "IT_TECHNICIAN", "VIEWER"].includes(user.role)) {
@@ -50,14 +51,17 @@ function Console() {
       engineer={user.role === "IT_TECHNICIAN" || user.role === "ADMINISTRATOR"}
       account={<AccountMenu />}
       users={<UsersPanel fleet />}
-      audit={<AuditPanel />}
+      audit={<AuditPanel fleet />}
     />
   );
 }
 
 export default function FleetPage() {
+  const [joining,join]=useState(false);
+  useEffect(()=>{const sync=()=>join(location.hash==="#join-admin");sync();window.addEventListener("hashchange",sync);return()=>window.removeEventListener("hashchange",sync)},[]);
   useEffect(() => { if (remote) leaveRemote(null); }, []);
   if (remote) return null;
+  if(joining)return <JoinAdmin/>;
   return (
     <AuthGate fleet>
       <Console />

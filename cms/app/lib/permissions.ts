@@ -10,7 +10,8 @@ export type Permission =
   | "devices.view"
   | "devices.control"
   | "devices.manage"
-  | "users.manage";
+  | "users.manage"
+  | "system.shell";
 
 export type Role = "ADMINISTRATOR" | "IT_TECHNICIAN" | "FRONT_DESK" | "CONTENT_EDITOR" | "VIEWER" | "SITE_STAFF";
 

@@ -91,6 +91,7 @@ function Gateway({ site, open, ask }: { site: Site; open: () => void; ask?: () =
         <b>{p.id.replace("port", "")}</b> {ROLE[p.role]}<small>{PORT[p.light]}{!!p.devices && `, ${p.devices} devices`}</small></li>)}</ul>}
       {silent && <p>This hotel stopped reporting. The readings above are from its last report.</p>}
       {site.state === "unknown" && <p>This hotel hasn’t sent gateway readings{site.received ? ". Update its software, or check that the device service runs." : " yet."}</p>}
+      {site.received && <p>Last report · {new Date(site.received).toLocaleString()}</p>}
       {g && !site.findings.length && <p>Nothing is wrong in the last report.</p>}
       {!!site.findings.length && <ul className="gw-findings">{site.findings.map((f) => <li key={f.id} data-level={f.level}>
         <strong>{f.level === "urgent" ? "Urgent" : "Soon"}: {f.title}</strong>
@@ -109,23 +110,31 @@ const VIEWS: View[] = [
 ];
 export function Gateways({ call, showHotel }: { call: Client; showHotel: (id: string) => void }) {
   const [filter, setFilter] = useState("all"), [q, search] = useState(""), [page, go] = useState(1), [version, refresh] = useState(0);
-  const [data, setData] = useState<Result>(), [error, fail] = useState(false), [about, setAbout] = useState<Site>();
+  const [report, setReport] = useState<{key:string; data:Result}>(), [error, fail] = useState(false), [about, setAbout] = useState<Site>();
+  const key = new URLSearchParams({ q, filter, page: String(page) }).toString();
+  const data = report?.key === key ? report.data : undefined;
   useEffect(() => {
     const ac = new AbortController();
     let poll: ReturnType<typeof setTimeout>;
     async function load() {
       try {
-        const next = await call("/portfolio/gateways?" + new URLSearchParams({ q, filter, page: String(page) }), undefined, ac.signal);
-        if (!ac.signal.aborted) { setData(next as unknown as Result); fail(false); }
-      } catch { if (!ac.signal.aborted) { fail(true); setData(undefined); } }
+        const next = await call("/portfolio/gateways?" + key, undefined, ac.signal);
+        if (!ac.signal.aborted) { setReport({key, data: next as unknown as Result}); fail(false); }
+      } catch { if (!ac.signal.aborted) { fail(true); setReport(undefined); } }
       if (!ac.signal.aborted) poll = setTimeout(load, 30_000);
     }
     const timer = setTimeout(load, 200);
     return () => { ac.abort(); clearTimeout(timer); clearTimeout(poll); };
-  }, [call, q, page, filter, version]);
+  }, [call, key, version]);
   return <>
     <header className="cx-head fl-flex"><div><h1>Gateways</h1><p>What each hotel’s gateway reports, what is probably wrong and what to check first.</p></div>
       <button className="fl-btn" onClick={() => refresh((v) => v + 1)}><RefreshCw size={16} /> Refresh</button></header>
+    <div className="wf-report" role="group" aria-label="Gateway status">
+      {([["all", "Gateways", data?.total], ["trouble", "With faults", data?.trouble], ["unknown", "No readings", data?.unknown]] as const).map(([value,label,count]) =>
+        <button type="button" key={value} aria-pressed={filter === value} onClick={() => { setFilter(value); go(1); }}>
+          {label}<strong>{count?.toLocaleString() ?? "…"}</strong>
+        </button>)}
+    </div>
     {data?.patterns.map((p) => <div key={p.key + p.title + (p.region ?? "")} className="fl-panel gw-pattern" role="status">
       <strong>{p.title}{p.region && ` (${p.region})`}</strong><p>{p.detail}</p>
       <small>{p.hotels.map((h) => h.name).join(", ")}{p.count > p.hotels.length && ` and ${p.count - p.hotels.length} more`}</small></div>)}
@@ -133,8 +142,8 @@ export function Gateways({ call, showHotel }: { call: Client; showHotel: (id: st
     <TrendPanel title="All gateways over time" path={FLEET} views={VIEWS} ranges={["24h", "7d", "30d", "60d"]} />
     <section className="fl-panel">
       <div className="fl-tools">
-        <div className="fl-actions" role="group" aria-label="Show">{([["all", "All", data?.total], ["trouble", "With faults", data?.trouble], ["unknown", "No readings", data?.unknown]] as const).map(([key, title, count]) =>
-          <button key={key} className="fl-btn" aria-pressed={key === filter} onClick={() => { setFilter(key); go(1); }}>{title} ({count?.toLocaleString() ?? "…"})</button>)}</div>
+        <h2>Hotel diagnostics</h2>
+        {(q || filter !== "all") && <button className="fl-btn" type="button" onClick={() => { search(""); setFilter("all"); go(1); }}>Clear filters</button>}
         <label className="fl-search"><input type="search" aria-label="Search gateways" placeholder="Hotel name, ID or region" maxLength={100} value={q} onChange={(e) => { search(e.target.value); go(1); }} /></label>
       </div>
       {error ? <p className="fl-empty" role="alert">Gateway readings are unavailable. Refresh to retry.</p> : !data ? <p className="fl-empty">Reading gateways…</p> : !data.rows.length ? <p className="fl-empty">No matching hotels.</p>

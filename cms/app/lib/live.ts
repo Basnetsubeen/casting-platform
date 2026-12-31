@@ -20,13 +20,12 @@ const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? on
 
 /** The one sentence staff read first. */
 export function headline(f: Found): string {
-  const { cases, problems } = f, top = cases[0];
-  if (!cases.length) return f.missing.length ? "No problems found in what could be read" : "Everything that was checked is working";
-  if (cases.length === 1) return problems > 1 ? `One cause explains all ${problems} problems` : "One thing needs attention";
-  const big = [...cases].sort((a, b) => b.explains - a.explains), few = big[0].explains + big[1].explains;
-  if (problems > cases.length && big[0].explains * 2 >= problems) return `One cause explains ${big[0].explains} of ${problems} problems`;
-  if (problems > cases.length && cases.length > 2 && few * 2 >= problems) return `Two causes explain ${few} of ${problems} problems`;
-  return problems > cases.length ? `${plural(problems, "problem")} from ${plural(cases.length, "cause")}` : `${plural(cases.length, "thing")} need attention${top.level === "low" ? ", none of them urgent" : ""}`;
+  const { cases } = f;
+  if (!cases.length) return f.missing.length ? "Some checks are unavailable" : "No open incidents";
+  const urgent = cases.filter((c) => c.level === "critical" || c.level === "high").length;
+  if (urgent) return `${plural(urgent, "urgent incident")} · ${cases.length} open in total`;
+  if (cases.every((c) => c.level === "low")) return plural(cases.length, "low-priority incident");
+  return plural(cases.length, "open incident");
 }
 
 /** One light for each service, in the top bar. A service this person may not see is left out. */

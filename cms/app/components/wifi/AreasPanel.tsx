@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import {ArrowUpRight as PortalArrow} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -35,7 +36,7 @@ export default function AreasPanel() {
   const signs = (l: NetworkLinks) => l.off ? "Network is switched off" : !l.signIn ? "No sign-in, straight online" : l.ways.map((w) => w === "brand" ? "The brand’s own page" : METHODS[w]).join(", ") || "No way to sign in";
   return <>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
-    <Panel title="Areas" note="A network belongs to one area. Guests on any other network see the hotel’s own page and sign-in options."
+    <Panel title="Hotels and service areas" note="Choose Hotel on a shared gateway to give a property its own portal, plans and codes. Guests on any other network see the hotel’s own page and sign-in options."
       action={mine && <button type="button" className="btn btn-primary btn-sm" onClick={() => setOpen("new")}>Add an area</button>}>
       <Table head={["Area", "Networks", "Sign-in page", "Guests sign in with", "Password now"]} empty="No areas yet. Add one for guest rooms, another for meeting rooms, and give each its own page, plans and codes.">
         {areas.map((a) => <tr key={a.id} style={{ cursor: "default" }}>
@@ -64,7 +65,15 @@ export default function AreasPanel() {
 function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onClose, onSaved }: {
   token: string; area: Area | null; areas: Area[]; pages: SignInPage[]; plans: Plan[]; networks: GuestNetwork[] | null; currency: string; onClose: () => void; onSaved: () => Promise<void>;
 }) {
-  const [f, setF] = useState(() => { if (!area) return NEW; const { id: _id, passwordNow: _now, brand, ...rest } = area; return { ...rest, brand: brand && { url: brand.url, fallback: brand.fallback } }; });
+  const [f, setF] = useState(() => {
+    if (!area) return NEW;
+    // The read response includes creation time and live credentials. Only edit writable fields.
+    const { name, kind, bindings, portalId, methods, freePlanId, roomPlanIds, vip,
+      rememberDays, landingUrl, stayOnPage, password, brand } = area;
+    return { name, kind, bindings, portalId, methods, freePlanId, roomPlanIds, vip,
+      rememberDays, landingUrl, stayOnPage, password,
+      brand: brand && { url: brand.url, fallback: brand.fallback } };
+  });
   const [range, setRange] = useState(""), [now, setNow] = useState(area?.passwordNow ?? null), [note, setNote] = useState("");
   const set = (patch: Partial<typeof f>) => setF((v) => ({ ...v, ...patch }));
   const live = plans.filter((p) => p.active), options = live.map((p): [string, string] => [p.id, p.name + (p.priceCents ? ", " + money(p.priceCents, currency) : "")]);
@@ -81,7 +90,8 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
     remove={area ? { ask: `Delete ${area.name}? Guests on its networks will see the hotel’s own page.`, run: async () => { await api(token, "/api/wifi/areas/" + area.id, { method: "DELETE" }); await onSaved(); } } : undefined}>
     <div className="form-grid">
       <Text label="Name" value={f.name} placeholder="Meeting rooms" onChange={(name) => set({ name })} />
-      <Pick label="Kind of area" value={f.kind} options={Object.entries(AREA_KINDS)} onChange={(kind) => set({ kind: kind as Area["kind"] })} />
+      <Pick label="Kind of area" value={f.kind} options={Object.entries(AREA_KINDS)} onChange={(kind) => set({ kind: kind as Area["kind"], ...(kind === "PROPERTY" ? { methods: ["code"] } : {}) })} />
+      {f.kind === "PROPERTY" && <p className="notice span-2">Assign a separate VLAN or subnet and a sign-in page. Only codes issued to this hotel work here. Shared room-number sign-in is unavailable until each hotel has its own PMS connection.</p>}
       <fieldset className="cx-sub cx-plain span-2"><legend className="cx-subhead">Networks</legend>
         {!networks && <p className="cx-hint">The gateway can’t list its networks right now. You can still use an address range.</p>}
         {(networks ?? []).map((n) => { const other = taken(n.id); return <Tick key={n.id} label={n.name + " (" + n.subnet + ")"} checked={f.bindings.some((b) => b.network === n.id)} hint={other ? "Already in " + other.name : undefined}
@@ -92,7 +102,7 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
           <button type="button" className="btn" disabled={!range.trim()} onClick={() => { set({ bindings: [...f.bindings, { subnet: range.trim() }] }); setRange(""); }}>Add</button></div>
       </fieldset>
       <fieldset className="cx-sub cx-plain span-2"><legend className="cx-subhead">What guests see</legend><div className="form-grid">
-        <Pick label="Sign-in page" value={f.portalId ?? ""} none="Hotel page" options={pages.map((p) => [p.id, p.name])} onChange={(v) => set({ portalId: v || null })} hint={<Link href="/gateway/portals">Design pages</Link>} />
+        <Pick label="Sign-in page" value={f.portalId ?? ""} none="Hotel page" options={pages.map((p) => [p.id, p.name])} onChange={(v) => set({ portalId: v || null })} hint={<Link className="btn btn-sm pp-areas" href="/gateway/portals">Design pages <PortalArrow size={15}/></Link>} />
         <Pick label="After sign-in" value={f.stayOnPage ? "stay" : "open"} options={[["open", "Open a website"], ["stay", "Stay and show the plan and time left"]]} onChange={(v) => set({ stayOnPage: v === "stay" })} />
         {!f.stayOnPage && <Text label="Website to open" wide value={f.landingUrl ?? ""} placeholder="https://" onChange={(landingUrl) => set({ landingUrl })} hint="Leave empty to use the hotel’s website." />}
         <Tick label="Guests sign in on the brand’s own page" checked={!!f.brand} onChange={(on) => set({ brand: on ? { url: "", fallback: "free" } : null })} hint="For brands with one sign-in for all their hotels. Guests go there and come back signed in." />
@@ -103,7 +113,7 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
         </div>}
       </div></fieldset>
       <fieldset className="cx-sub cx-plain span-2"><legend className="cx-subhead">How guests sign in</legend>
-        {(Object.keys(METHODS) as (keyof typeof METHODS)[]).map((m) => <div key={m}>
+        {(Object.keys(METHODS) as (keyof typeof METHODS)[]).filter(m=>f.kind !== "PROPERTY" || m !== "room").map((m) => <div key={m}>
           <Tick label={METHODS[m]} checked={has(m)} onChange={(on) => set({ methods: on ? [...f.methods, m] : f.methods.filter((v) => v !== m) })} />
           {has(m) && <div className="cx-nested form-grid">
             {m === "terms" && <>
@@ -133,7 +143,7 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
                   if (!confirm("Change the password now? Guests already online stay online.")) return;
                   try { setNow((await api<Area>(token, `/api/wifi/areas/${area.id}/password`, { method: "POST" })).passwordNow); void onSaved(); } catch (e) { setNote((e as Error).message); }
                 }}>Change it now</button>{note && <span role="alert">{note}</span>}</div>}
-              <p className="cx-hint span-2">To make codes that only work here, choose this area under <Link href="/gateway/codes">Access codes</Link>.</p>
+              <p className="cx-hint span-2">To make codes that only work here, choose this area under <Link className="btn btn-sm pp-areas" href="/gateway/codes">Access codes <PortalArrow size={15}/></Link>.</p>
             </>}
           </div>}
         </div>)}

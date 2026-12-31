@@ -1,3 +1,5 @@
+import {ruleKeys} from "./equipment.js";
+import { checkTransfer, Refused, reviewField } from "./transfer.js";
 import { randomUUID } from "node:crypto";
 import type { FleetUnit, Prisma, PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -11,13 +13,12 @@ const kind = z.enum(["REGION", "CLIENT", "BRAND", "GROUP"]);
 const name = z.string().max(200).transform((v) => v.normalize("NFC").trim().replace(/\s+/g, " ")).pipe(z.string().min(1).max(64).regex(/^[^\x00-\x1f]+$/));
 export const unitId = z.string().min(1).max(64);
 
-/** A refusal with its status and the words staff read. */
-class Refused extends Error { constructor(readonly code: 400 | 404 | 409, message: string) { super(message); } }
+export const lockOrganisation = (tx: Tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(813382561)`;
 
 /** One change to the organisation at a time, so two moves can never make a loop. */
 export const locked = <T>(db: PrismaClient, work: (tx: Tx, units: Map<string, FleetUnit>) => Promise<T>) =>
   db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(813382561)`;
+    await lockOrganisation(tx);
     return work(tx, new Map((await tx.fleetUnit.findMany()).map((u) => [u.id, u])));
   }, { timeout: 30_000 });
 
@@ -79,16 +80,24 @@ export function registerUnits(app: FastifyInstance, db: PrismaClient, manage: Ch
     }));
   });
   app.post(root + "units/:id", write, async (req, reply) => {
-    const body = z.strictObject({ name: name.optional(), kind: kind.optional(), parentId: unitId.nullable().optional() }).refine((b) => Object.keys(b).length > 0).safeParse(req.body);
+    const body = z.strictObject({ name: name.optional(), kind: kind.optional(), parentId: unitId.nullable().optional(), review: reviewField }).refine(({ review, ...fields }) => Object.keys(fields).length > 0).safeParse(req.body);
     if (!body.success) return reply.badRequest("Enter a name of up to 64 characters and choose a type.");
     return tidy(reply, () => locked(db, async (tx, units) => {
       const old = units.get((req.params as { id: string }).id);
       if (!old) throw new Refused(404, "That part of the organisation no longer exists.");
-      const next = { ...old, ...body.data };
+      const { review, ...data } = body.data;
+      const next = { ...old, ...data };
       fits(units, next);
-      await tx.fleetUnit.update({ where: { id: old.id }, data: body.data });
       units.set(old.id, next);
-      for (const id of inside(units, old.id)) await tx.fleetHotel.updateMany({ where: { unitId: id }, data: placement(units, id) });
+      const affected = inside(units, old.id);
+      const places = new Map(affected.map((id) => [id, placement(units, id)]));
+      const pending = await checkTransfer(app, tx, req.account!, {
+        review, target: old.id, proposal: ["edit", old, chain(units, old.id)],
+        selection: { units: affected }, destination: (h) => places.get(h.unitId!)!,
+      });
+      if (pending) return pending;
+      await tx.fleetUnit.update({ where: { id: old.id }, data });
+      for (const id of affected) await tx.fleetHotel.updateMany({ where: { unitId: id }, data: places.get(id)! });
       return next;
     }));
   });
@@ -98,17 +107,34 @@ export function registerUnits(app: FastifyInstance, db: PrismaClient, manage: Ch
     if ([...units.values()].some((u) => u.parentId === id) || await tx.fleetHotel.count({ where: { unitId: id } })) throw new Refused(409, "Move everything out of it first.");
     const people = (await app.users.list()).filter((u) => u.fleetUnits.includes(id)).length;
     if (people) throw new Refused(409, `${people} ${people === 1 ? "account is" : "accounts are"} limited to it. Change ${people === 1 ? "that account" : "those accounts"} first.`);
-    await tx.fleetStandard.deleteMany({ where: { unitId: id } });
-    await tx.fleetAlertRule.deleteMany({ where: { unitId: id } });
+    if (await tx.fleetDevicePolicy.count({ where:{scope:id,enabled:true} }))
+      throw new Refused(409, "Retire the device policy before removing the unit.");
+    if (await tx.fleetAlertRule.count({ where: { unitId: id } }))
+      throw new Refused(409, "Move or delete this group’s alert rules first, including disabled rules.");
+    const equipment={id:{in:ruleKeys(id)}};
+    if(await tx.fleetPolicy.count({where:{...equipment,settings:{path:["enabled"],equals:true}}}))
+      throw new Refused(409,"Retire equipment policies before removing the unit.");
+    if (await tx.fleetStandard.count({ where: { unitId: id } }))
+      throw new Refused(409, "Clear this group’s standards before removing it.");
+    await tx.fleetPolicy.deleteMany({where:equipment});
+    await tx.fleetDevicePolicy.deleteMany({where:{scope:id}});
+
     await tx.fleetUnit.delete({ where: { id } });
     return { id };
   })));
   app.post(root + "move", write, async (req, reply) => {
-    const body = z.strictObject({ hotels: z.array(hotelId).min(1).max(500), unitId }).safeParse(req.body);
+    const body = z.strictObject({ hotels: z.array(hotelId).min(1).max(500).refine((ids) => new Set(ids).size === ids.length), unitId, review: reviewField }).safeParse(req.body);
     if (!body.success) return reply.badRequest("Choose up to 500 hotels and where they belong.");
     return tidy(reply, () => locked(db, async (tx, units) => {
       if (!units.has(body.data.unitId)) throw new Refused(400, "Choose where the hotels belong.");
-      return { moved: (await tx.fleetHotel.updateMany({ where: { id: { in: body.data.hotels } }, data: placement(units, body.data.unitId) })).count };
+      const { hotels, unitId: target, review } = body.data;
+      const data = placement(units, target);
+      const pending = await checkTransfer(app, tx, req.account!, {
+        review, target, proposal: ["move", chain(units, target)],
+        selection: { hotels }, destination: () => data,
+      });
+      if (pending) return pending;
+      return { moved: (await tx.fleetHotel.updateMany({ where: { id: { in: hotels } }, data })).count };
     }));
   });
 }

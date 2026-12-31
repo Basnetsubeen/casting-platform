@@ -1,4 +1,5 @@
 import { t, tag } from "../i18n";
+import { inCurrency } from "../utils/money";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TileFrame, type TileViewProps } from "../components/TileFrame";
 import { roomFetch } from "../guest/roomTv";
@@ -41,7 +42,7 @@ export function FilmsView(p: TileViewProps) {
   useEffect(() => { if (!paired || !stay || playing) return; const t = setInterval(load, 60_000); return () => clearInterval(t); }, [paired, stay, playing, load]);
 
   const film = list?.films.find((f) => f.id === picked) ?? null;
-  const money = (cents: number) => new Intl.NumberFormat(tag(), { style: "currency", currency: list?.currency ?? "USD" }).format(cents / 100);
+  const money = inCurrency(list?.currency ?? "USD");
   /** `agreed` is the price on the button the guest pressed. Without it nothing can be charged. */
   const watch = async (f: Film, pin?: string, agreed?: number): Promise<Opened> => {
     const res = await roomFetch(`/api/tv/films/${encodeURIComponent(f.id)}/watch`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stay, ...(pin && { pin }), ...(agreed !== undefined && { priceCents: agreed }) }) });

@@ -9,10 +9,12 @@ import { usePoll } from "../console/bits";
 import { GATEWAY, useGateway } from "./GatewayProvider";
 import { Panel, Table, Text, Tick, WithPlan } from "./kit";
 
+type SessionCopy = {state:string; count?:number; age?:number; lines?:Record<string,number>};
 type Status = {
+  sessions?: SessionCopy; sessionProblem?: string | null;
   paired: boolean; role?: string; port?: string; problem?: string | null; note?: string; release: string | null;
   heard?: { cable: number | null; network: number | null };
-  partner?: { role: string; ready: boolean; lan: boolean; note?: string; release: string | null } | null;
+  partner?: { sessions?: SessionCopy; role: string; ready: boolean; lan: boolean; note?: string; release: string | null } | null;
   history: { at: number; text: string }[];
 };
 const PATH = GATEWAY + "/pair";
@@ -64,11 +66,17 @@ function Spare() {
     {log}</>;
 
   const { partner: other, problem } = pair, cable = heard(pair.heard?.cable), lan = heard(pair.heard?.network);
+  const session = other?.sessions;
+  const current = session?.state==="current" && cable[0]==="status-online" && other?.release===pair.release;
+  const description = !session ? "No reading" : current ? "Current" : session.state==="current" ? "Unconfirmed" : session.state.replaceAll("-"," ");
   return <>{messages}{key}
     <Panel title={problem ? "The spare can’t take over" : "Protected by a spare device"} note={problem ?? "If this device stops, the spare serves the hotel within seconds."}
-      action={<button type="button" className="btn btn-sm" disabled={busy || !!problem} onClick={() => confirm("Let the spare take over now? The hotel is offline for a few seconds and open connections drop. This device becomes the spare.") && void send({ action: "switch" }, "Switching. This page answers again from the other device in about ten seconds.")}>Switch now</button>}>
+      action={<button type="button" className="btn btn-sm" disabled={busy || !!problem} onClick={() => confirm("Let the spare take over now? The hotel is offline for a few seconds and some sessions may need to reconnect. This device becomes the spare.") && void send({ action: "switch" }, "Switching. This page answers again from the other device in about ten seconds.")}>Switch now</button>}>
       <Table head={["Check", "State", "Now"]} empty="">{[
         ["Copy", other && cable[0] !== "status-online" ? ["status-degraded", "Getting old"] : other?.ready ? ["status-online", "Complete"] : ["status-degraded", other ? "Not ready" : "Unknown"], other && cable[0] !== "status-online" ? "Changes only cross the cable" : other ? other.note || (other.ready ? "Follows every change" : "It makes its copy first") : "The spare doesn’t answer"],
+        ["Guest connections", [current ? "status-online" : "status-degraded", description],
+          pair.sessionProblem || (current ? (session?.count ?? 0).toLocaleString()+" eligible sessions · "+session?.age+" s old at last check"+
+            Object.entries(session?.lines ?? {}).map(([port,n])=>" · WAN "+portNumber(port)+"  "+n.toLocaleString()).join("") : "Clients may need to reconnect after takeover.")],
         ["Cable between the two", cable, "Port " + portNumber(pair.port ?? "")],
         ["Hotel network", lan, other?.lan === false ? "The spare has no hotel cable" : "The second way they hear each other"],
         ["Release", !other || !pair.release ? ["", "Not known"] : other.release === pair.release ? ["status-online", "Same"] : ["status-degraded", "Different"], [pair.release, other?.release].filter(Boolean).join(" and ") || "Not reported"],

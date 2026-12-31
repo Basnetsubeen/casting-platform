@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
@@ -8,6 +9,7 @@ import { MemoryUserStore } from "../src/users.js";
 import { registerAudit } from "../src/audit.js";
 
 const HOTEL = "test-hotel", HOTEL_KEY = "k".repeat(8);
+let group: string, accessRevision: number;
 let hub: FastifyInstance, hotel: FastifyInstance, link: HubConsole, tokens: Record<string, string>, licence: Date | null, ran: { by: string; role: string; body: unknown }[];
 
 async function account(app: FastifyInstance, username: string, role: "ADMINISTRATOR" | "IT_TECHNICIAN" | "VIEWER") {
@@ -15,9 +17,9 @@ async function account(app: FastifyInstance, username: string, role: "ADMINISTRA
   return app.jwt.sign({ sub: u.id, username, role, version: credentialVersion(u) } as never);
 }
 beforeEach(async () => {
-  licence = null; ran = [];
+  group = "Original operator"; accessRevision = 0; licence = null; ran = [];
   hub = Fastify(); hub.register(sensible); hub.register(jwt, { secret: "hub-secret-hub-secret-hub-secret-1" }); hub.decorate("users", new MemoryUserStore()); registerAudit(hub);
-  const db = { fleetHotel: { findFirst: async ({ where }: { where: { AND: { id?: string }[] } }) => (where.AND[0].id === HOTEL ? { id: HOTEL, name: "Test Hotel" } : null) }, siteLicense: { findUnique: async () => (licence ? { expires: licence } : null) } };
+  const db = { fleetHotel: { findFirst: async ({ where }: { where: { AND: { id?: string }[] } }) => (where.AND[0].id === HOTEL ? { id: HOTEL, name: "Test Hotel", keyHash:createHash("sha256").update(HOTEL_KEY).digest("hex"), siteGroup:group, accessRevision } : null) }, siteLicense: { findUnique: async () => (licence ? { expires: licence } : null) } };
   registerRemote(hub, db as never, { preHandler: requireSignedIn }, async (req, reply) => { if (req.headers.authorization !== "Bearer " + HOTEL_KEY) return reply.unauthorized(); });
   hub.post("/api/fleet/report/:id/next", async (_req, reply) => reply.code(204).send());
   await hub.ready();
@@ -67,6 +69,20 @@ it("belongs to one person, and needs their sign-in for everything but pictures",
   const picture = await go(sid, "GET", "/api/portal/assets/a1", null);
   expect([picture.statusCode, picture.headers["content-type"], picture.rawPayload.length]).toEqual([200, "image/png", 3]);
 });
+it("ties controller access and embedded images to one live browser session", async () => {
+  const allowed=new Set(["first","second"]);
+  hub.staffSessions={active:async sid=>!!sid&&allowed.has(sid),issue:async()=>null};
+  const claims=hub.jwt.verify<object>(tokens.admin);
+  tokens.admin=hub.jwt.sign({...claims,sid:"first"});
+  tokens.second=hub.jwt.sign({...claims,sid:"second"});
+  const visit=await session();
+  expect((await go(visit,"GET","/api/auth/me","second")).statusCode).toBe(410);
+  expect((await go(visit,"GET","/api/portal/assets/a1",null)).statusCode).toBe(200);
+  allowed.delete("first");
+  expect((await go(visit,"PUT","/api/network/thing","admin",{})).statusCode).toBe(401);
+  expect((await go(visit,"GET","/api/portal/assets/a1",null)).statusCode).toBe(410);
+  expect(ran).toEqual([]);
+});
 it("says plainly when the hotel is silent or doesn't allow it", async () => {
   expect((await open()).json().message).toMatch(/just started/);
   vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] });
@@ -79,8 +95,8 @@ it("says plainly when the hotel is silent or doesn't allow it", async () => {
 });
 it("never lets the hub change accounts or answer sign-ins, whatever the address looks like", async () => {
   for (const [m, p] of [["POST", "/api/users"], ["POST", "/api/%75sers"], ["DELETE", "/api/users/1"], ["POST", "/api/auth/login"], ["GET", "/api/auth/passkeys"], ["POST", "/api/ops/review/staff"], ["POST", "/api/ops/review/st%61ff"], ["GET", "/api/fleet/hotels"],
-    ["GET", "/health"], ["GET", "/api/../health"], ["GET", "/api/%2e%2e/health"], ["GET", "/api/x%"], ["GET", "//evil.example/api/"], ["POST", "/api/portal/signin"], ["POST", "/api/pair"], ["POST", "/api/wifi/access/accounts/0a1b2c3d4e5f/certificate"]] as const) expect([p, mayCross(m, p)]).toEqual([p, false]);
-  for (const [m, p] of [["GET", "/api/users"], ["GET", "/api/auth/me"], ["POST", "/api/ops/review/security"], ["GET", "/api/wifi/codes?q=a%20b"], ["GET", "/media/files/x"]] as const) expect([p, mayCross(m, p)]).toEqual([p, true]);
+    ["GET", "/health"], ["GET", "/api/../health"], ["GET", "/api/%2e%2e/health"], ["GET", "/api/x%"], ["GET", "//evil.example/api/"], ["POST", "/api/portal/signin"], ["POST", "/api/pair"], ["POST", "/api/os-shell"], ["GET", "/api/os-shell/x/output"], ["POST", "/api/os%2dshell/x/input"], ["POST", "/api/wifi/access/accounts/0a1b2c3d4e5f/certificate"]] as const) expect([p, mayCross(m, p)]).toEqual([p, false]);
+  for (const [m, p] of [["GET", "/api/users"], ["GET", "/api/auth/me"], ["POST", "/api/ops/review/security"], ["GET", "/api/wifi/codes?q=a%20b"], ["GET", "/media/files/x"], ["POST", "/api/ops/tablets/expected"], ["POST", "/api/dm/setup/expected"], ["PUT", "/api/security/certificate"]] as const) expect([p, mayCross(m, p)]).toEqual([p, true]);
   const sid = await session();
   expect((await go(sid, "POST", "/api/users", "admin", {})).statusCode).toBe(403);
 });
@@ -111,4 +127,75 @@ it("keeps the session's name out of the hub's history, and writes the visit in t
     expect(JSON.stringify(at)).toContain(`/api/fleet/hotels/${HOTEL}/console/network/thing`);
     expect(JSON.stringify(await hotel.users.listAudit(50))).toMatch(/"username":"hub:ada".*\/api\/hub-console/s);
   });
+});
+
+it("ends a visit even when a property transfers away and back between requests", async () => {
+  const sid = await session();
+  accessRevision += 2;
+  expect((await go(sid, "GET", "/api/portal/assets/a1", null)).statusCode).toBe(410);
+});
+
+it("ends image access after the operator changes or the user loses the role", async () => {
+  const sid = await session();
+  group = "New operator";
+  expect((await go(sid, "GET", "/api/portal/assets/a1", null)).statusCode).toBe(410);
+  const next = await session();
+  const user = (await hub.users.findByUsername("ada"))!;
+  await hub.users.update(user.id,{role:"VIEWER"});
+  expect((await go(next, "GET", "/api/portal/assets/a1", null)).statusCode).toBe(410);
+});
+
+it("checks the user's current permissions again when the appliance picks up a queued change", async () => {
+  await check();
+  const sid = (await open()).json().session;
+  const user = (await hub.users.findByUsername("ada"))!;
+  const find = vi.spyOn(hub.users,"findById");
+  const pending = go(sid,"PUT","/api/network/thing","admin",{enabled:true}).then(r=>r.statusCode);
+  await vi.waitFor(()=>expect(find).toHaveBeenCalledWith(user.id));
+  await hub.users.update(user.id,{active:false});
+  const poll = await hub.inject({ method:"POST", url:"/api/fleet/report/"+HOTEL+"/console", headers:{authorization:"Bearer "+HOTEL_KEY} });
+  expect(poll.statusCode).toBe(204);
+  expect(await pending).toBe(410);
+  expect(ran).toEqual([]);
+});
+
+it("ends open visits when the hotel opts out or its licence expires", async () => {
+  const sid = await session();
+  await check(false);
+  expect((await go(sid,"GET","/api/auth/me")).statusCode).toBe(410);
+  const next = await session();
+  licence = new Date(0);
+  expect((await go(next,"GET","/api/auth/me")).statusCode).toBe(410);
+});
+
+it("discards a late answer after a property changes operators", async () => {
+  await check();
+  const sid = (await open()).json().session;
+  const result = go(sid,"GET","/api/auth/me").then(r=>r.statusCode);
+  const deliver = (path:string,payload:object) => hub.inject({method:"POST",url:"/api/fleet/report/"+HOTEL+"/console"+path,
+    headers:{authorization:"Bearer "+HOTEL_KEY},payload});
+  const [job] = (await deliver("",{})).json();
+  group = "Different operator";
+  await deliver("/answer",{id:job.id,status:200,body:Buffer.from("old response").toString("base64")});
+  expect(await result).toBe(410);
+});
+
+it("limits live session identity and disconnect to administrators and stops a queued action",async()=>{
+  const status=(who:string)=>hub.inject({url:"/api/fleet/hotels/"+HOTEL+"/console-status",headers:as(who)});
+  const end=(who:string)=>hub.inject({method:"POST",url:"/api/fleet/hotels/"+HOTEL+"/disconnect",headers:as(who)});
+  expect((await status("admin")).json().state).toBe("offline");
+  expect((await status("viewer")).statusCode).toBe(403);
+  await check(false);
+  expect((await status("tech")).json().state).toBe("disabled");
+  await check();
+  const sid=(await open("tech")).json().session;
+  expect((await status("admin")).json()).toMatchObject({state:"available",active:1,visits:[{actor:"tim"}]});
+  expect((await status("tech")).json().visits).toBeUndefined();
+  expect((await end("tech")).statusCode).toBe(403);
+  const pending=go(sid,"PUT","/api/network/thing","tech",{a:1}).then(r=>r.statusCode);
+  await new Promise(resolve=>setImmediate(resolve));
+  expect((await end("admin")).json().closed).toBe(1);
+  expect(await pending).toBe(410);
+  expect((await go(sid,"GET","/api/auth/me","tech")).statusCode).toBe(410);
+  expect(ran).toEqual([]);
 });

@@ -6,9 +6,10 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
-import { backendUrl, remote } from "../lib/cms-config";
+import { backendUrl, remote, hub } from "../lib/cms-config";
 import type { Permission, PublicUser } from "../lib/permissions";
 
 export type CmsAuthState = "loading" | "signed-out" | "ready";
@@ -22,7 +23,7 @@ type AuthContextValue = {
   backendUrl: string;
   can: (p: Permission) => boolean;
   /** Resolves to an error message, or null on success. */
-  signIn: (username: string, password: string) => Promise<string | null>;
+  signIn: (username: string, password: string, proof?:string) => Promise<string | null>;
   signOut: () => void;
   challenge: MfaChallenge | null;
   /** Resolves to an error message, or null on success. */
@@ -33,7 +34,7 @@ type AuthContextValue = {
   /** Asks whether they have. Resolves to an error message once it is refused, or null. */
   askWaiting: () => Promise<string | null>;
   cancelWaiting: () => void;
-  /** Continues a Microsoft or Google sign-in from its returned ticket. Resolves to an error message, or null. */
+  /** Continues work directory sign-in from its returned ticket. Resolves to an error message, or null. */
   continueSso: (ticket: string) => Promise<string | null>;
   /** Shown once after first-time setup, before the session starts. */
   recoveryCodes: string[] | null;
@@ -50,15 +51,31 @@ function browserKey(): string {
   return key;
 }
 
-function tokenIsLive(token: string): boolean {
+function tokenIsLive(token: string, buffer=60_000): boolean {
   try {
     const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
-    return typeof payload.exp === "number" && payload.exp * 1000 > Date.now() + 60_000;
+    return typeof payload.exp === "number" && payload.exp * 1000 > Date.now() + buffer;
   } catch {
     return false;
   }
 }
 
+function fleetTab(){
+  return !!remote || /^\/fleet(?:\/|$)/.test(window.location.pathname);
+}
+function sessionId(t:string){
+  return JSON.parse(atob(t.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).sid as string;
+}
+// One browser shares the rotating HttpOnly cookie across Fleet and remote controller tabs.
+async function withCookie(run:()=>Promise<Response>):Promise<Response>{
+  return navigator.locks ? await navigator.locks.request("aurora-fleet-session",run) : run();
+}
+function sessionRequest(action:"refresh"|"logout",id?:string,access?:string){
+  return withCookie(()=>fetch(hub+"/api/auth/"+action,{
+    method:"POST",credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(10000),
+    headers:{"x-fleet-session":"1",...(id?{"x-fleet-id":id}:{}),...(access?{Authorization:"Bearer "+access}:{})}
+  }));
+}
 function readStoredToken(): string | null {
   try {
     const t = sessionStorage.getItem(STORAGE_KEY);
@@ -87,7 +104,7 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
 
   const accept = useCallback((t: string, u: PublicUser) => {
     try {
-      sessionStorage.setItem(STORAGE_KEY, t);
+      if (fleetTab()) forgetToken(); else sessionStorage.setItem(STORAGE_KEY, t);
     } catch {
       /* private mode: session lasts until reload */
     }
@@ -99,16 +116,47 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
     setPhase("ready");
   }, []);
 
-  const signOut = useCallback(() => {
+  const generation=useRef(0);
+  const clear = useCallback(() => {
+    generation.current++;
     forgetToken();
     setToken(null);
     setUser(null);
     setPhase("signed-out");
   }, []);
 
-  // The account (role, name, active) is reloaded from the server on every page load, so a role
-  // change made by an Administrator shows up without signing in again.
+  const signOut=useCallback(()=>{
+    if(!fleetTab()||!token){ clear(); return; }
+    const sid=sessionId(token);
+    void sessionRequest("logout",sid,token).then(r=>{
+      if(!r.ok && r.status!==409 && r.status!==401)throw Error();
+      clear();
+      if(typeof BroadcastChannel!=="undefined"){
+        const channel=new BroadcastChannel("fleet-logout");
+        channel.postMessage(sid);
+        channel.close();
+      }
+    }).catch(()=>window.alert("Sign-out could not be confirmed. Reconnect and try again."));
+  },[token,clear]);
+
   useEffect(() => {
+    if(fleetTab()){
+      forgetToken();
+      let cancelled=false;
+      const generationAtStart=generation.current;
+      void (async()=>{
+        const res=await sessionRequest("refresh");
+        if(!res.ok)throw Error();
+        const data=await res.json() as {token:string;user:PublicUser};
+        if(remote){
+          const controller=await fetch(backendUrl+"/api/auth/me",{headers:{Authorization:"Bearer "+data.token}});
+          if(!controller.ok)throw Error();
+          data.user=await controller.json();
+        }
+        if(!cancelled&&generation.current===generationAtStart)accept(data.token,data.user);
+      })().catch(()=>{if(!cancelled)setPhase("signed-out");});
+      return ()=>{cancelled=true;};
+    }
     const t = readStoredToken();
     if (!t) {
       setPhase("signed-out");
@@ -128,13 +176,13 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
       });
   }, []);
 
-  const signIn = useCallback(async (username: string, password: string) => {
+  const signIn = useCallback(async (username: string, password: string, proof?:string) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20_000);
     try {
       const res = await fetch(`${backendUrl}/api/auth/login`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(proof?{"x-fleet-challenge":proof}:{}) },
         body: JSON.stringify({ username, password, browser: browserKey() }),
         signal: controller.signal,
       });
@@ -218,14 +266,40 @@ export function CmsAuthProvider({ children }: { children: React.ReactNode }) {
     if (pending) accept(pending.token, pending.user);
   }, [pending, accept]);
 
-  // Drop the session when the JWT expires so API calls don't silently 401.
   useEffect(() => {
     if (!token) return;
-    const id = setInterval(() => {
-      if (!tokenIsLive(token)) signOut();
-    }, 60_000);
-    return () => clearInterval(id);
-  }, [token, signOut]);
+    if(!fleetTab()){
+      const timer=setInterval(()=>{if(!tokenIsLive(token))clear();},60000);
+      return ()=>clearInterval(timer);
+    }
+    const sid=sessionId(token),current=generation.current;
+    const channel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("fleet-logout"):null;
+    if(channel)channel.onmessage=e=>{if(e.data===sid)clear();};
+    let running=false,disposed=false;
+    const check=async()=>{
+      if(document.hidden||running||disposed||current!==generation.current)return;
+      running=true;
+      try{
+        const renew=!tokenIsLive(token);
+        const r=renew?await sessionRequest("refresh",sid):await fetch(hub+"/api/auth/me",{
+          cache:"no-store",headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000)});
+        if(!disposed&&current===generation.current){
+          if(r.status===401||r.status===403){clear();return;}
+          if(!r.ok&&!tokenIsLive(token,0)){clear();return;}
+          if(renew&&r.ok){
+            const data=await r.json();
+            if(!disposed&&current===generation.current){setToken(data.token);if(!remote)setUser(data.user);}
+          }
+        }
+      }catch{
+        if(!disposed&&current===generation.current&&!tokenIsLive(token,0))clear();
+      }
+      finally{running=false;}
+    };
+    const timer=setInterval(check,30000);
+    document.addEventListener("visibilitychange",check);
+    return ()=>{disposed=true;channel?.close();clearInterval(timer);document.removeEventListener("visibilitychange",check);};
+  }, [token, clear]);
 
   const can = useCallback((p: Permission) => Boolean(user?.permissions.includes(p)), [user]);
 

@@ -134,17 +134,33 @@
     padding: 15px;
   }
 }
-.instructions {
-  padding: 18px;
-  margin: 16px 0;
-  background: #eef4fb;
-  border-radius: 12px;
-  overflow-wrap: anywhere;
-}
-.instructions summary { cursor: pointer; font-weight: 600; }
-.instructions p { margin-top: 10px; }
 .title strong[data-state="unhealthy"], .title strong[data-state="blocked"] {
   background: #fff1e3;
   color: #954100;
 }
-.details > div { overflow-wrap: anywhere; }
+.details > div { overflow-wrap: anywhere; min-width: 0; }
+.root .editor { margin: 16px 0; padding: clamp(16px, 3vw, 28px); border: 1px solid var(--line); background: white; border-radius: 16px; }
+.monitor { margin:20px 0; border:1px solid #c7d8df; padding:18px; border-radius:14px; min-width:0; }
+.monitorTitle,.counts {display:flex; gap:8px; flex-wrap:wrap; align-items:center}
+.monitorTitle {justify-content:space-between;overflow-wrap:anywhere}
+.monitorTitle span,.counts span {font-size:12px;font-weight:600;background:#edf5f6;color:#315562;border-radius:7px;padding:6px 10px}
+.monitor span[data-warn=true] {background:#fff0d9;color:#87400a}
+.scanRow {margin-top:16px;padding-top:16px;border-top:1px solid #cfdee3;overflow-wrap:anywhere}
+.scanRow details {margin:14px 0}
+.scanRow summary {font-weight:600;color:#006b63;cursor:pointer}
+.scanRow code {display:block;margin-top:10px}
+.scanRow ul {padding-left:18px}
+.policy { margin:16px 0; padding:16px; background:#f1f7f8; border-radius:12px; border:1px solid #cfdee3; overflow-wrap:anywhere; }
+.policy ol, .policy ul { padding-left:22px; line-height:1.7; }
+.policy fieldset { background:white; border-radius:9px; }
+.policy code { display:block; padding:8px; background:white; border-radius:8px; }
+.editor fieldset { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); border:none; margin:16px 0; padding:0; gap:16px; min-width:0; }
+.editor label { display:grid; gap:7px; font-size:14px; font-weight:600; min-width:0; }
+.editor input,.editor select { width:100%; min-width:0; min-height:44px; border:1px solid #b5c9d2; border-radius:9px; padding:10px; color:inherit; background:#f6fafb; font:inherit; box-sizing:border-box; }
+.editor :is(input,select):focus-visible { outline: 2px solid #007469; outline-offset:2px; }
+.editor h2 { font-size:18px; margin-bottom:8px; }
+.editor p + h2 { margin-top:20px; padding-top:18px; border-top:1px solid var(--line); }
+.root .apply,.root .apply:hover { background:#006b63; }
+.root [role=alert] { color:#972915; }
+.root .title strong[data-state=running] { background:#d6f4ea; color:#006151; }
+@media(max-width:520px) { .root footer button { flex:1 1 38%; justify-content:center; } }

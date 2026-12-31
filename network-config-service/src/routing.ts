@@ -21,7 +21,7 @@ export function sideOf(c: PortsConfig, id: string): { link: string; address: str
   const link = c.tunnels?.find((t) => ipsecName(t.id) === id), text = n?.subnet ?? wan?.staticWan?.address ?? link?.inside;
   if (!text) return null;
   const [ip, bits] = text.split("/"), size = 2 ** (32 - Number(bits)), start = Math.floor(number(ip) / size) * size;
-  return { link: wan?.interfaceName ?? id, address: n ? dotted(start + 1) : ip, subnet: dotted(start) + "/" + bits };
+  return { link: wan?.interfaceName ?? id, address: n ? n.gateway ?? dotted(start + 1) : ip, subnet: dotted(start) + "/" + bits };
 }
 export const routingKeys = (c: PortsConfig) => [...(c.routing?.ospf ? [c.routing.ospf.key] : []), ...(c.routing?.bgp?.peers.flatMap((p) => p.key ?? []) ?? [])];
 

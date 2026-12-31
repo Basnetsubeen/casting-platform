@@ -22,6 +22,17 @@ it.skipIf(!url)("keeps areas, pages, promotions and charges in PostgreSQL", asyn
     expect((await store.areas()).find((a) => a.id === area.id)).toMatchObject({ bindings: [{ network: "vlan20", subnet: "10.20.0.0/24" }], vip: [{ level: "GOLD", planId: plan.id }], methods: ["room", "code"] });
     expect((await store.portals()).find((p) => p.id === page.id)?.design).toEqual({ headline: "Club", translations: { fr: { headline: "Salon" } } });
 
+    const snapshot = await store.areas();
+    await expect(store.commitBindings(snapshot, [
+      { id: area.id, bindings: [] },
+      { id: "missing-" + tag, bindings: area.bindings },
+    ])).rejects.toThrow();
+    expect((await store.areas()).find(a => a.id === area.id)?.bindings).toEqual(area.bindings);
+    await store.updateArea(area.id, { rememberDays: 1 });
+    expect(await store.commitBindings(snapshot, [{ id: area.id, bindings: [] }])).toBe(false);
+    expect(await store.commitBindings(await store.areas(), [{ id: area.id, bindings: [] }])).toBe(true);
+    expect((await store.areas()).find(a => a.id === area.id)?.bindings).toEqual([]);
+
     // Ten guests want the last three uses at the same moment.
     const promo = await store.createPromo({ code: "P" + tag, percentOff: 20, validUntil: new Date(Date.now() + 86_400_000), maxUses: 3, areaIds: [area.id] });
     made.promo = promo.id;

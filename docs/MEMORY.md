@@ -6,6 +6,10 @@ Last updated: 2026-12-31
 
 ## Current state
 
+- 3D views use `three` (exact version). In `scene/stage.ts` always ask for a picture through `draw()`: the camera asks from inside a picture too, and two requests each time made it 13 times slower.
+- Branch `joined` merges `network-form` with the second line `adaptive-bfd`. Where both had built the same thing, one was kept: zones, service groups and hours as objects (`objects.ts` turns a saved `securityZones` or `window` into them when it reads one), announcements in `campaigns.ts` (with the second line's TV receipts), and one [containers page](SERVICE_CONTAINERS.md). There are two routing engines, `routing` and `dynamic`, and the plan check refuses both at once.
+- A new route that a TV calls must be in `DEVICE_ROUTES` (`backend/src/shield.ts`), or a hotel refuses it as a staff route. `console-audit.test.ts` checks this for `/api/tv/`.
+- A TV belongs to nobody between two guests (`RoomTv.resetId`): it counts no views and shows nothing personal until it has been wiped.
 - Branch `device-certificates` (on PR #49) adds [device certificates](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x) (accepted by number in `portal-service/src/sign-in.ts`, so there is no revocation list), [learned routes over IPsec](PROPERTY_NETWORK_AND_CASTING.md#over-an-ipsec-link) (`inside` on a link; `behind()` in `objects.ts` says what is at its other end), the iPad's languages (`cms/app/tablet/words.ts`: phrases it shares with the TV must say the same, or a test fails) and room status to Oracle (`pms-service/src/ohip`). No migration.
 - In a network drill, taking an interface down also removes the routes through it. Put them back, or "it never recovers" is the test's own fault.
 - PR #48 (`finish-gaps`, merged) adds the [TV's languages](GUEST_SERVICES.md#the-tv-in-the-guests-language) (`tv-landing/src/i18n`: wrap a new guest-facing phrase in `t()` and add its line to `words.ts`, or a test fails) and [writing to reception](GUEST_SERVICES.md#writing-to-reception) (`RoomRequest.note`). Property systems send FIAS codes such as `GE`; read a guest's language only through `languageOf`. Room orders go to a till in `guest-services/till.ts`; `RoomOrder.printed` holds `?till`, `till` and `xtill`. 802.1X is FreeRADIUS behind our own RADIUS server (`portal-service/src/sign-in.ts`), started only while there are names. OSPF and BGP are FRR (`network-config-service/src/routing.ts`); its keys are kept with the IPsec ones. Run their drills with `docker run --init`, or FRR never stops. Before ordering a packaged service after one of ours, read its own unit: `frr.service` runs before `network.target`, so waiting for `network-config-service` made a loop and systemd left our service out on some boots. `systemd-analyze verify` shows it in seconds.
@@ -165,10 +169,24 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - A counter in an nftables `inet` table counts both families, but `ip saddr` in the same rule matches IPv4 only. Name the family with `meta nfproto`.
 - hostapd 2.12 takes a WPA3 password from RADIUS only without hash-to-element (`sae_pwe=0`). With it, sign-in fails with "No PT available". So 6 GHz doesn't work there.
 - GitHub's kernel has no simulated Wi-Fi radios. `portal-service/test/wpa3.sh` runs as the first program of a small virtual machine.
+- Docker's macvlan networks don't survive a start in which their parent interface is missing: Docker gives up on the containers and forgets the network until it is made again. `casting-workloads` does that once at each start.
+- Docker allows one macvlan network for each parent interface, so containers on a VLAN whose addresses changed have to move together.
+
+- `in` is a reserved word in bash, so it can't name a function in a drill.
+- A VLAN that is native on a port leaves it without a number in both directions. A device behind that port that sends the number is then not heard.
+- With `br_netfilter` loaded, what passes between two ports of a bridge goes through our firewall as `iifname sw3 oifname sw3`. It needs its own accept rule.
+- networkd 252 gives its DHCP leases only over D-Bus (`DHCPServer.Leases`, with the end in microseconds since boot), and forgets the list when it restarts. The DHCP page adds devices the gateway has heard from.
+- networkd's DHCP server hands out the internet line's name servers when none are set, not its own address.
+- The console sends back what a route gave it. A route that checks bodies strictly must not return a field it refuses: `createdAt` made every service area impossible to edit.
 
 ## Change log
 
+- 2026-12-31: One form for each network, a list of DHCP servers and leases, and one table of every route (`network-form`). Extra ports join a network through a VLAN-aware bridge that exists only while it is used, so other hotels' ports don't change.
+- 2026-12-31: The owner asked for a full root shell in the console after all (`os-shell`). A stolen administrator sign-in then gives root, so the guide says who should have the role. It uses plain requests instead of a WebSocket, so the shield, the permission check and the audit log cover it like any other route. It never crosses from the hub.
+- 2026-12-31: Added a command line to the console (`command-line`). It runs in the browser and uses the pages' own routes, so there is no second set of permissions or checks. A root shell was left out on purpose: one stolen password would own the operating system. New host routes give services, processes and logs, and restart one service.
+- 2026-12-31: Containers can join a gateway network chosen in the console (`container-networks`). They use a virtual port and macvlan instead of a Docker bridge, because the firewall lets Docker's own bridges through unfiltered. The suggested addresses for a new network no longer overlap a larger one.
 - 2026-12-31: Added backup internet over USB, fixed backups at hotels with a PPPoE line, and stopped network changes from restarting every internet line (`usb-backup`).
+- 2026-12-31: SSL inspection can use a certificate signed by the company's own authority, and Apple devices get one setup file for their certificate (`own-ca`). A company signs a request instead of uploading its key, because a stolen authority key would let anyone imitate any website to its computers. The issuer's name is copied byte for byte: devices compare bytes, not text.
 - 2026-12-30: Added device certificates, routes over IPsec, the iPad's languages and room status to Oracle (`device-certificates`).
 - 2026-12-30: Added IPv6 and WPA3 for device passwords (`ipv6-wpa3`).
 - 2026-12-26: Added networks missing on switches and the capacity forecast.

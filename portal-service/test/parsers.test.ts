@@ -8,7 +8,7 @@ describe("parseLeases", () => {
       "1796300100 AA:BB:CC:DD:EE:02 10.10.20.38 * *",
       "",
     ].join("\n");
-    const leases = parseLeases(text);
+    const leases = parseLeases(text, 1700000000000);
     expect(leases.size).toBe(2);
     expect(leases.get("10.10.20.37")).toBe("aa:bb:cc:dd:ee:01");
     expect(leases.get("10.10.20.38")).toBe("aa:bb:cc:dd:ee:02");

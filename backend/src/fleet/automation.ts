@@ -36,7 +36,7 @@ export async function record(tx:Tx, action:string, target:string, status=200, us
 const label = (i:FleetIncident) => [i.hotelId,i.service,i.id].join(" · ");
 const snapshot = z.object({at:z.number(), repair:z.boolean().optional(),
   predictions:z.array(z.object({id:serviceId,reason:z.string()}))});
-const select = {id:true,keyHash:true,received:true,healthScore:true,healthReport:true,healthSimulated:true,
+const select = {id:true,keyHash:true,supportHeldAt:true,received:true,healthScore:true,healthReport:true,healthSimulated:true,
   serviceChecks:true,forecastKeys:true} as const;
 type Hotel = Prisma.FleetHotelGetPayload<{select:typeof select}>;
 function fresh(h:Hotel,now:number) {
@@ -47,6 +47,7 @@ function fresh(h:Hotel,now:number) {
 }
 
 async function permitted(tx:Tx, rule:Rule, h:Hotel, i:FleetIncident, now:number) {
+  if (h.supportHeldAt) return "Remote support suspended by security policy.";
   const s = repairService.safeParse(i.service);
   if (!s.success || !rule.settings.services.includes(s.data)) return "Alert only";
   if (!rule.settings.enabled || i.closed || i.ackAt || h.healthScore===null || h.healthScore>rule.settings.threshold ||
@@ -86,7 +87,7 @@ async function decline(tx: Tx, hotel: string, simulated: boolean, p: PathReading
     return "drop";
 }
 export async function guestDrops(tx: Tx, hotelId: string, prior: unknown, current: Reading, at: Date) {
-  if (!current.paths.some((p) => p.failed || p.slow)) return;
+  if (!current.paths.some((p) => p.failed || p.slow || (p.timedOut ?? 0))) return;
   const plan=await hotelPlan(tx,hotelId),settings=plan.settings;
   if(!settings.enabled)return;
   const prev = summary.safeParse(prior);
@@ -111,9 +112,15 @@ export async function guestDrops(tx: Tx, hotelId: string, prior: unknown, curren
     if (await tx.fleetIncident.findUnique({ where: { slot } })) continue;
     const cfg = (await rules(tx)).settings;
     if (!cfg.enabled) return;
-    const score = Math.round((100 * p.confirmed) / (p.confirmed + p.failed));
+    const expired=p.timedOut ?? 0;
+    const score = Math.round((100 * p.confirmed) / (p.confirmed + p.failed + (issue==="timeouts"?expired:0)));
     const reason =
-      issue === "drop"
+      issue === "timeouts"
+        ? expired + " timed out of " + (p.confirmed+p.failed+expired) +
+          " journeys. " + (p.id==="launch" ? "App launch is optional. Check receiver reporting." :
+          p.id==="cast" ? "Check discovery and room mapping." : p.id==="wifi" ? "Check gateway acceptance." :
+          p.id==="room" ? "Check device readback." : "Check playback feedback and feed health.")
+        : issue === "drop"
         ? "Confirmation down at least "+settings.dropPoints+" pp against the previous 24 hours (" + p.failed + " failures)"
         : issue === "failures"
           ? p.failed + " failed of " + (p.failed + p.confirmed) + " completed journeys"
@@ -127,7 +134,7 @@ export async function guestDrops(tx: Tx, hotelId: string, prior: unknown, curren
         reason,
         simulated: !!current.simulated,
         opened: at,
-        status: "Guest experience drop",
+        status: issue==="timeouts" ? "Missing confirmations" : "Guest experience drop",
       },
     });
     await record(tx, "Alert opened", label(incident) + " · " + reason);
@@ -152,7 +159,7 @@ async function updateGuest(tx: Tx, h: Hotel, i: FleetIncident, rule: Rule, at: D
   const plan=await hotelPlan(tx,h.id),settings=plan.settings;
   const issue = p && s && (await decline(tx, h.id, !!s.simulated, p, s.at,settings));
   const good =
-    p && !issue && p.confirmed >= settings.minimumConfirmed && p.failed * 100 < (p.confirmed + p.failed)*settings.failurePercent && p.unconfirmed === 0;
+    p && !issue && p.confirmed >= settings.minimumConfirmed && p.failed * 100 < (p.confirmed + p.failed)*settings.failurePercent && (p.timedOut ?? p.unconfirmed) === 0;
   const elapsed = good && s && i.goodAt ? s.at - +i.goodAt : null;
   const close = changed
     ? "Enrollment or source changed"
@@ -164,7 +171,7 @@ async function updateGuest(tx: Tx, h: Hotel, i: FleetIncident, rule: Rule, at: D
     (!p
       ? "Awaiting fresh checks"
       : issue
-        ? "Guest experience drop"
+        ? issue==="timeouts" ? "Missing confirmations" : "Guest experience drop"
         : good
           ? "Confirming recovery"
           : "Awaiting more outcomes");
@@ -182,7 +189,7 @@ async function updateGuest(tx: Tx, h: Hotel, i: FleetIncident, rule: Rule, at: D
       !i.ackAt &&
       !i.escalated &&
       (+at - +i.opened >= (settings.delay??rule.settings.delay) * minute ||
-        100 * p.confirmed <= (p.confirmed + p.failed) * (settings.urgent??rule.settings.urgent))
+        (issue!=="timeouts" && 100 * p.confirmed <= (p.confirmed + p.failed) * (settings.urgent??rule.settings.urgent)))
     ) {
       patch.escalated = at;
       await notifyGuest(tx,plan,i,true,rule.settings.email,at);

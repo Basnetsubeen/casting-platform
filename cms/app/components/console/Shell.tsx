@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2 } from "lucide-react";
+import { Building2, SquareTerminal } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -12,7 +12,12 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import AccountMenu from "../AccountMenu";
 import { Icon } from "../icons";
 import NoAccess from "../NoAccess";
+import { Navigation, PageIcon } from "./Navigation";
+import Workflow, { tasks } from "./Workflow";
+import Shortcuts from "./Shortcuts";
 import Ask from "./Ask";
+import { TOGGLE } from "./CommandLine";
+import OperationsAssistant from "../OperationsAssistant";
 import { LiveProvider } from "./Live";
 import LookPanel from "./Look";
 import { Bell, Services } from "./Top";
@@ -41,11 +46,18 @@ const entries = (p: Product): [string, Page[]][] => p.groups.flatMap((g): [strin
 
 /** The frame around every console page: products on the left, the property and search on top. */
 export default function Shell({ children }: { children: React.ReactNode }) {
-  const { can, token } = useCmsAuth();
+  const { can, token, user } = useCmsAuth();
   const router = useRouter();
   const path = usePathname().replace(/\/$/, "") || "/";
   const [, product = "", id = ""] = path.split("/");
   const menu = useMemo(() => pagesFor(can), [can]);
+  const destinations = useMemo(() => new Map(menu.flatMap(p =>
+    p.groups.flatMap(g => g.pages.map(v => [hrefOf(p, v), v] as const)))), [menu]);
+  const related = (tasks[product] ?? []).flatMap(href => {
+    const page = destinations.get(href);
+    return page && href !== path ? [{ href, label: page.label }] : [];
+  });
+  const selected = menu.find((p) => p.id === product);
   const here = find(product, id);
   const tabs = here?.group.label ? menu.find((p) => p.id === product)?.groups.find((g) => g.label === here.group.label)?.pages ?? [] : [];
   const open = path === "/" || (!!here && allowed(here.page, can));
@@ -87,6 +99,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => { window.scrollTo(0, 0); }, [path]);
   useEffect(() => { document.title = (here ? (here.page.id ? here.page.label + ", " : "") + here.product.label + ", " : "") + propertyName; }, [here]);
 
+  const scope = JSON.stringify([remote?.hotelId, user?.id]);
+  const shortcuts = user && <Shortcuts key={scope} scope={scope} path={path} menu={menu} />;
   return <LiveProvider><div className="console" onClickCapture={(e) => {
     const link = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="/"]');
     if (!link || link.target || e.metaKey || e.ctrlKey || e.shiftKey || mayLeave()) return;
@@ -99,7 +113,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <Link href="/" className="cx-brand"><Building2 size={26} aria-hidden /><span><strong>{propertyName}</strong><small>{remote ? "Managed from the hub" : "Controller " + appVersion}</small></span></Link>
       <Suspense><Ask /></Suspense>
       <Services />
-      <div className="cx-meta"><Clock /><Suspense><Bell watch={token && can("system.view") ? token : null} waiting={waiting} /></Suspense><AccountMenu /></div>
+      <div className="cx-meta">{can("system.view") && <OperationsAssistant/>}<Clock />{can("network.manage") && <button type="button" className="cl-open" aria-label="Command line" title="Command line (Ctrl+`)" onClick={() => window.dispatchEvent(new Event(TOGGLE))}><SquareTerminal size={20} aria-hidden /></button>}<Suspense><Bell watch={token && can("system.view") ? token : null} waiting={waiting} /></Suspense><AccountMenu /></div>
     </header>
     <div className="cx-body">
       <label className="cx-choose">Page
@@ -107,26 +121,32 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <option value="/">Overview</option>
           {menu.map((p) => <optgroup key={p.id} label={p.label}>{p.groups.flatMap((g) => g.pages.map((v) => <option key={v.id} value={hrefOf(p, v)}>{v.label}</option>))}</optgroup>)}
         </select></label>
-      <nav className="cx-nav" aria-label="Console">
+      <Navigation name="Console" section={selected?.label} current={path} rail={<>
         <Link href="/" className="cx-product" aria-current={path === "/" ? "page" : undefined}><Icon name="overview" size={18} /><span>Overview</span></Link>
         {menu.map((p) => {
           const active = p.id === product, first = p.groups[0].pages[0];
           return <div key={p.id} data-open={active || undefined}>
             <Link href={hrefOf(p, first)} className="cx-product" aria-expanded={active}><Icon name={p.icon} size={18} /><span>{p.label}</span>{p.id === "review" && waiting > 0 && <b className="cx-count" aria-label={waiting + " waiting for you"}>{waiting}</b>}</Link>
-            {active && <div className="cx-pages"><strong>{p.label}</strong><ul>{entries(p).map(([label, pages]) => <li key={label}>
-              <Link href={hrefOf(p, pages[0])} aria-current={pages.some((v) => v.id === id) ? "page" : undefined}>{label}
-                {p.id === "rooms" && pages[0].id === "wake-ups" && !!missed.length && <b aria-label={missed.length + " missed"}>{missed.length}</b>}</Link></li>)}</ul></div>}
           </div>;
         })}
-      </nav>
+      </>}>
+        {selected && entries(selected).map(([label, pages]) => <li key={label}>
+          <Link href={hrefOf(selected, pages[0])} aria-current={pages.some((v) => v.id === id) ? "page" : undefined}>
+            <PageIcon label={label} />{label}
+            {selected.id === "rooms" && pages[0].id === "wake-ups" && !!missed.length && <b aria-label={missed.length + " missed"}>{missed.length}</b>}
+          </Link>
+        </li>)}
+      </Navigation>
       <main className="cx-main" id="content" tabIndex={-1}>
         {alarm && path !== "/rooms/emergency" && <div className="notice notice-error cx-alert" role="alert"><strong>{alarm === "drill" ? "A drill is on hotel screens." : "An emergency message is on hotel screens."}</strong> <Link href="/rooms/emergency">See rooms not reached</Link></div>}
         {!!missed.length && <div className="notice notice-error cx-alert" role="alert"><strong>Wake-up call not answered: {missed.map((r) => "Room " + r).join(", ")}. Call the room.</strong>
           {path !== "/rooms/wake-ups" && <Link className="btn btn-sm" href="/rooms/wake-ups">Open wake-up calls</Link>}</div>}
-        {open ? <>{here && <header className="cx-head">
+        {open ? <>{path === "/" && shortcuts}{here && <header className="cx-head op-page" data-product={product}>
+          {shortcuts}
+          <div className="cx-context"><Icon name={here.product.icon} size={21} />{here.product.label}</div>
           <h1>{here.group.label ?? (here.page.id ? here.page.label : here.product.label)}</h1>
           {tabs.length > 1 && <nav className="cx-tabs" aria-label={here.group.label}>{tabs.map((v) => <Link key={v.id} href={hrefOf(here.product, v)} aria-current={v.id === id ? "page" : undefined}>{v.label}</Link>)}</nav>}
-          <p>{here.page.note}</p></header>}{children}</> : here ? <NoAccess /> : children}
+          <p>{here.page.note}</p><Workflow key={path} links={related} /></header>}{children}</> : here ? <NoAccess /> : children}
       </main>
     </div>
     <Suspense><LookPanel /></Suspense>

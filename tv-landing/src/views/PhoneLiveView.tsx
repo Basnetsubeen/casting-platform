@@ -69,9 +69,13 @@ export function PhoneLiveView() {
   useEffect(() => {
     const t = (tuner.current = createHlsTuner({ mount: mount.current ?? undefined, controls: true }));
     const off = t.subscribe((e) => {
+      if (e.type === "recovered") {
+        report({ event: "recovered", channelId: e.source, source: "primary", evidence: e.evidence, elapsedMs: e.elapsedMs });
+        return;
+      }
       setOnAir(e.type === "playing" && e.source ? e.source : null);
       setProblem(e.type === "failed" ? t.lastMessage || "This channel isn't available right now." : null);
-      if (e.type === "playing" && e.source) report({ event: "started", traceId: e.traceId, channelId: e.source, source: "primary" });
+      if (e.type === "playing" && e.source) report({ event: "started", retried:e.retried, traceId: e.traceId, channelId: e.source, source: "primary" });
       else if (e.type === "failed" && e.source) report({ event: "unavailable", traceId: e.traceId, channelId: e.source, source: "primary", reason: e.reason });
     });
     return () => { off(); t.stop(); };

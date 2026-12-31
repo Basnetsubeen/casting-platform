@@ -8,6 +8,7 @@ RUN systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.automount proc
     systemd-udevd.service systemd-udev-trigger.service systemd-logind.service getty.target console-getty.service systemd-networkd-wait-online.service >/dev/null 2>&1
 COPY network-config-service/package.json network-config-service/package-lock.json network-config-service/tsconfig.json /opt/network-config-service/
 COPY network-config-service/src /opt/network-config-service/src
+COPY network-config-service/deploy/aurora-port-check /opt/network-config-service/deploy/
 RUN cd /opt/network-config-service && npm ci --silent && npm run build --silent && ln -s /usr/local/bin/node /usr/bin/node
 COPY network-config-service/deploy/network-config-service.service /etc/systemd/system/
 COPY os-image/live-build-config/config/includes.chroot/etc/systemd/system/ /tmp/units/

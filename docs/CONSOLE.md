@@ -14,8 +14,8 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **Rooms and devices** | Room board, [ready for guests](#ready-for-guests), rooms by floor, guests, devices and their setup, [orders, messages](GUEST_SERVICES.md), [emergency message](#emergency-message), iPads, requests, wake-up calls, survey |
 | **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, [Wi-Fi keys and device access](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Rating, policies, address lists, [incidents, threat lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
-| **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, [what fills up next](#what-fills-up-next), networks and VLANs, DHCP, TV multicast, static routes, DNS, [guest test](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), test and capture, change history |
-| **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
+| **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, [what fills up next](#what-fills-up-next), networks and VLANs, [containers](PROPERTY_NETWORK_AND_CASTING.md#networks-for-containers), DHCP, TV multicast, static routes, DNS, [guest test](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), test and capture, change history |
+| **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, [command line](#command-line) |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
 
@@ -24,10 +24,10 @@ Addresses follow the menu, such as `/security/policies`. Old addresses such as `
 The first page says what is wrong and why, not only what is offline.
 
 - **Causes.** Every fault is traced to what it shares with others: an internet line, a switch, a socket, a network, a firmware version, a model or a floor. One dead switch is one row that explains all the rooms behind it. Each row says how sure it is, what was ruled out, which setting changed shortly before, and what to do first.
-- **The building.** One window for every room. Hold the pointer over a cause to light up its rooms.
+- **The building.** One window for every room. Hold the pointer over a cause to light up its rooms. It opens [in 3D](#3d-views).
 - **The last 24 hours.** Internet, guests, casting and faults on one line of time. Move along it to see the building at that moment. A time before the oldest kept event shows as not checked.
 - **Side panel.** Click a room, device or cause. A room shows the path from the internet to its TV, and where it breaks. **Check again** and **Restart** work from there. The address in the browser keeps the panel, so it can be sent to a colleague.
-- **Service lights and the bell** stay in the top bar on every page.
+- **Service lights, the [command line](#command-line) and the bell** stay in the top bar on every page.
 
 Each person sees only what their role may read. What could not be read is named, and never counted as healthy.
 
@@ -39,6 +39,17 @@ Each person sees only what their role may read. What could not be read is named,
 - **What it can do:** read a room, the last events and a line's history. It can't change anything, and it can only point to steps the rules already offer.
 - **Limits:** 20 questions an hour for each person and 200 a day for the hotel.
 - It has been tested against a stand-in, not yet with a real key.
+
+### 3D views
+
+Many pages show live readings in 3D. Drag to turn, use the buttons to turn or move closer, and use **3D view** to go back to the plain view. The choice is kept in that browser.
+
+- **The hotel**, on the overview, the Casting, TV and Rooms overviews, **Casting > Live**, **Quality and tests**, **Room board**, **Ready for guests** and **Housekeeping**. The colours above the picture say what they mean on that page. A bright window is casting, and dots run to it from the roof. A sign marks each room that fails a check or gives no answer. Click a window to open the room. The sky follows the clock, and the time chosen on the day chart.
+- **The device**, under **System > Ports, light and console**. It has the real ports, cables only where there is a link, and the status light with its real colour and blinking. Dots on a cable are measured traffic: no reading, no dots. Click a port for its details, then **Port settings** to change it.
+- **What flows through the device**, on **Network** (also for the time chosen under **Look back**), **Security**, **Guest gateway** and **Headend > Signals**. Lines or signals come in on the left, networks, service areas or channels go out on the right. Blue dots are measured traffic. On **Security**, red dots are threats blocked in the last 7 days, and they end at the device. Click a stand to open its page.
+- **Every hotel**, on the hub's overview: a tower for each hotel in a block for each region. A taller tower is a healthier hotel, and a low one has no reading. The roof has the colour of its state, and the worst 90 also have a sign. Click a tower to open the hotel.
+
+The pictures are drawn by the viewer's own computer, so they add no work to the hotel's device. The 3D code loads only when a view opens, and drawing stops when the view is out of sight. A slow computer gets a simpler picture by itself. Without 3D support the plain view is shown. With reduced motion switched on, nothing moves. A keyboard and a screen reader reach everything that can be opened.
 
 ### Review
 
@@ -289,16 +300,60 @@ A TV names its own room, so packages decide what is offered. They are not a lock
 
 ### A new guest network with its own sign-in page
 
-1. **Network → Networks and VLANs → Add network.** Choose guest, a VLAN number and an address range. Tick DHCP to hand out addresses.
-2. Leave **Captive portal** ticked so guests sign in first. Choose the service area for the network in the same place.
+1. **Network → Networks and VLANs → Add network.** Choose guest, a port or VLAN number, the addresses and the default gateway. Leave DHCP and NAT ticked. [Every setting](PROPERTY_NETWORK_AND_CASTING.md#one-form-for-each-network) is in this form.
+2. Leave **Captive portal** ticked so guests sign in first, and choose the service area under it.
 3. **Network → DHCP** to add options or reserved addresses.
 4. **Review**, then **Apply**. Confirm within two minutes, or the change undoes itself.
 5. **Guest gateway → Service areas.** Add an area if the network needs its own page and plans.
-6. **Works together**, on the networks page, says whether a guest can sign in now.
+6. **What guests get on each network**, on the same page, says whether a guest can sign in now.
 
 ### Adding a page
 
 Add one entry to `cms/app/lib/products.ts` and its component to `cms/app/components/console/ProductPage.tsx`. A new staff route that changes something also needs a plain name in `cms/app/lib/audit.ts`. A test fails without it.
+
+### Command line
+
+The terminal icon in the top bar, or **Ctrl+`**, opens a command line under any page. You type straight into it. It has two tabs:
+
+- **System shell**: the device's own Linux shell, as root. Administrators only.
+- **Settings commands**: the console's commands below. They need the network permission. **System → Users and access → Command line** lists them all.
+
+**Minimise** puts the window back behind its icon, with a green dot, and everything goes on. The next button makes it full size and back. **Close** ends the shell and what runs in it.
+
+#### System shell
+
+It can do anything on the device: run, stop and restart programs, edit files, install software and run scripts. `nano`, `top` and `less` work as in any terminal.
+
+- **It keeps going.** A job goes on while you minimise the window, change page, reload or lose the connection. What it printed is there when you come back. A shell that nobody looks at ends after four hours. Start a longer job with `nohup`.
+- **Nothing protects you here.** There is no undo, no check and no restart limit. A wrong command can stop the hotel's network or erase its data. Use the settings commands or the pages for settings: they check and undo changes, and don't lose yours when the device writes its files again.
+- **An update replaces the system.** Programs you installed may have to be installed again.
+- **Copy** with Ctrl+Shift+C or Cmd+C, or Ctrl+C while text is selected.
+- **The audit log** shows who opened and closed a shell, and when. It doesn't show what was typed, because that can include passwords.
+- **Not from the hub.** The shell opens only in the hotel's own console. One stolen hub account would otherwise control every hotel's operating system.
+
+An administrator's sign-in is now worth as much as the root key of the device. Give the role to few people, and keep **Known browsers** on so a stolen password needs approval. To remove the shell from a device, run `systemctl mask --now os-shell` in it.
+
+On a developer's computer the shell opens in a practice container, not on the computer itself.
+
+#### Settings commands
+
+| To | Type |
+| --- | --- |
+| See what is wrong | `status`, `services`, `processes`, `lines`, `ports`, `history` |
+| See who has an address, and every route | `leases`, `devices`, `routes` |
+| Read a log, or watch it live | `logs portal-service 50 errors`, `logs backend follow` |
+| Test the way out | `ping example.com`, `lookup example.com`, `test`, `capture port2 20` |
+| Read settings | `show network rules`, `show network "Guest Wi-Fi"`, `show security` |
+| Change settings | `set network Offices entries 192.0.2.10`, `add network rules name=Printers from=port2 to=port5 protocol=tcp port=9100 action=accept`, `remove network rules Printers` |
+| Put them to work | `changes`, `apply`, then `keep` or `undo` |
+| Restart one service, or the device | `restart portal-service`, `restart device` (administrators only) |
+| Reach everything else | `api get wifi/plans`, `api patch wifi/plans/ID {"name":"Fast"}` |
+
+- **Same rules as the pages.** Each command uses the page's own request, so permissions, checks and the audit log are the same. Network edits show on the pages too, and undo themselves after two minutes unless you keep them.
+- **Tab** completes commands, services and settings. The up arrow brings back a command, and **Ctrl+C** stops one. Add `| match text` or `| not text` to see only some lines.
+- **Scripts.** Paste several lines at once. They stop at the first one that fails, so `apply` never runs without it.
+- **Restarts have limits.** A service can restart once a minute and five times an hour. The network, the firewall and the database can't be restarted alone, because the hotel would lose its network or its data.
+- **From the hub.** They work the same in a hotel's console that you opened from the hub.
 
 ## Hub
 

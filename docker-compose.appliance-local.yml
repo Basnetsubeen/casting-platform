@@ -1,5 +1,5 @@
 # Local development only. Pretend TVs, Chromecasts, guest Wi-Fi, traffic security and ports.
-# Use it after docker-compose.network-local.yml. No LAN access, published ports or changes to site records.
+# Use it after docker-compose.network-local.yml. The pretend devices have no LAN access, and nothing here publishes a port or changes site records.
 services:
   appliance-local:
     image: casting-appliance-local:dev
@@ -22,6 +22,21 @@ services:
       - gateway-state:/sandbox:ro
     depends_on: [gateway-simulator]
     restart: unless-stopped
+  # Where the console's root shell opens on this computer. It has a network of its own, for installing programs.
+  os-shell-local:
+    image: casting-os-shell-local:dev
+    build:
+      context: .
+      dockerfile: deployment/os-shell-local/Dockerfile
+    hostname: practice-appliance
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 512
+    networks: [shell-practice]
+    volumes:
+      - shell-socket:/run/os-shell
+    restart: unless-stopped
   backend:
     environment:
       DEVICE_MANAGER_URL: ""
@@ -34,6 +49,7 @@ services:
       DEVICE_STATUS_SOCKET_PATH: /run/appliance-local/status.sock
     volumes:
       - appliance-socket:/run/appliance-local:ro
+      - shell-socket:/run/os-shell
   # The console the appliance ships. The development server needs far more memory and stays down after a crash.
   cms:
     build:
@@ -42,3 +58,6 @@ services:
 volumes:
   appliance-socket:
   appliance-state:
+  shell-socket:
+networks:
+  shell-practice:

@@ -1,5 +1,5 @@
 import tls from "node:tls";
-import { activeApp, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverStatus } from "./castv2.js";
+import { activeApp, hasAppSnapshot, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverStatus } from "./castv2.js";
 
 const MEDIA = "urn:x-cast:com.google.cast.media", PLAYER = "CC1AD845", SENDER = "test-0";
 const OPEN_MS = 15_000, PLAY_MS = 15_000, WATCH_MS = 6000;
@@ -38,6 +38,7 @@ export function castTest(ip: string, clip: (server: string) => string, opts: { p
 
     socket.once("secureConnect", () => { write("receiver-0", NS.connection, { type: "CONNECT" }); write("receiver-0", NS.receiver, { type: "GET_STATUS", requestId: ++id }); });
     const receiver = (s: ReceiverStatus) => {
+      if (!hasAppSnapshot(s)) return;
       const app = activeApp(s) as (ReturnType<typeof activeApp> & { transportId?: string }) | undefined;
       if (step === "reach") {
         if (app) return finish("busy");
@@ -75,10 +76,10 @@ export function castTest(ip: string, clip: (server: string) => string, opts: { p
         try {
           const m = decodeCastMessage(frame), body = JSON.parse(m.payload) as Body;
           if (m.namespace === NS.heartbeat && body.type === "PING") write(m.sourceId || "receiver-0", NS.heartbeat, { type: "PONG" });
-          else if (m.namespace === NS.receiver && body.type === "RECEIVER_STATUS") receiver((body.status ?? {}) as ReceiverStatus);
+          else if (m.sourceId === "receiver-0" && m.namespace === NS.receiver && body.type === "RECEIVER_STATUS") receiver((body.status ?? {}) as ReceiverStatus);
           else if (m.namespace === NS.receiver && body.type === "LAUNCH_ERROR") finish("open");
-          else if (m.namespace === MEDIA && body.type === "LOAD_FAILED") finish("play");
-          else if (m.namespace === MEDIA && body.type === "MEDIA_STATUS" && Array.isArray(body.status) && body.status[0]) media(body.status[0]);
+          else if (transport && m.sourceId === transport && m.namespace === MEDIA && body.type === "LOAD_FAILED") finish("play");
+          else if (transport && m.sourceId === transport && m.namespace === MEDIA && body.type === "MEDIA_STATUS" && Array.isArray(body.status) && body.status[0]) media(body.status[0]);
         } catch { /* one unreadable message must not end the test */ }
       }
     });

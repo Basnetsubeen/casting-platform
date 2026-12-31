@@ -1,4 +1,4 @@
-import { createHash, randomBytes, X509Certificate } from "node:crypto";
+import { createHash, createPrivateKey, randomBytes, X509Certificate } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -7,8 +7,8 @@ import type { Network } from "./networks.js";
 import type { Policy } from "./policy.js";
 import type { CommandRunner } from "./runner.js";
 import type { ToOpener } from "./tls/main.js";
-import { makeAuthority } from "./tls/x509.js";
-import { keep } from "./kept.js";
+import { accept, BadCertificate, makeAuthority, request } from "./tls/x509.js";
+import { forget, keep } from "./kept.js";
 
 const UNITS = ["security-tls.socket", "security-tls.service"];
 const DAY = 86_400_000, KEEP = 7 * DAY, MAX_PROBLEMS = 200, MAX_LIVE = 20_000;
@@ -40,21 +40,51 @@ export class Opener {
   }
   private put(name: string, content: string, mode: number) { return keep(this.file(name), content, mode); }
 
-  async certificate(): Promise<{ pem: string; name: string; fingerprint: string; from: number; until: number } | null> {
-    const pem = await fs.readFile(this.file("ca.pem"), "utf8").catch(() => null);
+  async certificate(): Promise<{ pem: string; name: string; fingerprint: string; from: number; until: number; signedBy: string | null } | null> {
+    const pem = await this.read("ca.pem");
     if (!pem) return null;
-    const cert = new X509Certificate(pem);
-    return { pem, name: cert.subject.replace(/^CN=/, ""), fingerprint: createHash("sha256").update(cert.raw).digest("hex").toUpperCase().replace(/..(?=.)/g, "$&:"), from: Date.parse(cert.validFrom), until: Date.parse(cert.validTo) };
+    const cert = new X509Certificate(pem), called = (name: string) => /^CN=(.*)$/m.exec(name)?.[1] ?? name.replace(/\n/g, ", ");
+    return { pem, name: called(cert.subject), signedBy: cert.issuer === cert.subject ? null : called(cert.issuer), fingerprint: createHash("sha256").update(cert.raw).digest("hex").toUpperCase().replace(/..(?=.)/g, "$&:"), from: Date.parse(cert.validFrom), until: Date.parse(cert.validTo) };
   }
+  private name = () => "Hotel network security " + randomBytes(2).toString("hex").toUpperCase();
+  private read = (name: string) => fs.readFile(this.file(name), "utf8").catch(() => null);
   /** Devices that trusted the previous certificate must install this one. */
   async newCertificate() {
-    await fs.mkdir(this.dir, { recursive: true });
-    const made = makeAuthority("Hotel network security " + randomBytes(2).toString("hex").toUpperCase(), this.now());
-    await this.put("ca.key", made.key, 0o600);
-    await this.put("ca.pem", made.cert, 0o644);
+    const made = makeAuthority(this.name(), this.now());
+    await forget(this.file("next.csr"));
+    await this.put("next.key", made.key, 0o600);
+    await this.use(made.cert);
+  }
+  asked = async () => !!(await this.read("next.csr"));
+  /** For the hotel's own certificate server to sign. The key stays here, and the same request is given until it is answered. */
+  async request() {
+    const [csr, key] = await Promise.all([this.read("next.csr"), this.read("next.key")]);
+    if (csr && key) return csr;
+    const made = request(this.name());
+    await this.put("next.key", made.key, 0o600);
+    await this.put("next.csr", made.csr, 0o644);
+    return made.csr;
+  }
+  async install(pem: string) {
+    const [csr, key] = await Promise.all([this.read("next.csr"), this.read("next.key")]);
+    if (!csr || !key) throw new BadCertificate("Make a request first, and sign that one.");
+    await this.use(accept(pem, key, this.now()));
+  }
+  /** The certificate first. Its key follows here, or at the next start if the power goes between them. */
+  private async use(cert: string) {
+    await this.put("ca.pem", cert, 0o644);
+    await this.settle();
     if (!this.active) return;
     await this.prepare();
     await this.must("systemctl", "restart", UNITS[1]);
+  }
+
+  private async settle() {
+    const [cert, key] = await Promise.all([this.read("ca.pem"), this.read("next.key")]);
+    if (!cert || !key || !new X509Certificate(cert).checkPrivateKey(createPrivateKey(key))) return;
+    await this.put("ca.key", key, 0o600);
+    await forget(this.file("next.csr"));
+    await forget(this.file("next.key"));
   }
 
   private last: [Network[], Policy["tls"]] = [[], { networks: [], groups: [], sites: [], badCertificates: "block" }];
@@ -72,6 +102,7 @@ export class Opener {
   /** Before the firewall sends it anything. */
   async start(networks: Network[], policy: Policy["tls"]) {
     await fs.mkdir(this.dir, { recursive: true });
+    await this.settle();
     if (!(await this.certificate())) await this.newCertificate();
     this.last = [networks, policy];
     if (await this.prepare()) this.link?.(this.settings);

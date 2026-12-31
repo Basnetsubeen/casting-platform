@@ -1,9 +1,11 @@
 "use client";
 
+import { localTime as time } from "../../lib/local-time";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { inTrouble, usePoll } from "../console/bits";
+import RoomWall, { type WallRoom } from "../console/RoomWall";
 import { StatusLabel } from "../DevicesWorkspace";
 import Drawer from "../Drawer";
 import { Panel } from "../gateway/kit";
@@ -17,7 +19,6 @@ type Room = { room: string; occupied: boolean; leaves: string | null; privacy: b
 type Tone = "bad" | "warn" | undefined;
 const FILTERS = { all: "All rooms", occupied: "Occupied", trouble: "Needs attention", casting: "Casting", asking: "Waiting for staff" } as const;
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
-const time = (v: string) => new Date(v).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 /** iPads check in every few seconds, so ten quiet minutes means it is off or out of reach. */
 const quiet = (x: Seen) => !x.lastSeen || Date.now() - Date.parse(x.lastSeen) > 600_000;
 
@@ -52,17 +53,19 @@ export default function Board() {
   const keep: Record<keyof typeof FILTERS, (r: Row) => boolean> = { all: () => true, occupied: (r) => r.occupied, trouble: (r) => !!r.tone, casting: (r) => r.casting > 0, asking: (r) => r.orders + r.requests > 0 };
   const shown = all.filter((r) => keep[show](r) && (!find.trim() || r.room.toLowerCase().includes(find.trim().toLowerCase())));
   const one = all.find((r) => r.room === open);
+  // Without the devices nobody knows whether a quiet room is fine.
+  const onWall = (r: Row): WallRoom => ({ id: r.room, room: r.room, state: r.tone ?? (r.casting ? "on" : devices ? "ok" : "none"), text: [r.occupied ? "Occupied" : "Vacant", ...r.lines.slice(0, 3)].join(", ") });
   return <>
     {devices === null && <p className="notice notice-error" role="alert">TVs and Chromecasts can’t be read right now, so this shows only what the rooms themselves report.</p>}
     <Panel title={plural(all.length, "room")} note={`${all.filter((r) => r.occupied).length} occupied. Updates by itself.`} action={<input className="input" type="search" aria-label="Find a room" placeholder="Find a room" value={find} onChange={(e) => setFind(e.target.value)} />}>
       <div className={"cx-pad " + s.filters} role="group" aria-label="Show">{(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((k) =>
         <button key={k} type="button" className={"btn btn-sm" + (show === k ? " btn-primary" : "")} aria-pressed={show === k} onClick={() => setShow(k)}>{FILTERS[k]} ({all.filter(keep[k]).length})</button>)}</div>
       {!shown.length && <div className="empty">{all.length ? "No room matches." : "No rooms yet. Add them under Guests and rooms."}</div>}
-      {byFloor(shown, (r) => r.room).map((f) => <div className={s.floor} key={f.label}><h3>{f.label}</h3><div className={s.grid}>{f.rooms.map((r) =>
+      {!!all.length && <RoomWall names={{ on: "Casting", ok: "Nothing waiting", warn: "Needs attention", bad: "Late order", none: "Not known" }} all={all.map(onWall)} rooms={shown.map(onWall)} open={setOpen} empty="" plain={byFloor(shown, (r) => r.room).map((f) => <div className={s.floor} key={f.label}><h3>{f.label}</h3><div className={s.grid}>{f.rooms.map((r) =>
         <button type="button" key={r.room} className={s.room} data-tone={r.tone} onClick={() => setOpen(r.room)}>
           <span className={s.head}><strong>{r.room}</strong><span>{r.occupied ? "Occupied" : "Vacant"}</span></span>
           <ul className={s.facts}>{r.lines.slice(0, 3).map((l) => <li key={l}>{l}</li>)}{r.lines.length > 3 && <li>{r.lines.length - 3} more</li>}</ul>
-        </button>)}</div></div>)}
+        </button>)}</div></div>)} />}
     </Panel>
     {one && <Drawer title={"Room " + one.room} onClose={() => setOpen(null)}>
       <p style={{ marginTop: 0 }}>{one.occupied ? "Occupied" + (one.leaves ? ", leaves " + new Date(one.leaves).toLocaleDateString([], { dateStyle: "medium" }) : "") : "Vacant"}.</p>
@@ -72,6 +75,7 @@ export default function Board() {
         {one.tablet && <tr style={{ cursor: "default" }}><td>iPad</td><td><StatusLabel status={quiet(one.tablet) ? "offline" : "online"} /></td></tr>}
         {!one.devices.length && !one.tablet && <tr style={{ cursor: "default" }}><td colSpan={2}>No devices in this room.</td></tr>}</tbody></table></div>
       <div className="cx-buttons" style={{ marginTop: 16 }}>
+        {can("system.view") && <Link className="btn btn-sm btn-primary" href={"/rooms/troubleshoot?room=" + encodeURIComponent(one.room)}>Guest troubleshooting ↗</Link>}
         <Link className="btn btn-sm" href={"/casting/troubleshoot?room=" + encodeURIComponent(one.room)}>Check casting</Link>
         <Link className="btn btn-sm" href={"/iptv/troubleshoot?room=" + encodeURIComponent(one.room)}>Check TV</Link>
         {can("guests.manage") && <><Link className="btn btn-sm" href="/rooms/orders">Orders</Link><Link className="btn btn-sm" href={"/rooms/messages?room=" + encodeURIComponent(one.room)}>Message guest</Link></>}

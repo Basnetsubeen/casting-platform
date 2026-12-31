@@ -4,7 +4,7 @@ import { expect,it } from "vitest";
 import { registerFleet } from "../src/fleet/routes.js";
 import { serviceIds } from "../src/alerts/signals.js";
 import { bearer,buildTestApp } from "./helpers.js";
-it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 40000 checks across 2000 properties without paging through inventory",async()=>{
+it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and all service checks across 2000 properties without paging through inventory",async()=>{
  const u = process.env.FLEET_BRAND_TEST_URL!;
  expect(new URL(u).hostname).toBe("127.0.0.1");
  expect(new URL(u).pathname).toBe("/fleet_brand_test");
@@ -21,6 +21,26 @@ it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 40000
  const rows=Array.from({length:2000},(_,i)=>({id:brand+i,name:"Test "+i,rooms:200,region:"Test",brand,keyHash:"fixture",received:new Date(),flagged:["feeds"],forecastKeys:["feeds"],healthScore:92,serviceChecks:report.services.map(s=>s.id+":"+s.state),healthReport:report}));
  try {
   for(let i=0;i<2000;i+=100)await db.fleetHotel.createMany({data:rows.slice(i,i+100)});
+  const admin=bearer((await tokenFor("ADMINISTRATOR")).token);
+  const evidence=[{image:"sha256:"+"a".repeat(64),names:["profile · pms"],state:"review",
+    counts:{CRITICAL:1,HIGH:2,LOW:0,MEDIUM:0,UNKNOWN:0},findings:["CVE-test"],unsupported:false,
+    scanned:Math.floor(start/1000),database:Math.floor(start/1000)-600}];
+  for(let i=0;i<rows.length;i+=200)await db.fleetImageSnapshot.createMany({
+    data:rows.slice(i,i+200).map(h=>({hotelId:h.id,access:0,reported:h.received,validUntil:new Date(start+180000),
+      evidence,total:1,blocked:1,clear:0,critical:1,high:2,unknown:0})),
+  });
+  const imageStart=performance.now();
+  const images=await app.inject({url:"/api/fleet/admin-centre/images?q="+brand,headers:admin});
+  expect(images.json().totals).toMatchObject({hotels:2000,attention:2000,images:2000,critical:2000,high:4000});
+  expect(images.json().rows).toHaveLength(15);
+  expect(images.body.length).toBeLessThan(30000);
+  console.log("Image summary across 2000 hotels in ms",Math.round(performance.now()-imageStart));
+  const startAdmin=performance.now();
+  const overview=await app.inject({url:"/api/fleet/admin-centre?q="+brand,headers:admin});
+  expect(overview.json()).toMatchObject({total:2000,size:25});
+  expect(overview.json().rows).toHaveLength(25);
+  expect(overview.body.length).toBeLessThan(35000);
+  console.log("Admin centre across 2000 hotels in ms",Math.round(performance.now()-startAdmin));
   const began=performance.now();
   const comparison=await app.inject({url:"/api/fleet/journeys?service=wifi&q="+brand,headers});
   expect(comparison.json()).toMatchObject({total:2000,reporting:2000,failed:2000,confirmed:18000,recovered:4000});
@@ -52,7 +72,7 @@ it.skipIf(!process.env.FLEET_BRAND_TEST_URL)("aggregates scoped scores and 40000
    times.push(Math.round(performance.now()-at));
    const list=reply.json();
    expect(list.summary).toMatchObject({averageScore:92,scored:2000,forecast:2000,impacts:[{service:"feeds",count:2000}]});
-   expect(list.summary.coverage).toHaveLength(20);
+   expect(list.summary.coverage.map((row: {service:string}) => row.service).sort()).toEqual([...serviceIds].sort());
    expect(list.rows).toHaveLength(25);
    expect(reply.body.length).toBeLessThan(20000);
   }

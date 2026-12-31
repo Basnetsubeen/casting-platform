@@ -160,7 +160,7 @@ export type GuestNetwork = { id: string; name: string; subnet: string; internet:
 /** One guest network and everything a guest there meets, from backend/src/links.ts. */
 export type NetworkLinks = { id: string; name: string; subnet: string; signIn: boolean; dhcp: boolean; nat: boolean; off: boolean; area: { id: string; name: string } | null; page: string; ways: (keyof typeof METHODS | "brand")[]; plans: string[]; codes: number; problems: string[] };
 
-export const AREA_KINDS = { ROOMS: "Guest rooms", MEETING: "Meetings and events", PUBLIC: "Public areas", STAFF: "Staff", OTHER: "Something else" } as const;
+export const AREA_KINDS = { PROPERTY: "Hotel on a shared gateway", ROOMS: "Guest rooms", MEETING: "Meetings and events", PUBLIC: "Public areas", STAFF: "Staff", OTHER: "Something else" } as const;
 export const METHODS = { terms: "Free, after accepting the terms", room: "Room number and surname", code: "Access code" } as const;
 export type Area = {
   id: string; name: string; kind: keyof typeof AREA_KINDS; bindings: { network?: string; subnet: string }[]; portalId: string | null; methods: (keyof typeof METHODS)[]; freePlanId: string | null; roomPlanIds: string[];
@@ -171,7 +171,7 @@ export type Charge = {
   id: string; planName: string; areaName: string; roomNumber: string; amountCents: number; currency: string; promo: string | null; message: string | null; createdAt: string; doneBy: string | null;
   state: "WAITING" | "SENDING" | "POSTED" | "REFUSED" | "MANUAL" | "UNSURE" | "CANCELLED";
 };
-export const money = (cents: number, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(cents / 100);
+export { money } from "../../lib/money";
 
 export const mbps = (kbps: number) => `${+(kbps / 1000).toFixed(1)} Mbps`;
 export const toKbps = (mbpsText: string) => Math.round(parseFloat(mbpsText) * 1000);

@@ -35,8 +35,8 @@ export function deviceManager(app: FastifyInstance, target: DeviceManagerTarget)
  * Admin-only pass-through to device-manager: `/api/dm/<path>` → `<path>` on the service.
  * The service owns validation; this layer adds authentication and records which user acted.
  */
-export function registerDeviceRoutes(app: FastifyInstance, target: DeviceManagerTarget) {
-  const call = deviceManager(app, target);
+export function registerDeviceRoutes(app: FastifyInstance, target: DeviceManagerTarget | DeviceManagerCall) {
+  const call = typeof target === "function" ? target : deviceManager(app, target);
 
   app.route({
     method: ["GET", "POST", "PATCH", "DELETE"],

@@ -1,3 +1,9 @@
+import OperationsAssistant from "../components/OperationsAssistant";
+import { GatewayAccess } from "./GatewayAccess";
+import { RoutingBatches } from "./RoutingBatches";
+import { TransferReview, reviewMessage } from "./TransferReview";
+import { ActiveSessions } from "./ActiveSessions";
+import { SignInSecurity } from "./SignInSecurity";
 import { Security } from "./Security";
 import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
@@ -10,6 +16,7 @@ import { usePoll } from "../components/console/bits";
 import { Organisation } from "./Organisation";
 import { Devices } from "./Devices";
 import { AlertRules } from "./AlertRules";
+import { AdminCentre } from "./AdminCentre";
 import { Standards } from "./Standards";
 import { Updates } from "./Updates";
 import { indexTree, placeOf, useTree, type Tree } from "./tree";
@@ -19,6 +26,7 @@ import { FleetUptime } from "./Uptime";
 import { GuestJourneys } from "./GuestJourneys";
 import { FleetQuality } from "../components/Quality";
 import { SiteAccess, MyVpn } from "./SiteAccess";
+import { Improvements } from "./Improvements";
 import { Automation } from "./Automation";
 import { FleetHealth, HotelHealth, Score, serviceFilterName, type HealthTotals, type HealthReport } from "./Health";
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
@@ -151,7 +159,8 @@ const age = (t: string | null) => {
         ? Math.floor(secs / 3600) + " hr ago"
         : Math.floor(secs / 86400) + " d ago";
 };
-export function Badge({ status }: { status: string }) {
+export function Badge({ status: value }: { status: string }) {
+  const status = value || "unknown";
   return (
     <span className={"fl-badge " + status}>
       {labels[status] || status.charAt(0).toUpperCase() + status.slice(1)}
@@ -227,6 +236,8 @@ export function Inventory({
   const [page, go] = useState(1);
   if (!hotel.inventory) return <p className="fl-panel fl-empty">Waiting for the first hotel report.</p>;
   const inv = hotel.inventory;
+  if (![inv.devices, inv.controls, inv.rooms].every(Array.isArray))
+    return <p className="fl-panel fl-empty" role="status">The latest report has an incomplete inventory. Check the hotel connection and refresh after its next report.</p>;
   const all = [...inv.devices, ...inv.controls];
   const rooms = section === "Rooms",
     devices = section === "Devices";
@@ -421,7 +432,7 @@ const VIEWS: View[] = [
   { id: "delay", label: "Response time", unit: "ms", lines: [["Average", "delay"]] },
   { id: "threats", label: "Threats", lines: [["Found", "threats"], ["Blocked", "blocked"]] },
 ];
-const VIEWER = ["Hotels", "Monthly report", "Devices", "Guest experience", "Casting", "Service quality", "Availability"], ENGINEER = [...VIEWER, "Gateways", "Security", "My VPN"];
+const VIEWER = ["Hotels", "Monthly report", "Devices", "Guest experience", "Casting", "Service quality", "Availability"], ENGINEER = [...VIEWER, "Improvement lab", "Gateways", "Security", "My VPN"];
 
 type Operation = { action: "register" | "rotate" | "revoke" | "move"; id?: string; name?: string; unitId?: string | null };
 function Enrollment({
@@ -429,6 +440,7 @@ function Enrollment({
   op,
   tree,
   arrange,
+  selectHotel,
   close,
   done,
 }: {
@@ -436,10 +448,13 @@ function Enrollment({
   op: Operation;
   tree: Tree | null | undefined;
   arrange: () => void;
+  selectHotel:(id:string)=>void;
   close: () => void;
   done: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [destination, choose] = useState(op.unitId ?? "");
+  const [reviewed, record] = useState(false);
   const [result, set] = useState<Key>(),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
@@ -463,27 +478,30 @@ function Enrollment({
           <X size={16} />
         </button>
       </header>
-      {result ? (
+      {reviewed ? <p role="status">{reviewMessage}</p> : result ? (
         <>
-          <p>Save this key in the appliance’s secret store. It is shown only once.</p>
+          <p>For Aurora, open the hotel and choose <b>Connect gateway</b>. You’ll need the MAC address of port 1.</p>
+          <details><summary>Manual setup · show reporting key once</summary>
+          <p>Save this key securely. Gateway pairing replaces it.</p>
           <pre>
             {"FLEET_URL=" + location.origin + "\nFLEET_HOTEL_ID=" + result.id + "\nFLEET_REPORT_KEY=" + result.key}
-          </pre>
-          <button className="fl-btn fl-primary" onClick={close}>
-            Done
+          </pre></details>
+          <button className="fl-btn fl-primary" onClick={()=>{close();selectHotel(result.id)}}>
+            Open hotel
           </button>
         </>
       ) : (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (op.action === "move") return;
             lock(true);
             fail("");
             const data = Object.fromEntries(new FormData(e.currentTarget));
             try {
               const r = (await call(
-                add ? "" : op.action === "move" ? "/portfolio/move" : "/" + op.id + "/" + op.action,
-                op.action === "move" ? { hotels: [op.id], ...data } : data,
+                add ? "" : "/" + op.id + "/" + op.action,
+                data,
                 AbortSignal.timeout(15000),
               )) as Key;
               done();
@@ -514,19 +532,21 @@ function Enrollment({
               </label>
             </>
           ) : op.action === "move" ? <p>Moving <b>{op.name ?? op.id}</b> changes who can see it.</p> : (
-            <p>The reporting key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new key is installed.</p>
+            <p>The reporting key for <b>{op.id}</b> will stop working immediately. Monitoring will pause until a new key is installed. Active support grants will end and pending SSH and reset approvals will expire.</p>
           )}
           {(add || op.action === "move") && <label>Where it belongs
-            <select name="unitId" required defaultValue={op.unitId ?? ""}>
+            <select disabled={busy} name="unitId" required value={destination} onChange={(e) => choose(e.target.value)}>
               <option value="" disabled>{tree ? (places.length ? "Choose a place" : "Nothing to choose yet") : "Loading…"}</option>
               {places.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select>
             <button type="button" className="fl-link" onClick={arrange}>Add a region, client or brand</button>
           </label>}
           {error && <p role="alert">{error}</p>}
-          <button className="fl-btn fl-primary" disabled={busy}>
-            {busy ? "Saving…" : title}
-          </button>
+          {op.action === "move" ? <TransferReview key={destination} path="/portfolio/move" call={call}
+            body={{ hotels: [op.id], unitId: destination }} busy={busy} lock={lock}
+            disabled={!destination || destination === op.unitId} label="Move hotel"
+            done={(pending) => { if (pending) record(true); else { done(); close(); } }} />
+            : <button className="fl-btn fl-primary" disabled={busy}>{busy ? "Saving…" : title}</button>}
         </form>
       )}
     </dialog>
@@ -536,7 +556,7 @@ function Enrollment({
 export function Dashboard({ call, admin, engineer, account, users, audit, demo }: Props) {
   const [drill, drillDown] = useState<Drill>({ section: "Rooms", filter: "" });
   const [area, setArea] = useState("Hotels");
-  const may = useCallback((page: string) => !!admin || (demo ? ["Hotels", "Bulk publish"] : engineer ? ENGINEER : VIEWER).includes(page), [admin, demo, engineer]);
+  const may = useCallback((page: string) => page==="Admin centre" ? !!admin && !demo : page==="Active sessions" ? !demo : !!admin || (demo ? ["Hotels", "Bulk publish"] : engineer ? ENGINEER : VIEWER).includes(page), [admin, demo, engineer]);
   useEffect(() => {
     const route = () => {
       const page = Object.keys(HASH).find((p) => HASH[p] === location.hash);
@@ -601,6 +621,9 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
   const hotel = id && data?.path === path ? (data.value as Detail) : undefined;
   const summary = list?.summary;
   // The part of the fleet chosen in the directory, for charts and the monthly report.
+  const assistantScope = area!=="Hotels" ? {} : id ? {site:id} : {
+    ...branch, ...(brand ? {brand:brand.slice(1)||null} : {}),
+  };
   const scope = id ? "&site=" + encodeURIComponent(id) : [["unit", branch.unit], ["brand", brandParams(brand).brand]].map(([k, v]) => v ? `&${k}=${encodeURIComponent(v)}` : "").join("");
   const days = usePoll<Record<string, (number | null)[]>>(!demo && list?.rows.length ? "/api/fleet/trends/hotels?ids=" + list.rows.map((h) => h.id).join(",") : null, 300_000);
   const show = (roomId: string) => {
@@ -637,16 +660,18 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
     setBranch(parent);setBrand("");search("");setFilter("all");show(site??"");
   }
   return (
-    <FleetShell page={area} allowed={may} home={home} find={demo ? undefined : <Find tree={tree} allowed={may} home={home} show={(id) => { home(); show(id); }} />} account={demo ? <span>Interactive demo</span> : account}>
+    <FleetShell page={area} allowed={may} home={home} find={demo ? undefined : <Find tree={tree} allowed={may} home={home} show={(id) => { home(); show(id); }} />} account={demo ? <span>Interactive demo</span> : <>
+      <OperationsAssistant key={JSON.stringify(assistantScope)} fleet scope={assistantScope} hotel={hotel?.name}/>{account}</>}>
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
-        {area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices admin={!!admin} tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "System updates" && admin ? <Updates tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys open={(site,room)=>{
+        {area === "Admin centre" && admin && !demo ? <AdminCentre tree={tree} showHotel={id=>{home();show(id);}}/> : area === "Improvement lab" && engineer && !demo ? <Improvements admin={!!admin}/> : area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices admin={!!admin} tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "System updates" && admin ? <Updates tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys troubleshoot={!!admin || !!engineer} open={(site,room)=>{
           home(); show(site);
           if(room) drillDown({section:"Devices",filter:"",room});
-        }}/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Monthly report" && !demo ? <><header className="cx-head"><h1>Monthly report</h1><p>How the hotels did in one month, next to the month before. Choose a region, brand or hotel under Hotels to report on that part only.</p></header>
+        }}/> : area==="Active sessions" && !demo ? <ActiveSessions/> : area === "Sign-in & SSO" && admin && !demo ? <SignInSecurity/> : area === "Security" && engineer ? <Security call={call} showHotel={id=>{home();show(id);}}/> : area === "Gateways" && engineer ? <Gateways call={call} showHotel={id=>{home();show(id);}}/> : area === "My VPN" && engineer ? <MyVpn call={call}/> : area === "Site access" && admin ? <SiteAccess call={call}/> : area === "Monthly report" && !demo ? <><header className="cx-head"><h1>Monthly report</h1><p>How the hotels did in one month, next to the month before. Choose a region, brand or hotel under Hotels to report on that part only.</p></header>
           <MonthlyReport key={scope} path="/api/fleet/month" keep={3} name={!scope ? "All hotels" : tree?.units.find((u) => u.id === branch.unit)?.name ?? brand} query={scope + "&zone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)} showHotel={show} />
           {scope && <p className="mr-tools"><button type="button" className="fl-btn" onClick={() => pick({})}>Report on all hotels</button></p>}</> : area === "Casting" && !demo ? <FleetCasting showHotel={id=>{home();show(id);}}/> : area === "Availability" && !demo ? <FleetUptime showHotel={id=>{home();show(id);}}/> : area === "Service quality" && !demo ? <FleetQuality showHotel={id=>{home();show(id);}}/> : area === "Automation" ? null : area === "Bulk publish" || (area === "Guest Wi-Fi" && admin) ? (
-          <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} />
+          <>{admin && !demo && area==="Bulk publish" && <RoutingBatches call={call}/>}
+          <Bulk key={area} call={call} wireless={area === "Guest Wi-Fi"} /></>
         ) : area !== "Hotels" ? (
           <>
             <header className="cx-head"><h1>{area}</h1>
@@ -663,7 +688,6 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
               {demo && id && <button className="fl-btn" onClick={() => show("")}><ArrowLeft size={16} /> All hotels</button>}
               {!demo && <a className="fl-btn" href="#report">Monthly report</a>}
               {admin && !id && <button className="fl-btn fl-primary" onClick={() => manage({ action: "register", unitId: branch.unit })}><Plus size={17} /> Register hotel</button>}
-              {engineer && !demo && hotel && hotel.status !== "revoked" && <a className="fl-btn fl-primary" href={"/fleet/open?hotel=" + id} target="_blank" rel="opener">Open controller</a>}
               {admin && hotel && <>
                 <button className="fl-btn" onClick={() => manage({ action: "move", id, name: hotel.name, unitId: tree?.rows.find((r) => r.id === id)?.unitId })}>Move hotel</button>
                 <button className="fl-btn" onClick={() => manage({ action: "rotate", id })}>Rotate key</button>
@@ -679,6 +703,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 </button>
               </p>
             )}
+            {!error && engineer && !demo && hotel && hotel.status!=="revoked" && <GatewayAccess key={hotel.id} id={hotel.id} admin={!!admin} waiting={hotel.status==="waiting"} call={call}/>}
             {!error && hotel && <HotelCauses value={hotel.healthReport?.causes} live={live(hotel)} />}
             {!error && hotel && <HotelHealth score={hotel.healthScore} report={hotel.healthReport}/>}
             {!error && current && (
@@ -899,7 +924,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
           </>
           </Directory>
         )}
-      {op && <Enrollment call={call} op={op} tree={tree} done={update} arrange={() => { manage(undefined); location.hash = HASH.Organisation; }} close={() => manage(undefined)} />}
+      {op && <Enrollment call={call} selectHotel={show} op={op} tree={tree} done={update} arrange={() => { manage(undefined); location.hash = HASH.Organisation; }} close={() => manage(undefined)} />}
     </FleetShell>
   );
 }

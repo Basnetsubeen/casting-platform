@@ -26,15 +26,27 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
 
   // Head office's rules are enforced already. Say so, or staff can't tell why something is blocked.
   const asked = status.standard, one = view === "apps" && network ? asked?.[network.role === "HOTSPOT" ? "guests" : "hotel"] : null;
+  const checking = status.policy.threats !== "off" || (asked && asked.threats !== "off");
+  const age = status.rules.updated && Date.now() - status.rules.updated;
+  const issue = status.state !== "running" ? null
+    : status.traffic?.failed ? `${status.traffic.failed} rules rejected. Check the engine log and the last policy change.`
+    : status.ruleShortfall ? `Engine reports ${status.traffic?.loaded ?? 0} rules. This policy requires at least ${status.ruleShortfall}. Check the reload log.`
+    : status.reloadUnconfirmed ? "The engine has not confirmed the new policy. Check the reload result."
+    : !checking ? null
+    : status.traffic?.loaded === 0 ? "No rules loaded by the engine. Check the live policy."
+    : !status.rules.count || !status.rules.updated || age == null ? "Threat rules or their update time are missing. Check the update connection."
+    : age < -60_000 ? "The update time is in the future. Check the appliance clock."
+    : age > 48 * 3_600_000 ? "Threat rules are over 48 hours old. Check updates before relying on inspection." : null;
   const extra = one ? [...one.apps.map(appName), ...(one.categories ?? []).map((c) => appName("in-" + c)), ...one.files.map((f) => status.fileTypes?.find((t) => t.id === f)?.name ?? f), ...one.sites] : [];
   return <>
+    {status.containmentPending && <p role="alert" className="notice notice-error">Device isolation is awaiting a firewall update. Check the gateway before assuming the device is contained.</p>}
     {view === "threats" && asked && asked.threats !== "off" && <p className="notice">Head office asks for at least “{asked.threats === "block" ? "Block" : "Report only"}”. A weaker choice here has no effect.</p>}
     {extra.length > 0 && <p className="notice">Head office also blocks these on {nameOf(network.id)}: {extra.join(", ")}.</p>}
     {view === "threats" && <section className="panel">
       <div className="panel-head">
         <div><h2 className="panel-title">Inspection</h2>
           <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Checks traffic between hotel networks and the internet.</div></div>
-        <span className={"status " + STATE[status.state][0]} role="status">{status.applying ? "Applying changes" : STATE[status.state][1]}</span>
+        <span className={"status " + (issue ? "status-degraded" : STATE[status.state][0])} role="status">{status.applying ? "Applying changes" : issue ? "Check threat rules" : STATE[status.state][1]}</span>
       </div>
       <div className={s.body}>
         <Choice label="Harmful traffic" value={policy.threats} options={[["off", "Off"], ["watch", "Report only"], ["block", "Block"]]} onChange={(threats) => edit({ threats })} />
@@ -46,11 +58,13 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
         <p className="muted" style={{ fontSize: 13 }}>{policy.depth === "start" ? "Nearly every threat shows at the start. This keeps large downloads and video fast." : "Finds threats deep inside long downloads. It needs much more processor time, so watch the speed on busy evenings."}</p>
         <Choice label="If inspection stops working" value={policy.onFailure} options={[["continue", "Keep internet on"], ["stop", "Cut internet"]]} onChange={(onFailure) => edit({ onFailure })} />
         <dl className={s.facts}>
-          <div><dt>Signatures in use</dt><dd>{status.rules.count ? status.rules.count.toLocaleString() : "None yet"}</dd></div>
+          <div><dt>Engine rules loaded</dt><dd>{status.traffic?.loaded?.toLocaleString() ?? "Unknown"}</dd></div>
+          <div><dt>Threat signatures on disk</dt><dd>{status.rules.count ? status.rules.count.toLocaleString() : "None yet"}</dd></div>
           <div><dt>Set to block</dt><dd>{status.rules.count ? status.rules.blocking.toLocaleString() : "None yet"}</dd></div>
           <div><dt>Rules updated</dt><dd>{status.rules.updated ? time(status.rules.updated) : "Never"}</dd></div>
           <div><dt>Traffic inspected</dt><dd>{status.traffic?.mbps == null ? "Not measured" : status.traffic.mbps + " Mbps"}</dd></div>
         </dl>
+        {issue && <p role="alert" className="notice notice-error">{issue}</p>}
         {status.rules.error && <p className="notice notice-error" role="alert">{status.rules.error}</p>}
         <div className={s.actions}>
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => act(() => call("/api/security/rules/update", "POST"))}>Update rules now</button>

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
-import { networks, USB_PORT, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
+import { APPS_PORT, networks, USB_PORT, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
 
-type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp">;
+type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "gateway" | "limit" | "known" | "ports" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp" | "relay">;
 type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", IPTV: "TV network", PMS: "Property system", LAN: "Private network" };
 const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "staff network", IPTV: "TV network", PMS: "property system network", LAN: "private network" };
@@ -14,7 +14,7 @@ const portNo = (p: PortConfig) => p.portId === USB_PORT ? "USB" : "port " + p.po
 const nets = (d: PortsConfig): Net[] => networks(d).map((n) => {
   const port = d.ports.find((p) => n.id.startsWith("vlan") ? p.tags?.some((t) => "vlan" + t.id === n.id) : p.interfaceName === n.id)!;
   const tag = port.tags?.find((t) => "vlan" + t.id === n.id);
-  return { id: n.id, port: port.portId, vlan: tag?.id, kind: KIND[n.role], settings: tag ?? (port as Settings), name: (tag ?? port).name || (tag ? (n.role === "HOTSPOT" ? "Guest network" : ROLE[n.role]) + " " + tag.id : ROLE[n.role]) };
+  return { id: n.id, port: port.portId, vlan: tag?.id, kind: port.portId === APPS_PORT ? "container network" : KIND[n.role], settings: tag ?? (port as Settings), name: (tag ?? port).name || (tag ? (n.role === "HOTSPOT" ? "Guest network" : ROLE[n.role]) + " " + tag.id : ROLE[n.role]) };
 });
 export const networkNames = (d: PortsConfig) => new Map(nets(d).map((n) => [n.id, n.name]));
 const lineName = (p: PortConfig) => p.name || "Internet";
@@ -32,14 +32,20 @@ function dhcp(now: Settings["pool"], was?: Settings["pool"]) {
   const rest = was && (now.lease !== was.lease || now.domain !== was.domain || !same(now.dns, was.dns)) ? ["DHCP settings"] : [];
   return [...range, ...more, ...rest];
 }
+const sockets = (ids: string[]) => (ids.length === 1 ? "port " : "ports ") + ids.map((v) => v.slice(4)).join(", ").replace(/, ([^,]+)$/, " and $1");
 function changed(now: Net, was: Net) {
   const a = now.settings, b = was.settings;
   return [
     ...(now.name === was.name ? [] : ["name was " + was.name]), ...(now.kind === was.kind ? [] : ["now a " + now.kind]),
     ...(a.subnet === b.subnet ? [] : ["network " + b.subnet + " → " + a.subnet]), ...(now.port === was.port ? [] : ["moves to port " + now.port.slice(4)]),
+    ...(a.gateway === b.gateway ? [] : ["gateway address " + (a.gateway ?? "back to the first one")]),
+    ...(same(a.ports ?? [], b.ports ?? []) ? [] : [a.ports?.length ? "also on " + sockets(a.ports) : "no other sockets"]),
+    ...(same(a.limit, b.limit) ? [] : [a.limit ? "speed limit " + a.limit.downKbps / 1000 + " / " + a.limit.upKbps / 1000 + " Mbps" : "no speed limit"]),
+    ...(!!a.known === !!b.known ? [] : [a.known ? "only known devices may connect" : "any device may connect"]),
     ...(!!a.off === !!b.off ? [] : ["network turned " + (a.off ? "off" : "on")]),
     ...((a.signIn ?? true) === (b.signIn ?? true) ? [] : [a.signIn === false ? "sign-in page off, everyone goes straight online" : "sign-in page on"]),
     ...((a.nat ?? true) === (b.nat ?? true) ? [] : ["NAT " + (a.nat === false ? "off" : "on")]),
+    ...(same(a.relay, b.relay) ? [] : [a.relay ? "Relay DHCP to " + a.relay.join(", ") : "Stop DHCP relay"]),
     ...((a.dhcp ?? true) === (b.dhcp ?? true) ? [] : ["DHCP " + (a.dhcp === false ? "off" : "on")]),
     ...(!!a.internet === !!b.internet ? [] : ["internet " + (a.internet ? "on" : "off")]), ...(!!a.access === !!b.access ? [] : ["access points and switches here " + (a.access ? "may" : "may no longer") + " ask who to let in"]), ...dhcp(a.pool, b.pool),
     ...(same(a.qos, b.qos) ? [] : [a.qos ? "speed budget " + a.qos.downKbps / 1000 + " / " + a.qos.upKbps / 1000 + " Mbps" : "no speed budget"]),
@@ -71,7 +77,7 @@ function listed<T extends object>(one: string, many: string, was: T[] | undefine
 /** One plain line for each change, for the review before applying and for the change history. Never includes keys. */
 export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   const before = nets(was), after = nets(now), out: string[] = [];
-  const place = (n: Net) => " (" + (n.vlan === undefined ? "port " + n.port.slice(4) : "VLAN " + n.vlan) + ", " + n.settings.subnet + ")";
+  const place = (n: Net) => " (" + (n.port === APPS_PORT ? "inside this device" : n.vlan === undefined ? "port " + n.port.slice(4) : "VLAN " + n.vlan) + ", " + n.settings.subnet + ")";
   const lines = now.ports.filter((p) => p.role === "WAN");
   const named = (id: string) => after.find((n) => n.id === id)?.name ?? before.find((n) => n.id === id)?.name ?? (id.startsWith("zone:") ? id.slice(5) : id === "vpn" ? "everyone on the VPN" : id.startsWith("vpn:") ? id.slice(4) : id.startsWith("ipsec") ? [...(now.tunnels ?? []), ...(was.tunnels ?? [])].find((t) => "ipsec" + t.id === id)?.name ?? id : lines.find((p) => p.interfaceName === id || p.portId === id) ? "internet" : id);
   const ports = (v: { tcp?: string[]; udp?: string[]; ping?: boolean }) => [...(v.tcp ?? []).map((p) => "TCP " + p), ...(v.udp ?? []).map((p) => "UDP " + p), ...(v.ping ? ["ping"] : [])];
@@ -82,35 +88,37 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   now.ports.forEach((p) => {
     const o = was.ports.find((v) => v.portId === p.portId), roleChanged = p.role !== o?.role;
     if (p.portId === USB_PORT && !o) out.push("Add backup internet over USB. Address from the provider" + (p.uplink ? ", priority " + p.uplink.tier : ""));
-    else if (roleChanged && BECOMES[p.role]) { const extra = p.role === "WAN" ? line(p) : []; out.push("Port " + p.portId.slice(4) + " becomes " + BECOMES[p.role] + (extra.length ? ". " + (extra.join(", ")[0].toUpperCase() + extra.join(", ").slice(1)) : "")); }
+    else if (roleChanged && BECOMES[p.role] && p.portId !== APPS_PORT) { const extra = p.role === "WAN" ? line(p) : []; out.push("Port " + p.portId.slice(4) + " becomes " + BECOMES[p.role] + (extra.length ? ". " + (extra.join(", ")[0].toUpperCase() + extra.join(", ").slice(1)) : "")); }
     else if (p.role === "WAN" && !same(p, o)) out.push("Change " + lineName(p) + " (" + portNo(p) + "): " + ([...(lineName(p) === lineName(o!) ? [] : ["name was " + lineName(o!)]), ...line(p, o)].join(", ") || "settings"));
     for (const n of after.filter((v) => v.port === p.portId)) {
       const m = before.find((v) => v.id === n.id);
-      if (!m) { const d = dhcp(n.settings.pool); out.push("Add " + n.kind + " " + n.name + place(n) + (d.length ? ". " + d.join(", ") : "")); }
+      if (!m) { const { subnet, pool, internet } = n.settings, d = [...changed(n, { ...n, settings: { subnet, pool, internet } as Net["settings"] }), ...(n.settings.relay ? ["Relay DHCP to " + n.settings.relay.join(", ")] : dhcp(pool))]; out.push("Add " + n.kind + " " + n.name + place(n) + (d.length ? ". " + d.join(", ") : "")); }
       else { const c = changed(n, m); if (c.length) out.push("Change " + n.name + ": " + c.join(", ")); }
     }
     for (const n of before.filter((v) => v.port === p.portId && !after.some((x) => x.id === v.id))) out.push("Remove " + n.name + place(n));
+    if (p.native !== o?.native) out.push(p.native === undefined ? "Devices on port " + p.portId.slice(4) + " need a VLAN number again" : quoted(after.find((n) => n.vlan === p.native)?.name ?? "") + ": devices on port " + p.portId.slice(4) + " need no VLAN number");
     if (!same(p.bond, o?.bond)) {
       const all = [p.portId, ...(p.bond?.with ?? [])].map((v) => v.slice(4)).sort();
       out.push(p.bond ? "Join ports " + all.slice(0, -1).join(", ") + " and " + all.at(-1) + " as one link (" + (p.bond.mode === "LACP" ? "LACP" : "one at a time") + ")" : "Port " + p.portId.slice(4) + " is no longer joined with another port");
     }
     if (!roleChanged && !same(p, o) && ["MGMT", "SPARE", "PAIR", "VLAN_TRUNK"].includes(p.role) && p.name !== o!.name) out.push("Rename port " + p.portId.slice(4) + (p.name ? " to " + p.name : ""));
   });
+  if (!now.ports.some((p) => p.portId === APPS_PORT)) for (const n of before.filter((v) => v.port === APPS_PORT)) out.push("Remove " + n.name + place(n));
   if (was.ports.some((p) => p.portId === USB_PORT) && !now.ports.some((p) => p.portId === USB_PORT)) out.push("Remove backup internet over USB");
   out.push(
-    ...listed("route", "routes", was.routes, now.routes, (r) => r.destination, (r) => " through " + r.gateway),
+    ...listed("route", "routes", was.routes, now.routes, (r) => (r.name ? quoted(r.name) + " to " : "") + r.destination, (r) => " through " + r.gateway + (r.off ? ", switched off" : "")),
     ...listed("zone", "zones", was.zones, now.zones, (z) => quoted(z.name), (z) => ": " + list(z.networks.map(named))),
     ...listed("service group", "service groups", was.services, now.services, (s) => quoted(s.name), (s) => ": " + list(ports(s))),
     ...listed("hours", "hours", was.schedules, now.schedules, (s) => quoted(s.name), (s) => ": " + (s.days.length === 7 ? "every day" : [...s.days].sort().map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ")) + (s.from === s.to ? ", all day" : " " + s.from + "–" + s.to)),
     ...listed("policy", "policies", was.rules, now.rules, (r, i) => (r.name ? quoted(r.name) : String(i + 1)), (r) => ": " + (r.off ? "off" : (r.action === "accept" ? "allow " : "block ") + named(r.from) + (r.sourceList ? " (" + r.sourceList + ")" : "") + " → " + named(r.to) + (r.destinationList ? " (" + r.destinationList + ")" : "") + service(r) + ends(r) + (r.log ? ", lists what it matches" : "") + (r.protection === "inspect" ? ", inspected" : r.protection ? ", not inspected" : ""))),
     ...listed("address list", "address lists", was.addressLists, now.addressLists, (l) => quoted(l.name), (l) => ": " + list([...l.entries, ...(l.six ?? []), ...(l.hosts ?? [])])),
-    ...listed("source address", "source addresses", was.nat, now.nat, (n) => quoted(n.name), (n) => ": " + named(n.from) + " leaves as " + n.address),
+    ...listed("source address", "source addresses", was.nat, now.nat, (n) => quoted(n.name), (n) => ": " + named(n.from) + (n.wan === "relay" ? " uses the encrypted relay on both lines, with no direct fallback" : " leaves as " + n.address + (n.wan === "routed" ? " on all lines (provider-routed)" : ""))),
     ...listed("one-to-one address", "one-to-one addresses", was.mappings, now.mappings, (m) => quoted(m.name), (m) => {
       const open = ports(m);
-      return ": " + m.to + " is " + m.address + " on the internet, " + (!open.length ? "nothing open from outside" : list(open) + " " + (m.sources?.length ? "only from " + list(m.sources) : "open to the whole internet"));
+      return ": " + m.to + " is " + m.address + " on the internet, " + (!open.length ? "nothing open from outside" : list(open) + " " + (m.sourceList ? "only from list " + m.sourceList : m.sources?.length ? "only from " + list(m.sources) : "open to the whole internet"));
     }),
     ...listed("line rule", "line rules", was.steering, now.steering, (r) => quoted(r.name), (r) => ": " + named(r.from) + (r.destinationList ? " to " + r.destinationList : r.sites ? " to " + (r.sites.length > 3 ? r.sites.length + " websites" : list(r.sites)) : "") + service(r) + " uses " + (r.wan === "best" ? "the best line for calls" : now.ports.find((p) => p.portId === r.wan)?.name || "Internet (" + (r.wan === USB_PORT ? "USB" : "port " + r.wan.slice(4)) + ")") + (r.only ? " only" : "")),
-    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + (f.off ? "off, " : "") + f.protocol.toUpperCase() + " " + f.port + (f.portEnd ? "–" + f.portEnd : "") + " → " + f.to + (f.portEnd ? "" : ":" + f.toPort) + ", " + (f.sources?.length ? "only from " + list(f.sources) : "open to the whole internet") + ends(f)),
+    ...listed("port forward", "port forwards", was.forwards, now.forwards, (f) => quoted(f.name), (f) => ": " + (f.off ? "off, " : "") + (f.address ? f.address + " " : "") + f.protocol.toUpperCase() + " " + f.port + (f.portEnd ? "–" + f.portEnd : "") + " → " + (f.targetNetwork ? named(f.targetNetwork) + " " : "") + f.to + (f.portEnd ? "" : ":" + f.toPort) + ", " + (f.sourceList ? "only from list " + f.sourceList : f.sources?.length ? "only from " + list(f.sources) : "open to the whole internet") + ends(f)),
   );
   if (!same(now.vpn, was.vpn)) {
     if (!now.vpn) out.push("Turn the VPN off and remove every profile");

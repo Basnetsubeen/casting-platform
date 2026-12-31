@@ -1,5 +1,6 @@
 "use client";
 
+import { localTime as clock } from "../../lib/local-time";
 import { Boxes, Globe, Router, Tv, Wifi } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +17,6 @@ import { Events } from "./Timeline";
 
 const HOP = { internet: Globe, gateway: Router, equipment: Boxes, ap: Wifi, device: Tv };
 const what = (d: Device) => (d.platform === "chromecast" ? "Chromecast" : "TV");
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** Every hop from the internet to one device, and which of them doesn't work. */
 function Path({ id, tick }: { id: string; tick: number }) {

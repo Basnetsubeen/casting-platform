@@ -80,7 +80,12 @@ it("confirms a recovered tune only on one matching player receipt, bound to addr
   const stats=()=>x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths.find(p=>p.id==="iptv");
   hls.start.mockResolvedValueOnce("down");
   const watch=()=>app.inject({method:"POST",url:"/api/iptv/watch?measure=1",remoteAddress:TV_IP,payload:{channelId:"c1"}});
-  const {traceId}= (await watch()).json();
+  const { traceId, recovery, kind }= (await watch()).json();
+  expect(kind).toBe("TV");
+  expect(recovery).toBe(true);
+  const cancel=(remoteAddress:string)=>app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress,
+    payload:{event:"cancelled",channelId:"c1",source:"primary",traceId}});
+  await cancel("10.20.0.6");
   expect(traceId).toBeTruthy();
   expect(stats()).toMatchObject({pending:1,confirmed:0,restored:1});
   const play=(remoteAddress=TV_IP,channelId="c1",id=traceId)=>app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress,
@@ -95,6 +100,10 @@ it("confirms a recovered tune only on one matching player receipt, bound to addr
   hls.start.mockResolvedValueOnce("no-interface");
   expect((await watch()).statusCode).toBe(503);
   expect(stats()).toMatchObject({failed:1,retried:1});
+  const next=(await watch()).json();
+  expect((await app.inject({method:"POST",url:"/api/iptv/playback",remoteAddress:TV_IP,
+    payload:{event:"cancelled",channelId:"c1",source:"primary",traceId:next.traceId}})).statusCode).toBe(204);
+  expect(stats()).toMatchObject({confirmed:1,pending:0,failed:1,unconfirmed:0});
 });
 it("attributes HLS trouble only via an enrolled TV token",async()=>{
   const x=app.experience=new Experience();
@@ -218,13 +227,11 @@ it("bad file names never reach the service", async () => {
   expect(hls.fetchFile).toHaveBeenCalledWith("c1", "seg42.ts", undefined);
 });
 
-it("an ended session stops a phone ticket within 30 s", async () => {
+it("an ended session stops a phone ticket immediately", async () => {
   await session("CODE");
   const { url } = (await watch(GUEST_IP)).json();
   expect((await live(url, GUEST_IP)).statusCode).toBe(200);
   await store.endSession((await store.activeByMac(MAC))!.id, "EXPIRED", new Date());
-  t += 29_999;
-  expect((await live(url, GUEST_IP)).statusCode).toBe(200);
   t += 1;
   expect((await live(url, GUEST_IP)).statusCode).toBe(403);
   await session("CODE");
@@ -288,15 +295,12 @@ it("a phone re-check that throws refuses and drops the ticket", async () => {
   expect(hls.stop).toHaveBeenCalledWith("c1");
 });
 
-it("a passed phone re-check is what restarts the 30 s window", async () => {
+it("a replacement Wi-Fi session on the same phone cannot inherit a ticket", async () => {
   await session("CODE");
   const { url } = (await watch(GUEST_IP)).json();
   t += 30_000;
   expect((await live(url, GUEST_IP)).statusCode).toBe(200); // checked, passed
-  await store.endSession((await store.activeByMac(MAC))!.id, "EXPIRED", new Date());
-  t += 29_999;
-  expect((await live(url, GUEST_IP)).statusCode).toBe(200);
-  t += 1;
+  await session("CODE");
   expect((await live(url, GUEST_IP)).statusCode).toBe(403);
 });
 
@@ -387,14 +391,14 @@ const converted = (playsOn: "all-converted" | "lg-only-mpeg2-off") => (c: { sour
 it("signals a playable alternative without exposing either headend address", async () => {
   plansOverride = c => ({ playsOn: "all", order: [c.source, "udp://239.2.2.2:1234"], aac: () => true, convert: () => false });
   const res = await watch(TV_IP);
-  expect(res.json()).toEqual({ url: expect.stringMatching(/^\/live\//), converted: false, hasFallback: true });
+  expect(res.json()).toEqual({ kind: "TV", url: expect.stringMatching(/^\/live\//), converted: false, hasFallback: true });
   expect(res.body).not.toContain("udp:");
 });
 
 it("watch answer keeps url and adds converted", async () => {
   plansOverride = converted("all-converted");
   const body = (await watch(TV_IP)).json();
-  expect(body).toEqual({ url: expect.stringMatching(/^\/live\/.+\/index\.m3u8$/), converted: true });
+  expect(body).toEqual({ kind: "TV", url: expect.stringMatching(/^\/live\/.+\/index\.m3u8$/), converted: true });
   expect((hls.start.mock.calls[0] as unknown[])[4]).toBeTypeOf("function");
   plansOverride = null;
   expect((await watch(TV_IP)).json().converted).toBe(false);
@@ -462,6 +466,18 @@ it("shares only the outstanding playlist request across authorised rooms", async
   for (const res of await Promise.all(pending)) expect(res.body).toBe("#EXTM3U\nseg1.ts\n");
   expect((await live(viewers[0].url, viewers[0].ip)).body).toBe("#EXTM3U\n");
   expect(hls.fetchFile).toHaveBeenCalledTimes(2);
+});
+
+it("withholds a ready playlist if the ticket expired while waiting for startup", async () => {
+  const { url } = (await watch(TV_IP)).json();
+  t += 6 * 3600_000 - 100;
+  hls.fetchFile.mockImplementationOnce(async () => {
+    t += 500;
+    return { status: 200, headers: { "content-type": "application/vnd.apple.mpegurl" }, body: Readable.from(["#EXTM3U\nseg1.ts\n"]) };
+  });
+  const res = await live(url, TV_IP);
+  expect(res.statusCode).toBe(403);
+  expect(res.body).not.toContain("seg1.ts");
 });
 
 it("drops oversized playlist responses without poisoning the next request", async () => {

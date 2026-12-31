@@ -1,3 +1,4 @@
+import { provisionCapacity } from "./capacity.js";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 import { buildApp } from "./app.js";
@@ -27,10 +28,16 @@ async function main(): Promise<void> {
     paths,
     zones,
     runner: simulation ? { run: async () => ({ stdout: "", stderr: "" }) } : runner,
-    gateway: { simulation, guestPath: path.join(path.dirname(socketPath), "guest-network.json"), ...(simulation ? { vpnKeyPath: "/sandbox/vpn.key", tunnelKeysPath: "/sandbox/tunnel-keys.json" } : {}) },
+    gateway: { simulation, loopGuard: !simulation, guestPath: path.join(path.dirname(socketPath), "guest-network.json"), ...(simulation ? { vpnKeyPath: "/sandbox/vpn.key", tunnelKeysPath: "/sandbox/tunnel-keys.json" } : {}) },
   });
   await app.ready();
   if (!simulation) await applyStartupPortsConfig(paths, zones, runner);
+  if (!simulation && process.env.AURORA_SIZE_CONNTRACK === "1") {
+    try {
+      const { current, target } = await provisionCapacity();
+      if (current !== target) console.info("Firewall connection capacity raised", current, target);
+    } catch { console.warn("Could not confirm firewall connection capacity. Check the kernel limits."); }
+  }
   await prepareSocketPath(socketPath);
   await app.listen({ path: socketPath });
   await fs.chmod(socketPath, 0o600);

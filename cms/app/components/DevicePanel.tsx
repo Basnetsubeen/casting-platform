@@ -1,8 +1,11 @@
 "use client";
 
+import { localDateTime as time, localTime as clock } from "../lib/local-time";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { UPDATE_STEP, type UpdateStep } from "../lib/updates";
+import { Device3d, useSolid } from "./scene/View";
 import s from "./security.module.css";
 import d from "./device.module.css";
 
@@ -25,7 +28,6 @@ type Data = { status: Status; history: { at: number; kind: string; text: string 
 const ROLE: Record<string, string> = { WAN: "Internet", HOTSPOT: "Guest Wi-Fi", VLAN_TRUNK: "Shared (VLANs)", IPTV: "TV headend", CORPORATE: "Staff network", PMS: "Booking system", LAN: "Private LAN", MGMT: "Management", PAIR: "Spare device", SPARE: "Not used" };
 const PORT_WORD = { ok: "Working", attention: "Needs attention", lost: "No link", off: "Empty", absent: "Not fitted" } as const;
 const INTERNET = { ok: "Works", names: "Website names fail", down: "No answer", unknown: "Not checked yet" } as const;
-const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const uptime = (n: number) => n >= 86_400 ? `${Math.floor(n / 86_400)} d ${Math.floor((n % 86_400) / 3600)} h` : `${Math.floor(n / 3600)} h ${Math.floor((n % 3600) / 60)} min`;
 const number = (id: string) => id.replace("port", "");
 
@@ -39,7 +41,6 @@ function InternetDay({ history }: { history: Bucket[] }) {
   const bars = Array.from({ length: 144 }, (_, i) => ({ at: end - (143 - i) * step, b: by.get(end - (143 - i) * step) }));
   const total = history.reduce((n, b) => n + b.checks, 0), failed = history.reduce((n, b) => n + b.failed, 0), known = history.filter((b) => b.ms !== null);
   const slowest = Math.max(50, ...known.map((b) => b.ms!));
-  const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return <figure className={d.day}>
     <div className={d.bars} aria-hidden>{bars.map(({ at, b }) => <i key={at} data-state={!b ? "none" : b.failed ? "failed" : "ok"}
       style={b && { height: b.failed === b.checks ? "100%" : Math.max(8, (100 * (b.ms ?? 0)) / slowest) + "%" }}
@@ -59,6 +60,7 @@ export default function DevicePanel({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState("");
+  const { solid, lost, button } = useSolid();
   const load = useCallback(() => api<Data>(token, "/api/appliance")
     .then((v) => { setData(v); setError(""); })
     .catch((e: Error) => setError(e.message)), [token]);
@@ -103,7 +105,10 @@ export default function DevicePanel({ token }: { token: string }) {
 
     <section className="panel">
       <div className="panel-head"><div><h2 className="panel-title">Ports</h2>
-        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Choose a port for details. The numbers match the ports on the case.</div></div></div>
+        <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Choose a port for details. The numbers match the ports on the case.</div></div>
+        {!!fitted.length && button}</div>
+      {solid && !!fitted.length && <div className={d.solid}><Device3d chosen={port?.id ?? null} pick={setChosen} lost={lost} lamp={{ colour: light.colour, signal: light.state === "locate" ? "fast" : light.signal }}
+        jacks={fitted.filter((p) => p.id !== "port8" && p.light !== "absent").map((p) => ({ id: p.id, name: ROLE[p.role] ?? p.role, state: p.light as "ok", usb: p.id === "port7", mbpsIn: p.mbpsIn, mbpsOut: p.mbpsOut }))} /></div>}
       <div className={d.sockets}>{fitted.map((p) => <button key={p.id} type="button" className={d.socket} data-light={p.light} aria-pressed={p.id === port?.id} onClick={() => setChosen(p.id)}>
         <span className={d.jack} aria-hidden><i /></span>
         <strong>{number(p.id)}</strong><span>{ROLE[p.role] ?? p.role}</span><small>{PORT_WORD[p.light]}</small></button>)}</div>
@@ -117,7 +122,7 @@ export default function DevicePanel({ token }: { token: string }) {
           <div><dt>Plugged into</dt><dd>{port.neighbour ? [port.neighbour.device, port.neighbour.port].filter(Boolean).join(", socket ") : "Not announced"}</dd></div>
           {port.module && <div><dt>Fibre module</dt><dd>{[[port.module.maker, port.module.model].filter(Boolean).join(" "), port.module.receiveDbm != null && `receives ${port.module.receiveDbm} dBm${port.module.weak ? " (weak)" : ""}`].filter(Boolean).join(", ") || "Fitted"}</dd></div>}
         </dl>
-        <div className={s.actions}><button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => act("port", () => post("locate", { minutes: 1, portId: port.id }), `Port ${number(port.id)} blinks for 30 seconds.`)}>Blink this port’s light</button></div>
+        <div className={s.actions}><button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => act("port", () => post("locate", { minutes: 1, portId: port.id }), `Port ${number(port.id)} blinks for 30 seconds.`)}>Blink this port’s light</button>{port.id !== "port8" && <Link className="btn btn-sm" href={"/network/interfaces?open=" + port.id}>Port settings</Link>}</div>
       </div>}
     </section>
 

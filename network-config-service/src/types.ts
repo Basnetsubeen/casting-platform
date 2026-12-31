@@ -38,6 +38,14 @@ export interface VlanNetwork {
   internet?: boolean;
   /** Access points and switches here may ask which devices to let in (RADIUS). */
   access?: boolean;
+  /** This device's own address here, which devices use as their gateway. Left out means the first one. */
+  gateway?: string;
+  /** What the whole network may use of the internet lines. Guests have `qos` instead. */
+  limit?: { downKbps: number; upKbps: number };
+  /** Only devices with a reserved address may connect. */
+  known?: boolean;
+  /** Unused ports that belong to this network. Devices on them need no VLAN number. */
+  ports?: string[];
   pool?: DhcpPool;
   qos?: PortConfig["qos"];
   preAuthHttps?: string[];
@@ -46,6 +54,7 @@ export interface VlanNetwork {
   signIn?: boolean;
   nat?: boolean;
   dhcp?: boolean;
+  relay?: string[];
 }
 
 export interface PortConfig {
@@ -57,6 +66,8 @@ export interface PortConfig {
   vlanIds: number[];
   /** Unused ports that work as one link with this shared port. LACP uses them all; BACKUP uses one at a time. */
   bond?: { with: string[]; mode: "LACP" | "BACKUP" };
+  /** The VLAN that devices on this shared port get when they send no VLAN number. */
+  native?: number;
   uplink?: { target: string; port: number; weight: number; tier: number; maxMs?: number; maxJitter?: number; maxLoss?: number };
   qos?: { downKbps: number; upKbps: number; priorityKbps: number };
   preAuthHttps?: string[];
@@ -69,6 +80,12 @@ export interface PortConfig {
   pool?: DhcpPool;
   internet?: boolean;
   access?: boolean;
+  /** This device's own address here, which devices use as their gateway. Left out means the first one. */
+  gateway?: string;
+  /** What the whole network may use of the internet lines. Guests have `qos` instead. */
+  limit?: { downKbps: number; upKbps: number };
+  /** Only devices with a reserved address may connect. */
+  known?: boolean;
   /** Turned off: nothing passes, and the settings are kept. */
   off?: boolean;
   /** False lets everyone on a guest network straight online. Left out means guests sign in. */
@@ -77,6 +94,7 @@ export interface PortConfig {
   nat?: boolean;
   /** False hands out no addresses and keeps the range. */
   dhcp?: boolean;
+  relay?: string[];
 }
 
 /** One kind of traffic. `any` has no port. */
@@ -96,11 +114,13 @@ export interface PortsConfig {
   /** Several services under one name, for policies whose protocol is "group". */
   services?: { name: string; tcp?: string[]; udp?: string[]; ping?: boolean }[];
   schedules?: Schedule[];
-  routes?: { alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
+  dynamic?: import("./live-routing.js").Routing;
+  /** `portId` is where the next router is: a port, or a VLAN network such as "vlan100". */
+  routes?: { name?: string; off?: boolean; alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
   /** Opened on an internet port, or on one of its extra addresses, and sent to one device inside. */
-  forwards?: { name: string; off?: boolean; protocol: "tcp" | "udp"; port: number; portEnd?: number; to: string; toPort: number; until?: number; sources?: string[]; wan?: string; address?: string }[];
+  forwards?: { name: string; off?: boolean; protocol: "tcp" | "udp"; port: number; portEnd?: number; to: string; toPort: number; targetNetwork?: string; sourceList?: string; until?: number; sources?: string[]; wan?: string; address?: string }[];
   /** One device with a public address of its own, both ways. Only the ports listed answer from outside. */
-  mappings?: { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] }[];
+  mappings?: { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sourceList?: string; sources?: string[] }[];
   /** First match wins. Networks are named by interface: port4 or vlan120. `until` is when it ends by itself. */
   rules?: (Omit<Service, "protocol"> & { protocol: Service["protocol"] | "group"; service?: string; when?: string; until?: number; log?: boolean; protection?: "inspect" | "skip"; name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
   /** Source NAT: a network that leaves with its own public address. */
@@ -134,11 +154,14 @@ export interface HotelNetwork {
   nat: boolean;
   dhcp: boolean;
   pool?: DhcpPool;
+  gateway?: string;
+  limit?: PortConfig["limit"];
+  known: boolean;
 }
 const INSIDE = ["HOTSPOT", "CORPORATE", "IPTV", "PMS", "LAN"];
 /** Every hotel network, whether it has a port of its own or shares a trunk. In port order. */
 export function networks(config: Pick<PortsConfig, "ports">): HotelNetwork[] {
-  const set = (n: VlanNetwork | PortConfig) => ({ internet: !!n.internet, access: !!n.access, off: !!n.off, nat: n.nat !== false, dhcp: n.dhcp !== false, pool: n.pool });
+  const set = (n: VlanNetwork | PortConfig) => ({ internet: !!n.internet, access: !!n.access, off: !!n.off, nat: n.nat !== false, dhcp: n.dhcp !== false, pool: n.pool, known: !!n.known, ...(n.gateway && { gateway: n.gateway }), ...(n.limit && { limit: n.limit }) });
   return config.ports.flatMap((p): HotelNetwork[] =>
     p.tags
       ? p.tags.map((t) => ({
@@ -187,6 +210,11 @@ export const PHYSICAL_PORTS: { portId: string; interfaceName: string }[] = [
  * in the plan only while the hotel wants it. The name comes from 70-hotelgw-ports.rules.
  */
 export const USB_PORT = "port7";
+/**
+ * Where containers on this device join its networks. A pair of virtual interfaces: this end is a shared port like any
+ * other, and Docker puts containers on the VLANs of the other end. In the plan only while there is a network on it.
+ */
+export const APPS_PORT = "port8", APPS_LINK = "apps";
 
 /** Fixed, so it can be printed on the box and still works when every other setting is wrong. */
 export const MANAGEMENT_SUBNET = "10.254.254.0/24";

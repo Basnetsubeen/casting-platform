@@ -163,6 +163,7 @@ export function receiverRequest(
         try {
           msg = decodeCastMessage(frame);
           payload = JSON.parse(msg.payload);
+          if (!payload || typeof payload !== "object") continue;
         } catch {
           continue;
         }
@@ -170,7 +171,7 @@ export function receiverRequest(
           send(NS.heartbeat, { type: "PONG" });
           continue;
         }
-        if (msg.namespace !== NS.receiver) continue;
+        if (msg.namespace !== NS.receiver || msg.sourceId !== RECEIVER) continue;
         if (payload.type === "RECEIVER_STATUS" && (payload.requestId === requestId || payload.requestId === 0)) {
           finish(null, payload.status ?? {});
         } else if (payload.requestId === requestId && /ERROR|INVALID|FAILED/.test(payload.type ?? "")) {
@@ -181,6 +182,18 @@ export function receiverRequest(
     socket.once("error", (err) => finish(err));
     socket.once("close", () => finish(new Error("Cast connection closed")));
   });
+}
+
+/** A volume update is not evidence of an idle receiver. Only a complete,
+ * unambiguous snapshot can confirm a checkout or authorise a test clip. */
+export function hasAppSnapshot(status: ReceiverStatus | undefined): status is ReceiverStatus & { applications: ReceiverApp[] } {
+  const apps = status?.applications;
+  if (!Array.isArray(apps)) return false;
+  let foreground = 0;
+  return apps.every(app => app && typeof app.appId === "string" && !!app.appId.trim()
+    && (app.displayName === undefined || typeof app.displayName === "string")
+    && (app.isIdleScreen === true || ((app.isIdleScreen === false || app.isIdleScreen === undefined)
+      && ++foreground === 1 && typeof app.sessionId === "string" && !!app.sessionId.trim())));
 }
 
 /** The app currently in the foreground, ignoring the idle backdrop. */

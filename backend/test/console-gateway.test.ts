@@ -29,6 +29,10 @@ it("lists every network with a name people recognise", () => {
 it("adds networks the gateway accepts, on the shared port or on one of their own", () => {
   const d = plan();
   expect(freeSubnet(d)).toBe("10.10.50.0/24");
+  // A larger or a smaller network that covers part of it counts too.
+  d.ports[1].subnet = "10.10.48.0/21"; expect(freeSubnet(d)).toBe("10.10.20.0/24");
+  d.ports[1].subnet = "10.10.20.128/25"; expect(freeSubnet(d)).toBe("10.10.50.0/24");
+  d.ports[1].subnet = "10.10.20.0/24";
   expect(addNetwork(d, { kind: "GUEST", name: "Conference", on: "port3", vlan: 120, subnet: "10.20.0.0/22" })).toBe("vlan120");
   expect(addNetwork(d, { kind: "LAN", name: "Cameras", on: "port4", subnet: "10.10.60.0/24" })).toBe("port4");
   // A free port can carry VLANs too.

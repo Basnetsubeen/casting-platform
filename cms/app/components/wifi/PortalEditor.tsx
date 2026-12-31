@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import {ArrowUpRight as PortalArrow} from "lucide-react";
 import { guardLeaving, mayLeave } from "../../lib/leave";
 import { UNSAVED } from "../tv/types";
 import { api } from "../../lib/api";
@@ -421,7 +422,7 @@ export default function PortalEditor({ hotel, page, plans: allPlans, areas, onSa
               <option value="terms">Free Wi-Fi</option><option value="room">Room number</option><option value="code">Access code</option>
             </select>
           </label>
-        {page ? <p className="notice" style={{ margin: 0 }}>Ways to sign in and the plans offered are set by the area that shows this page, under <Link href="/gateway/areas">Service areas</Link>.</p> :
+        {page ? <p className="notice" style={{ margin: 0 }}>Ways to sign in and the plans offered are set by the area that shows this page, under <Link className="btn btn-sm pp-areas" href="/gateway/areas">Service areas <PortalArrow size={15}/></Link>.</p> :
         <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 8 }}>
           <legend className="field" style={{ marginBottom: 8 }}>Sign-in options</legend>
           <label className="toggle">

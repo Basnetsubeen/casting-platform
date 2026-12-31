@@ -63,7 +63,7 @@ it.skipIf(!url)("limits security reports and model review by role and brand and 
   const review=(payload:object)=>app.inject({method:"POST",url:base+id+"/triage",headers:bearer(tech.token),payload});
   try {
     const create=await app.inject({method:"POST",url:"/api/fleet/hotels",headers:bearer(admin.token),
-      payload:{id,name:"Security QA",region:"APAC",brand:"Sofitel"}});
+      payload:{id,name:"Security QA",region:"APAC",brand:"Harbour Grand"}});
     const report=await app.inject({method:"POST",url:"/api/fleet/report/"+id,headers:bearer(create.json().key),
       payload:{version:1,captured:new Date().toISOString(),security:{...sample,at:Date.now()},usage:{at:Date.now(),values:{rating:63}},rooms:[],controls:[],devices:[]}});
     expect(report.statusCode).toBe(204);
@@ -82,7 +82,7 @@ it.skipIf(!url)("limits security reports and model review by role and brand and 
     await store.update(tech.user.id,{fleetBrands:["Mantra"]});
     expect((await check(tech.token)).json().total).toBe(0);
     expect((await review({})).statusCode).toBe(404);
-    await store.update(tech.user.id,{fleetBrands:["Sofitel"]});
+    await store.update(tech.user.id,{fleetBrands:["Harbour Grand"]});
     expect((await check(tech.token)).json()).toMatchObject({review:1,missing:0});
     expect((await review({prompt:"untrusted"})).statusCode).toBe(400);
     expect((await review({})).json().steps).toHaveLength(4);

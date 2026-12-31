@@ -1,0 +1,120 @@
+/* Controller workspace. The fleet has a separate directory and colour system. */
+@media screen {
+  /* Keep visually hidden column labels inside the table scroller on narrow screens. */
+  .console .fo .table-wrap { position: relative; }
+  .console:not(.fleet) .cx-main { padding-top: clamp(14px, 1.4vw, 22px); }
+  .console:not(.fleet) .cx-head.op-page {
+    position: relative; background: #fff; border: 1px solid var(--line); padding: 20px 22px;
+    border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
+    --section: #086c66; --tint: #e1f5ef;
+  }
+  .console .cx-head.op-page:is([data-product=network],[data-product=system]) { --section: #225c9a; --tint: #e4f1ff; }
+  .console .cx-head.op-page:is([data-product=iptv],[data-product=casting]) { --section: #6643a4; --tint: #f0ebff; }
+  .console .cx-head.op-page:is([data-product=security],[data-product=review]) { --section: #924817; --tint: #fff0db; }
+  .console .op-page .cx-context { color: var(--section); min-height: 20px; padding-left: 66px; margin-bottom: 2px; }
+  .console .op-page .cx-context svg {
+    position: absolute; top: 20px; left: 22px; width: 52px; height: 52px; padding: 13px;
+    border-radius: 15px; background: var(--tint); color: var(--section);
+  }
+  .console .op-page h1 { padding-left: 66px; font-size: clamp(22px, 1.8vw, 28px); }
+  .console .op-page p { margin-top: 12px; max-width: 90ch; }
+  .console .op-page .cx-tabs { clear: both; margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+  .console .op-page .cx-tabs a[aria-current] { background: var(--section); color: white; box-shadow: none; border-color: var(--section); }
+  .console .op-pin { float: right; margin: 6px 0 0 14px; }
+  .console .op-pin button[aria-pressed=true] { color: var(--accent); border-color: var(--edge); background: var(--accent-soft); }
+  .console .op-pin small { display: block; }
+  .op-pins, .op-pins a, .op-pins strong { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  .op-pins { flex-wrap: wrap; margin-bottom: 14px; }
+  .op-pins strong { color: var(--ink-soft); padding-right: 6px; }
+  .op-pins a {
+    color: var(--accent-strong); background: white; border: 1px solid var(--edge); min-height: 38px;
+    padding: 6px 12px; text-decoration: none; font-weight: 550; border-radius: 9px; box-shadow: var(--shadow);
+  }
+  .op-pins a:hover { background: var(--accent-soft); }
+  .console .op-overview {
+    position: relative; isolation: isolate; display: flex; align-items: center; min-height: 136px;
+    color: white; border-radius: 18px; overflow: hidden; background: #103544;
+  }
+  .op-sky { position: absolute; top: 0; right: 0; height: 100%; width: auto; max-width: none; z-index: -1; }
+  .op-overview-copy { width: 100%; padding: 23px clamp(20px, 2vw, 38px); padding-right: min(38%,430px); }
+  .op-label { color: #8de2cf; font-size: 12px; font-weight: 650; letter-spacing: .15em; text-transform: uppercase; margin-bottom: 6px; }
+  .console .op-overview h1 { color: #fff; font-size: clamp(26px,2.2vw,35px); letter-spacing: -.035em; line-height: 1.15; }
+  .console .op-overview p { color: #cde1ea; margin: 8px 0 0; font-size: 13px; line-height: 1.5; }
+  .console .hm .kpis a.kpi { padding: 15px 17px; }
+  .console .hm .kpis a.kpi .kpi-label { min-height: 30px; justify-content: flex-start; align-items: center; gap: 8px; }
+  .console .hm .kpis a.kpi .kpi-label::after { margin-left: auto; color: var(--muted); background: currentColor; flex-shrink: 0; }
+  .console .hm .kpis .kpi-label svg { flex: none; margin: 0; }
+  .console .hm .kpis .kpi-value { margin: 10px 0 0; font-size: 29px; font-weight: 620; }
+  .console .hm .kpis a.kpi[data-tone=warn] { border-color: #ebc38e; }
+  .console .op-workspace[data-solo] { grid-template-columns: minmax(0,1fr); }
+  .op-workspace .hm-causes header { min-height: 55px; padding: 12px 16px; align-items: center; justify-content: space-between; }
+  .op-workspace .op-total { padding: 3px 9px; font-weight: 620; font-size: 13px; background: var(--canvas); border-radius: 8px; }
+  .op-workspace .hm-causes ol { padding: 10px; }
+  .op-workspace .hm-causes li + li { border: none; margin-top: 8px; }
+  .op-workspace .hm-cause { padding: 13px; border: 1px solid var(--line); border-radius: 11px; gap: 9px; background: white; }
+  .op-workspace .hm-cause[data-state=warn] { border-color: #f1d8b3; background: #fffbf3; }
+  .op-workspace .hm-cause[data-state=bad] { border-color: #eebfb8; background: #fff6f4; }
+  .op-workspace .hm-cause:hover { border-color: var(--accent); }
+  .op-workspace .hm-what .op-severity { margin: 2px 0 6px; text-transform: uppercase; letter-spacing: .075em; font-size: 12px; font-weight: 650; }
+  .op-workspace [data-state=warn] .op-severity { color: #864900; }
+  .op-workspace [data-state=bad] .op-severity { color: var(--danger); }
+  .op-workspace .hm-what .hm-do { font-weight: 580; color: var(--accent-strong); }
+  .op-workspace .hm-what small:last-child { margin-top: 9px; }
+  .op-workspace .hm-more { margin: 0 10px 10px; border: 0; border-radius: 9px; }
+  .console .op-workspace .op-rooms { min-width: 0; background: #122f3e; }
+  .op-rooms header { padding: 14px 16px; gap: 10px; align-items: center; }
+  .op-rooms header h2 { margin-right: auto; }
+  .op-rooms .op-filter { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  .op-filter label, .op-filter select {
+    display: flex; gap: 6px; align-items: center; padding: 0 10px; min-height: 36px; color: #e7f3fa;
+    background: #ffffff0d; border: 1px solid #56717c; border-radius: 8px; font: inherit; font-size: 13px;
+  }
+  .op-filter select { color-scheme: dark; max-width: 100%; }
+  .op-filter input { background: transparent; appearance: none; color: inherit; width: 86px; font: inherit; border: 0; padding: 0; min-height: 28px; }
+  .op-filter input::placeholder { color: #c0d3dd; }
+  .console .op-filter :is(input, select):focus-visible { outline-color: var(--glint); }
+  .op-rooms .op-no-rooms { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 18px; font-size: 14px; }
+  .op-rooms .op-key { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0 16px 12px; padding: 0; list-style: none; font-size: 12px; }
+  .op-rooms .op-key li { display: flex; gap: 6px; align-items: center; }
+  .op-rooms .bd-floor { border-top-color: #ffffff21; }
+  .op-rooms .bd-floors[data-small] {
+    display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,178px),1fr)); gap: 10px;
+    align-items: start; padding: 0 16px 16px;
+  }
+  .op-rooms .bd-floors[data-small] .bd-floor { display: block; padding: 0; border: none; }
+  .op-rooms .bd-floors[data-small] h3 { margin: 3px 0 8px; color: #ccdde4; }
+  .console .op-rooms.bd .bd-floors[data-small] .bd-rooms { grid-template-columns: minmax(0,1fr); height: auto; }
+  .console .op-rooms.bd .bd-floors[data-small] button { min-height: 82px; padding-left: 15px; }
+  .console .op-rooms.bd .bd-floors[data-small] b { font-size: 17px; font-weight: 600; }
+  .console .op-rooms.bd .bd-floors[data-small] span { font-size: 13px; }
+  .console .op-rooms .bd-rooms button[data-state=cast], .console .op-rooms .op-key i[data-state=cast] { background: #124e4d; border-color: #36887c; color: #b5f6df; }
+  .console .op-rooms .bd-rooms button[data-state=ok], .console .op-rooms .op-key i[data-state=ok] { background: #214558; border-color: #456478; color: #f1f8ff; }
+  .op-rooms .bd-rooms .op-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .op-rooms[data-detail] .op-dot { position: absolute; right: 12px; top: 13px; }
+  .console .op-rooms .bd-plant { border-top-color: #ffffff21; padding: 12px 16px; }
+  .console .op-rooms .bd-plant a { background: #ffffff06; border-color: #ffffff22; }
+  .console .hm .dy header { padding: 15px 17px; }
+  .console .hm .dy-line { stroke: #077c76; }
+  .console .hm .dy-fill { fill: #dbf2eb; }
+  .console .hm .dy-plot svg:nth-of-type(even) .dy-line { stroke: #426ac2; }
+  .console .hm .dy-plot svg:nth-of-type(even) .dy-fill { fill: #e6edfa; }
+  @media (max-width: 980px) {
+    .op-sky { opacity: .65; }
+    .op-overview-copy { padding-right: 20px; background: linear-gradient(90deg,#103544 6%,#103544dd 54%,#10354422); }
+  }
+  @media (max-width: 680px) {
+    .console .op-pin { float: none; margin: 14px 0 0; order: 5; }
+    .console:not(.fleet) .cx-head.op-page { display: flex; flex-direction: column; align-items: start; padding: 16px; }
+    .console .op-page .cx-context svg { left: 16px; top: 16px; }
+    .console .op-overview { min-height: 154px; }
+    .op-sky { right: -30px; opacity: .56; }
+    .op-overview-copy { background: linear-gradient(90deg,#103544 0%,#103544ca 75%,#10354499); }
+    .console .hm .kpis a.kpi { padding: 12px; }
+    .console .hm .kpis a.kpi .kpi-label { font-size: 12px; gap: 5px; }
+    .console .hm .kpis a.kpi:last-child:nth-child(odd) { grid-column: 1/-1; }
+    .console .op-rooms .bd-plant { grid-template-columns: repeat(auto-fit,minmax(min(100%,130px),1fr)); }
+  }
+  @media (pointer: coarse) {
+    .op-filter label, .op-filter select, .op-pins a, .op-workspace .hm-more { min-height: 44px; }
+  }
+}

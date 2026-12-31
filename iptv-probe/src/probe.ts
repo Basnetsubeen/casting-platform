@@ -73,6 +73,7 @@ export class Prober {
   private readonly concurrency: number;
   private interfaceName: string | null = null;
   private sources: string[] = [];
+  private allowed = new Set<string>();
   private data = new Map<string, Result>();
   private lastRun: string | null = null;
   private running: Promise<void> | null = null;
@@ -114,16 +115,18 @@ export class Prober {
     this.priority.clear();
     this.revision++;
     this.interfaceName = t.interfaceName;
-    this.sources = [...new Set(t.sources)];
-    const keep = new Set(this.sources);
-    for (const k of [...this.data.keys()]) if (!keep.has(k)) this.data.delete(k);
+    this.allowed = new Set(t.sources);
+    this.sources = [...this.allowed];
+    // Release unused 8 MiB capture buffers on a smaller or empty lineup.
+    this.buffers.length = Math.min(this.buffers.length, this.sources.length);
+    for (const k of this.data.keys()) if (!this.allowed.has(k)) this.data.delete(k);
     void this.trigger();
   }
 
   // Revisit a suspect channel and its alternate without adding sockets,
   // interrupting the current capture or resetting the normal scan.
   recheck(sources: string[]) {
-    const allowed = new Set(this.sources);
+    const allowed = this.allowed;
     for (const source of sources) {
       if (allowed.has(source) && !this.active.has(source) && this.priority.size < 128) this.priority.add(source);
     }
@@ -133,7 +136,7 @@ export class Prober {
   // Only accept configured inputs. Return a small snapshot for all viewers
   // of a channel, and queue at most one check per source.
   focus(sources:string[]) {
-    const allowed = new Set(this.sources);
+    const allowed = this.allowed;
     this.focusUntil = this.now()+5000;
     this.focused = new Set(sources.filter(s=>allowed.has(s)));
     if (!this.rerun) this.recheck([...this.focused]);
@@ -247,7 +250,7 @@ export class Prober {
     const media = warm ? await warm(sample ?? Buffer.alloc(0))
       : sample ? await this.decoders.run(sample,live) : unknown;
     if (sample && performance.now()-decodeStart>2500) this.slowDecoderUntil=this.now()+60000;
-    if (capture) this.buffers.push(capture);
+    if (capture && this.buffers.length < this.sources.length) this.buffers.push(capture);
     const fmt = reader.get(), tracks = reader.tracks();
     if (this.revision===revision) {
       // A late keyframe can leave a short capture undecodable. Check a

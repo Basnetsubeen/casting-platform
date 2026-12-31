@@ -147,7 +147,7 @@ it("reports wakeAt as the next ring: null once answered, the snooze time while s
   let call: object | null = null;
   roomTablet.findUnique.mockImplementation(async (args: { include: { room: unknown } }) => args.include.room === true
     ? { room, lastSeen: new Date(), stay }
-    : { room: { ...room, publication: null, wakeUpCall: call }, privacy: false, stay, routines: {} });
+    : { room: { ...room, tvs: [], publication: null, wakeUpCall: call }, privacy: false, stay, routines: {} });
   const none = vi.fn().mockResolvedValue([]);
   Object.assign(db, { siteConfig: { findUnique: vi.fn().mockResolvedValue(null) }, hotelMenu: { findMany: none },
     hotelService: { findMany: none }, announcement: { findMany: none }, guestGroup: { findMany: none }, iptvChannel: { findMany: none },
@@ -165,7 +165,7 @@ it("reports wakeAt as the next ring: null once answered, the snooze time while s
   await app.close();
   const later = await setup();
   let guestLanguage: string | null = null, occupied = true;
-  later.roomTablet.findUnique.mockImplementation(async (args: { include: { room: unknown } }) => ({ room: { ...room, stayId: null, tvClassId: "suite", guestLanguage, guestDisplayName: occupied ? "Guest" : null, publication: null, wakeUpCall: null }, privacy: false, lastSeen: new Date(), stay, routines: {}, ...(args && {}) }));
+  later.roomTablet.findUnique.mockImplementation(async (args: { include: { room: unknown } }) => ({ room: { ...room, stayId: null, tvClassId: "suite", guestLanguage, guestDisplayName: occupied ? "Guest" : null, tvs: [], publication: null, wakeUpCall: null }, privacy: false, lastSeen: new Date(), stay, routines: {}, ...(args && {}) }));
   Object.assign(later.db, db, { roomTablet: later.roomTablet, tvClass: { findMany: vi.fn().mockResolvedValue([{ id: "std", isDefault: true, published: { language: "it" } }, { id: "suite", isDefault: false, published: { language: "fr" } }]) } });
   const says = async () => (await later.app.inject({ url: "/api/tablet", headers: { cookie: "hotelTablet=" + "e".repeat(64) } })).json().language;
   expect(await says()).toBe("fr");

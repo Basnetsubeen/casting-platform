@@ -27,7 +27,7 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "What guests are casting and which Chromecasts need attention.", perm: [...READ, CONTENT] },
       { id: "live", label: "Live", note: "What every Chromecast shows right now, room by room.", perm: SEE, words: "now playing wall volume mute stop app" },
-      { id: "quality", label: "Quality and tests", note: "How well casting works in each room, why, and a real test.", perm: SEE, words: "score health test self-test drops wifi signal buffering monitor" },
+      { id: "quality", label: "Quality and tests", note: "How well casting works in each room, why, and a real test.", perm: SEE, words: "checkout reset score health test self-test drops wifi signal buffering monitor" },
       { id: "chromecasts", label: "Chromecasts", note: "Every Cast dongle and TV with Cast built in.", perm: SEE, words: "google tv dongle receiver cast built in" },
       { id: "paired", label: "Paired guest devices", note: "Phones and laptops paired to a room, and what they used.", perm: "system.view", words: "sessions phones pairing cast controller unpair" },
       { id: "meeting-rooms", label: "Meeting rooms", note: "Screens people can cast to only while their event is on.", perm: GUESTS, words: "conference boardroom presentation screen share wireless display event" },
@@ -82,6 +82,7 @@ export const PRODUCTS: Product[] = [
     groups: [
       { pages: [
         { id: "", label: "Overview", note: "Rooms, in-room iPads and guest requests.", perm: [GUESTS, SEE, CONTENT] },
+        { id: "troubleshoot", label: "Guest troubleshooting", note: "Trace Wi-Fi, casting, IPTV and room controls for the current stay.", perm: "system.view", words: "troubleshooting centre root cause diagnosis failures recovery timeline" },
         { id: "board", label: "Room board", note: "Every room at a glance: guests, TVs, casting, orders and requests.", perm: "system.view", words: "grid status live occupancy" },
         { id: "ready", label: "Ready for guests", note: "What the next guest would find in every empty room.", perm: SEE, words: "turnover checkout check-out arrival prepare vacant clean room readiness next guest" },
         { id: "housekeeping", label: "Housekeeping", note: "Which rooms are clean, and staff codes for the room TV.", perm: GUESTS, words: "clean dirty inspected maid cleaning status pin code staff" },
@@ -91,6 +92,7 @@ export const PRODUCTS: Product[] = [
       { label: "Devices", pages: [
         { id: "devices", label: "All devices", note: "Every TV, Chromecast and set-top box.", perm: SEE, words: "inventory" },
         { id: "setup", label: "Device setup", note: "Add TVs and iPads by serial number before they arrive.", perm: SEE, words: "enrol provisioning import autopilot" },
+        { id: "tablets", label: "Room iPads", note: "Pair iPads and see which rooms are online.", perm: GUESTS, words: "tablet bedside room control" },
         { id: "activity", label: "Device activity", note: "Status changes, actions and who ran them.", perm: SEE, words: "log events" },
       ] },
       { label: "Orders and bills", pages: [
@@ -104,7 +106,6 @@ export const PRODUCTS: Product[] = [
       ] },
       { pages: [
         { id: "emergency", label: "Emergency message", note: "Take over every TV and iPad, and see which rooms it has not reached.", perm: [GUESTS, "config.manage", "system.view"], words: "fire alarm evacuation evacuate drill safety alert panel takeover" },
-        { id: "tablets", label: "Room iPads", note: "Pair iPads and see which rooms are online.", perm: GUESTS, words: "tablet bedside room control" },
         { id: "requests", label: "Guest requests", note: "What guests can ask for from the iPad.", perm: CONTENT, words: "housekeeping towels service" },
         { id: "wake-ups", label: "Wake-up calls", note: "Today’s calls, and any that were not answered.", perm: GUESTS, words: "alarm" },
         { id: "survey", label: "Guest survey", note: "Questions guests answer before they leave.", perm: CONTENT, words: "feedback rating" },
@@ -116,7 +117,7 @@ export const PRODUCTS: Product[] = [
     groups: [
       { pages: [
         { id: "", label: "Overview", note: "Guests online now, and each area’s sign-in page.", perm: [GUESTS, NET] },
-        { id: "areas", label: "Service areas", note: "Give rooms, meeting rooms and public areas their own networks, sign-in page, plans and codes.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
+        { id: "areas", label: "Hotels and service areas", note: "Separate hotel portals, access codes, networks and plans on a shared gateway.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
         { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
         { id: "plans", label: "Plans", note: "Speed, data, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass" },
@@ -178,17 +179,20 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "The network now, or at any time in the last day.", perm: NET, words: "network map live topology diagram" },
       { id: "connected", label: "Connected devices", note: "Everything on every network, and what nobody has recognised yet.", perm: NET, words: "clients mac address arp inventory rogue unknown isolate block" },
-      { id: "equipment", label: "Switches and access points", note: "What works, what is faulty, and which socket every device is plugged into.", perm: NET, words: "switch ap access point wifi snmp lldp poe power topology port cable uplink controller find mac" },
+      { id: "equipment", label: "Network assets", note: "Monitor switches, access points, gateways and controllers. Record installation details and export the as-built inventory.", perm: NET, words: "switch ap access point wifi snmp lldp poe power topology port cable uplink controller find mac" },
       { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
     ] }, { label: "Lines and capacity", pages: [
       { id: "lines", label: "Line use and speed", note: "What each internet line carries, how it answers, and how fast it is.", perm: NET, words: "speed test bandwidth monthly data usage latency packet loss isp internet wan" },
       { id: "capacity", label: "What fills up next", note: "When an internet line, an address range or the storage will be full.", perm: NET, words: "capacity planning forecast trend growth prediction bandwidth disk dhcp pool poe upgrade" },
     ] }, { pages: [
       { id: "spare", label: "Spare device", note: "A second device that takes over when this one stops.", perm: NET, words: "warm spare high availability ha failover redundancy pair standby backup device" },
-      { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks, and IPv6 for them.", perm: NET, words: "vlan subnet tag trunk ipv6 prefix delegation dhcpv6" },
-      { id: "dhcp", label: "DHCP", note: "Address ranges, options and reserved addresses for each network.", perm: NET, words: "lease pool option reservation" },
+    ] }, { label: "Networks", pages: [
+      { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks, and IPv6 for them.", perm: NET, words: "vlan subnet tag trunk bridge gateway hotspot nat dhcp ipv6 prefix delegation dhcpv6" },
+      { id: "containers", label: "Containers", note: "Your own software on this device: which network it is on, and whether it runs.", perm: NET, words: "docker container workload custom image radius virtual interface veth bridge service" },
+    ] }, { pages: [
+      { id: "dhcp", label: "DHCP", note: "The servers that give out addresses, who has one now, lease times and reserved addresses.", perm: NET, words: "lease pool option reservation server running client list whitelist remember" },
       { id: "multicast", label: "TV multicast", note: "Keep channels running, and pass them between networks (IGMP).", perm: NET, words: "igmp querier proxy snooping iptv multicast channel udp rtp" },
-      { id: "routes", label: "Routes", note: "Networks reached through other routers: typed in, or learned over OSPF and BGP.", perm: NET, words: "static routing next hop dynamic ospf bgp frr as number" },
+      { id: "routes", label: "Routes", note: "Every way traffic leaves this gateway, and static routes of your own.", perm: NET, words: "static routing next hop dynamic ospf bgp frr as number" },
       { id: "dns", label: "DNS", note: "The servers guests use, and names inside the hotel.", perm: NET, words: "name server" },
       { id: "guest-test", label: "Guest test", note: "A pretend guest joins every guest network each hour and tries what a real guest would.", perm: NET, words: "synthetic client simulated probe minis sensor dhcp dns captive portal isolation health check sign-in" },
       { id: "tools", label: "Test and capture", note: "Reach an address, look up a name, see tables or record traffic.", perm: NET, words: "ping traceroute arp packet capture lookup troubleshoot" },
@@ -211,7 +215,7 @@ export const PRODUCTS: Product[] = [
       ] },
       { label: "Health", pages: [
         { id: "monitor", label: "Service monitor", note: "Live checks, incidents and automatic recovery.", perm: "system.view", words: "alerts incidents health" },
-        { id: "services", label: "Services", note: "The parts of this server and what each does.", perm: "system.view", words: "containers docker" },
+        { id: "services", label: "Services", note: "The parts of this server and what each does.", perm: "system.view", words: "docker" },
         { id: "server", label: "Server details", note: "Release, memory and load.", perm: "system.view", words: "backend version uptime" },
         { id: "backups", label: "Backups", note: "When the last backup ran, and whether it was checked.", perm: "system.view", words: "restore maintenance" },
       ] },
@@ -227,7 +231,7 @@ export const PRODUCTS: Product[] = [
       { label: "Users and access", pages: [
         { id: "users", label: "Users and roles", note: "Who can sign in, and what they can do.", perm: "users.manage", words: "staff account password permission" },
         { id: "audit", label: "Audit log", note: "Every change made in this console.", perm: "users.manage", words: "history" },
-        { id: "cli", label: "Command line", note: "Everything about devices, over SSH.", perm: SEE, words: "ssh hotelctl terminal" },
+        { id: "cli", label: "Command line", note: "Check, change and repair this device by typing.", perm: SEE, words: "cli shell console ssh hotelctl terminal logs processes restart service diagnose" },
       ] },
     ],
   },
@@ -275,7 +279,7 @@ export function search(text: string, can: Can): { href: string; label: string; w
 /** Addresses from the menus before products. Bookmarks, alert emails and guides still use them. */
 export const OLD_LINKS: Record<string, Record<string, string>> = {
   management: {
-    review: "/review", "guest-test": "/network/guest-test", "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired",
+    review: "/review", "guest-test": "/network/guest-test", "system-status": "/system", monitor: "/system/monitor", "service-containers": "/system/services", "cast-controller": "/casting/paired", "tv-resets": "/casting/quality",
     "backend-detail": "/system/server", "network-iptv": "/network/interfaces", "pms-integration": "/system/pms", maintenance: "/system/backups",
     announcements: "/iptv/announcements", media: "/iptv/media", landing: "/casting/landing", iptv: "/iptv/channels", "guest-requests": "/rooms/requests",
     "guest-survey": "/rooms/survey", "room-tablets": "/rooms/tablets", "wake-up-calls": "/rooms/wake-ups", "guest-list": "/rooms/guests",

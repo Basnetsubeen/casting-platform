@@ -1,11 +1,12 @@
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { areaFor, passwordNow, type AreaInput } from "../src/areas.js";
 import { registerAreaRoutes } from "../src/area-routes.js";
 import { ChargePoster } from "../src/charges.js";
 import type { ChargeResult } from "../src/pms/client.js";
 import { registerPortalRoutes } from "../src/portal-routes.js";
+import * as networks from "../src/portal-networks.js";
 import { adoptDesigns } from "../src/portal-networks.js";
 import type { WifiReconciler } from "../src/wifi-reconcile.js";
 import { registerWifiRoutes } from "../src/wifi-routes.js";
@@ -40,6 +41,27 @@ const config = async (ip: string) => (await app.inject({ url: "/api/portal/confi
 const call = (method: "POST" | "PUT" | "DELETE" | "GET", url: string, payload?: object, headers = it_) => app.inject({ method, url, headers, payload });
 const room = (over = {}) => signin({ method: "room", room: "1204", surname: "Lovelace", ...over });
 const add = async (over: Partial<AreaInput> = {}) => store.createArea({ ...area(over), secret: "s3cret" });
+
+it("moves a network only for an authorized fresh request and rejects an invalid destination", async () => {
+  const source = await add({ methods: ["code"], bindings: [{ network: "port2", subnet: "10.10.20.0/24" }] });
+  const destination = await add({ name: "Lobby", methods: ["code"], bindings: [] });
+  const invalid = await add({ name: "No plans", methods: ["room"], bindings: [] });
+  const path = "/api/wifi/areas/reassign";
+  const move = { from: source.id, to: destination.id, network: "port2" };
+  const read = vi.spyOn(networks, "readGuestNetworks").mockResolvedValue([{
+    id: "port2", name: "Guest", subnet: "10.10.20.0/24", internet: true,
+    pool: null, signIn: true, dhcp: true, nat: true, off: false, preAuthSites: [],
+  }]);
+  try {
+    expect((await call("POST", path, move, desk)).statusCode).toBe(403);
+    expect((await call("POST", path, { ...move, to: invalid.id })).statusCode).toBe(400);
+    expect((await store.areas()).find(a => a.id === source.id)?.bindings).toHaveLength(1);
+    expect((await call("POST", path, move)).statusCode).toBe(200);
+    expect((await call("POST", path, move)).statusCode).toBe(409);
+    expect((await store.areas()).find(a => a.id === source.id)?.bindings).toEqual([]);
+    expect((await store.areas()).find(a => a.id === destination.id)?.bindings).toEqual(source.bindings);
+  } finally { read.mockRestore(); }
+});
 
 describe("which area a guest is in", () => {
   it("is decided by their address, and the narrowest range wins", () => {
@@ -236,6 +258,11 @@ describe("staff", () => {
     expect(await bad({ bindings: [], methods: ["code"] })).toBe(409); // same name
     expect((await app.inject({ method: "PATCH", url: "/api/wifi/plans/" + basic.id, headers: it_, payload: { active: false } })).json().message).toMatch(/Guest rooms/);
   });
+  it("can save an area exactly as the console was given it", async () => {
+    await add({ methods: ["code"] });
+    const [{ id, passwordNow: _now, ...rest }] = (await call("GET", "/api/wifi/areas")).json();
+    expect((await call("PUT", "/api/wifi/areas/" + id, { ...rest, rememberDays: 0 })).json()).toMatchObject({ id });
+  });
   it("need the right permission", async () => {
     expect((await call("POST", "/api/wifi/areas", area(), desk)).statusCode).toBe(403);
     expect((await call("POST", "/api/wifi/portals", { name: "X", design: {} }, desk)).statusCode).toBe(403);
@@ -267,4 +294,31 @@ it("pages made for one network before areas existed become areas, once", async (
   await adoptDesigns(store);
   expect(await store.areas()).toMatchObject([{ name: "Conf", bindings: [{ network: "vlan120", subnet: "10.20.0.0/24" }], methods: ["room"], roomPlanIds: [basic.id] }]);
   expect(await store.portals()).toMatchObject([{ name: "Conf", design: { headline: "Conference", theme: "dark" } }]);
+});
+
+describe("hotels sharing one gateway", () => {
+  it("picks the hotel's portal and rejects unrestricted and neighbouring codes", async () => {
+    const hotels = [["North",ROOMS],["Lobby House",LOBBY],["Elsewhere",ELSEWHERE]];
+    const ids: string[] = [];
+    for (const [name,ip] of hotels) {
+      const page = await store.createPortal({name,design:{headline:name}});
+      const saved = await call("POST","/api/wifi/areas",area({name,kind:"PROPERTY", portalId:page.id,
+        methods:["code"],bindings:[{subnet:ip.slice(0,ip.lastIndexOf("."))+".0/24"}]}));
+      expect(saved.statusCode).toBe(201);
+      ids.push(saved.json().id);
+      expect((await config(ip)).headline).toBe(name);
+    }
+    const p = await plan("Shared uplink");
+    const issue = (text:string,areaIds:string[]) => call("POST","/api/wifi/codes",{
+      kind:"SHARED",text,planId:p.id,areaIds,validUntil:new Date(Date.now()+86_400_000)
+    },desk);
+    expect((await issue("ALLAREAS",[])).statusCode).toBe(201);
+    expect((await issue("BADMIX",ids)).statusCode).toBe(400);
+    expect((await issue("STAYHERE",[ids[0]])).statusCode).toBe(201);
+    for (const [,ip] of hotels) expect((await signin({method:"code",code:"ALLAREAS"},ip)).statusCode).not.toBe(200);
+    for (const [,ip] of hotels.slice(1)) expect((await signin({method:"code",code:"STAYHERE"},ip)).statusCode).not.toBe(200);
+    expect((await signin({method:"code",code:"STAYHERE"},ROOMS)).statusCode).toBe(200);
+    expect((await store.activeSessions()).map(s=>s.areaId)).toEqual([ids[0]]);
+    expect((await call("POST","/api/wifi/areas",area({name:"Nested",methods:["code"],bindings:[{subnet:"10.10.20.0/26"}]}))).statusCode).toBe(409);
+  });
 });

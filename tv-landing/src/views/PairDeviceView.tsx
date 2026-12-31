@@ -20,6 +20,8 @@ type Connected = {
   proxyToken: string;
   expiresAt?: string;
   websiteUrl?: string | null;
+  recovery?: boolean;
+  discoveryReceipt?: boolean;
   device: string;
 };
 
@@ -107,23 +109,36 @@ export function PairDeviceView() {
       if (remaining <= 0) return expire();
       expiryTimer = window.setTimeout(checkExpiry, Math.min(remaining, 2_000_000_000));
     }
+    let delivered = false;
     async function discover() {
       if (ended || pending || document.hidden) return;
       const request = pending = new AbortController();
       const timeout = window.setTimeout(() => request.abort(), PAIR_TIMEOUT_MS);
       try {
         const res = await fetch(
-          CASTING_PROXY_BASE + "/api/proxy/discovery/" + encodeURIComponent(session.guestSessionId),
+          CASTING_PROXY_BASE + "/api/proxy/discovery/" + encodeURIComponent(session.guestSessionId) + (attempt ? "?retry=1" : ""),
           { cache: "no-store", redirect: "error", signal: request.signal, headers: {
             Authorization: "Bearer " + session.proxyToken, "x-guest-device-id": session.device,
           } });
         if (pending !== request) return;
         if ([401, 403, 410].includes(res.status)) return expire();
+        if (res.status >= 400 && res.status < 500 && res.status !== 408) return setCheck("failed");
         if (!res.ok) throw Error();
         const mapping = await res.json();
         if (pending !== request) return;
         if (mapping?.roomNumber !== session.roomNumber || mapping?.chromecastIp !== session.chromecastIp)
           return expire();
+        if (session.discoveryReceipt && !delivered) {
+          const receipt = await fetch(API_BASE + "/api/sessions/" + encodeURIComponent(session.guestSessionId) + "/discovered", {
+            method: "POST", cache: "no-store", redirect: "error", signal: request.signal,
+            headers: { Authorization: "Bearer " + session.proxyToken, "x-guest-device-id": session.device, "Content-Type": "application/json" },
+            body: JSON.stringify({ roomNumber: mapping.roomNumber, chromecastIp: mapping.chromecastIp, retried: attempt > 0 }),
+          });
+          if (pending !== request) return;
+          if ([401, 403, 410].includes(receipt.status)) return expire();
+          if (!receipt.ok) throw Error();
+          delivered = true;
+        }
         setCheck("ready");
         attempt = 0;
         // Stagger checks after a property-wide reconnect. Never repeat a pairing POST.
@@ -133,7 +148,15 @@ export function PairDeviceView() {
         if (attempt < 2) {
           setCheck("checking");
           timer = window.setTimeout(discover, 1500 * 2 ** attempt++);
-        } else setCheck("failed");
+        } else {
+          setCheck("failed");
+          // A silent proxy may outlast the quick retries. Keep the manual
+          // button visible and retry only discovery while this session is live.
+          if (session.recovery && attempt < 5) {
+            const delay=20_000 * 2 ** (attempt++ - 2);
+            timer=window.setTimeout(discover,delay + Math.random()*4000);
+          }
+        }
       } finally {
         window.clearTimeout(timeout);
         if (pending === request) pending = undefined;
@@ -230,7 +253,7 @@ export function PairDeviceView() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ roomNumber: room, pairingCode: code, guestDeviceId }),
+          body: JSON.stringify({ roomNumber: room, pairingCode: code, guestDeviceId, discoveryReceipt: !skipDiscoveryEffective || undefined }),
         },
         PAIR_TIMEOUT_MS,
       );

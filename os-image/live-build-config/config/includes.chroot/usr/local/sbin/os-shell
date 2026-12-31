@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""A root shell for the console's command line. The backend lets only administrators reach it.
+
+Only root can open the socket. A shell belongs to the account that opened it, and keeps running while nobody
+is looking, so a long job survives a reload or a lost connection. What it printed is kept for whoever returns.
+"""
+import base64
+import fcntl
+import http.server
+import json
+import os
+import pty
+import secrets
+import select
+import signal
+import socketserver
+import struct
+import subprocess
+import termios
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+
+SOCKET = os.environ.get("OS_SHELL_SOCKET", "/run/os-shell/shell.sock")
+KEEP = 1 << 20      # Bytes of output kept for someone who comes back.
+BEHIND = 1 << 19    # A screen this far behind makes the program wait, as on a real terminal.
+MOST = 8
+ALONE = 4 * 3600    # Seconds a shell lives with nobody watching.
+BEAT = 10
+STUCK = 10          # Seconds a program may leave what was typed unread.
+
+
+class Shell:
+    def __init__(self, owner, cols, rows):
+        self.id, self.owner = secrets.token_urlsafe(18), owner
+        self.master, slave = pty.openpty()
+        self.size(cols, rows)
+        os.set_blocking(self.master, False)
+        try:
+            # setsid gives the shell this terminal, so Ctrl+C and job control work.
+            self.process = subprocess.Popen(["setsid", "--ctty", "/bin/bash", "-l"], stdin=slave, stdout=slave, stderr=slave, cwd=os.path.expanduser("~"), env={
+                "HOME": os.path.expanduser("~"), "USER": "root", "LOGNAME": "root", "SHELL": "/bin/bash", "TERM": "xterm-256color", "LANG": "C.UTF-8",
+                "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
+        except OSError:
+            os.close(self.master)
+            raise
+        finally:
+            os.close(slave)
+        self.changed, self.typing = threading.Condition(), threading.Lock()
+        self.kept, self.start, self.end = bytearray(), 0, 0
+        self.watchers, self.code, self.left = {}, None, time.monotonic()
+        threading.Thread(target=self.pump, daemon=True).start()
+
+    def pump(self):
+        while True:
+            with self.changed:
+                self.changed.wait_for(lambda: self.end - min(self.watchers.values(), default=self.end) < BEHIND)
+            if select.select([self.master], [], [], 0.5)[0]:
+                try:
+                    data = os.read(self.master, 65536)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    break  # Every program on this terminal has ended.
+                with self.changed:
+                    self.kept += data
+                    self.end += len(data)
+                    extra = len(self.kept) - KEEP
+                    if extra > 0:
+                        del self.kept[:extra]
+                        self.start += extra
+                    self.changed.notify_all()
+            elif self.process.poll() is not None:
+                break  # The shell ended. Something it left running still holds the terminal.
+        code = self.process.wait()
+        with self.typing, self.changed:
+            os.close(self.master)
+            self.code = code
+            self.changed.notify_all()
+
+    def follow(self, at, send):
+        """Sends what was printed from `at` on, until the shell ends or the reader leaves."""
+        me = object()
+        with self.changed:
+            at = at if self.start <= at <= self.end else self.start
+            self.watchers[me] = at
+        try:
+            while True:
+                with self.changed:
+                    self.watchers[me] = at
+                    self.changed.notify_all()
+                    self.changed.wait_for(lambda: self.end > at or self.code is not None, BEAT)
+                    data = bytes(self.kept[at - self.start:at - self.start + 65536])
+                    ended = self.code
+                at += len(data)
+                if data:
+                    send({"at": at, "data": base64.b64encode(data).decode()})
+                elif ended is not None:
+                    return send({"ended": ended})
+                else:
+                    send({"at": at})
+        finally:
+            with self.changed:
+                del self.watchers[me]
+                self.left = time.monotonic()
+                self.changed.notify_all()
+
+    def type(self, data):
+        """False when the shell has ended or the program doesn't read what is typed."""
+        until = time.monotonic() + STUCK
+        with self.typing:
+            while data:
+                if self.code is not None or time.monotonic() > until:
+                    return False
+                if select.select([], [self.master], [], 0.5)[1]:
+                    try:
+                        data = data[os.write(self.master, data[:1024]):]
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        return False
+        return True
+
+    def size(self, cols, rows):
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    def close(self):
+        """As when a terminal window is closed. What was started with nohup or systemd-run goes on."""
+        for sign in (signal.SIGHUP, signal.SIGKILL):
+            if self.process.poll() is None:
+                try:
+                    os.kill(self.process.pid, sign)
+                    self.process.wait(3)
+                except (ProcessLookupError, subprocess.TimeoutExpired):
+                    pass
+
+
+class Shells:
+    def __init__(self):
+        self.all, self.lock = {}, threading.Lock()
+
+    def open(self, owner, cols, rows):
+        with self.lock:
+            self.tidy()
+            if len(self.all) >= MOST:
+                idle = [s for s in self.all.values() if not s.watchers]
+                if not idle:
+                    return None
+                self.drop(min(idle, key=lambda s: s.left))
+            shell = Shell(owner, cols, rows)
+            self.all[shell.id] = shell
+            return shell
+
+    def find(self, owner, key):
+        shell = self.all.get(key)
+        return shell if shell and shell.owner == owner else None
+
+    def drop(self, shell):
+        self.all.pop(shell.id, None)
+        threading.Thread(target=shell.close, daemon=True).start()
+
+    def tidy(self):
+        for s in list(self.all.values()):
+            if not s.watchers and time.monotonic() - s.left > (60 if s.code is not None else ALONE):
+                self.drop(s)
+
+
+SHELLS = Shells()
+
+
+def whole(value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError
+    return value
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60  # A reader that vanished without a word.
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 <= size <= 1 << 20:
+            self.close_connection = True
+            raise ValueError
+        body = json.loads(self.rfile.read(size) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError
+        return body
+
+    def handle_any(self):
+        try:
+            self.route()
+        except (ValueError, KeyError, TypeError):
+            self.answer(400, {"message": "That request isn’t right."})
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
+
+    do_GET = do_POST = do_PUT = do_DELETE = handle_any
+
+    def route(self):
+        url = urlsplit(self.path)
+        parts, query = url.path.strip("/").split("/"), parse_qs(url.query)
+        body = self.body()
+        if (self.command, parts) == ("GET", ["health"]):
+            return self.answer(200, {"ok": True})
+        owner = query["owner"][0]
+        if (self.command, parts) == ("POST", ["shells"]):
+            shell = SHELLS.open(owner, whole(body["cols"], 2, 1000), whole(body["rows"], 1, 1000))
+            print("A root shell was opened" if shell else "Too many shells are open", flush=True)
+            return self.answer(200, {"id": shell.id}) if shell else self.answer(409, {"message": f"{MOST} shells are open already. Close one first."})
+        shell = SHELLS.find(owner, parts[1]) if parts[0] == "shells" and len(parts) in (2, 3) else None
+        if not shell:
+            return self.answer(404, {"message": "That shell has ended."})
+        what = (self.command, *parts[2:])
+        if what == ("GET", "output"):
+            at = int(query.get("from", ["0"])[0])
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return shell.follow(at, lambda line: self.wfile.write(json.dumps(line).encode() + b"\n"))
+        if what == ("POST", "input"):
+            if not isinstance(body["text"], str):
+                raise ValueError
+            return self.answer(200, {}) if shell.type(body["text"].encode()) else self.answer(409, {"message": "The program isn’t reading what is typed."})
+        if what == ("PUT", "size"):
+            cols, rows = whole(body["cols"], 2, 1000), whole(body["rows"], 1, 1000)
+            with shell.typing:
+                if shell.code is None:
+                    shell.size(cols, rows)
+            return self.answer(200, {})
+        if what == ("DELETE",):
+            SHELLS.drop(shell)
+            print("A root shell was closed", flush=True)
+            return self.answer(200, {})
+        self.answer(404, {"message": "Not found"})
+
+
+class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+    def service_actions(self):
+        with SHELLS.lock:
+            SHELLS.tidy()
+
+
+def main():
+    os.umask(0o177)  # Only root may connect.
+    try:
+        os.unlink(SOCKET)
+    except FileNotFoundError:
+        pass
+    server = Server(SOCKET, Handler)
+    os.umask(0o022)
+    server.serve_forever(poll_interval=5)
+
+
+if __name__ == "__main__":
+    main()

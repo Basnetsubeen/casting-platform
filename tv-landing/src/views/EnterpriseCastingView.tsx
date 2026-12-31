@@ -15,10 +15,12 @@ type Props = {
   pairingUrl: string;
   pairingCode?: string | null;
   preview?: boolean;
+  vacant?: boolean;
   pairingLoading: boolean;
   expiresAt?: string;
   pairingFailed?: boolean;
   guestBanner?: string | null;
+  resetCasting?: (expiresAt: string) => Promise<string | null>;
 };
 
 const STEP_MS = 8000;
@@ -30,14 +32,21 @@ export function EnterpriseCastingView({
   pairingUrl,
   pairingCode,
   preview,
+  vacant,
   pairingLoading,
   expiresAt,
   pairingFailed,
   guestBanner,
+  resetCasting,
 }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
   const [paused, pause] = useState(false);
+  const [confirming, confirmReset] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const resetting = useRef(false);
+  const resetButton = useRef<HTMLButtonElement>(null);
   const [large, expand] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [reduced, reduce] = useState(() => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -47,8 +56,42 @@ export function EnterpriseCastingView({
   const hasQr = sorted.some((step) => step.iconType === "qr");
   const expiry = Date.parse(expiresAt ?? "");
   const seconds = Math.ceil((expiry - Math.max(now, Date.now())) / 1000);
-  const valid = !preview && hasQr && !pairingLoading && !pairingFailed && pairingUrl && seconds > 0;
+  const valid = !vacant && !preview && hasQr && !pairingLoading && !pairingFailed && pairingUrl && seconds > 0;
   const zoomed = !!valid && large;
+  const canReset = !!(valid && expiresAt && resetCasting && !zoomed);
+  const dialog = !!confirming && (busy || (canReset && confirming === expiresAt));
+  const closeReset = () => {
+    confirmReset(null);
+  };
+  useEffect(() => {
+    if (!dialog) { confirmReset(null); return; }
+    const background = root.current?.querySelectorAll("main, aside");
+    background?.forEach(el => el.setAttribute("inert", ""));
+    return () => {
+      background?.forEach(el => el.removeAttribute("inert"));
+      resetButton.current?.focus();
+    };
+  }, [dialog]);
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), 8000);
+    return () => clearTimeout(timer);
+  }, [message]);
+  const reset = async () => {
+    if (!confirming || !resetCasting || resetting.current || confirming !== expiresAt) return;
+    resetting.current = true;
+    setBusy(true);
+    try {
+      const error = await resetCasting(confirming);
+      setMessage(error || "Access cleared. Pair again with the new code.");
+    } catch {
+      setMessage("Could not confirm the reset. Check the connection.");
+    } finally {
+      resetting.current = false;
+      setBusy(false);
+      closeReset();
+    }
+  };
   const hero = imageSrc(data.heroImageUrl?.trim() || data.backgroundImageUrl?.trim());
   const program = data.castProgram;
   const cinema = program?.format === "cinema" && program.slides.length > 0;
@@ -56,12 +99,12 @@ export function EnterpriseCastingView({
     <CastReel
       key={JSON.stringify(program)}
       program={program}
-      paused={paused || zoomed}
+      paused={paused || zoomed || dialog}
       reduced={reduced}
       fallback={cinema ? undefined : hero}
     />
   ) : null;
-  const auto = count > 1 && !paused && !reduced && !zoomed;
+  const auto = count > 1 && !dialog && !paused && !reduced && !zoomed;
   useEffect(() => {
     const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const sync = () => reduce(!!query?.matches);
@@ -93,9 +136,19 @@ export function EnterpriseCastingView({
     const move = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
       const buttons = Array.from(
-        root.current?.querySelectorAll<HTMLElement>("a,button:not(:disabled)") ?? [],
+        root.current?.querySelectorAll<HTMLElement>(dialog ? ".cast-privacy button:not(:disabled)" : "a,button:not(:disabled)") ?? [],
       );
       const at = buttons.indexOf(document.activeElement as HTMLElement);
+      if (dialog && e.key === "Tab") {
+        e.preventDefault();
+        if (buttons.length) buttons[(at + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus();
+        return;
+      }
+      if (dialog && (isBack(e.key) || e.key === "Back" || e.key === "Escape")) {
+        e.preventDefault();
+        if (!resetting.current) closeReset();
+        return;
+      }
       if (isBack(e.key) || e.key === "Back") {
         if (zoomed) expand(false);
         else root.current?.querySelector("a")?.click();
@@ -112,6 +165,7 @@ export function EnterpriseCastingView({
         if (!e.repeat) {
           if (zoomed) expand(false);
           else if (at >= 0) buttons[at].click();
+          else if (dialog) buttons[0]?.focus();
           else if (valid) expand(true);
           else buttons[0]?.focus();
         }
@@ -120,7 +174,7 @@ export function EnterpriseCastingView({
     };
     window.addEventListener("keydown", move);
     return () => window.removeEventListener("keydown", move);
-  }, [zoomed, valid]);
+  }, [zoomed, valid, dialog]);
   return (
     <div
       ref={root}
@@ -182,6 +236,7 @@ export function EnterpriseCastingView({
           {(count > 1 || !!reel) && !reduced && (
             <button onClick={() => pause(!paused)}>{paused ? "▶  " + t("Resume guide") : "Ⅱ  " + t("Pause guide")}</button>
           )}
+          {canReset && <button ref={resetButton} onClick={() => { setMessage(""); confirmReset(expiresAt!); }}>Reset casting</button>}
           <span>{data.footerCredit ?? "Hotel Cast"}</span>
         </footer>
       </main>
@@ -211,7 +266,7 @@ export function EnterpriseCastingView({
         ) : (
           <div className="cast-placeholder" role="status">
             <CastBrandIcon size={60} />
-            {hasQr
+            {vacant ? "Casting opens at check-in" : hasQr
               ? preview
                 ? "Room code hidden in preview"
                 : pairingFailed
@@ -236,6 +291,18 @@ export function EnterpriseCastingView({
           </div>
         )}
       </aside>
+      {dialog && <div className="cast-privacy" role="alertdialog" aria-modal="true" aria-labelledby="cast-privacy-title">
+        <section>
+          <span>Room {roomNumber} · Privacy</span>
+          <h2 id="cast-privacy-title">Clear access to this TV?</h2>
+          <p>All paired phones will need a new code to find this TV. Stop any video already playing in its streaming app.</p>
+          <div>
+            <button autoFocus disabled={busy} onClick={closeReset}>Keep access</button>
+            <button disabled={busy} onClick={reset}>{busy ? "Clearing…" : "Clear access"}</button>
+          </div>
+        </section>
+      </div>}
+      {message && <div className="cast-result" role="status">{message}</div>}
     </div>
   );
 }

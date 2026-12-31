@@ -66,7 +66,10 @@ beforeEach(async () => {
 
 describe("WifiReconciler.runOnce", () => {
   it("adds listed devices at their fixed or leased address, ahead of a guest on the same IP", async () => {
-    await session({ ip: "10.10.20.80" });
+    const x = new Experience();
+    reconciler = new WifiReconciler(store,client,log,()=>now,x);
+    const guest = await session({ ip: "10.10.20.80" });
+    x.begin("wifi",guest.id);
     const base = { kind: "PRINTER", downKbps: 2000, upKbps: 2000, createdBy: "it" };
     await store.addAllowedDevice({ ...base, name: "Printer", mac: "aa:bb:cc:dd:ee:20", ip: null });
     await store.addAllowedDevice({ ...base, name: "Phone", mac: "aa:bb:cc:dd:ee:21", ip: "10.10.20.81" });
@@ -74,12 +77,27 @@ describe("WifiReconciler.runOnce", () => {
     await store.addAllowedDevice({ ...base, name: "Wrong subnet", mac: "aa:bb:cc:dd:ee:23", ip: "10.10.40.5" });
     client.leases.set("aa:bb:cc:dd:ee:20", "10.10.20.80");
     await reconciler.runOnce();
+    expect(x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths[0])
+      .toMatchObject({confirmed:0,pending:0,timedOut:0});
     expect(client.pushed.at(-1)).toEqual([
       { mac: "aa:bb:cc:dd:ee:20", ip: "10.10.20.80", downKbps: 2000, upKbps: 2000 },
       { mac: "aa:bb:cc:dd:ee:21", ip: "10.10.20.81", downKbps: 2000, upKbps: 2000 },
     ]);
   });
 
+  it("rechecks only the current sign-in and never credits a replaced session", async () => {
+    const x = new Experience(() => +now);
+    const worker = new WifiReconciler(store, client, log, () => now, x);
+    const first = await session();
+    x.begin("wifi", first.id);
+    const next = await session();
+    x.begin("wifi", next.id);
+    now = new Date(+now + 16000);
+    await x.recoverSilent(() => worker.runChecked());
+    expect(client.pushed).toHaveLength(1);
+    expect(x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"}).paths[0])
+      .toMatchObject({confirmed:1,recovered:1,pending:0,timedOut:0});
+  });
   it("pushes active sessions as the allowlist", async () => {
     await session();
     await reconciler.runOnce();

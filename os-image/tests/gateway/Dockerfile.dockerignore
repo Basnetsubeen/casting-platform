@@ -12,3 +12,4 @@
 **/dist
 **/* 2.*
 **/.env*
+!shared-local/runner.ts

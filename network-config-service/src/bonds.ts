@@ -4,15 +4,22 @@ import type { PortConfig, PortsConfig } from "./types.js";
 
 export type JoinedPort = { portId: string; state: "working" | "waiting" | "not-joined" | "no-link" };
 
-/** The device a trunk's VLANs sit on: the port itself, or the one link made of several ports. */
-export const trunkDevice = (p: PortConfig) => (p.bond ? "lag" + p.portId.slice(4) : p.interfaceName);
+/** A shared port whose networks also have sockets of their own, so all of them meet on a switch inside this device. */
+export const bridged = (p: PortConfig) => p.native !== undefined || !!p.tags?.some((t) => t.ports?.length);
+/** The cable, or the one link made of several. */
+export const cable = (p: PortConfig) => (p.bond ? "lag" + p.portId.slice(4) : p.interfaceName);
+/** The device a trunk's VLANs sit on. Never "br-…": the firewall takes those for Docker's. */
+export const trunkDevice = (p: PortConfig) => (bridged(p) ? "sw" + p.portId.slice(4) : cable(p));
+const made = (p: PortConfig) => [...(bridged(p) ? [trunkDevice(p)] : []), ...(p.bond ? [cable(p)] : [])];
+/** What a trunk's links are made of. networkd leaves a socket on its old VLAN, so a switch is always made again. */
+export const layout = (p: PortConfig) => ({ bond: p.bond, ...(bridged(p) ? { native: p.native, sockets: p.tags!.map((t) => [t.id, t.ports ?? []]) } : {}) });
 
 /** VLANs whose link moves, and joined links that change or go. systemd-networkd keeps the old ones until they are deleted. */
 export function staleLinks(old: PortsConfig, next: PortsConfig): string[] {
   const trunks = (c: PortsConfig) => c.ports.filter((p) => p.role === "VLAN_TRUNK");
-  const same = (p: PortConfig) => trunks(next).some((n) => trunkDevice(n) === trunkDevice(p) && isDeepStrictEqual(n.bond, p.bond));
+  const same = (p: PortConfig) => trunks(next).some((n) => trunkDevice(n) === trunkDevice(p) && isDeepStrictEqual(layout(n), layout(p)));
   const vlans = trunks(old).flatMap((p) => p.vlanIds.filter((id) => !same(p) || !trunks(next).some((n) => trunkDevice(n) === trunkDevice(p) && n.vlanIds.includes(id))));
-  return [...vlans.map((id) => "vlan" + id), ...trunks(old).filter((p) => p.bond && !same(p)).map(trunkDevice)];
+  return [...vlans.map((id) => "vlan" + id), ...trunks(old).filter((p) => !same(p)).flatMap(made)];
 }
 
 /**
@@ -39,6 +46,6 @@ export function readBond(text: string): JoinedPort[] {
 /** Null when the link can't be read, which is not the same as healthy. */
 export const joinedLinks = (config: PortsConfig) =>
   Promise.all(config.ports.filter((p) => p.bond).map(async (p) => {
-    const ports = await readFile("/proc/net/bonding/" + trunkDevice(p), "utf8").then(readBond, () => []);
+    const ports = await readFile("/proc/net/bonding/" + cable(p), "utf8").then(readBond, () => []);
     return { portId: p.portId, mode: p.bond!.mode, ports: ports.length ? ports.sort((a, b) => a.portId.localeCompare(b.portId)) : null };
   }));

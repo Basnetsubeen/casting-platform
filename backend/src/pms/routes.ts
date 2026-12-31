@@ -66,8 +66,14 @@ const guestSchema = z.object({
   firstName: optional(100),
   lastName: text(100),
   language: optional(20),
+  bookingLocale: optional(20),
+  bookingCountry: optional(2),
   vip: optional(20),
-});
+}).transform(({ bookingLocale, bookingCountry, ...guest }) => ({
+  ...guest,
+  language: guest.language || bookingLocale ||
+    (bookingCountry && /^[a-z]{2}$/i.test(bookingCountry) ? "und-" + bookingCountry.toUpperCase() : null),
+}));
 // Resync events are not accepted: a webhook can't send a complete snapshot safely.
 const webhookEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("checkIn"), room: text(20), reservationId: text(100), guest: guestSchema, arrival: optional(40), departure: optional(40) }),

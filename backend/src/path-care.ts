@@ -19,9 +19,9 @@ export interface PathHands {
   add: (id: string, careful: boolean) => Promise<unknown>;
   drop: (id: string) => Promise<unknown>;
 }
-type Port = { role: string; interfaceName: string; subnet?: string; tags?: { id: number; name?: string; service?: string; subnet: string; off?: boolean }[] };
-/** Every network this device sends to the switches with a number of its own. */
-export const gatewayVlans = (ports: Port[]): GatewayVlan[] => ports.flatMap((p) => (p.tags ?? []).filter((t) => !t.off).map((t) => ({ vlan: t.id, name: t.name || "VLAN " + t.id, guest: t.service === "GUEST" })));
+type Port = { portId?: string; role: string; interfaceName: string; subnet?: string; tags?: { id: number; name?: string; service?: string; subnet: string; off?: boolean }[] };
+/** Every network this device sends to the switches with a number of its own. Networks for containers (port8) stay inside it. */
+export const gatewayVlans = (ports: Port[]): GatewayVlan[] => ports.filter((p) => p.portId !== "port8").flatMap((p) => (p.tags ?? []).filter((t) => !t.off).map((t) => ({ vlan: t.id, name: t.name || "VLAN " + t.id, guest: t.service === "GUEST" })));
 
 const place = (c: PathMissing) => c.point ?? `${c.name}, socket ${c.port}${c.label ? ` (${c.label})` : ""}`, many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const WHY = {
