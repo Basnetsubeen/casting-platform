@@ -3,7 +3,7 @@
 # filtered like any other device, moves to another network and comes back after a power cut.
 # Run from network-config-service/ (needs Docker, about a minute):
 #   docker build -t containers-drill - < test/containers.Dockerfile && npx tsx test/print-containers.mts /tmp/apps
-#   docker run --init --rm --privileged --tmpfs /var/lib/docker -v /tmp/apps:/x:ro -v "$PWD/../os-image/workloads/manager.py:/manager.py:ro" -v "$PWD/test/containers.sh:/t.sh:ro" containers-drill timeout 300 bash /t.sh
+#   docker run --init --rm --privileged --tmpfs /var/lib/docker -v /tmp/apps:/x:ro -v "$PWD/../os-image/workloads:/w:ro" -v "$PWD/test/containers.sh:/t.sh:ro" containers-drill timeout 300 bash /t.sh
 FAILED=0; S=/run/casting-workloads/control.sock; N=/etc/systemd/network
 is() { [ "$2" = "$3" ] && echo "PASS $1: $2" || { echo "FAIL $1: got $2, want $3"; FAILED=1; }; }
 until_ok() { for _ in $(seq 80); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.25; done; echo "FAIL waiting for: $1"; FAILED=1; return 1; }
@@ -38,7 +38,7 @@ busybox httpd -p 4000 -h /www
 cp "$(command -v busybox)" /i/bin/busybox; for c in httpd tail timeout; do ln -s busybox /i/bin/$c; done; mkdir -p /i/www /i/tmp /i/proc /i/dev /i/sys /i/etc /i/data; echo inside > /i/www/index.html
 for f in $(command -v bash) $(ldd "$(command -v bash)" | grep -o "/lib[^ ]*"); do mkdir -p "/i/$(dirname "$f")"; cp -L "$f" "/i/$f"; done; ln -s /usr/bin/bash /i/bin/sh 2>/dev/null; [ -e /i/usr/bin/bash ] || { mkdir -p /i/usr/bin; cp "$(command -v bash)" /i/usr/bin/; }
 # The manager only takes images for the appliance's processor. On a laptop with another one, that is the laptop's.
-sed "s/\"amd64\"/\"$(docker version -f '{{.Server.Arch}}')\"/" /manager.py > /m.py
+sed "s/\"amd64\"/\"$(docker version -f '{{.Server.Arch}}')\"/" /w/manager.py > /m.py; cp /w/image_*.py /
 IMAGE=$(tar c -C /i . | docker import - link)
 profile() { echo "{\"name\":\"$1\",\"image\":\"$IMAGE\",\"uid\":1000,\"memory\":32,\"cpu\":0.5,\"network\":\"console\",\"data\":\"/data\",\"args\":[\"/bin/sh\",\"-c\",\"/bin/httpd -p 5010 -h /www; exec /bin/httpd -f -p 5011 -h /www\"]}" > /$1.json; python3 /m.py approve /$1.json >/dev/null; }
 profile till-link; profile other-link; manager

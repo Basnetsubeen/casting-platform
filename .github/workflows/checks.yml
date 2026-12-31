@@ -82,6 +82,7 @@ jobs:
         with:
           node-version: 24
       - run: python3 -m unittest discover -s os-image/tests
+      - run: python3 -m unittest discover -s os-image/workloads
       - run: node --test os-image/tests/release-signature.test.mjs
 
   # Two small appliances: power cut, planned switch, cable faults, a frozen program, and attacks from the hotel network.

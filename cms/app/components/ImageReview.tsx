@@ -1,7 +1,7 @@
 "use client";
 
 import {useEffect,useState} from "react";
-import {Upload,ShieldCheck,ArrowUpRight} from "lucide-react";
+import {Upload,ArrowUpRight} from "lucide-react";
 import {api} from "../lib/api";
 import {useCmsAuth} from "../providers/CmsAuthProvider";
 import type {State, Preview, Plan} from "../lib/gateway";
@@ -199,8 +199,8 @@ export function ImageReview({version,refresh}:{version:number;refresh:()=>void})
     edit(rules.map((r,j)=>j===i?{...r,...patch}:r));
   }
   return <div className={s.editor}>
-    <footer><ShieldCheck size={22}/><h2>Image approval {queue&&"· "+queue.pending.length+" pending"}</h2>
-      <button type="button" disabled={busy||!queue?.database||!Object.keys(queue.publishers).length} onClick={()=>show(!open)}><Upload size={16}/>{open?"Close import":"Import image"}</button></footer>
+    <div className={s.monitorTitle}><h2>Image approval {queue&&"· "+queue.pending.length+" pending"}</h2>
+      <button type="button" disabled={busy||!queue?.database||!Object.keys(queue.publishers).length} onClick={()=>show(!open)}><Upload size={16}/>{open?"Close import":"Import image"}</button></div>
     {!queue&&<p role="status">Image review needs a connected workload manager with import support. Refresh to retry.</p>}
     {queue&&<>
       <p>Trivy · {queue.database?"Database updated "+new Date(queue.database*1000).toLocaleString():"Database missing or stale. Refresh the offline feed."} · {Object.keys(queue.publishers).length} trusted publishers</p>

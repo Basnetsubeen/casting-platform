@@ -141,7 +141,7 @@ jobs:
           node-version: 22
       - run: npm ci && npx tsx test/print-containers.mts /tmp/apps
       - run: sudo modprobe -a macvlan 8021q && docker build -t containers-drill - < test/containers.Dockerfile
-      - run: docker run --init --rm --privileged --tmpfs /var/lib/docker -v /tmp/apps:/x:ro -v "$PWD/../os-image/workloads/manager.py:/manager.py:ro" -v "$PWD/test/containers.sh:/t.sh:ro" containers-drill timeout 300 bash /t.sh
+      - run: docker run --init --rm --privileged --tmpfs /var/lib/docker -v /tmp/apps:/x:ro -v "$PWD/../os-image/workloads:/w:ro" -v "$PWD/test/containers.sh:/t.sh:ro" containers-drill timeout 300 bash /t.sh
   ipv6:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

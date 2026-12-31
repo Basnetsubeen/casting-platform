@@ -30,9 +30,9 @@ export default function NewContainer({templates, busy, error, cancel, create}: {
       cpu:Number(data.get("cpu")), memory:Number(data.get("memory")), network,
       ip:connected ? String(data.get("ip") || "").trim() : "", forwards});
   }}>
-    <p>Choose a reviewed image. You can check the settings before starting it.</p>
+    <p>It stays off until you switch it on.</p>
     <fieldset disabled={busy}>
-      <label>Service template<select value={index} onChange={e=>{
+      <label>Image<select value={index} onChange={e=>{
         const i = Number(e.target.value);
         select(i); setNetwork(templates[i].networks[0]); setPorts({}); setBind(templates[i].bindings[0]);
       }}>{templates.map((t,i)=><option key={t.name} value={i}>{t.name}</option>)}</select></label>
@@ -41,9 +41,9 @@ export default function NewContainer({templates, busy, error, cancel, create}: {
       <label>CPU cores<input key={"cpu"+index} name="cpu" type="number" required min={.1} max={base.cpu} step="any" defaultValue={base.cpu}/></label>
     </fieldset>
     <p>Image {base.image.slice(7,19)} · {base.persistent ? "Persistent volume" : "Temporary storage"} · Non-root</p>
-    <h2>Network &amp; services</h2>
+    <h2>Network</h2>
     <fieldset disabled={busy}>
-      <label>Service network<select value={network} onChange={e=>{setNetwork(e.target.value);setPorts({})}}>
+      <label>Network<select value={network} onChange={e=>{setNetwork(e.target.value);setPorts({})}}>
         {base.networks.map(n=><option key={n} value={n}>{n==="none"?"No network":n==="console"?"A container network of this gateway":n}</option>)}</select></label>
       {connected && base.serviceZone && <input type="hidden" name="ip" value={base.serviceZone.zone.address.split("/")[0]}/>}
       {connected && !base.serviceZone && <label>Static IPv4 (optional)<input name="ip" key={network} placeholder="Assign automatically" maxLength={15}/></label>}
@@ -61,7 +61,7 @@ export default function NewContainer({templates, busy, error, cancel, create}: {
     {conflict && <p role="alert">Use a different host port for each service on this protocol.</p>}
     {forwards.map((f,i)=><p key={i}>{f.bind}:{f.host} → {f.target}/{f.protocol} on the appliance</p>)}
     {error && <p role="alert">{error}</p>}
-    <footer><button type="button" disabled={busy} onClick={cancel}>Cancel</button>
-      <button disabled={busy||conflict||base.blocked} className={s.apply}>Create stopped container</button></footer>
+    <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" disabled={busy} onClick={cancel}>Cancel</button>
+      <button className="btn btn-primary" disabled={busy || conflict || base.blocked}>Create container</button></div>
   </form></Drawer>;
 }

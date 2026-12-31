@@ -154,6 +154,25 @@ class ChosenNetworks(unittest.TestCase):
         manager.manage("network", "till-link", dict(vlan=4000, address=None))
         self.assertIn(self.row()["state"], ("created", "exited"))
 
+    def test_made_in_the_console_then_given_a_network(self):
+        (manager.STORE / "templates").mkdir()
+        template = dict(profile={**PROFILE, "name": "connector"}, networks=["none", "console"], bindings=[], services=[])
+        (manager.STORE / "templates/connector.json").write_text(json.dumps(template))
+        spec = dict(name="pms-east", template="connector", revision=manager.identity(template), memory=64, cpu=.5, network="console", ip="", forwards=[])
+        with patch.object(manager, "check_capacity"):
+            for more in (dict(ip="10.60.0.5"), dict(forwards=[dict(bind="127.0.0.1", host=20000, target=80, protocol="tcp")])):
+                with self.assertRaisesRegex(ValueError, "on the gateway"):
+                    manager.manage("create", None, {**spec, **more})
+            manager.manage("create", None, spec)
+        self.assertEqual((self.row("pms-east")["problem"], self.row("pms-east")["managed"], self.docker.boxes), ("choose", True, {}))
+        manager.manage("network", "pms-east", dict(vlan=4000, address=None))
+        manager.manage("deploy", "pms-east")
+        self.assertEqual(self.row("pms-east")["state"], "running")
+        manager.manage("stop", "pms-east")
+        manager.manage("remove", "pms-east")
+        self.assertNotIn("pms-east", [r["name"] for r in manager.manage()])
+        self.assertEqual(list(manager.STORE.glob("**/pms-east*")), [])
+
     def test_refuses_what_would_not_work(self):
         manager.manage("network", "door-link", dict(vlan=4000, address="10.60.0.3"))
         for vlan, address in [(4002, None), (4000, "10.60.0.1"), (4000, "10.60.0.3"), (4000, "10.60.0.7"), (4000, "10.61.0.9"), (4000, "x"), ("4000", None), (True, None)]:

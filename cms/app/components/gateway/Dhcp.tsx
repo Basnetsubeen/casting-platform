@@ -51,7 +51,7 @@ function Scopes() {
   });
   const needle = find.trim().toLowerCase(), list = rows.filter((r) => (!only || r.net.id === only) && (!needle || [r.name, r.address, r.mac, r.net.name].some((v) => v.toLowerCase().includes(needle))));
   const applied = (v: Net) => networksOf(state!.config).some((o) => o.id === v.id && hands(o) && !o.settings.off);
-  const status = (v: Net) => !hands(v) ? <span className="muted">Off</span> : v.settings.off ? <span className="status status-offline">Network is off</span> : !applied(v) ? <span className="muted">After you apply</span> : state!.simulation ? <span className="status">Simulated</span>
+  const status = (v: Net) => v.settings.relay ? <span className="muted">Relayed</span> : !hands(v) ? <span className="muted">Off</span> : v.settings.off ? <span className="status status-offline">Network is off</span> : !applied(v) ? <span className="muted">After you apply</span> : state!.simulation ? <span className="status">Simulated</span>
     : answer === undefined ? <span className="muted">Checking…</span> : answer === null ? <span className="muted">Not known</span> : answer.running.includes(v.id) ? <span className="status status-online">Running</span> : <span className="status status-offline">Not answering</span>;
   const run = async (work: () => Promise<unknown>, done: string) => { setBusy(true); say(undefined); try { await work(); say({ text: done }); pick(null); } catch (e) { say({ text: (e as Error).message, bad: true }); } again((v) => v + 1); setBusy(false); };
   const open = (r: Row) => { pick(r); setName(r.name); say(undefined); };
