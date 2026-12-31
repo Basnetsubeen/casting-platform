@@ -22,7 +22,7 @@ import { AlertRules } from "./AlertRules";
 import { AdminCentre } from "./AdminCentre";
 import { Standards } from "./Standards";
 import { Updates } from "./Updates";
-import { indexTree, placeOf, useTree, type Tree } from "./tree";
+import { indexTree, placeOf, type Tree } from "./tree";
 import { GuestHistory } from "./GuestHistory";
 import { FleetCasting } from "./Casting";
 import { FleetUptime } from "./Uptime";
@@ -121,6 +121,22 @@ export type Client = (
   body?: object,
   signal?: AbortSignal,
 ) => Promise<List | Detail | Key | Task[] | BatchResponse>;
+
+/** Undefined while loading, null when it could not be read. */
+function useTree(call: Client, revision: number, skip?: boolean) {
+  const [tree, set] = useState<Tree | null>();
+  useEffect(() => {
+    if (skip) return;
+    const ac = new AbortController();
+    call("/portfolio/tree", undefined, ac.signal).then(
+      (r) => !ac.signal.aborted && set(r as unknown as Tree),
+      () => !ac.signal.aborted && set(null),
+    );
+    return () => ac.abort();
+  }, [call, revision, skip]);
+  return tree;
+}
+
 type Props = {
   call: Client;
   admin?: boolean;

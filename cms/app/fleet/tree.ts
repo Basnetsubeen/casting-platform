@@ -1,6 +1,4 @@
-import { useEffect, useState } from "react";
 import type { Knot, Shape } from "../components/scene/net";
-import type { Client } from "./Dashboard";
 
 export const KINDS = { REGION: "Region", CLIENT: "Client", BRAND: "Brand", GROUP: "Organisational unit" } as const;
 export type Kind = keyof typeof KINDS;
@@ -8,21 +6,6 @@ export type Kind = keyof typeof KINDS;
 export type Unit = { id: string; parentId: string | null; name: string; kind: Kind; accounts?: number };
 export type Site = { id: string; name: string; region: string; siteGroup: string; brand: string | null; unitId?: string | null };
 export type Tree = { rows: Site[]; units: Unit[]; staff: boolean };
-
-/** Undefined while loading, null when it could not be read. */
-export function useTree(call: Client, revision: number, skip?: boolean) {
-  const [tree, set] = useState<Tree | null>();
-  useEffect(() => {
-    if (skip) return;
-    const ac = new AbortController();
-    call("/portfolio/tree", undefined, ac.signal).then(
-      (r) => !ac.signal.aborted && set(r as unknown as Tree),
-      () => !ac.signal.aborted && set(null),
-    );
-    return () => ac.abort();
-  }, [call, revision, skip]);
-  return tree;
-}
 
 /** Lookups over one tree. Hotels without a known place sit at the top level. */
 export function indexTree({ units, rows }: Pick<Tree, "units" | "rows">) {
