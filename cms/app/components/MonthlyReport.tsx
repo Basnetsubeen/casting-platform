@@ -51,7 +51,7 @@ export default function MonthlyReport({ path = "/api/ops/month", query = "", nam
   // Today isn't over, and its average so far would look like a sudden change.
   const today = ready && new Date().toLocaleDateString("en-CA", { timeZone: ready.zone });
   const times = ready?.days.map((d) => new Date(d.date + "T12:00").getTime()) ?? [], line = (key: string) => ready!.days.map((d) => (d.date === today ? null : d.figures?.[key] ?? null));
-  const chart = (label: string, unit: string, series: [string, string][]) => series.some(([, k]) => known(line(k))) && <LineChart title={label} times={times} unit={unit} max={unit === "%" ? 100 : undefined} series={series.map(([n, k]) => ({ name: n, values: line(k) }))} height={130} />;
+  const chart = (label: string, unit: string, series: [string, string][], max?: number) => series.some(([, k]) => known(line(k))) && <LineChart title={label} times={times} unit={unit} max={unit === "%" ? 100 : max} series={series.map(([n, k]) => ({ name: n, values: line(k) }))} height={130} />;
   return <div className="mr">
     <div className="mr-tools"><label className="field"><span>Month</span><select className="input" value={month} onChange={(e) => setMonth(e.target.value)}>{list.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <button type="button" className="btn btn-primary" disabled={!ready} onClick={() => window.print()}><Printer size={16} aria-hidden /> Print or save as PDF</button></div>
@@ -67,8 +67,12 @@ export default function MonthlyReport({ path = "/api/ops/month", query = "", nam
               {peak && <tr><td>Busiest moment</td><td className="cx-num"><strong>{peak.value.toLocaleString()}</strong></td><td colSpan={2} className="cx-num">{new Date(peak.at).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: ready.zone })}</td></tr>}</tbody>;
           })}</table></div></section>
         <div className="mr-day"><Panel title="Day by day"><div className="cx-pad mr-charts">
+          {chart("Health score", "", [["Average", "score"]], 100)}{chart("Response time", "ms", [["Average", "delay"]])}
           {chart("Devices online", "%", [["TVs", "tvs"], ["Chromecasts", "casts"]])}{chart("TVs casting", "", [["Average", "casting"]])}
-          {chart("Guest devices signed in", "", [["Average", "guests"]])}{chart("Data used", "GB", [["Downloaded", "downGb"], ["Uploaded", "upGb"]])}</div></Panel></div>
+          {chart("Guest devices signed in", "", [["Average", "guests"]])}{chart("Data used", "GB", [["Downloaded", "downGb"], ["Uploaded", "upGb"]])}
+          {chart("Paired phones", "", [["Average", "phones"]])}{chart("Channels with a signal", "%", [["Channels", "channels"]])}
+          {chart("Security rating", "", [["Average", "rating"]], 100)}{chart("Threats", "", [["Found", "threats"], ["Blocked", "blocked"]])}
+          {chart("Occupied rooms", "", [["Average", "occupied"]])}{chart("Open guest requests", "", [["Average", "requests"]])}</div></Panel></div>
         {!!ready.worst?.length && <Panel title="Hotels to look at first" note={"Lowest health first. Hotels that sent nothing are at the top." + (ready.hotels > ready.worst.length ? ` Showing ${ready.worst.length} of ${ready.hotels.toLocaleString()}.` : "")}>
           <Table head={["Hotel", "Measured", "Health", "TVs online", "Chromecasts online", "TVs casting", "Guest devices"]} empty="">{ready.worst.map((h) => <tr key={h.id} style={{ cursor: "default" }}>
             <td>{showHotel ? <button type="button" className="cx-open" onClick={() => showHotel(h.id)}>{h.name}</button> : h.name}</td><td>{h.measured}%</td><td>{say(h.score, "")}</td><td>{say(h.tvs, "%")}</td><td>{say(h.casts, "%")}</td><td>{say(h.casting, "")}</td><td>{say(h.guests, "")}</td></tr>)}</Table></Panel>}

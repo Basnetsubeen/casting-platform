@@ -29,14 +29,18 @@ const settingsBody = z.object({
     mac: mac.nullish(),
     /** Null goes back to the password. Anything else leaves its certificate as it is. */
     cert: z.object({}).nullish(), renew: z.boolean().optional() }).strict()).max(2000).optional(),
-}).strict().refine((s) => !s.on || s.ssid, "Enter the name of the Wi-Fi").refine((s) => !s.on || s.planId, "Choose a plan for guests");
+  /** The hotel's own domain name for Passpoint. Null turns it off. Left out: as it was. */
+  passpoint: z.string().trim().toLowerCase().max(100).regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/, "Enter a domain name such as wifi.hotel.com").nullish(),
+}).strict().refine((s) => !s.on || s.ssid, "Enter the name of the Wi-Fi").refine((s) => !s.on || s.planId, "Choose a plan for guests")
+  // Without it a guest's sign-in on another Wi-Fi that asks us, such as the staff's, would land on that network.
+  .refine((s) => !s.passpoint || s.vlans.guests !== null, "Choose the network guests go to before turning Passpoint on");
 type Client = { id: string; name: string; address: string; unsigned: boolean; secret: string };
 type Account = { id: string; name: string; vlan: number | null; mac?: string; password: string; cert?: { serial: string; until: number; left?: { by: string; at: number; note: string } } };
 /** `apple` is the same without the hotel's own certificate. It is missing on an older gateway. */
 export type DeviceCertificate = { serial: string; until: number; file: string; apple?: string; password: string };
 export type AccessSettings = Omit<z.infer<typeof settingsBody>, "clients" | "accounts"> & { clients: Client[]; accounts: Account[] };
 export const NO_ACCESS: AccessSettings = { on: false, ssid: "", planId: null, tv: true, vlans: { guests: null, tvs: null, allowed: null, unknown: null }, clients: [], accounts: [] };
-export type AccessSetup = { on: boolean; ssid: string; clients: { name: string; address: string; secret: string; unsigned: boolean }[]; keys: { id: string; key: string; vlan: number | null }[]; devices: { mac: string; vlan: number | null }[]; unknown: number | null; accounts: (Omit<Account, "cert"> & { cert?: string })[] };
+export type AccessSetup = { on: boolean; ssid: string; clients: { name: string; address: string; secret: string; unsigned: boolean }[]; keys: { id: string; key: string; vlan: number | null }[]; devices: { mac: string; vlan: number | null }[]; unknown: number | null; accounts: (Omit<Account, "cert"> & { cert?: string })[]; passpoint?: string };
 export type AccessAnswer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: string; id?: string; account?: string; vlan?: number | null };
 export type AccessStatus = { on: boolean; listening: boolean; error: string | null; keys: number; n: number; answers: AccessAnswer[]; signIn?: { on: boolean; up: boolean; error: string | null; server: string; ca: string | null; print: string | null } };
 
@@ -51,6 +55,8 @@ export class RoomWifi {
   private last = { hash: "", at: 0 };
   private seen = 0;
   private closed = false;
+  /** Phones that took a Passpoint file, by code. On that Wi-Fi they show another address, and are still the same phone. */
+  private moving = new Map<string, Set<string>>();
   private rooms = new Map<string, Promise<{ name: string; key: string } | null>>();
   constructor(private readonly app: FastifyInstance, private readonly devices: () => Promise<{ mac?: string | null }[]>) {}
   settings = async (): Promise<AccessSettings> => ({ ...NO_ACCESS, ...(await this.app.wifi.accessSettings()) });
@@ -64,10 +70,11 @@ export class RoomWifi {
     const plan = new Map(plans.map((p) => [p.id, p]));
     const place = (c: WifiCode) => { const net = areas.find((a) => c.areaIds.includes(a.id))?.bindings.find((b) => /^vlan\d+$/.test(b.network ?? ""))?.network; return net ? Number(net.slice(4)) : s.vlans.guests; };
     const works = codes.filter((c) => { const p = plan.get(c.planId); return p?.active && c.code.length >= 8 && ["unused", "active"].includes(codeStatus(c, p, now)) && !(c.validFrom && c.validFrom > now); });
+    for (const id of this.moving.keys()) if (!works.some((c) => c.id === id)) this.moving.delete(id);
     const listed = new Map<string, number | null>();
     for (const d of tvs ?? []) if (d.mac) listed.set(d.mac.toLowerCase(), s.vlans.tvs);
     for (const d of allowed) listed.set(d.mac, s.vlans.allowed);
-    return { ...base, keys: works.map((c) => ({ id: c.id, key: c.code, vlan: place(c) })), devices: [...listed].map(([mac, v]) => ({ mac, vlan: v })), accounts: s.accounts.map(({ cert, ...a }) => ({ ...a, ...(cert && { cert: cert.serial }) })) };
+    return { ...base, keys: works.map((c) => ({ id: c.id, key: c.code, vlan: place(c) })), devices: [...listed].map(([mac, v]) => ({ mac, vlan: v })), accounts: s.accounts.map(({ cert, ...a }) => ({ ...a, ...(cert && { cert: cert.serial }) })), ...(s.passpoint && { passpoint: s.passpoint }) };
   }
   /** Certificates that run out within a month. A new one takes its device off this list. */
   readonly review: ReviewSource = {
@@ -137,27 +144,42 @@ export class RoomWifi {
     }
   }
 
+  /** What a phone that is online with a code needs to join by itself from now on. Null when this hotel or this code can't. */
+  async passpoint(session: { mac: string; codeId: string | null }) {
+    const s = await this.settings();
+    if (!s.on || !s.passpoint || !session.codeId) return null;
+    const code = await this.app.wifi.getCode(session.codeId);
+    // The gateway takes no other codes for this. A code made for one device can't be used by the phone's second address.
+    if (!code || !/^[A-Za-z0-9-]{8,63}$/.test(code.code) || (await usedUp(this.app.wifi, code, ""))) return null;
+    return { domain: s.passpoint, name: s.ssid, user: `${code.id}@${s.passpoint}`, password: code.code, moves: () => { this.moving.set(code.id, (this.moving.get(code.id) ?? new Set()).add(session.mac)); } };
+  }
+
   /** Signs in the devices the gateway let onto the Wi-Fi since the last look. */
   async watch(wait = 0) {
     const status = await this.app.portal.access?.(this.seen, wait);
     if (!status) return;
-    const fresh = new Map(status.answers.filter((a) => a.ok && a.id && a.mac && (a.n > this.seen || status.n < this.seen) && Date.now() - a.at < 10 * 60_000).map((a) => [a.mac!, a.id!]));
+    const fresh = new Map(status.answers.filter((a) => a.ok && a.id && a.mac && (a.n > this.seen || status.n < this.seen) && Date.now() - a.at < 10 * 60_000).map((a) => [a.mac!, { id: a.id!, passpoint: a.why === "passpoint" }]));
     this.seen = status.n;
     // In turn for one code, so two devices can't both take its last place.
-    const byCode = new Map<string, string[]>();
-    for (const [mac, id] of fresh) byCode.set(id, [...(byCode.get(id) ?? []), mac]);
-    await Promise.all([...byCode].map(async ([id, macs]) => { for (const mac of macs) await this.join(mac, id).catch((error: unknown) => this.app.log.error({ error }, "A device on the guest Wi-Fi could not be signed in")); }));
+    const byCode = new Map<string, [string, boolean][]>();
+    for (const [mac, { id, passpoint }] of fresh) byCode.set(id, [...(byCode.get(id) ?? []), [mac, passpoint]]);
+    await Promise.all([...byCode].map(async ([id, macs]) => { for (const [mac, passpoint] of macs) await this.join(mac, id, passpoint).catch((error: unknown) => this.app.log.error({ error }, "A device on the guest Wi-Fi could not be signed in")); }));
   }
-  private async join(mac: string, codeId: string) {
+  private async join(mac: string, codeId: string, passpoint: boolean) {
     const { wifi, portal } = this.app, code = await wifi.getCode(codeId), plan = code && (await wifi.getPlan(code.planId));
     if (!code || !plan || (await wifi.deviceRules()).some((r) => r.mac === mac && r.blocked && !(r.until && r.until <= new Date()))) return;
     let ip: string | null = null;
     // Joining comes a moment before the device asks for its address.
     for (const end = Date.now() + LEASE_WAIT; !(ip = (await portal.ipOf?.(mac)) ?? null) && Date.now() < end && !this.closed; ) await new Promise((r) => setTimeout(r, 300));
     if (!ip) return;
-    const now = new Date(), online = await wifi.activeByCode(code.id), area = areaFor(await wifi.areas(), ip), check = checkCode(code, plan, online, mac, now, area?.id);
+    const now = new Date(), area = areaFor(await wifi.areas(), ip);
+    let online = await wifi.activeByCode(code.id), check = checkCode(code, plan, online, mac, now, area?.id);
+    // The room is full, but one of its places is this phone's own from before it had Passpoint.
+    const old = passpoint && !check.ok && check.reason === "FULL" ? online.find((s) => this.moving.get(code.id)?.has(s.mac)) : undefined;
+    if (old) check = checkCode(code, plan, (online = online.filter((s) => s !== old)), mac, now, area?.id);
     if (!acceptsCode(area,code.areaIds) || !check.ok || (await usedUp(wifi, code, mac)) || online.some((s) => s.mac === mac && s.ip === ip)) return;
     if (code.kind === "GUEST" && !code.firstUsedAt) await wifi.updateCode(code.id, { firstUsedAt: now });
+    if (old) { await wifi.endSession(old.id, "REPLACED", now); this.moving.get(code.id)!.delete(old.mac); }
     await wifi.startSession({ mac, ip, method: "CODE", planId: plan.id, codeId: code.id, areaId: area?.id ?? null, ...resolveRate(plan, code), startedAt: now, expiresAt: check.expiresAt });
     this.app.reconciler.kick();
   }
@@ -207,7 +229,7 @@ export function registerRoomWifi(app: FastifyInstance, devices: () => Promise<{ 
       const was = a.id ? names.get(a.id) : undefined, id = was?.id ?? randomBytes(6).toString("hex");
       return { ...a, ...(mac && { mac }), ...(was?.cert && cert !== null && { cert: was.cert }), id, password: was && !renew ? was.password : (secrets[id] = newSecret(20)) };
     }) ?? before.accounts;
-    const saved: AccessSettings = { ...next, clients, accounts };
+    const saved: AccessSettings = { ...next, clients, accounts, passpoint: next.passpoint === undefined ? before.passpoint : next.passpoint };
     await app.wifi.saveAccessSettings(saved);
     try { await keys.sync(); } catch (error) { req.log.warn({ error }, "Device access saved, gateway not reached"); }
     return { settings: shown(saved), secrets };

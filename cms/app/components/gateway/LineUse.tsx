@@ -9,7 +9,9 @@ import { networkReport } from "../../lib/network-report";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
+import { Columns } from "../charts";
 import LineChart from "../LineChart";
+import Report from "../Report";
 import { useGateway } from "./GatewayProvider";
 import { Panel, Pick, Table, Tick, WithPlan } from "./kit";
 
@@ -49,9 +51,18 @@ function Lines() {
       ["Delay", delay === null ? "—" : Math.round(delay) + " ms", delay === null ? "Not checked on this line" : "Average, last 24 hours"], ["Checks lost", lost === null ? "—" : (lost < 0.1 && lost > 0 ? "Under 0.1" : lost.toFixed(1)) + "%", lost === null ? "Not checked on this line" : "Last 24 hours"]]).map(([label, value, note], i) => {
       const Metric = metrics[i];
       return <div key={label} className="kpi"><div className="kpi-label"><Metric size={17} aria-hidden />{label}</div><div className="kpi-value">{value}</div><div className="kpi-note">{note}</div></div>; })}</div>
-    <Panel title="Internet use, last 24 hours" action={<button className="btn btn-sm" type="button" disabled={!rows.length}
+    <Panel title="Internet use, last 24 hours" action={<div className="cx-buttons"><Report title={"Internet use: " + name(line.id)} sub={"Prepared " + day(Date.now())} disabled={!rows.length && !months.length}>{() => <>
+        <div className="mr-charts">
+          {rows.length > 1 && <LineChart title="Internet use, last 24 hours" times={rows.map((b) => b[0])} unit="Mbps" series={[{ name: "Download", values: rows.map((b) => (b[3] * 8) / (data.bucket / 1000) / 1e6) }, { name: "Upload", values: rows.map((b) => (b[4] * 8) / (data.bucket / 1000) / 1e6) }]} />}
+          {checked.length > 1 && <LineChart title="Delay, last 24 hours" times={rows.map((b) => b[0])} unit="ms" series={[{ name: "Delay", values: rows.map((b) => b[1]) }]} />}
+          {checked.length > 1 && <LineChart title="Checks lost, last 24 hours" times={rows.map((b) => b[0])} unit="%" series={[{ name: "Checks lost", values: rows.map((b) => b[2]) }]} />}
+          {line.tests.length > 1 && <LineChart title="Speed tests" times={line.tests.map((t) => t.at)} unit="Mbps" series={[{ name: "Download", values: line.tests.map((t) => t.down) }, { name: "Upload", values: line.tests.map((t) => t.up) }]} />}
+          <Columns title="Downloaded and uploaded each month" unit="GB" rows={months.toReversed().map(([m, [down, up]]) => ({ name: m, value: (down + up) / 1e9 }))} />
+        </div>
+        <Table head={["Month", "Download", "Upload", "Total"]} empty="Nothing measured yet.">{months.map(([m, [down, up]]) => <tr key={m} style={still}><td>{m}</td><td className="cx-num">{size(down)}</td><td className="cx-num">{size(up)}</td><td className="cx-num">{size(down + up)}</td></tr>)}</Table></>}</Report>
+      <button className="btn btn-sm" type="button" disabled={!rows.length}
       onClick={()=>networkReport("wan-usage",[["Line","Bucket start UTC","Delay ms","Loss %","Download bytes","Upload bytes"],
-        ...rows.map(([at,delay,loss,down,up])=>[name(line.id),new Date(at).toISOString(),delay,loss,down,up])])}>Download bandwidth CSV</button>}><div className="cx-pad">{rows.length < 2 ? <div className="cx-await"><Activity size={26} aria-hidden /><div><strong>Waiting for traffic readings</strong><p className="cx-hint">{state?.simulation ? "The simulator has no traffic samples for this line." : "The chart starts after about 15 minutes."}</p></div></div>
+        ...rows.map(([at,delay,loss,down,up])=>[name(line.id),new Date(at).toISOString(),delay,loss,down,up])])}>Download bandwidth CSV</button></div>}><div className="cx-pad">{rows.length < 2 ? <div className="cx-await"><Activity size={26} aria-hidden /><div><strong>Waiting for traffic readings</strong><p className="cx-hint">{state?.simulation ? "The simulator has no traffic samples for this line." : "The chart starts after about 15 minutes."}</p></div></div>
       : <LineChart title="Internet use" times={rows.map((b) => b[0])} unit="Mbps" series={[{ name: "Download", values: rows.map((b) => (b[3] * 8) / (data.bucket / 1000) / 1e6) }, { name: "Upload", values: rows.map((b) => (b[4] * 8) / (data.bucket / 1000) / 1e6) }]} />}</div></Panel>
     {checked.length > 1 && <Panel title="Delay and lost checks, last 24 hours" note="Measured to the address this line is checked against."><div className="cx-pad">
       <LineChart title="Delay" times={rows.map((b) => b[0])} unit="ms" series={[{ name: "Delay", values: rows.map((b) => b[1]) }]} />

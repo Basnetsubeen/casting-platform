@@ -5,7 +5,10 @@ import type { Device } from "../../hooks/useDeviceManager";
 import { propertyName } from "../../lib/cms-config";
 import { KIND, type View } from "../../lib/equipment";
 import { kindOf, lineName, lines, nameOf, networksOf, portNumber } from "../../lib/gateway";
+import { tally } from "../../lib/report";
+import { Ranked } from "../charts";
 import { Panel, Table } from "../gateway/kit";
+import { Chart } from "../Report";
 import { useGateway } from "../gateway/GatewayProvider";
 import { METHODS, type Area } from "../wifi/shared";
 import { date, type Asset } from "./Assets";
@@ -30,6 +33,11 @@ export default function Handover() {
     <Panel title="At a glance">{table(["Part", "Now"], [
       ["Rooms", rooms ? String(rooms.rooms.length) : ""], ["TV channels", tv ? String(tv.channels.length) : ""], ["Property system", pms ? PMS[pms.adapter] ?? pms.adapter : ""],
       ["Last good backup", backup?.lastSuccess ? new Date(backup.lastSuccess).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : backup ? "None recorded" : ""]], "")}</Panel>
+    {(devices?.length || equipment?.items.length || plan) && <div className="mr-day"><Panel title="In charts"><div className="cx-pad mr-charts">
+      {!!devices?.length && <Chart title="TVs and Chromecasts by model"><Ranked rows={tally(devices.map((d) => [d.brand, d.model ?? DEVICE[d.kind]].join(" ")))} unit={["device", "devices"]} empty="" /></Chart>}
+      {!!equipment?.items.length && <Chart title="Network equipment"><Ranked rows={tally(equipment.items.map((i) => KIND[i.kind]))} unit={["device", "devices"]} empty="" /></Chart>}
+      {plan && <Chart title="Networks by use"><Ranked rows={tally(networksOf(plan).map(kindOf))} unit={["network", "networks"]} empty="No networks are set up." /></Chart>}
+      {plan && <Chart title="Security policies"><Ranked rows={tally(plan.rules.map((r) => (r.off ? "Off" : r.action === "accept" ? "Allow" : "Block")))} unit={["policy", "policies"]} empty="No policies are set up." /></Chart>}</div></Panel></div>}
     <Panel title="Internet lines">{table(["Line", "Port", "Address"], plan && lines(plan).map((p) => [lineName(p), portNumber(p.portId), p.staticWan ? p.staticWan.address : p.pppoe ? "PPPoE sign-in" : "Given by the provider"]), "No internet line is set up.")}</Panel>
     <Panel title="Networks">{table(["Network", "Use", "VLAN", "Addresses", "Port", "Internet"], plan && networksOf(plan).map((n) => [n.name, kindOf(n), n.vlan ? String(n.vlan) : "None", n.subnet, portNumber(n.portId), n.internet ? "Yes" : "No"]), "No networks are set up.")}</Panel>
     <Panel title="Security policies" note="In the order they are checked.">{table(["Policy", "From", "To", "Action", "State"], plan && plan.rules.map((r, i) => [r.name || `Policy ${i + 1}`, nameOf(plan, r.from), nameOf(plan, r.to), r.action === "accept" ? "Allow" : "Block", r.off ? "Off" : "On"]), "Only the built-in policies are used.")}</Panel>

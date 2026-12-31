@@ -13,12 +13,14 @@ export const account = z.object({ id: z.string().regex(/^[0-9a-f]{12}$/), name: 
   mac: z.string().regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/).optional(),
   /** The number of the only certificate it may use. With one, its password no longer signs it in. */
   cert: z.string().regex(/^[0-9a-f]{30}$/).optional() }).strict();
-export type Account = z.infer<typeof account>;
+export type Account = z.infer<typeof account> & { /** The access code this is, for a guest. */ guest?: string };
 /** What devices check before they give a password away. Kept with the settings, so a restored gateway is still trusted. */
 export type Identity = { ca: string; caKey: string; cert: string; key: string };
 export const SERVER_NAME = "signin.hotel.internal";
 export type Attr = { type: number; value: Buffer };
 
+/** FreeRADIUS keeps a copy of its settings from every reload, so now and then it starts anew. */
+const RELOADS = 300, GAP = 6_100;
 const DAY = 86_400_000, WAIT = 6_000, BIN = "/usr/sbin/freeradius", MICROSOFT = 311;
 const run = promisify(execFile);
 const md5 = (...parts: Buffer[]) => createHash("md5").update(Buffer.concat(parts)).digest();
@@ -70,14 +72,14 @@ export async function certify(id: Identity, name: string, days = 730): Promise<{
 }
 
 /** Makes what is missing or runs out within two months. The authority stays, so devices that trust it keep working. */
-export async function identity(old: Identity | null, now = Date.now()): Promise<Identity> {
+export async function identity(old: Identity | null, now = Date.now(), domain?: string): Promise<Identity> {
   const left = (pem: string) => Date.parse(new X509Certificate(pem).validTo) - now;
-  if (old && left(old.cert) > 60 * DAY) return old;
+  if (old && left(old.cert) > 60 * DAY && (!domain || new X509Certificate(old.cert).checkHost(domain))) return old;
   return withFolder(async (at, ssl) => {
     if (old && left(old.ca) > 900 * DAY) { await fs.writeFile(at("ca.pem"), old.ca); await fs.writeFile(at("ca.key"), old.caKey, { mode: 0o600 }); }
     else await ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", at("ca.key"), "-out", at("ca.pem"), "-days", "7300", "-subj", "/CN=Hotel device sign-in", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign");
     await ssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", at("key.pem"), "-out", at("ask.pem"), "-subj", "/CN=" + SERVER_NAME);
-    await fs.writeFile(at("ext"), `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:${SERVER_NAME}\n`);
+    await fs.writeFile(at("ext"), `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:${SERVER_NAME}${domain ? ",DNS:" + domain : ""}\n`);
     // Phones refuse a server certificate that lasts longer than 825 days.
     await ssl("x509", "-req", "-in", at("ask.pem"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-set_serial", "0x" + serial(), "-days", "800", "-extfile", at("ext"), "-out", at("cert.pem"));
     const [ca, caKey, cert, key] = await Promise.all(["ca.pem", "ca.key", "cert.pem", "key.pem"].map((f) => fs.readFile(at(f), "utf8")));
@@ -220,6 +222,11 @@ export class SignIn {
   private child: ChildProcess | null = null;
   private secret = Buffer.from("");
   private running = "";
+  /** The certificate it was started with. A new one needs a new start, new names don't. */
+  private shown = "";
+  /** The end of what it printed. */
+  private said = "";
+  private hup = { at: 0, times: 0 };
   private wanted: (() => Promise<void>) | null = null;
   private busy = 0;
   error: string | null = null;
@@ -230,30 +237,57 @@ export class SignIn {
     const next = accounts.length && id ? createHash("sha256").update(JSON.stringify([accounts, id.cert])).digest("hex") : "";
     if (next === this.running && (!next || this.up)) return;
     this.running = next;
+    // Right after a start it is quicker to start again, and FreeRADIUS would ignore a reload.
+    if (next && this.up && this.shown === id!.cert && this.hup.times < RELOADS && (this.hup.times || Date.now() - this.hup.at > GAP)) return this.reload(accounts, id!);
     await this.stop();
     if (!next) { this.error = null; await fs.rm(this.dir, { recursive: true, force: true }); return; }
     this.wanted = () => this.launch(accounts, id!);
     await this.wanted();
   }
+  /** New names without ending the sign-ins under way. */
+  private async reload(accounts: Account[], id: Identity) {
+    this.wanted = () => this.launch(accounts, id);
+    const child = this.child!;
+    // FreeRADIUS ignores a second request within five seconds, and one that finds its own settings file unchanged.
+    await new Promise((r) => setTimeout(r, Math.max(0, this.hup.at + GAP - Date.now())));
+    if (this.child !== child || !this.up) return;
+    await this.write(accounts, id);
+    this.hup = { at: Date.now(), times: this.hup.times + 1 }; this.said = "";
+    child.kill("SIGHUP");
+    for (let i = 0; i < 60 && this.child === child && !/Loaded virtual server inner/.test(this.said); i++) await new Promise((r) => setTimeout(r, 50));
+    if (this.child !== child || /Loaded virtual server inner/.test(this.said)) return;
+    // Someone who checked out would still get in with the old list.
+    await this.stop();
+    await (this.wanted = () => this.launch(accounts, id))();
+  }
+  private async write(accounts: Account[], id: Identity) {
+    const { uid, gid } = this.user!;
+    for (const [name, body] of Object.entries(files(this.dir, this.port, this.secret.toString(), accounts, id))) {
+      const f = path.join(this.dir, name), text = name === "radiusd.conf" ? `# ${Date.now()}\n${body}` : body;
+      if (name !== "radiusd.conf" && (await fs.readFile(f, "utf8").catch(() => null)) === text) continue;
+      await fs.writeFile(f + ".new", text, { mode: 0o600 }); await fs.chown(f + ".new", uid, gid); await fs.rename(f + ".new", f);
+    }
+  }
+  private user: { uid: number; gid: number } | null = null;
   private async launch(accounts: Account[], id: Identity) {
     // It reads what strangers send before anyone has signed in, so it never runs as root.
     const who = (await fs.readFile("/etc/passwd", "utf8").catch(() => "")).split("\n").map((l) => l.split(":")).find((l) => l[0] === "freerad");
     if (!who || !(await fs.stat(this.bin).then(() => true, () => false))) { this.error = "This gateway needs a software update before devices can sign in with a name."; return; }
-    const uid = Number(who[2]), gid = Number(who[3]), text = randomBytes(24).toString("hex");
-    this.secret = Buffer.from(text);
+    const uid = Number(who[2]), gid = Number(who[3]);
+    this.user = { uid, gid }; this.secret = Buffer.from(randomBytes(24).toString("hex")); this.shown = id.cert; this.hup = { at: Date.now(), times: 0 };
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
-    for (const [name, body] of Object.entries(files(this.dir, this.port, text, accounts, id))) { const f = path.join(this.dir, name); await fs.writeFile(f, body, { mode: 0o600 }); await fs.chmod(f, 0o600); await fs.chown(f, uid, gid); }
+    await this.write(accounts, id);
     await fs.chown(this.dir, uid, gid);
     const child = spawn(this.bin, ["-f", "-l", "stdout", "-n", "radiusd", "-d", this.dir], { uid, gid, stdio: ["ignore", "pipe", "pipe"], env: { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" } });
     this.child = child;
-    let said = "";
-    for (const s of [child.stdout, child.stderr]) s!.on("data", (d: Buffer) => { said = (said + d).slice(-4000); });
-    child.on("error", (e) => { said = e.message; });
-    const ready = new Promise<void>((ok) => { const t = setInterval(() => { if (/Ready to process requests/.test(said) || child.exitCode !== null) end(); }, 50), limit = setTimeout(end, 10_000); function end() { clearInterval(t); clearTimeout(limit); ok(); } });
+    this.said = "";
+    for (const s of [child.stdout, child.stderr]) s!.on("data", (d: Buffer) => { this.said = (this.said + d).slice(-4000); });
+    child.on("error", (e) => { this.said = e.message; });
+    const ready = new Promise<void>((ok) => { const t = setInterval(() => { if (/Ready to process requests/.test(this.said) || child.exitCode !== null) end(); }, 50), limit = setTimeout(end, 10_000); function end() { clearInterval(t); clearTimeout(limit); ok(); } });
     child.on("exit", () => {
       if (this.child !== child) return;
       this.child = null; this.error = "The sign-in service stopped. It is starting again.";
-      console.error("device sign-in stopped: " + said.split("\n").filter((l) => /error|fail/i.test(l)).slice(-3).join(" "));
+      console.error("device sign-in stopped: " + this.said.split("\n").filter((l) => /error|fail/i.test(l)).slice(-3).join(" "));
       setTimeout(() => { if (!this.child) void this.wanted?.().catch((e: Error) => { this.error = e.message; }); }, 5_000).unref();
     });
     await ready;

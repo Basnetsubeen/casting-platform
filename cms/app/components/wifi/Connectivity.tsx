@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { CalendarDays, Cast, Download, RefreshCw, Wifi } from "lucide-react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import { Columns, Ranked } from "../charts";
+import { Table } from "../gateway/kit";
+import Report, { Chart } from "../Report";
 import s from "./connectivity.module.css";
 
 type Day = {
@@ -128,6 +131,30 @@ export default function Connectivity({ visit }: { visit: (page: string) => void 
             <RefreshCw size={17} />
             Refresh
           </button>
+          <Report className="" title="Guest connectivity" sub={`${series[0].day} to ${series[series.length - 1].day}, days in UTC`}>
+            {() => (
+              <>
+                <div className="mr-charts">
+                  <Columns title="Wi-Fi sign-ins" rows={series.map((d) => ({ name: d.day, value: wifi(d) }))} />
+                  <Chart title="How guests signed in">
+                    <Ranked unit={["sign-in", "sign-ins"]} empty="Nobody signed in." rows={(
+                      [["Terms", "terms"], ["Room", "rooms"], ["Pass", "passes"], ["Shared code", "events"]] as const
+                    ).map(([name, key]) => ({ name, value: series.reduce((n, d) => n + d[key], 0) }))} />
+                  </Chart>
+                  <Columns title="Casting attempts" rows={series.map((d) => ({ name: d.day, value: d.starts }))} />
+                  <Columns title="Casting attempts that ended within 30 seconds" rows={series.map((d) => ({ name: d.day, value: d.short }))} />
+                </div>
+                <Table head={["Day", "Terms", "Room", "Pass", "Shared code", "Casting attempts", "Rooms", "Under 30 s"]} empty="">
+                  {series.map((d) => (
+                    <tr key={d.day} style={{ cursor: "default" }}>
+                      <td>{d.day}</td>
+                      {[d.terms, d.rooms, d.passes, d.events, d.starts, d.reach, d.short].map((n, i) => <td key={i}>{n.toLocaleString()}</td>)}
+                    </tr>
+                  ))}
+                </Table>
+              </>
+            )}
+          </Report>
           <button onClick={() => download(series)}>
             <Download size={17} />
             Export CSV

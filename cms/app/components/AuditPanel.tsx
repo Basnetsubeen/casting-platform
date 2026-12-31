@@ -5,6 +5,9 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { backendUrl } from "../lib/cms-config";
 import { api } from "../lib/api";
 import { describeChange } from "../lib/audit";
+import { perDay, tally } from "../lib/report";
+import { Columns, Ranked } from "./charts";
+import Report, { Chart } from "./Report";
 
 type AuditRow = { id: string; at: string; username: string; method: string; route: string; target: string | null; status: number };
 
@@ -66,6 +69,8 @@ export default function AuditPanel({ fleet = false }: { fleet?: boolean }) {
   const users = useMemo(() => [...new Set((rows ?? []).map((r) => r.username))].sort(), [rows]);
   const shown = (rows ?? []).filter((r) => (!who || r.username === who) && (describeChange(r.method, r.route, r.target) ?? r.route).toLowerCase().includes(find.trim().toLowerCase()));
 
+  const result = (r: AuditRow) => (r.status < 400 ? "OK" : r.route === "/api/auth/login" ? "Refused" : `Failed (${r.status})`);
+  const stamp = (at: string) => new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   return (
     <section className="panel">
       <div className="panel-head">
@@ -78,7 +83,15 @@ export default function AuditPanel({ fleet = false }: { fleet?: boolean }) {
           {users.map((u) => (
             <option key={u} value={u}>{u}</option>
           ))}
-        </select></div>
+        </select>
+        <Report title="Change history" disabled={!shown.length} sub={shown.length ? `${shown.length.toLocaleString()} records, ${stamp(shown[shown.length - 1].at)} to ${stamp(shown[0].at)}${who ? `, by ${who}` : ""}` : undefined}>{() => <>
+          <div className="mr-charts">
+            <Columns title="Records each day" rows={perDay(shown.map((r) => +new Date(r.at)))} />
+            <Chart title="By user"><Ranked rows={tally(shown.map((r) => r.username))} unit={["record", "records"]} empty="" /></Chart>
+            <Chart title="What was done"><Ranked rows={tally(shown.map((r) => describeChange(r.method, r.route, r.target) ?? "Other changes"))} unit={["time", "times"]} empty="" /></Chart>
+            <Chart title="Results"><Ranked rows={tally(shown.map(result))} unit={["record", "records"]} empty="" /></Chart>
+          </div>
+          <div className="table-wrap"><table className="dtable"><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Result</th></tr></thead><tbody>{shown.map((r) => <tr key={r.id} style={{ cursor: "default" }}><td>{stamp(r.at)}</td><td>{r.username}</td><td>{describeChange(r.method, r.route, r.target) ?? `${r.method} ${r.target ?? r.route}`}</td><td>{result(r)}</td></tr>)}</tbody></table></div></>}</Report></div>
       </div>
       {error && <p className="notice notice-error" style={{ margin: 16 }}>{error}</p>}
       {fleet && token && <Export token={token} />}
@@ -95,12 +108,12 @@ export default function AuditPanel({ fleet = false }: { fleet?: boolean }) {
           <tbody>
             {shown.map((r) => (
               <tr key={r.id} style={{ cursor: "default" }}>
-                <td className="mono muted">{new Date(r.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</td>
+                <td className="mono muted">{stamp(r.at)}</td>
                 <td className="mono">{r.username}</td>
                 <td>{describeChange(r.method, r.route, r.target) ?? <span className="mono muted">{r.method} {r.target ?? r.route}</span>}</td>
                 <td>
                   <span className={`status ${r.status < 400 ? "status-online" : "status-offline"}`}>
-                    {r.status < 400 ? "OK" : r.route === "/api/auth/login" ? "Refused" : `Failed (${r.status})`}
+                    {result(r)}
                   </span>
                 </td>
               </tr>

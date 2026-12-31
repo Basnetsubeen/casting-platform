@@ -6,6 +6,7 @@ Last updated: 2026-12-31
 
 ## Current state
 
+- Branch `gaps-4` (on PR #55). Passpoint: `portal-service/src/radius.ts` turns guests' codes into names for FreeRADIUS, `backend/src/passpoint.ts` writes the Apple and Android files. FreeRADIUS reloads on SIGHUP only when `radiusd.conf` itself changed, and not within five seconds of its start or last reload (`sign-in.ts` waits for that and starts anew if the reload didn't happen). Reports: wrap a download in `cms/app/components/Report.tsx`, which prints from a page of its own, with `LineChart`, `Columns` and `Ranked`.
 - Branch `gaps-3` (on PR #54). Subtitles: FFmpeg writes a second stream to its output, `iptv-hls/src/subtitle.ts` keeps `segN.json` beside each `segN.ts`, and `tv-landing/src/tuner/subtitles.ts` draws it by the time of the piece in hls.js. The styles are imported by that file because the phone page doesn't load `app.css`. The three test pictures in `dvb-pictures.json` and the teletext letters were checked against FFmpeg's and libzvbi's decoders. "Ready to open" is `backend/src/opening.ts`: a pure `opening(facts)` and one route. A source that does not answer gives null, which shows as Not checked, never as Done.
 - Branch `gaps-2` (on PR #53, which merged everything up to `os-shell`) has no migration. A hotel's place travels in its report (`backend/src/fleet/place.ts`, rounded to two decimals). Phone settings live in `SiteConfig` (`phones`, `phone-room:<id>`): a room's code is tied to `stayId`. `shell-tools.list.chroot` feeds both the image and the practice shell.
 - 3D views use `three` (exact version). In `scene/stage.ts` always ask for a picture through `draw()`: the camera asks from inside a picture too, and two requests each time made it 13 times slower.
@@ -183,6 +184,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2027-01-01: A report with charts is saved as a PDF from the browser's print window (`gaps-4`). It needs no new library, and CSV files stay plain for spreadsheets.
 - 2026-12-31: Subtitles in Live TV are drawn by the TV, not burnt into the picture (`gaps-3`). One picture then serves every guest, whatever they chose, and the appliance doesn't have to convert channels it only copies today.
 - 2026-12-31: One form for each network, a list of DHCP servers and leases, and one table of every route (`network-form`). Extra ports join a network through a VLAN-aware bridge that exists only while it is used, so other hotels' ports don't change.
 - 2026-12-31: The owner asked for a full root shell in the console after all (`os-shell`). A stolen administrator sign-in then gives root, so the guide says who should have the role. It uses plain requests instead of a WebSocket, so the shield, the permission check and the audit log cover it like any other route. It never crosses from the hub.

@@ -142,6 +142,19 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 
 **Network → Overview** draws the internet lines, this device and every network. Links are as wide as their traffic. Move **Look back** to see the network at any five minutes of the last day, with what happened then. Traffic for each network needs **Security → Traffic → Live** switched on.
 
+### Reports with charts
+
+Every report you can download or print has charts. **Report with charts** opens it, and **Print or save as PDF** saves it with the charts in it. You find it at:
+
+- **Network → Line use and speed**: speed, delay, lost checks, speed tests and each month's amount.
+- **Network → Network assets**: equipment by type, state, model, software and place.
+- **Guest gateway → Sign-in activity**: sign-ins and casting attempts by day.
+- **Audit log**: records by day, person, action and result, for what the filters show.
+- **Ask Aurora**: each figure over the day or week you asked about.
+- **Show as a table** under any line chart: that chart, with its average, highest and lowest.
+
+The monthly report, the handover and **Ready to open** have their charts on the page. CSV files stay as they were, for spreadsheets, because a CSV file can't hold a chart.
+
 ### Monthly report
 
 **System → Monthly report** puts one month next to the month before: devices online, casting, Wi-Fi use, threats and occupied rooms. **Print or save as PDF** prints only the report. Amounts are compared by the day, so an unfinished month is fair. When readings cover less than the whole month, the report says how much was measured.

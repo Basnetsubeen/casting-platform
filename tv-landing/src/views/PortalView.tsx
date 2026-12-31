@@ -3,6 +3,7 @@ import { defaultApiBase } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { retryDelay } from "../utils/useLiveData";
 import { HotelWebsite } from "./HotelWebsite";
+import { Passpoint } from "./Passpoint";
 import { PortalWelcome } from "./PortalWelcome";
 import "@fontsource/newsreader/latin-400.css";
 import "@fontsource/dm-sans/latin-400.css";
@@ -89,7 +90,7 @@ export type PortalConfig = {
   freePlan?: { name: string; durationMinutes: number; downKbps?: number; upKbps?: number } | null;
 };
 
-type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number; liveTv?: boolean; data?: { usedMb: number; totalMb: number; per: "DAY" | "STAY"; slowed: boolean } | null };
+type Status = { online: false } | { online: true; planName: string; expiresAt: string; downKbps?: number; liveTv?: boolean; passpoint?: boolean; data?: { usedMb: number; totalMb: number; per: "DAY" | "STAY"; slowed: boolean } | null };
 
 // Bundled stacks only: a guest who isn't online yet can't download web fonts.
 const FONT_STACK: Record<PortalConfig["font"], string> = {
@@ -418,6 +419,7 @@ export function PortalView({ go = (url) => window.location.replace(url) }: { go?
               </div>}
               {config.onlineText && <p className="portal-small">{config.onlineText}</p>}
               {status.liveTv && config.welcomeTv !== false && <a className="portal-button" aria-disabled={preview} href={preview ? undefined : "?view=live"}>{config.tvHeading || "Watch hotel TV"}</a>}
+              {status.passpoint && !preview && <Passpoint apiBase={API_BASE} />}
               <HotelWebsite url={config.websiteUrl} auto={justSignedIn} button="portal-button" stay="portal-link" />
               <PortalWelcome
                 labels={config}

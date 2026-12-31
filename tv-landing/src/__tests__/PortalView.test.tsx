@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Passpoint } from "../views/Passpoint";
 import { PortalView, freeFor, speed, textOn } from "../views/PortalView";
 
 describe("portal text helpers", () => {
@@ -142,6 +143,33 @@ describe("welcome page once online", () => {
     expect(await screen.findByText("Pillow menu")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /cast to your room tv/i })).toBeNull();
     expect(screen.queryByText("In-room dining")).toBeNull();
+  });
+});
+
+describe("Passpoint", () => {
+  const phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)", android = "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko)";
+  const show = (ua: string) => { cleanup(); render(<Passpoint apiBase="http://hotel" ua={ua} />); return screen.queryByRole("link")?.getAttribute("href") ?? null; };
+  it("gives each phone its own file, and says where to go from the phone's sign-in window", () => {
+    expect(show(phone + " Version/19.0 Mobile/15E148 Safari/604.1")).toBe("http://hotel/api/portal/passpoint?kind=apple");
+    expect(show(android + " Chrome/140.0 Mobile Safari/537.36")).toBe("http://hotel/api/portal/passpoint?kind=android");
+    expect(show(phone + " Mobile/15E148")).toBeNull();
+    expect(document.body.textContent).toContain("in Safari");
+    expect(show("Mozilla/5.0 (Linux; Android 16; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0 Mobile Safari/537.36")).toBeNull();
+    expect(document.body.textContent).toContain("in Chrome");
+    expect(show("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBeNull();
+    expect(document.body.textContent).toBe("");
+  });
+  it("is offered only when the hotel has it", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(phone + " Version/19.0 Mobile/15E148 Safari/604.1");
+    mockApi(config, { ...online, passpoint: true });
+    render(<PortalView />);
+    expect(await screen.findByRole("link", { name: "Connect by itself next time" })).toBeTruthy();
+    cleanup();
+    mockApi(config, online);
+    render(<PortalView />);
+    await screen.findByText("You're online");
+    expect(screen.queryByRole("link", { name: "Connect by itself next time" })).toBeNull();
+    vi.restoreAllMocks();
   });
 });
 

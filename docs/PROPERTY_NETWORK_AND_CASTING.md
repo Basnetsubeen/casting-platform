@@ -340,6 +340,21 @@ Enable **Share a bandwidth budget** to set total signed-in download and upload l
 
 Limits: a new phone can't start with WPA3. An access point may remember an answer for half a minute, so a phone it just refused, or one that just checked out, can take that long to change. On WPA2 it needs access points that pass on its first handshake. A device already on Wi-Fi stays until it next joins. Tested against FreeRADIUS tools, not with real access points.
 
+### Joining by itself (Passpoint)
+
+A guest who is online with their code can tap **Connect by itself next time** on the sign-in page. The phone gets a small setup file and from then on joins an encrypted Wi-Fi without a password or a page, until the stay ends.
+
+1. Under **Domain for Passpoint**, enter a domain name the hotel owns, such as `wifi.hotel.com`. No web server is needed there. Choose the network guests go to as well.
+2. On the access points, make one more Wi-Fi: WPA2 or WPA3 Enterprise, with this device as its RADIUS, and Hotspot 2.0 on. Enter the same name as the domain and as the NAI realm, with EAP-TTLS and MSCHAPv2.
+
+- The file holds the guest's own access code. Only a phone that is signed in with that code gets it, and it is never stored.
+- On iPhone, iPad and Mac the profile removes itself at the end of the stay. On Android it stops working then. Both also stop at check-out, when the code does.
+- A phone shows another address on this Wi-Fi. It takes over its own place among the allowed devices, so the guest doesn't need one more. After a restart of the server it counts as a new device once.
+- The small sign-in window of a phone can't install files, so there the page says to open it in Safari or Chrome.
+- New codes reach FreeRADIUS within about six seconds, without ending the sign-ins under way.
+
+Limits: codes shorter than 8 characters, single-device codes and the free plan can't use it. There is no file for Windows. `portal-service/test/sign-in.sh` signs in the way an Android phone does, with a real client and FreeRADIUS. The files follow Apple's and Android's published formats, but were **not installed on a real phone**, and no real access point was tried. Android's guide says such a file is served over HTTPS and this page uses HTTP, so test Android first `[VERIFY]`.
+
 ### Devices that sign in with a name (802.1X)
 
 For the hotel's own tills, office computers and staff phones. Each gets a name and password, so a lost one is taken off the list without changing the password for all. It works on Wi-Fi and on switch ports, and it is on the same page.
