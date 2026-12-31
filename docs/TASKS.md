@@ -162,7 +162,10 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] A real mail provider for alert emails
 - [ ] Real Microsoft Entra and Google Workspace sign-in (needs test app registrations)
 - [ ] Authenticator setup with a real phone app
-- [ ] End-to-end integration against a hotel PMS
+- [ ] End-to-end integration against a real hotel PMS. On 2026-12-31 a stand-in that speaks FIAS connected, synced, checked a guest in and out, and the rooms followed
+- [ ] The TV checkout against a real Stripe test account. On 2026-12-31 its requests passed Stripe's own mock server, which checks every field but keeps nothing
+- [x] Going back to the version before `os-shell`, on copies of a console's and a hub's data (2026-12-31). Every table and every settings file came back
+- [x] 3D views in Safari on a simulated iPhone 18 Pro (2026-12-31), with live TV signals. A real phone is still untested
 
 ## Feature gaps against other platforms
 

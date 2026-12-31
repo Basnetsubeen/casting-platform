@@ -58,7 +58,7 @@ export function testCheckout(key = process.env.STRIPE_TEST_SECRET, success = pro
     const response = await request("https://api.stripe.com/v1/checkout/sessions" + path, {
       method: create || expire ? "POST" : "GET",
       headers: { Authorization: "Bearer " + key, ...(create && { "Idempotency-Key": "express-" + bill.id }) },
-      body: create ? params : undefined, redirect: "error", signal: AbortSignal.timeout(5000),
+      body: create ? params : expire ? new URLSearchParams() : undefined, redirect: "error", signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) throw new Error("Stripe request failed");
     return response.json();

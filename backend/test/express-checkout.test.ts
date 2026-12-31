@@ -26,6 +26,10 @@ it("pins the server amount, idempotency key, scheme and test account", async () 
   expect(testCheckout("sk_test_fake", "http://insecure.example")).toBeNull();
   const stripe = testCheckout("sk_test_fake", success, fake as typeof fetch)!;
   expect(verifySession(bill, await stripe(bill, false)).id).toBe("cs_test_bill");
+  // Stripe's own test server refuses a cancellation without a form header.
+  const cancel = vi.fn(async (_: string, _init: RequestInit) => Response.json(session(bill)));
+  await testCheckout("sk_test_fake", success, cancel as typeof fetch)!({ ...bill, sessionId: "cs_test_bill" }, true);
+  expect(new Request("http://localhost", cancel.mock.calls[0]![1]).headers.get("content-type")).toContain("application/x-www-form-urlencoded");
   for (const bad of [{ url: "https://checkout.stripe.com.example.org" }, { livemode: true }, { amount_total: 1 },
     { currency: "usd" }, { client_reference_id: "other" }, { status: "expired", payment_status: "paid", expires_at: 1 }])
     expect(() => verifySession(bill, { ...session(bill), ...bad })).toThrow();

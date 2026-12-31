@@ -19,7 +19,7 @@ The hosted Stripe page selects eligible methods from that test account. Enable c
 
 This pilot uses outbound status checks. Before accepting live money, add signed event delivery with replay protection, payment and refund reconciliation, a production PMS folio and tender integration, reviewed escalation procedures, and end-to-end testing with each merchant account. Do not enable live keys in the pilot.
 
-Run the backend express-checkout test with EXPRESS_TEST_DATABASE_URL set to a migrated disposable PostgreSQL instance. The provider is simulated. The test covers authorization, duplicate submissions, interruption, pending and paid states, manual acknowledgement, cancellation, turnover and reset.
+Run the backend express-checkout test with EXPRESS_TEST_DATABASE_URL set to a migrated disposable PostgreSQL instance. The provider is simulated. The three requests to Stripe (create, read, expire) were also sent to [stripe-mock](https://github.com/stripe/stripe-mock) on 2026-12-31 and accepted. The test covers authorization, duplicate submissions, interruption, pending and paid states, manual acknowledgement, cancellation, turnover and reset.
 
 ## Shared code
 
