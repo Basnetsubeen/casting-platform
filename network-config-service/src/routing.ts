@@ -1,3 +1,4 @@
+import { number } from "./objects.js";
 import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import type { CommandRunner } from "./apply.js";
@@ -11,7 +12,7 @@ export const ROUTING_CONF = "/etc/network-config-service/frr.conf";
 export const ROUTING_SECRET = /^[A-Za-z0-9@$%^&*()_+=.,:;~<>/-]{8,16}$/;
 export const saveRoutingKey = (typed?: string, path = TUNNEL_KEYS) => typed ? saveTunnelKey(typed, path) : (async () => { const secret = randomBytes(12).toString("base64url"); return { ...(await saveTunnelKey(secret, path)), secret }; })();
 
-const number = (ip: string) => ip.split(".").reduce((v, n) => v * 256 + Number(n), 0), dotted = (n: number) => [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
+const dotted = (n: number) => [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
 /** What no neighbour may ever move: containers, the support tunnel, the link to the spare device and the management port. */
 export const OURS = ["172.17.0.0/16", "172.18.0.0/15", "10.252.0.0/15", "169.254.213.0/30", MANAGEMENT_SUBNET];
 

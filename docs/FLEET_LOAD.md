@@ -86,3 +86,13 @@ node scripts/fleet-load.mjs --wifi 3
 The Wi-Fi driver accepts one to eight cycles. It generates credentials and uses fresh databases on a disposable container. Check for the final `verified` record. The `auditBurst` record covers the separate preview burst.
 
 For deployment, pause new publications while upgrading the hub. Apply migration `20261213161500_fleet_wifi_performance` to the hub and property databases and regenerate the Prisma client when building the backend. The migration classifies existing drafts and published records and creates indexes on publication history, code references and session references. Allow for index creation time and write locks on large tables. Upgrade the hub before the reporters. Older reporters still receive all required artwork.
+
+## One hotel after a year
+
+Measured on 1 January 2027 with made-up data for a busy 500-room hotel: 365,000 guest sign-ins, 146,000 casts, 365,000 audit records and 90 days of traffic (2.2 million rows), 767 MB in all. PostgreSQL ran in Docker with 700 MB of memory, and the real backend answered over HTTP.
+
+- 130 requests that the console's pages make: half took 1 ms or less, and 127 took under 100 ms. Those that need the gateway or another service were not measured.
+- Guest sessions: 54 ms before the index on `startedAt`, 16 ms after.
+- The slowest is the traffic history over 90 days, at about 1.6 seconds. Reading the table once instead of six times saved only a tenth of that, so it was left as it is.
+
+Many people using the console at once, and an appliance's own disk, were not measured. GraphQL would not change these times: it changes how a page asks, and PostgreSQL still does the same reading.

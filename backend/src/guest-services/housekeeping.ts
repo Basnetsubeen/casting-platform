@@ -1,3 +1,4 @@
+import { idOf as id } from "../params.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import type { PrismaClient, Room } from "@prisma/client";
@@ -30,7 +31,7 @@ const CODE: Record<Cleaning, number> = { DIRTY: 1, CLEAN: 3, INSPECTED: 5 };
 
 /** Who may say what was done in a room: staff in the console, and housekeepers on the room's own TV with their code. */
 export function registerHousekeeping(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money>, pms: (s: { room: string; code: number; by: string }) => Promise<boolean | null>, now: () => number = Date.now) {
-  const desk = { preHandler: requirePermission("guests.manage") }, id = (req: { params: unknown }) => (req.params as { id: string }).id;
+  const desk = { preHandler: requirePermission("guests.manage") };
   const say = (room: { id: string; stayId: string }, cleaning: Cleaning, by: string) => db.room.updateMany({ where: { id: room.id }, data: { cleaning, cleaningAt: new Date(now()), cleaningBy: by, cleaningStay: room.stayId, cleaningTold: false } });
 
   app.get("/api/ops/housekeeping", desk, async (_req, reply) => {

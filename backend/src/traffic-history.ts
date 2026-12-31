@@ -14,7 +14,7 @@ const query = z.strictObject({ range: z.enum(["24h", "7d", "30d", "90d"]).defaul
 /** Collects the hours the gateway counted, and answers who used what, where to, and when. */
 export function registerTrafficHistory(app: FastifyInstance, db: PrismaClient, security: (path: string) => Promise<unknown>, tables: () => Promise<unknown>, clock = Date.now) {
   async function round() {
-    const now = clock(), last = (await db.trafficHour.aggregate({ _max: { hour: true } }))._max.hour;
+    const now = clock(), last = (await db.trafficHour.findFirst({ orderBy: { hour: "desc" }, select: { hour: true } }))?.hour;
     const { rows } = answer.parse(await security("/traffic/hours?after=" + (last ? +last : 0)));
     if (rows.length) {
       const heard = await tables().then((v) => neighbours.parse(v).neighbours).catch(() => []), known = new Map((await db.knownDevice.findMany({ select: { mac: true, name: true } })).map((d) => [d.mac, d.name]));

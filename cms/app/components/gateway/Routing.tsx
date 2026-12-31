@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { LiveRouting } from "./LiveRouting";
 import { Plus } from "lucide-react";
-import { address, gatewayOf, isSocket, lineName, lines, nameOf, networksOf, routeRows, site, SUBNET, type LiveRoute, type Plan, type RouteRow } from "../../lib/gateway";
+import { address, gatewayOf, isSocket, lineName, lines, nameOf, networksOf, routeRows, site, SUBNET, type LiveRoute, type Plan, type RouteRow, toNumber as number } from "../../lib/gateway";
 import { usePoll } from "../console/bits";
 import DynamicRouting from "./DynamicRouting";
 import { useGateway } from "./GatewayProvider";
@@ -14,7 +14,7 @@ import { hands } from "./NetworkForm";
 const KINDS: Record<RouteRow["kind"], string> = { internet: "Internet", network: "Hotel network", static: "Static", vpn: "VPN", learned: "Learned", device: "This device" };
 const STATES: Record<RouteRow["state"], [string, string]> = { used: ["status-online", "In use"], idle: ["status-offline", "Not in use"], off: ["", "Switched off"], draft: ["", "After you apply"], unknown: ["", "Not known"] };
 const PLACE: Partial<Record<RouteRow["kind"], (r: RouteRow) => string>> = { network: (r) => "/network/networks?open=" + r.port, internet: () => "/network/lines", vpn: () => "/security/vpn" };
-const number = (ip: string) => ip.split(".").reduce((n, v) => n * 256 + Number(v), 0), covers = (net: string, ip: string) => { const [at, bits] = net.split("/"), size = 2 ** (32 - Number(bits)); return Math.floor(number(at) / size) === Math.floor(number(ip) / size); };
+const covers = (net: string, ip: string) => { const [at, bits] = net.split("/"), size = 2 ** (32 - Number(bits)); return Math.floor(number(at) / size) === Math.floor(number(ip) / size); };
 
 export function Routes() {
   return <WithPlan>{(plan) => <><RouteList plan={plan} /><DynamicRouting plan={plan} /></>}</WithPlan>;

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { dots, flowPlan } from "./places";
 import { beam, createStage, particles, translucent } from "./stage";
-import { brushed, GLOW, plate } from "./textures";
+import { brushed, GLOW, plate, tiled } from "./textures";
 
 export type Tone = "ok" | "warn" | "bad" | "none";
 /** `flow` is measured Mbps: null when nothing was measured. `stopped` counts harmful connections that were blocked. No `tone` means the state isn't part of this picture. */
@@ -11,11 +11,9 @@ export type Stop = { id: string; name: string; note: string; side: "in" | "out";
 /** What comes in, the device, and what goes out. Dots on a link are measured traffic. Red dots end at the device: that is what it blocked. */
 export function flowScene(host: HTMLElement, stops: Stop[], centre: string, on: { over: (id: string | null, at: { x: number; y: number }) => void; open: (id: string) => void }, still: boolean) {
   const ins = stops.filter((s) => s.side === "in"), outs = stops.filter((s) => s.side === "out"), plan = flowPlan(ins.length, outs.length), R = plan.reach;
-  const stage = createStage(host, { still, fov: 26, wide: 2, ground: R * 6, shadow: R * 1.6, corner: 0.4 }), { scene } = stage;
-  const own = (g: THREE.BufferGeometry, m: THREE.Material, shadow = true) => { const o = new THREE.Mesh(g, m); o.castShadow = shadow; o.receiveShadow = true; scene.add(o); return o; };
-  const surface = (n: number) => { const s = brushed(); for (const t of Object.values(s)) t.repeat.set(n, n); return s; };
-  const metal = new THREE.MeshStandardMaterial({ color: 0x7d8c9a, metalness: 0.78, ...surface(0.5), normalScale: new THREE.Vector2(0.45, 0.45) }), dark = new THREE.MeshStandardMaterial({ color: 0x1b2530, metalness: 0.6, roughness: 0.4 });
-  const bench = own(new THREE.PlaneGeometry(R * 16, R * 16), new THREE.MeshStandardMaterial({ color: 0x3a434e, metalness: 0.2, ...surface(16), normalScale: new THREE.Vector2(0.12, 0.12) }), false); bench.rotation.x = -Math.PI / 2;
+  const stage = createStage(host, { still, fov: 26, wide: 2, ground: R * 6, shadow: R * 1.6, corner: 0.4 }), { scene, own } = stage;
+  const metal = new THREE.MeshStandardMaterial({ color: 0x7d8c9a, metalness: 0.78, ...tiled(brushed(), 0.5), normalScale: new THREE.Vector2(0.45, 0.45) }), dark = new THREE.MeshStandardMaterial({ color: 0x1b2530, metalness: 0.6, roughness: 0.4 });
+  const bench = own(new THREE.PlaneGeometry(R * 16, R * 16), new THREE.MeshStandardMaterial({ color: 0x3a434e, metalness: 0.2, ...tiled(brushed(), 16), normalScale: new THREE.Vector2(0.12, 0.12) }), false); bench.rotation.x = -Math.PI / 2;
 
   // The device, under a thin dome when it stops something.
   const box = own(new THREE.BoxGeometry(3, 0.62, 1.7), metal); box.position.y = 0.43;

@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { UPDATE_STEP, type UpdateStep } from "../lib/updates";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { indexTree, type Tree } from "./tree";
+import { plural } from "../lib/live";
 
 type Step = UpdateStep | "none" | "unknown";
 type Release = { version: string; url: string; notes: string; unitId: string | null; first: { id: string; name: string }[]; wait: number | null; state: "first" | "all" | "stopped"; reason: string | null; holding: string | null; changedBy: string; changedAt: string; counts: Partial<Record<Step, number>> };
@@ -13,7 +14,7 @@ type Data = { releases: Release[]; running: Record<string, number>; able: string
 const path = "/api/fleet/releases";
 const COUNT: Record<Step, [string, string]> = { ...UPDATE_STEP, none: ["Not started", "status-unknown"], unknown: ["Can’t be updated from here", "status-unknown"] };
 const SHOWN: Step[] = ["done", "downloading", "installing", "waiting", "restarting", "checking", "returned", "refused", "paired", "unsupported", "none", "unknown"];
-const plural = (n: number) => n.toLocaleString() + (n === 1 ? " hotel" : " hotels");
+const hotels = (n: number) => plural(n, "hotel");
 
 /** System releases on their way to the hotels: a few first, then everyone. */
 export function Updates({ tree, showHotel }: { tree: Tree | null | undefined; showHotel: (id: string) => void }) {
@@ -32,7 +33,7 @@ export function Updates({ tree, showHotel }: { tree: Tree | null | undefined; sh
   const versions = data ? Object.entries(data.running).sort((a, b) => b[1] - a[1]) : [];
   return <><header className="cx-head"><h1>System updates</h1><p>Send a release to a few hotels first. The rest follow once those have run it without trouble. Each hotel downloads it at once and restarts between 02:00 and 05:00 by its own clock. A device that doesn’t come up well goes back to its earlier release by itself, and that stops the release here.</p></header>
     {note && <p className={"notice" + (note.bad ? " notice-error" : " notice-ok")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
-    <Panel title="Releases" note={versions.length ? "Running now: " + versions.map(([v, n]) => `${v === "unknown" ? "not reported" : v} at ${plural(n)}`).join(", ") + "." : undefined}
+    <Panel title="Releases" note={versions.length ? "Running now: " + versions.map(([v, n]) => `${v === "unknown" ? "not reported" : v} at ${hotels(n)}`).join(", ") + "." : undefined}
       action={<button type="button" className="btn btn-primary btn-sm" disabled={!data || !index} onClick={() => add(true)}>Add release</button>}>
       {!data ? <div className="empty">{data === null ? <><p role="alert">Couldn’t load the releases.</p><button type="button" className="btn" onClick={() => void load()}>Try again</button></> : <p>Loading…</p>}</div>
         : <Table head={["Release", "Where", "State", "Hotels", ""]} empty="No releases yet. Add one when a new version is signed and ready to download.">{data.releases.map((r) => <tr key={r.version}>

@@ -1,3 +1,4 @@
+import { md5 } from "./radius.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, randomBytes, timingSafeEqual, X509Certificate } from "node:crypto";
 import { createSocket } from "node:dgram";
@@ -23,7 +24,6 @@ export type Attr = { type: number; value: Buffer };
 const RELOADS = 300, GAP = 6_100;
 const DAY = 86_400_000, WAIT = 6_000, BIN = "/usr/sbin/freeradius", MICROSOFT = 311;
 const run = promisify(execFile);
-const md5 = (...parts: Buffer[]) => createHash("md5").update(Buffer.concat(parts)).digest();
 export const attr = (type: number, value: Buffer) => Buffer.concat([Buffer.from([type, value.length + 2]), value]);
 
 /** RFC 2868, 3.5 and RFC 2548, 2.4.2: only who knows the secret can read it. Starts with the salt. */

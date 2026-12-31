@@ -6,6 +6,7 @@ import { describeChange } from "../../lib/audit";
 import { hrefFor, LEVEL, LEVELS, PRODUCT, type HotelEvent, type Level, type ProductId } from "../../lib/events";
 import { Panel } from "../gateway/kit";
 import { usePoll } from "./bits";
+import { localTime } from "../../lib/local-time";
 
 type Answer = { events: HotelEvent[]; missing: string[]; cut: boolean };
 const HOUR = 3_600_000, DAY = 24 * HOUR, RANGES = { "24h": ["24 hours", DAY, HOUR], "7d": ["7 days", 7 * DAY, 6 * HOUR], "31d": ["31 days", 31 * DAY, DAY] } as const;
@@ -18,7 +19,7 @@ export function Events({ events, days }: { events: HotelEvent[]; days?: boolean 
   const day = (at: number) => new Date(at).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   return <ol className="tl-list">{events.map((e, i) => <li key={e.id + i}>
     {days && (!i || day(events[i - 1].at) !== day(e.at)) && <h3>{day(e.at)}</h3>}
-    <div className="tl-row"><time dateTime={new Date(e.at).toISOString()}>{new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+    <div className="tl-row"><time dateTime={new Date(e.at).toISOString()}>{localTime(e.at)}</time>
       <span className="tl-product">{PRODUCT[e.product]}</span>
       <div><Link href={hrefFor(e)}>{said(e)}</Link>{(e.count ?? 1) > 1 && <span className="muted"> {e.count!.toLocaleString()} times</span>}{hint(e) && <small className="cx-hint">{hint(e)}</small>}</div>
       <span className={"status " + LEVEL[e.level][1]}>{LEVEL[e.level][0]}</span></div></li>)}</ol>;

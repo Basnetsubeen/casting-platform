@@ -1,3 +1,4 @@
+import { idOf as site } from "../params.js";
 import { expire, expireMany } from "./task-expiry.js";
 export { expire, expireMany } from "./task-expiry.js";
 import {managedEquipment} from "./equipment.js";
@@ -17,7 +18,6 @@ import { keepResult, mayRun, takeImage, type SiteAction } from "./site-actions.j
 import { effectiveRights } from "./site.js";
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
-const site = (req: FastifyRequest) => (req.params as { id: string }).id;
 const request = z.object({ id: z.guid(), payload: operation }).strict();
 const senderHash = (req: FastifyRequest) =>
   createHash("sha256").update(req.headers.authorization!.slice(7)).digest("hex");

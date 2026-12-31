@@ -1,3 +1,4 @@
+import { idOf as site } from "../params.js";
 import { matchesPlacement } from "./access.js";
 import { authority, consent } from "./authority.js";
 import { recoveryStatus, registerRecoverySigner } from "../controller-recovery.js";
@@ -112,7 +113,6 @@ type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 export function registerSupport(app: FastifyInstance, db: PrismaClient, admin: Check, read: Check) {
   registerRecoverySigner(app, db, admin);
   const path = "/api/fleet/hotels/:id/access";
-  const site = (req: FastifyRequest) => (req.params as { id: string }).id;
   app.get("/api/fleet/support/relay", async (req, reply) => {
     const configured = relay();
     const auth = Buffer.from(req.headers.authorization ?? "");

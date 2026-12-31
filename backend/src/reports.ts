@@ -1,3 +1,4 @@
+import { idOf } from "./params.js";
 import { configRevision, staleConfig, conflictMessage } from "./config-revision.js";
 import type { PrismaClient, ReportPlan } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -113,7 +114,7 @@ function compose(name: string, period: string, sections: Section[], { hotelName,
 /** Reports emailed every day, week or month to the people the hotel chooses. Counts only: no guest, room or device address. */
 export function registerReports(app: FastifyInstance, db: PrismaClient, src: Sources, clock = Date.now) {
   const edit = { preHandler: requirePermission("config.manage") }, pressed = new Map<string, number>();
-  const idOf = (req: { params: unknown }) => (req.params as { id: string }).id, when = (p: ReportPlan) => p as unknown as When;
+  const when = (p: ReportPlan) => p as unknown as When;
   let running = false;
   const content = async (p: ReportPlan) => { const { from, to } = lastPeriod(when(p), new Date(clock())); return { from, to, period: named(p.every, from, to), sections: await build(db, src, p.sections, from, to, clock()) }; };
   const send = async (p: ReportPlan) => { const c = await content(p); return src.mail(p.recipients, (s) => compose(p.name, c.period, c.sections, s)); };

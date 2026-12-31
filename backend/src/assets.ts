@@ -1,3 +1,4 @@
+import { idOf as id } from "./params.js";
 import type { Asset, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -20,7 +21,7 @@ export function ending(a: Pick<Asset, "warrantyUntil" | "supportUntil">, now: nu
 
 /** What the hotel bought, with a reminder before its warranty or support ends. */
 export function registerAssets(app: FastifyInstance, db: PrismaClient, now: () => number = Date.now) {
-  const it = { preHandler: requirePermission("config.manage") }, root = "/api/ops/assets", id = (req: { params: unknown }) => (req.params as { id: string }).id;
+  const it = { preHandler: requirePermission("config.manage") }, root = "/api/ops/assets";
   app.get(root, it, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     return (await db.asset.findMany({ orderBy: { name: "asc" }, take: 2000 })).map((a) => ({ ...a, ending: ending(a, now()) }));

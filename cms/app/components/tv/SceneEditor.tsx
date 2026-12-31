@@ -5,10 +5,11 @@ import { Moon, Sun, RotateCcw, Pause, Play } from "lucide-react";
 import TvPreview from "./TvPreview";
 import type { PreviewHome, ThemeJson, TileType } from "./types";
 import styles from "./scene.module.css";
+import { clock } from "../../lib/local-time";
 
 const sample: TileType[] = ["cast", "wifi", "services", "weather", "videos", "music", "iptv"];
 const labels = ["Cast", "Wi-Fi", "Concierge", "Weather & flights", "Videos", "Music", "Live TV"];
-const time = (h: number) => String(h).padStart(2, "0") + ":00";
+const time = (hour: number) => clock(hour * 60);
 
 export default function SceneEditor({
   draft,

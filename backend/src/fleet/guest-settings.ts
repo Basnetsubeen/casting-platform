@@ -1,3 +1,4 @@
+import { idOf as site } from "../params.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -6,7 +7,6 @@ import { simulationOnly, hotelPlan, hotelRules, nextReport, reportContent } from
 import { smtpTransport } from "./notifications.js";
 
 type Guard = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
-const site = (req: FastifyRequest) => (req.params as { id: string }).id;
 const save = z.strictObject({ version: z.number().int().min(0).max(2147483646), settings: hotelRules });
 export function registerGuestSettings(app: FastifyInstance, db: PrismaClient, admin: Guard) {
   const path = "/api/fleet/guest-settings/:id";

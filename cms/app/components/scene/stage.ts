@@ -115,6 +115,9 @@ export function falling(kind: "rain" | "snow", much: number, wide: number, high:
   return { mesh, step(at: number, ratio: number) { time.value = at % 1000; material.uniforms.size.value = ratio; }, end() { shape.dispose(); material.dispose(); } };
 }
 
+/** Leaves of a tree, with the sun shining through. */
+export const leaves = () => translucent(new THREE.MeshStandardMaterial({ color: 0x4f7a3a, roughness: 0.75, flatShading: true }), 0x7fb23a, 0.42);
+
 /** A scene with a camera, a sky, a sun and the finishing passes. It draws only while something moves and it can be seen. */
 export function createStage(host: HTMLElement, options: { still: boolean; fov: number; /** Width against height that shows everything. A narrower screen gets a wider lens. */ wide: number; ground: number; shadow: number; corner: number }) {
   // Without a real graphics chip this throws, and the page keeps its plain version.
@@ -191,6 +194,8 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
 
   const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
   return {
+    /** Puts a solid thing in the scene. It takes shadows, and throws one unless told not to. */
+    own(shape: THREE.BufferGeometry, material: THREE.Material, shadow = true) { const o = new THREE.Mesh(shape, material); o.castShadow = shadow; o.receiveShadow = true; scene.add(o); return o; },
     scene, camera, controls, renderer, sun, draw, lower, level: () => level, still: options.still,
     /** Called for every picture. Return true to keep going. */
     tick(work: (time: number, delta: number) => boolean | void) { ticks.add(work); draw(); return () => { ticks.delete(work); }; },

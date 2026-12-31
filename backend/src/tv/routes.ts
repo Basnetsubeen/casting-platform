@@ -1,3 +1,4 @@
+import { idOf as id } from "../params.js";
 import type { PrismaClient } from "@prisma/client";
 import { registerLandingReceipts } from "./delivery.js";
 import { withLanding, mark } from "../fleet/editions.js";
@@ -128,7 +129,6 @@ export function registerTvRoutes(app: FastifyInstance, db?: PrismaClient) {
       throw e;
     }
   };
-  const id = (req: { params: unknown }) => (req.params as { id: string }).id;
   const themeExists = async (themeId: string) => !!(await app.tv.theme(themeId));
   const themeLive = async (themeId: string) => !!(await app.tv.theme(themeId))?.published;
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

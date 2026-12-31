@@ -1,3 +1,4 @@
+import { minuteOfDay as minute } from "./hotel-time.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -7,7 +8,6 @@ import { testInventory } from "./cast-safety.js";
 import { zodMessage } from "./zod-message.js";
 
 const ID = "cast-tests", AT_ONCE = 3, SAME = 5, DAY = 86_400_000;
-const minute = z.number().int().min(0).max(1439);
 const settings = z.object({ on: z.boolean(), proactive: z.boolean().default(false), from: minute, to: minute, every: z.union([z.literal(1), z.literal(7), z.literal(30)]) }).strict().refine((v) => v.to - v.from >= 30, "Allow at least 30 minutes, on the same day");
 type Settings = z.infer<typeof settings>;
 const START: Settings = { on: false, proactive: false, from: 11 * 60, to: 15 * 60, every: 1 };

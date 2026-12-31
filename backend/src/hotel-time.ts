@@ -4,6 +4,8 @@ import { z } from "zod";
 import { requirePermission } from "./auth.js";
 
 const ID = "hotel-time";
+/** A time of day, in minutes after midnight. */
+export const minuteOfDay = z.number().int().min(0).max(1439);
 const saved = z.object({ timeZone: z.string().max(60).refine((v) => v === "UTC" || Intl.supportedValuesOf("timeZone").includes(v)) }).strict();
 
 /** Kitchen hours, lobby screens and daily Wi-Fi passwords all follow the process's clock, so one setting moves them together. */

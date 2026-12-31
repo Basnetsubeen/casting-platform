@@ -1,3 +1,4 @@
+import { idOf as key } from "../params.js";
 import type { PrismaClient, Room } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -18,7 +19,6 @@ export const messageFor = (r: Guest, m: z.infer<typeof message>, sentBy: string)
 
 export function registerGuestMessages(app: FastifyInstance, db: PrismaClient) {
   const desk = { preHandler: requirePermission("guests.manage") };
-  const key = (req: { params: unknown }) => (req.params as { id: string }).id;
   const saving = async <T,>(reply: FastifyReply, run: () => Promise<T>) => {
     try { return await run(); } catch (e) {
       const code = (e as { code?: string }).code;

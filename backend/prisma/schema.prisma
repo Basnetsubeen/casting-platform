@@ -640,6 +640,7 @@ model WifiSession {
 
   @@index([planId])
   @@index([mac, areaId, startedAt])
+  @@index([startedAt])
   @@index([endedAt])
   @@index([codeId])
 }

@@ -1,3 +1,4 @@
+import { idOf as id } from "../params.js";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { rename, rm, stat, statfs } from "node:fs/promises";
@@ -79,7 +80,6 @@ export function registerMediaRoutes(app: FastifyInstance, opts: { dir: string; c
   app.register(async (app) => {
     const { dir } = opts;
     const fileOf = (id: string, mime: string) => join(dir, `${id}.${EXT[mime]}`);
-    const id = (req: { params: unknown }) => (req.params as { id: string }).id;
     const usage = async (target: { kind: "item" | "playlist"; id: string }) => {
       const [items, playlists, classes, themes] = await Promise.all([app.media.items(), app.media.playlists(), app.tv.classes(), app.tv.themes()]);
       const lines=mediaUsage(target, { items, playlists, classes, themes });

@@ -1,3 +1,5 @@
+import { sha256 as hash } from "../sha256.js";
+import { idOf as site } from "../params.js";
 import { reportLifetime as lifetime, reportingService } from "./guest-policy.js";
 import { registerGuestSettings } from "./guest-settings.js";
 import { registerAuditExport } from "./audit-export.js";
@@ -35,7 +37,7 @@ import { registerRemote } from "./remote.js";
 import { registerCauses } from "./causes.js";
 import { registerBatches } from "./batches.js";
 import { registerTasks, expire } from "./tasks.js";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -87,8 +89,6 @@ const search = z
       .default("all"),
   })
   .strict();
-const hash = (s: string) => createHash("sha256").update(s).digest("hex");
-const site = (req: FastifyRequest) => (req.params as { id: string }).id;
 const columns = {
   id: true,
   name: true,

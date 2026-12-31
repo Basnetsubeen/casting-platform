@@ -1,3 +1,4 @@
+import { careWriter } from "./care-writer.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -37,9 +38,8 @@ const WHY = {
  */
 export function registerPathCare(app: FastifyInstance, db: PrismaClient, hands: PathHands, now: () => number = Date.now) {
   const load = async (): Promise<Kept> => ({ on: false, cases: [], past: [], done: {}, ...((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as Partial<Kept> | undefined) });
-  const save = async (k: Kept) => { const payload = JSON.parse(JSON.stringify({ ...k, past: k.past.slice(0, 50) })); await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } }); };
-  let queue: Promise<unknown> = Promise.resolve(), last: { at: number; paths: Paths } | null = null;
-  const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
+  const { save, serial } = careWriter<Kept>(db, ID);
+  let last: { at: number; paths: Paths } | null = null;
   const log = (k: Kept, c: Case, decision: string, by = "Aurora", note = "") => k.past.unshift({ id: `${c.id}/${now()}/${k.past.length}`, at: now(), by, product: "gateway", title: `${c.network} missing at ${place(c)}`, decision, note, ...(by === "Aurora" && decision === "Network added" && { fixed: true as const }) });
   const add = async (k: Kept, c: Case, careful: boolean, by?: string, note?: string) => { await hands.add(c.id, careful); Object.assign(c, { state: "added", at: now(), why: undefined, settled: undefined, again: !!k.done[c.id] }); k.done[c.id] = now(); log(k, c, "Network added", by, note); };
 

@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Tone } from "./flow";
 import { dots, netPlan, uncrowd } from "./places";
 import { beam, createStage, particles } from "./stage";
-import { brushed, drawn, GLOW, plate } from "./textures";
+import { brushed, drawn, GLOW, plate, tiled } from "./textures";
 
 export type Shape = { key: string; parent: string | null; kind: string };
 /** `flow` is measured Mbps on the cable to the piece above: null when nothing was measured. `lit` marks the way to something that was looked for. */
@@ -36,9 +36,8 @@ const MODEL: Record<string, () => [light: THREE.BufferGeometry[], dark: THREE.Bu
 export function netScene(host: HTMLElement, shape: Shape[], on: { over: (id: string | null, at: { x: number; y: number }) => void; open: (id: string) => void }, still: boolean) {
   const plan = netPlan(shape), R = Math.max(3.2, plan.reach), n = shape.length, at = new Map(shape.map((s, i) => [s.key, i]));
   const stage = createStage(host, { still, fov: 26, wide: 1.9, ground: R * 6, shadow: R * 1.5, corner: 0.4 }), { scene } = stage;
-  const surface = (times: number) => { const s = brushed(); for (const t of Object.values(s)) t.repeat.set(times, times); return s; };
-  const metal = new THREE.MeshStandardMaterial({ color: 0x8b99a8, metalness: 0.74, ...surface(0.5), normalScale: new THREE.Vector2(0.45, 0.45) }), dark = new THREE.MeshStandardMaterial({ color: 0x1b2530, metalness: 0.6, roughness: 0.4 });
-  const bench = new THREE.Mesh(new THREE.PlaneGeometry(R * 16, R * 16), new THREE.MeshStandardMaterial({ color: 0x3a434e, metalness: 0.2, ...surface(R * 2.6), normalScale: new THREE.Vector2(0.12, 0.12) })); bench.rotation.x = -Math.PI / 2; bench.receiveShadow = true; scene.add(bench);
+  const metal = new THREE.MeshStandardMaterial({ color: 0x8b99a8, metalness: 0.74, ...tiled(brushed(), 0.5), normalScale: new THREE.Vector2(0.45, 0.45) }), dark = new THREE.MeshStandardMaterial({ color: 0x1b2530, metalness: 0.6, roughness: 0.4 });
+  const bench = new THREE.Mesh(new THREE.PlaneGeometry(R * 16, R * 16), new THREE.MeshStandardMaterial({ color: 0x3a434e, metalness: 0.2, ...tiled(brushed(), R * 2.6), normalScale: new THREE.Vector2(0.12, 0.12) })); bench.rotation.x = -Math.PI / 2; bench.receiveShadow = true; scene.add(bench);
 
   // One mesh for each kind, however many there are of it.
   const put = new THREE.Object3D(), high = new Float32Array(n), kinds = new Map<string, number[]>(); shape.forEach((s, i) => { const k = MODEL[s.kind] ? s.kind : "other"; kinds.set(k, [...(kinds.get(k) ?? []), i]); });

@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "../sha256.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { z } from "zod";
 
 const file = "backend/src/alerts/experience.ts";
-export const hash = (s:string) => createHash("sha256").update(s).digest("hex");
+export { sha256 as hash };
 export const source = () => readFileSync(new URL("../../src/alerts/experience.ts",import.meta.url),"utf8");
 const validProfile = z.enum(["burst-wifi","burst-room","burst-cast","burst-iptv","early-wifi","early-room"]);
 
@@ -114,7 +114,7 @@ export function buildPatch(profile:string,expression:string,base=source()){
     "For a source revert, check and apply rollback.patch to the exact reviewed candidate in a clean branch. Verify the original source hash, rebuild and repeat the VM comparison.",
     "Verify "+path+" service health, guest confirmations, disabled recovery and request volume before resuming rollout."
   ];
-  return {candidate,patch,rollback,plan,baseHash:hash(base),sourceHash:hash(candidate)};
+  return {candidate,patch,rollback,plan,baseHash:sha256(base),sourceHash:sha256(candidate)};
 }
 
 // Production compilation runs in the operator CLI. Development servers
@@ -146,16 +146,16 @@ export function validateCode(profile:string,data:unknown[],expected:string){
     const base=source();
     const {candidate,...patch}=buildPatch(profile,s.expression,base);
     if(patch.baseHash!==s.baseHash||patch.sourceHash!==s.sourceHash||
-       hash(patch.patch)!==s.patchHash||hash(patch.rollback)!==s.rollbackHash||hash(compile(base))!==expected)return null;
+       sha256(patch.patch)!==s.patchHash||sha256(patch.rollback)!==s.rollbackHash||sha256(compile(base))!==expected)return null;
     const [b,c,r]=s.receipts;
     const early=profile.startsWith("early-");
     if(b.role!=="baseline"||c.role!=="candidate"||r.role!=="rollback"||
-       b.digest!==expected||c.digest===expected||hash(compile(candidate))!==c.digest||
+       b.digest!==expected||c.digest===expected||sha256(compile(candidate))!==c.digest||
        b.success!==(early?0:12)||b.calls!==(early?24:12)||c.success!==24||c.calls!==24||
        r.digest!==b.digest||r.success!==b.success||r.calls!==b.calls)return null;
     const code={...patch,expression:s.expression,receipts:s.receipts};
     return {digest:expected,before:b.success,after:c.success,callsBefore:b.calls,callsAfter:c.calls,
-      code:{...code,id:hash(JSON.stringify(code))}};
+      code:{...code,id:sha256(JSON.stringify(code))}};
   }catch{return null;}
 }
 
@@ -172,6 +172,6 @@ export function currentPatch(profile:string,result:unknown,id?:string){
     return base.digest===proof.digest&&base.calls===proof.callsBefore&&trial.calls===proof.callsAfter&&
       base.success===proof.before&&trial.success===proof.after&&patch.patch===code.patch&&patch.rollback===code.rollback&&patch.baseHash===code.baseHash&&
       patch.sourceHash===code.sourceHash&&JSON.stringify(patch.plan)===JSON.stringify(code.plan)&&
-      hash(JSON.stringify({...patch,expression:code.expression,receipts}))===id;
+      sha256(JSON.stringify({...patch,expression:code.expression,receipts}))===id;
   }catch{return false;}
 }

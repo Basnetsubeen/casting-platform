@@ -3,6 +3,7 @@ import { ChevronDown, RefreshCw } from "lucide-react";
 import { FLEET, TrendPanel, type View } from "../components/charts";
 import { City } from "./City";
 import type { Client } from "./Dashboard";
+import { localTime } from "../lib/local-time";
 import "./security.css";
 import "./gateways.css";
 
@@ -64,7 +65,7 @@ function Review({ site, call, local, open, admin, reload }: { admin:boolean; rel
       <div className="fl-actions">{!!site.steps.length && !advice && <button disabled={busy} className="fl-btn fl-primary" onClick={review}>{busy ? "Checking…" : local ? "Put checks in order" : "Show checklist"}</button>}<button className="fl-btn" onClick={open}>Open hotel</button></div>
       {site.findings.map((f) => <p key={f.title} className="sg-attention"><b>{f.severity === "critical" ? "Urgent" : "Review"}:</b> {f.title}</p>)}
       {!!site.faults.length && <p>Services with a problem: {site.faults.map((s) => s.id + " (" + s.state + ")").join(", ")}</p>}
-      <p className="muted">{sample ? "Checked at " + new Date(sample.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "." : "No current reading."}</p>
+      <p className="muted">{sample ? "Checked at " + localTime(sample.at) + "." : "No current reading."}</p>
       {site.partial && <p>Some checks did not report, so this hotel can’t be called safe.</p>}
       {!site.partial && !site.findings.length && <p>No reading crossed its limit in the last five minutes.</p>}
       {error && <p role="alert">The checklist can’t be made right now. Refresh and try again.</p>}

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256Json as hash } from "../sha256.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -119,7 +119,6 @@ type Hotel = {
   sample: string | null;
 };
 const recent = (n: number, now: number, age: number) => n <= now + 10000 && n >= now - age * 1000;
-const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const problem = "The target, policy or observation changed. Refresh and review again.";
 function assess(
   h: Hotel,

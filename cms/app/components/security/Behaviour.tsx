@@ -6,10 +6,10 @@ import { Panel, Table } from "../gateway/kit";
 import { bytes } from "../../lib/gateway";
 import s from "../security.module.css";
 import { Frame, time, useSecurity } from "./useSecurity";
+import { countryInEnglish as country } from "../../lib/countries";
 
 type Habit = { mac: string; ip: string; network: string; last: number; learned: number; of: number; busiest: number; services: string[]; countries: string[] };
 const few = (list: string[], none: string) => (!list.length ? none : list.slice(0, 5).join(", ") + (list.length > 5 ? ` and ${list.length - 5} more` : ""));
-const country = (id: string) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(id) ?? id; } catch { return id; } };
 
 /** Security → Device behaviour. What hotel-owned devices usually do, and what didn't fit. */
 export default function Behaviour() {

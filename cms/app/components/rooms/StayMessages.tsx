@@ -6,10 +6,10 @@ import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import { Open, Panel, Pick, Table, Text, Tick } from "../gateway/kit";
 import Said from "../Said";
+import { clock } from "../../lib/local-time";
 
 type Message = { id?: string; name: string; moment: "EVENING" | "BEFORE_LEAVING" | "LEAVING_DAY"; atMinute: number; title: string; body: string; isActive: boolean; sentThisWeek?: number };
 const MOMENT: Record<Message["moment"], string> = { EVENING: "Every evening of the stay", BEFORE_LEAVING: "The day before they leave", LEAVING_DAY: "The day they leave" };
-const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
 const IDEAS: Message[] = [
   { name: "Good night", moment: "EVENING", atMinute: 21 * 60, title: "Good night, {guest}", body: "Breakfast is from 7. You can set a wake-up call under Guest services. Sleep well.", isActive: true },
   { name: "Leaving tomorrow", moment: "BEFORE_LEAVING", atMinute: 18 * 60, title: "Your last evening with us", body: "Check-out is until 11 tomorrow. Would you like to stay longer or need a taxi? Tell us under Guest services.", isActive: true },

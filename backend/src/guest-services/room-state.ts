@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -11,7 +10,7 @@ import { occupied } from "./occupied.js";
 import { billState } from "./bill.js";
 import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack, type Money } from "./orders.js";
 import type { registerExpress } from "./express.js";
-import { roomTvFor } from "./token.js";
+import { roomTvFor, stayKey } from "./token.js";
 import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
 
 const id = z.string().min(1).max(80);
@@ -32,7 +31,6 @@ const command = z.discriminatedUnion("type", [
 const action = z.object({ stay: id, command }).strict();
 /** Without the guest's words: this title is what alerts and the event list show. */
 const WRITTEN = "Message from the guest";
-const stayKey = (surveyId: string, stayId: string) => createHash("sha256").update(surveyId + ":" + stayId).digest("hex");
 
 /** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
 export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null,

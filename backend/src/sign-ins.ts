@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as hash } from "./sha256.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -11,7 +11,6 @@ import { zodMessage } from "./zod-message.js";
 const ID = "sign-in-review", MIN = 60_000, DAY = 86_400_000, WAIT = 30 * MIN, MAX_WAITING = 3;
 /** Made by the browser and kept there. Only its hash is stored here. */
 export const browserKey = z.string().regex(/^[\w-]{43}$/);
-const hash = (key: string) => createHash("sha256").update(key).digest("hex");
 export type Gate = { state: "open" } | { state: "wait"; id: string; until: number } | { state: "refused"; message: string };
 
 /** "Chrome on Windows", from what the browser says about itself. Only shown, never trusted. */

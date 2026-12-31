@@ -1,3 +1,4 @@
+import { idOf as id } from "../params.js";
 import type { PrismaClient, Room } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -48,7 +49,6 @@ export async function sendDue(db: PrismaClient, now = new Date()): Promise<numbe
 
 export function registerStayMessages(app: FastifyInstance, db: PrismaClient) {
   const desk = { preHandler: requirePermission("guests.manage") };
-  const id = (req: { params: unknown }) => (req.params as { id: string }).id;
   app.get("/api/ops/stay-messages", desk, async () => {
     const [rows, sent] = await Promise.all([db.stayMessage.findMany({ orderBy: [{ moment: "asc" }, { atMinute: "asc" }] }),
       db.stayMessageSent.groupBy({ by: ["messageId"], _count: true, where: { sentAt: { gte: new Date(Date.now() - 7 * 86_400_000) } } })]);

@@ -1,5 +1,6 @@
+import { sha256Json as digest } from "../sha256.js";
 import { PrismaUserStore } from "../users.js";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import type { UserRecord } from "../users.js";
@@ -10,7 +11,6 @@ declare module "fastify" {
   }
 }
 
-const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export function protectedAccount(id: string) {
   return !!id && (id === process.env.FLEET_RECOVERY_ADMIN_ID || id === process.env.FLEET_REVIEWER_ID);

@@ -42,7 +42,7 @@ export function remote(c: Pick<PortsConfig, "vpn" | "tunnels" | "routing">, side
   return link ? behind(c, link).map((subnet) => ({ id: side, subnet })) : [];
 }
 
-const number = (ip: string) => ip.split(".").reduce((n, p) => n * 256 + Number(p), 0);
+export const number = (ip: string) => ip.split(".").reduce((n, p) => n * 256 + Number(p), 0);
 const inside = (entry: string, subnet: string) => {
   const [ip, bits = "32"] = entry.split("/"), [net, size] = subnet.split("/"), block = 2 ** (32 - Number(size));
   return Number(bits) >= Number(size) && Math.floor(number(ip) / block) === Math.floor(number(net) / block);

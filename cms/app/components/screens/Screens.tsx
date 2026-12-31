@@ -1,6 +1,6 @@
 "use client";
 
-import { minute, clock } from "../../lib/local-time";
+import { minute, clock, localTime } from "../../lib/local-time";
 import { revisionQuery } from "../../lib/revision";
 import { useState } from "react";
 import { useAct } from "../../hooks/useAct";
@@ -52,7 +52,7 @@ export default function Screens() {
     <Panel title="Shows" note="Pictures and videos that play in order, over and over." action={<button type="button" className="btn btn-sm" onClick={() => setShow({ name: "", items: [], ticker: "", clock: true })}>Add show</button>}>
       <Table head={["Show", "Items", "Moving line"]} empty="No shows yet.">{shows.map((x) => <tr key={x.id} onClick={() => setShow(x)}><td><Open onClick={() => setShow(x)}>{x.name}</Open></td><td>{x.items.length}</td><td style={{ whiteSpace: "normal" }}>{x.ticker || "None"}</td></tr>)}</Table></Panel>
 
-    {code && <Drawer title={"Connect " + code.name} onClose={() => setCode(null)}><p>On the screen’s browser, open the guest TV address and add <span className="mono">?view=screen</span>. Then type this code.</p><p className={s.code}>{code.code}</p><p className="cx-hint">Works once, until {new Date(code.codeUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. A screen already connected here stops when the new one connects.</p></Drawer>}
+    {code && <Drawer title={"Connect " + code.name} onClose={() => setCode(null)}><p>On the screen’s browser, open the guest TV address and add <span className="mono">?view=screen</span>. Then type this code.</p><p className={s.code}>{code.code}</p><p className="cx-hint">Works once, until {localTime(code.codeUntil)}. A screen already connected here stops when the new one connects.</p></Drawer>}
 
     {show && <Drawer title={show.id ? "Edit show" : "New show"} onClose={() => setShow(null)}><Said said={said} />
       <div className="form-grid"><Text label="Name" wide value={show.name ?? ""} onChange={(name) => setShow({ ...show, name })} placeholder="Lobby daytime" />

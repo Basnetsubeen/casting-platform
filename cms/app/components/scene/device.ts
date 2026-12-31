@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { dots } from "./places";
 import { beam, createStage, particles, translucent } from "./stage";
-import { brushed, drawn, slabs } from "./textures";
+import { brushed, drawn, tiled } from "./textures";
 
 export type Jack = { id: string; /** What is printed over it. */ name: string; state: "ok" | "attention" | "lost" | "off"; usb?: boolean; mbpsIn?: number | null; mbpsOut?: number | null };
 export type Lamp = { colour: string; signal: string };
@@ -13,9 +13,7 @@ const shines = (signal: string, time: number) => { const s = signal.split(" ")[0
 /** The device on a bench, with its real ports. Dots on a cable are measured traffic. */
 export function deviceScene(host: HTMLElement, jacks: Jack[], on: { over: (id: string | null, at: { x: number; y: number }) => void; pick: (id: string) => void }, still: boolean) {
   const sockets = jacks.filter((j) => !j.usb), usb = jacks.find((j) => j.usb), gap = 1.28, W = Math.max(6.4, sockets.length * gap + 3.9), H = 1.5, D = 3.6, left = -W / 2 + 0.95, y0 = 0.16;
-  const stage = createStage(host, { still, fov: 26, wide: 2.1, ground: 34, shadow: 8, corner: 0.34 }), { scene } = stage;
-  const own = (g: THREE.BufferGeometry, m: THREE.Material, shadow = true) => { const o = new THREE.Mesh(g, m); o.castShadow = shadow; o.receiveShadow = true; scene.add(o); return o; };
-  const tiled = (s: ReturnType<typeof slabs>, x: number, y: number) => { for (const t of Object.values(s)) t.repeat.set(x, y); return s; };
+  const stage = createStage(host, { still, fov: 26, wide: 2.1, ground: 34, shadow: 8, corner: 0.34 }), { scene, own } = stage;
   const metal = new THREE.MeshStandardMaterial({ color: 0x7d8c9a, metalness: 0.78, ...tiled(brushed(), 0.32, 0.32), normalScale: new THREE.Vector2(0.45, 0.45) }), black = new THREE.MeshStandardMaterial({ color: 0x07090b, roughness: 0.6 }), gold = new THREE.MeshStandardMaterial({ color: 0xe0b45a, metalness: 1, roughness: 0.28 }), steel = new THREE.MeshStandardMaterial({ color: 0xaab4bd, metalness: 1, roughness: 0.3 });
 
   // The front plate is one sheet with real holes, so light and shadow fall into them.

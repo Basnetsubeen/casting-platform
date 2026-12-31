@@ -12,6 +12,8 @@ function noise(x: number, y: number, wrap: number, across = wrap) {
 const rough = (x: number, y: number, wrap: number, steps = 4) => { let sum = 0, size = 0.5, w = wrap; for (let i = 0; i < steps; i++) { sum += size * noise(x * (w / wrap), y * (w / wrap), w); size /= 2; w *= 2; } return sum; };
 
 export type Surface = { normalMap: THREE.Texture; roughnessMap: THREE.Texture };
+/** Repeats a surface this many times across and down. */
+export const tiled = (s: Surface, x: number, y = x) => { for (const t of Object.values(s)) t.repeat.set(x, y); return s; };
 /** A normal map and a roughness map from one drawing of heights. `at` gives [height, roughness], both 0 to 1, for a place on the tile. */
 function surface(size: number, depth: number, at: (u: number, v: number) => [number, number]): Surface {
   const high = new Float32Array(size * size), normal = new Uint8Array(size * size * 4), dull = new Uint8Array(size * size * 4);

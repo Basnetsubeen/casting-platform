@@ -1,3 +1,4 @@
+import { idOf as site } from "../params.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
@@ -46,7 +47,6 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
   const visits = new Map<string, Visit>(), seen = new Map<string, { at: number; allows: boolean; hash:string }>();
   const queue = new Map<string, Job[]>(), wake = new Map<string, () => void>(), waiting = new Map<string, { hotel: string; visit:Visit; done: (a: Answer | null) => void }>();
   const started = Date.now();
-  const site = (req: FastifyRequest) => (req.params as { id: string }).id;
   const live = (id: string) => {
     const v = visits.get(id), now = Date.now();
     if (v && (now - v.last > IDLE || now - v.opened > LONGEST)) { visits.delete(id); return undefined; }

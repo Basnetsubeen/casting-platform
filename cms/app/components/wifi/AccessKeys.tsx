@@ -13,6 +13,7 @@ import { useGateway } from "../gateway/GatewayProvider";
 import { Num, Open, Panel, Pick, Table, Text, Tick } from "../gateway/kit";
 import Said from "../Said";
 import type { Plan } from "./shared";
+import { localTime } from "../../lib/local-time";
 
 type Client = { id?: string; name: string; address: string; unsigned: boolean; renew?: boolean };
 type Account = { id?: string; name: string; vlan: number | null; mac?: string | null; cert?: { until: number } | null; renew?: boolean };
@@ -116,7 +117,7 @@ export default function AccessKeys() {
       <Table head={["Name", "Address", "Last question"]} empty="None yet. Add each access point, or their whole network at once.">
         {saved.clients.map((c, at) => { const last = status?.answers.find((a) => a.from === c.name); return <tr key={c.id} onClick={() => setOne({ at, client: c })}>
           <td><Open onClick={() => setOne({ at, client: c })}>{c.name}</Open></td><td className="mono">{c.address.replace(/\/32$/, "")}</td>
-          <td>{last ? new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : <span className="muted">None since the last restart</span>}</td></tr>; })}
+          <td>{last ? localTime(last.at) : <span className="muted">None since the last restart</span>}</td></tr>; })}
       </Table>
       <p className="cx-hint cx-pad">On the access point, choose WPA2 with an external key for each user (often called PPSK, iPSK or DPSK) and RADIUS on ports 1812 and 1813.</p>
       {saved.passpoint && <p className="cx-hint cx-pad">For Passpoint, make one more Wi-Fi on the access points: WPA2 or WPA3 Enterprise with this device as its RADIUS, and Hotspot 2.0 on. Enter <span className="mono">{saved.passpoint}</span> as the domain name and as the NAI realm, with EAP-TTLS and MSCHAPv2.</p>}
@@ -129,7 +130,7 @@ export default function AccessKeys() {
       <Table head={["Name", "Signs in with", "Network", "Last sign-in"]} empty="None yet. Add one for each device or person.">
         {saved.accounts.map((a, at) => { const last = status?.answers.find((x) => x.account === a.id); return <tr key={a.id} onClick={() => setWho({ at, account: a })}>
           <td><Open onClick={() => setWho({ at, account: a })}>{a.name}</Open>{a.mac && <small className="cx-hint mono">{a.mac}</small>}</td><td>{!a.cert ? "Password" : a.cert.until < Date.now() ? <span className="status status-offline">Certificate ended {day(a.cert.until)}</span> : "Certificate until " + day(a.cert.until)}</td><td>{a.vlan === null ? "The Wi-Fi’s or port’s own" : vlans.find(([id]) => id === String(a.vlan))?.[1] ?? "VLAN " + a.vlan}</td>
-          <td>{last ? new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : <span className="muted">None since the last restart</span>}</td></tr>; })}
+          <td>{last ? localTime(last.at) : <span className="muted">None since the last restart</span>}</td></tr>; })}
       </Table>
       <div className="cx-hint cx-pad">
         <p>On the access point, make a WPA2 or WPA3 Enterprise network, or turn on 802.1X on the switch port. On the device, choose PEAP with MSCHAPv2, or TLS if it has a certificate of its own.</p>

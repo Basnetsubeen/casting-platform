@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { api } from "../../lib/api";
-import { address, DHCP_OPTIONS, gatewayOf, guestPool, isSocket, networksOf, placeOf, readReserved, reserve, settingsOf, SUBNET, type Net, type Pool } from "../../lib/gateway";
+import { address, DHCP_OPTIONS, gatewayOf, guestPool, isSocket, networksOf, placeOf, readReserved, reserve, settingsOf, SUBNET, type Net, type Pool, toNumber as number } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
@@ -20,7 +20,6 @@ type Named = { mac: string; name: string };
 type Row = { net: Net; address: string; mac: string; ends: number | null; name: string; fixed: boolean; seen: boolean };
 const PAGE = 100;
 const left = (ends: number) => { const m = Math.round((ends - Date.now()) / 60_000); return m <= 0 ? "Ending" : m < 60 ? m + " min" : m < 2880 ? Math.round(m / 60) + " h" : Math.round(m / 1440) + " days"; };
-const number = (ip: string) => ip.split(".").reduce((n, v) => n * 256 + Number(v), 0);
 const ends = (n: Net): [number, number] => n.settings.pool ? [number(n.settings.pool.start), number(n.settings.pool.end)] : SUBNET.test(n.subnet) ? [number(address(n.subnet, 10)), number(address(n.subnet, -6))] : [0, -1];
 
 export default function Dhcp() {

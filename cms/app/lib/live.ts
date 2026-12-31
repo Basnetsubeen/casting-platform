@@ -16,7 +16,7 @@ export type Reply = { source: "rules"; text: string; cases: string[]; room?: str
 export type State = "ok" | "warn" | "bad" | "none";
 export const SURE = { certain: "Certain", likely: "Likely", possible: "Possible" } as const;
 export const LEVEL: Record<Level, [string, State]> = { critical: ["Critical", "bad"], high: ["High", "bad"], medium: ["Medium", "warn"], low: ["Low", "none"] };
-const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : one + "s"}`;
+export const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : one + "s"}`;
 
 /** The one sentence staff read first. */
 export function headline(f: Found): string {

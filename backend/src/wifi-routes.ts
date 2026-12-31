@@ -1,3 +1,4 @@
+import { idOf as id } from "./params.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
@@ -50,7 +51,6 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
   const it = { preHandler: requirePermission("network.manage") };
   const desk = { preHandler: requirePermission("guests.manage") };
   const either = { preHandler: requireAnyPermission("guests.manage", "network.manage") };
-  const id = (req: { params: unknown }) => (req.params as { id: string }).id;
   const notFound = (reply: FastifyReply, what: string) => reply.notFound(`${what} not found`);
 
   // ---- Plans ----

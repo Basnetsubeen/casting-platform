@@ -7,6 +7,7 @@ For people and AI assistants working in this repo.
 - Read [MEMORY.md](MEMORY.md), [TASKS.md](TASKS.md) and the spec for the area in [superpowers/specs](superpowers/specs).
 - Follow [ARCHITECTURE.md](ARCHITECTURE.md) and [DESIGN.md](DESIGN.md).
 - Follow the rules for your area: [casting and IPTV](../.claude/rules/casting-iptv.md), [gateway and networking](../.claude/rules/gateway-networking.md), [security](../.claude/rules/security-platform.md).
+- One function for one job. Search for a helper before you write one, and move a second copy into a shared file, such as `backend/src/params.ts`, `backend/src/sha256.ts`, `backend/src/care-writer.ts` or `cms/app/lib/local-time.ts`. Services are built on their own, so `kept.ts`, `runner.ts` and `firewall.ts` are copied between them on purpose, and a test keeps the copies the same.
 - Reuse existing helpers and components. Keep changes small and leave unrelated files alone.
 
 ## Code

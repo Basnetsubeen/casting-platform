@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { cityPlan } from "./places";
-import { createStage, translucent } from "./stage";
-import { drawn, slabs } from "./textures";
+import { createStage, leaves } from "./stage";
+import { drawn, slabs, tiled } from "./textures";
 
 export type Tower = { id: string; name: string; text: string; tone: "ok" | "warn" | "bad" | "off" | "none"; /** Health out of 100, or null when it isn't known. */ score: number | null; dim?: boolean };
 const LIGHT: Record<Tower["tone"], [number, number, number]> = { ok: [0.35, 1.5, 0.75], warn: [2.8, 1.3, 0.2], bad: [3, 0.25, 0.16], off: [0.7, 0.16, 0.14], none: [0.2, 0.24, 0.3] };
@@ -13,9 +13,8 @@ const tall = (t?: Tower) => (t?.score == null ? 0.7 : 1 + (t.score / 100) * 3);
 export function cityScene(host: HTMLElement, regions: { name: string; hotels: string[] }[], on: { over: (id: string | null, at: { x: number; y: number }) => void; open: (id: string) => void }, still: boolean) {
   const plan = cityPlan(regions), { plots } = plan, reach = Math.max(9, plan.width * 0.62, plan.depth), n = plots.length;
   const stage = createStage(host, { still, fov: 28, wide: 1.6, ground: reach * 6, shadow: reach * 1.2, corner: 0.7 }), { scene } = stage, put = new THREE.Object3D();
-  const tiled = (s: ReturnType<typeof slabs>, x: number) => { for (const t of Object.values(s)) t.repeat.set(x, x); return s; };
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(reach * 14, reach * 14), new THREE.MeshStandardMaterial({ color: 0x565d66, ...tiled(slabs(5, 5, 0.8), reach * 1.6), normalScale: new THREE.Vector2(0.4, 0.4) })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-  const leaf = translucent(new THREE.MeshStandardMaterial({ color: 0x4f7a3a, roughness: 0.75, flatShading: true }), 0x7fb23a, 0.42), kerb = new THREE.MeshStandardMaterial({ color: 0xb9b3a6, ...tiled(slabs(6, 6), 3) }), trees: [number, number][] = [];
+  const leaf = leaves(), kerb = new THREE.MeshStandardMaterial({ color: 0xb9b3a6, ...tiled(slabs(6, 6), 3) }), trees: [number, number][] = [];
   plan.areas.forEach((a, i) => {
     const base = new THREE.Mesh(new THREE.BoxGeometry(a.w + 0.7, 0.12, a.d + 0.7), kerb); base.position.set(a.x, 0.06, a.z); base.receiveShadow = base.castShadow = true; scene.add(base);
     const wide = Math.max(3.2, Math.min(a.w + 0.7, Math.max(6, reach * 0.3))), sign = new THREE.Mesh(new THREE.PlaneGeometry(wide, wide / 8), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: drawn(960, 120, (c) => { c.fillStyle = "#0c131bdd"; c.beginPath(); c.roundRect(4, 4, 952, 112, 24); c.fill(); c.fillStyle = "#fff"; c.font = "650 62px system-ui, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(regions[i].name || "No region", 480, 62, 900); }) }));

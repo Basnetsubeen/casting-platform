@@ -6,12 +6,13 @@ import { usePoll } from "../components/console/bits";
 import { Net3d, useSolid } from "../components/scene/View";
 import type { Client } from "./Dashboard";
 import { indexTree, orgMap, type HotelNow, KINDS, type Index, type Kind, type Tree, type Unit } from "./tree";
+import { plural } from "../lib/live";
 
 export const UNIT_ICON = { REGION: Globe2, CLIENT: Building2, BRAND: Tag, GROUP: Layers };
 const REGIONS = ["APAC", "EMEA", "Europe", "America"];
 /** What usually comes next below each type. Any other type can still be chosen. */
 const NEXT: Record<Kind, Kind> = { REGION: "CLIENT", CLIENT: "BRAND", BRAND: "GROUP", GROUP: "GROUP" };
-const hotels = (n: number) => n.toLocaleString() + (n === 1 ? " hotel" : " hotels");
+const hotels = (n: number) => plural(n, "hotel");
 
 type Draft = { unit?: Unit; parentId: string | null };
 function UnitEditor({ draft, index, call, close, saved }: { draft: Draft; index: Index; call: Client; close: () => void; saved: (reviewed?: boolean) => void }) {

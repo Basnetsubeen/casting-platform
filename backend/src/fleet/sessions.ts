@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { sha256 as digest } from "../sha256.js";
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PrismaClient } from "@prisma/client";
 import { credentialVersion, requireSignedIn, type SessionJwtPayload } from "../auth.js";
@@ -8,7 +9,6 @@ import { factorVersion, protectedAccount } from "./authority.js";
 
 const cookie = "__Host-aurora-fleet";
 const lifetime = 12 * 3600;
-const digest = (s:string) => createHash("sha256").update(s).digest("hex");
 const binding = (u:UserRecord) => digest(JSON.stringify([
   u.id, credentialVersion(u), u.role, u.mfaSecret, protectedAccount(u.id) && factorVersion(u.id)
 ]));

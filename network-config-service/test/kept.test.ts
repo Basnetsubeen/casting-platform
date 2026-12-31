@@ -39,7 +39,12 @@ it("survives being killed in the middle of saving", async () => {
     if (found) expect(found.fill).toHaveLength(400_000);
   }
 }, 30_000);
-it("is the same file in every service", async () => {
-  const root = path.resolve(import.meta.dirname, "../.."), mine = await fs.readFile(path.join(root, "network-config-service/src/kept.ts"), "utf8");
-  for (const s of ["portal-service", "security-service", "headend-service", "device-manager", "device-status"]) expect(await fs.readFile(path.join(root, s, "src/kept.ts"), "utf8"), s).toBe(mine);
+// Every service is built on its own, so these files are copied. A fix in one has to reach the others.
+it.each([
+  ["kept.ts", ["network-config-service/src", "portal-service/src", "security-service/src", "headend-service/src", "device-manager/src", "device-status/src"]],
+  ["runner.ts", ["shared-local", "portal-service/src", "security-service/src", "device-manager/src", "device-status/src"]],
+  ["firewall.ts", ["security-service/src", "backend/src/fleet"]],
+])("%s is the same file in every service", async (name, [first, ...others]) => {
+  const root = path.resolve(import.meta.dirname, "../.."), read = (dir: string) => fs.readFile(path.join(root, dir, name), "utf8"), mine = await read(first);
+  for (const dir of others) expect(await read(dir), dir).toBe(mine);
 });

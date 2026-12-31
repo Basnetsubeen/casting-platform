@@ -14,6 +14,7 @@ import library from "../lib/app-library.json";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { UNIT_ICON } from "./Organisation";
 import { indexTree, KINDS, type Tree } from "./tree";
+import { plural } from "../lib/live";
 
 /** `categories` is missing on a standard saved by an older hub. */
 type Blocked = { apps: string[]; sites: string[]; files: string[]; categories?: string[] };
@@ -33,7 +34,7 @@ const STATE: Record<State, [label: string, style: string, why: string]> = {
 };
 const appName = new Map([...library.apps, ...catalog.apps].map((a) => [a.id, a.name])), kindName = new Map(library.categories.map((c) => [c.id, c.name])), fileName = new Map(catalog.files.map((f) => [f.id, f.name]));
 const names = (b: Blocked) => [...(b.categories ?? []).map((c) => kindName.get(c) ?? c), ...b.apps.map((a) => appName.get(a) ?? a), ...b.files.map((f) => fileName.get(f) ?? f), ...b.sites];
-const plural = (n: number) => n.toLocaleString() + (n === 1 ? " hotel" : " hotels");
+const hotels = (n: number) => plural(n, "hotel");
 const flip = (list: string[], v: string, on: boolean) => (on ? [...list, v] : list.filter((x) => x !== v));
 
 /** Rules set once for a part of the organisation. Every hotel inside follows them. */
@@ -58,12 +59,12 @@ export function Standards({ tree, showHotel }: { tree: Tree | null | undefined; 
   const save = async (settings: Settings) => {
     if (settings.firewall) settings = { ...settings, firewall: cleanGroups(settings.firewall) };
     if (JSON.stringify(settings.firewall ?? []) !== JSON.stringify(saved?.settings.firewall ?? []) &&
-        !confirm(`Publish firewall changes to ${plural(reach)} under ${name}? Review addresses and service ports before continuing.`)) return;
+        !confirm(`Publish firewall changes to ${hotels(reach)} under ${name}? Review addresses and service ports before continuing.`)) return;
     setBusy(true);
     try {
       await api(token!, "/api/fleet/standards/" + encodeURIComponent(at), { method: "PUT", body: { settings, seen: saved?.updatedAt ?? null } });
       setDraft(null);
-      setNote({ text: `Saved for ${plural(reach)}. Check the status below for confirmation.` });
+      setNote({ text: `Saved for ${hotels(reach)}. Check the status below for confirmation.` });
       await load();
     } catch (e) { setNote({ text: (e as Error).message, bad: true }); }
     setBusy(false);
@@ -91,7 +92,7 @@ export function Standards({ tree, showHotel }: { tree: Tree | null | undefined; 
           {rows.filter(({ u }) => !needle || u.name.toLowerCase().includes(needle)).map(({ u, path }) => <Item key={u.id} id={u.id} label={needle ? path.map((p) => p.name).join(" / ") : u.name} depth={needle ? 0 : path.length} icon={UNIT_ICON[u.kind]} count={index.count(u.id)} />)}</ul>
       </nav>
       <div className="st-main">
-        <div className="st-title"><div><h2>{name}</h2><p className="cx-hint">{at === ALL ? "" : KINDS[index.unit(at)!.kind] + (index.path(at).length > 1 ? " in " + index.path(at).slice(0, -1).map((u) => u.name).join(" / ") : "") + ", "}{plural(reach)}{saved ? `. Changed ${new Date(saved.updatedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} by ${saved.updatedBy}` : ""}</p></div>
+        <div className="st-title"><div><h2>{name}</h2><p className="cx-hint">{at === ALL ? "" : KINDS[index.unit(at)!.kind] + (index.path(at).length > 1 ? " in " + index.path(at).slice(0, -1).map((u) => u.name).join(" / ") : "") + ", "}{hotels(reach)}{saved ? `. Changed ${new Date(saved.updatedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} by ${saved.updatedBy}` : ""}</p></div>
           <div className="st-counts">{(Object.keys(STATE) as State[]).filter((k) => total[k]).map((k) => <span key={k} className={"status " + STATE[k][1]}>{STATE[k][0]} {total[k]!.toLocaleString()}</span>)}</div></div>
         {note && <p className={"notice" + (note.bad ? " notice-error" : " notice-ok")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
         <BusyHours list={here.busy.map((w) => ({ ...w, planIds: [] }))} above={above.flatMap((a) => a.s.busy.map((w) => ({ from: a.from, w: { ...w, planIds: [] } })))} note="Guest plans slow down at these times, by each hotel’s own clock."
@@ -110,7 +111,7 @@ export function Standards({ tree, showHotel }: { tree: Tree | null | undefined; 
           {late.length > 0 && <Table head={["Hotel", "State", "Why", "Last report"]} empty="">{late.map((h) => <tr key={h.id} onClick={() => showHotel(h.id)}><td><Open onClick={() => showHotel(h.id)}>{h.name}</Open></td><td><span className={"status " + STATE[h.state][1]}>{STATE[h.state][0]}</span></td>
             <td style={{ whiteSpace: "normal" }}>{STATE[h.state][2]}</td><td>{h.received ? new Date(h.received).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "Never"}</td></tr>)}</Table>}
         </Panel>
-        {draft && <div className="st-save" role="region" aria-label="Unsaved changes"><span>Not saved yet. This reaches {plural(reach)}.</span>
+        {draft && <div className="st-save" role="region" aria-label="Unsaved changes"><span>Not saved yet. This reaches {hotels(reach)}.</span>
           <button type="button" className="btn" disabled={busy} onClick={() => setDraft(null)}>Discard</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save(here)}>{busy ? "Saving…" : "Save for " + name}</button></div>}
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { careWriter } from "./care-writer.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { requirePermission } from "./auth.js";
@@ -67,9 +68,7 @@ const ahead = (days: number) => (days < 14 ? "within two weeks" : days < 70 ? `i
 /** What will be full next in this hotel, and when, early enough to order something. */
 export function registerCapacity(app: FastifyInstance, db: PrismaClient, hands: CapacityHands, now: () => number = Date.now) {
   const load = async (): Promise<Kept> => ({ at: 0, items: {}, past: [], ...((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as Partial<Kept> | undefined) });
-  const save = async (k: Kept) => { const payload = JSON.parse(JSON.stringify({ ...k, past: k.past.slice(0, 50) })); await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } }); };
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
+  const { save, serial } = careWriter<Kept>(db, ID);
 
   const see = (it: Item) => forecast(it.days, it.limit, FULL[it.kind], dayOf(now())), urgent = (f: Forecast) => f.state === "full" || (f.state === "filling" && f.inDays <= WARN);
 

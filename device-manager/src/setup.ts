@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { z } from "zod";
 import type { Identity } from "./identify.js";
-import { mapLimit } from "./net.js";
+import { mapLimit, number as toNumber } from "./net.js";
 import { DuplicateDeviceError, type Monitor } from "./monitor.js";
 import type { DeviceStore } from "./store.js";
 import { DEFAULT_BRAND, DEVICE_KINDS, PLATFORMS, normalizeMac, type Arrival, type Device, type Expected, type StoreData } from "./types.js";
@@ -23,7 +23,6 @@ const KEEP = 30 * 86_400_000;
 const MAX_ARRIVALS = 500;
 const MAX_READS = 40;
 
-const toNumber = (ip: string) => ip.split(".").reduce((n, part) => n * 256 + Number(part), 0);
 function span(cidr: string): [number, number] {
   const [ip, bits] = cidr.split("/");
   const size = 2 ** (32 - Number(bits));

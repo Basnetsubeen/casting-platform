@@ -15,6 +15,7 @@ import type { Library } from "../media/types";
 import s from "../rooms/rooms.module.css";
 import Said from "../Said";
 import { TYPE_LABEL, TILE_TYPES } from "../tv/types";
+import { clock, minute } from "../../lib/local-time";
 
 type Campaign = { title: string; message: string; priority: string; isActive: boolean; startDate: string | null; endDate: string | null; days: number[]; fromMinute: number | null; toMinute: number | null; audience: string; audienceValues: string[]; tile: string | null; imageId: string | null; backgroundColor: string | null; textColor: string | null };
 type Row = Campaign & { id: string; updatedAt: string; screens: number; state: "showing" | "waiting" | "ended" | "off"; aimed: number; reached: number; opened: number; hours: number[]; advice: string | null };
@@ -26,7 +27,7 @@ const PRIORITY: [string, string][] = [["LOW", "Low"], ["NORMAL", "Normal"], ["HI
 const AUDIENCE: [string, string][] = [["all", "Every TV"], ["rooms", "Chosen rooms"], ["group", "A guest group"], ["language", "Guests by language"], ["vip", "VIP guests"], ["leaving", "Guests leaving today or tomorrow"]];
 const names = new Intl.DisplayNames(undefined, { type: "language" });
 const LANGUAGES = ["en", "zh", "ja", "ko", "de", "fr", "es", "it", "pt", "nl", "ru", "ar", "hi", "id", "th", "vi"].map((c): [string, string] => [c, names.of(c) ?? c]);
-const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"), minutes = (v: string) => (v ? Number(v.slice(0, 2)) * 60 + Number(v.slice(3)) : null);
+const minutes = (v: string) => (v ? minute(v) : null);
 const share = (n: number, of: number) => (of ? ` (${Math.round((n / of) * 100)}%)` : "");
 const times = (c: Campaign) => [c.startDate && Date.parse(c.startDate) > Date.now() && "From " + when(Date.parse(c.startDate)), c.endDate && "Until " + when(Date.parse(c.endDate)),
   c.days.length > 0 && c.days.length < 7 && [1, 2, 3, 4, 5, 6, 0].filter((d) => c.days.includes(d)).map((d) => DAYS[d].slice(0, 3)).join(", "), c.fromMinute !== null && c.toMinute !== null && `${clock(c.fromMinute)} to ${clock(c.toMinute)}`].filter(Boolean).join(", ") || "Always";
