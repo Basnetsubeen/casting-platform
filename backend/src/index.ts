@@ -12,6 +12,7 @@ import { gatewayRequest } from "./network-config-client.js";
 import { hostService } from "./host-service.js";
 import { registerTablets } from "./tablets.js";
 import { registerTvPairing } from "./guest-services/pairing.js";
+import { registerExpress } from "./guest-services/express.js";
 import { registerTvRoom } from "./guest-services/room-state.js";
 import { registerGuestStaffRoutes } from "./guest-services/staff-routes.js";
 import Fastify, { type FastifyRequest } from "fastify";
@@ -479,7 +480,8 @@ registerMeetings(app, prisma, async () => ((await askGateway("/lines")) as { lin
 const currency = async () => (await portalSettings(app)).currency;
 const roomDevices = registerTablets(app, prisma, currency);
 registerTvPairing(app, prisma);
-registerTvRoom(app, prisma, currency, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null));
+const expressBills = registerExpress(app, prisma, currency);
+registerTvRoom(app, prisma, currency, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null), expressBills.forTv);
 registerGuestStaffRoutes(app, prisma);
 registerGuestMessages(app, prisma);
 const money = async () => {

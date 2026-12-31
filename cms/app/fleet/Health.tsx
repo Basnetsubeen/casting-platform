@@ -1,3 +1,4 @@
+import { localTime as time } from "../lib/local-time";
 import { Activity, TrendingDown, ChevronRight } from "lucide-react";
 import "./health.css";
 
@@ -42,7 +43,6 @@ export type HealthReport = {
   /** Read by HotelCauses. Hotels on an older version send none. */
   causes?:unknown;
 };
-const time = (at:number) => new Date(at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
 export function Score({value}:{value?:number|null}) {
   return <strong className="fh-score" data-tone={value==null?"missing":value<80?"poor":value<90?"watch":"good"}>
     {value==null?"—":value}<small> / 100</small>

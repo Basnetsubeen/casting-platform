@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as when } from "../../lib/local-time";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Network, RefreshCw, Upload } from "lucide-react";
@@ -70,7 +71,6 @@ function Versions() {
   const { state, locked, openVersion } = useGateway();
   const [list, setList] = useState<Version[]>(), [error, setError] = useState("");
   useEffect(() => { api<Version[]>(token!, GATEWAY + "/versions").then((v) => { setList(v); setError(""); }, (e: Error) => setError(e.message)); }, [token, state?.base, state?.pending]);
-  const when = (t: number) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   return <Panel title="Saved versions" note="The last 40 changes that were kept. Go back to any of them, and review the difference first.">
     {error ? <p className="notice notice-error" role="alert">{error}</p> : <Table head={["Kept", "Who", "What changed", ""]} empty={list ? "The first version is saved when a network change is kept." : "Loading…"}>
       {(list ?? []).map((v) => <tr key={v.id} style={{ cursor: "default" }}><td>{when(v.time)}</td><td>{v.actor ?? "—"}</td><td style={{ whiteSpace: "normal" }}>{v.changes[0]}{v.changes.length > 1 && ` and ${v.changes.length - 1} more`}</td>

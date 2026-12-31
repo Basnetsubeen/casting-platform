@@ -1,6 +1,8 @@
 "use client";
 
-import { Dining, money, ORDER_STATE, type Menu, type Order } from "./Dining";
+import { localTime as timeLabel } from "../lib/local-time";
+import { money } from "../lib/money";
+import { Dining, ORDER_STATE, type Menu, type Order } from "./Dining";
 import { useEffect, useRef, useState } from "react";
 import {
   AlarmClock,
@@ -106,7 +108,6 @@ const nav = [
   ["Requests", ClipboardList],
 ] as const;
 const formatClock = (date: Date) => date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const timeLabel = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const escapeWifi = (s: string) => s.replace(/[\\;,:"]/g, (c) => "\\" + c);
 
 /** Same rule as tv-landing/src/utils/pairUrl.ts: a bare IP address or localhost has no certificate. */

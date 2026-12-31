@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as day } from "../../lib/local-time";
 import { Activity, ArrowDownUp, Gauge, Signal, Timer } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -21,7 +22,6 @@ const metrics = [ArrowDownUp, Gauge, Timer, Signal];
 const still = { cursor: "default" } as const;
 const size = (bytes: number) => (bytes >= 1e12 ? (bytes / 1e12).toFixed(2) + " TB" : bytes >= 1e10 ? Math.round(bytes / 1e9) + " GB" : bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB");
 const speed = (mbps: number | null) => (mbps === null ? "—" : (mbps >= 100 ? Math.round(mbps).toLocaleString() : mbps.toFixed(1)) + " Mbps");
-const day = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 /** Network → Line use and speed. */
 export default function LineUse() {

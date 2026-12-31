@@ -1,3 +1,4 @@
+import { inCurrency } from "../utils/money";
 import { useRef, useState, type CSSProperties } from "react";
 import { useRemoteRows } from "../guest/useRemoteRows";
 import { useRoomState } from "../guest/useRoomState";
@@ -32,7 +33,7 @@ function Menus({ landing, roomNumber, theme, tv, menus, room: { state, act } }: 
   const busy = useRef(false);
   const root = useRef<HTMLElement>(null);
   const currency = state?.occupied ? state.currency : null;
-  const money = (cents: number, code = currency!) => new Intl.NumberFormat(undefined, { style: "currency", currency: code }).format(cents / 100);
+  const money = inCurrency(currency ?? "USD");
   const forSale = (m: PublicMenu, i: PublicMenuItem) => Boolean(currency && m.ordering && m.open && i.priceCents != null);
   const chosen = menus.flatMap((m) => m.items.filter((i) => forSale(m, i) && basket[i.id]).map((i) => ({ ...i, qty: basket[i.id] })));
   const total = chosen.reduce((sum, i) => sum + i.qty * i.priceCents!, 0);

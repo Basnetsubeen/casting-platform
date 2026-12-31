@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as when } from "../../lib/local-time";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import CustomPagesEditor, { type CustomPageRow } from "../../CustomPagesEditor";
@@ -21,7 +22,6 @@ import TvHomePanel from "../tv/TvHomePanel";
 import { UNSAVED } from "../tv/types";
 
 type P = { token: string };
-const when = (v: string) => new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 export const CastingPage = ({ token }: P) => <LandingEditor backendUrl={backendUrl} token={token} />;
 export const Guests = ({ token }: P) => <RoomGuestEditor backendUrl={backendUrl} token={token} />;

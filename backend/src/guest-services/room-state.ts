@@ -8,6 +8,7 @@ import { pendingScreen, pendingScreens } from "./turnover.js";
 import { personalizedWelcome } from "../pms/settings.js";
 import { occupied } from "./occupied.js";
 import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack } from "./orders.js";
+import type { registerExpress } from "./express.js";
 import { roomTvFor } from "./token.js";
 import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
 
@@ -28,7 +29,8 @@ const action = z.object({ stay: id, command }).strict();
 const stayKey = (surveyId: string, stayId: string) => createHash("sha256").update(surveyId + ":" + stayId).digest("hex");
 
 /** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
-export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency: () => Promise<string> = async () => "USD", wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null) {
+export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency: () => Promise<string> = async () => "USD", wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null,
+  checkout?: ReturnType<typeof registerExpress>["forTv"]) {
   const commands = new AttemptLimiter(60, 60_000);
 
   // A URL or a trusted subnet alone cannot identify a room TV.
@@ -87,7 +89,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
       wifi: null, wakeUp: null, survey: null };
     // Reset receipts are per screen. A new arrival must never release a pending screen.
     if (found.tv.resetId || !occupied(room)) return vacant;
-    const [options, requests, messages, call, survey, orders, money, ownWifi] = await Promise.all([
+    const [options, requests, messages, call, survey, orders, money, ownWifi, bill] = await Promise.all([
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
       db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },
         orderBy: { createdAt: "desc" }, take: 30, select: { id: true, title: true, createdAt: true, doneAt: true, source: true } }),
@@ -98,6 +100,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
       roomOrders(db, room, now), currency(),
       // The TV works without it.
       wifi(room.roomNumber).catch(() => null),
+      checkout?.(room.id, room.stayId),
     ]);
     const answered = survey && await db.surveyResponse.findUnique({
       where: { surveyId_stayKey: { surveyId: survey.id, stayKey: stayKey(survey.id, room.stayId) } } });
@@ -105,10 +108,13 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, currency:
     const current = await db.room.findUniqueOrThrow({ where: { id: room.id }, select: { stayId: true, roomNumber: true, tvs: pendingScreens } });
     if (current.stayId !== room.stayId || current.roomNumber !== room.roomNumber)
       return reply.code(409).send({ message: "Refresh the room state." });
+    if (bill && !await db.roomTv.findFirst({ where: { id: found.tv.id, tokenHash: found.tv.tokenHash, resetId: null,
+      room: { id: room.id, stayId: room.stayId, isActive: true } }, select: { id: true } }))
+      return reply.conflict("Refresh the room state.");
     const state = wakeState(call, now);
     const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
     const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
-    return { ...vacant, occupied: true, stay: room.stayId, canResetCasting: !room.meeting && !current.tvs.length, options, requests, messages, orders, currency: money, wifi: ownWifi,
+    return { ...vacant, occupied: true, stay: room.stayId, canResetCasting: !room.meeting && !current.tvs.length, options, requests, messages, orders, currency: money, wifi: ownWifi, ...(bill && { bill }),
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
   });

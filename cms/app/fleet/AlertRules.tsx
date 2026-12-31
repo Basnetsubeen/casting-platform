@@ -1,3 +1,4 @@
+import { localDateTime as when } from "../lib/local-time";
 import { revisionQuery } from "../lib/revision";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Open, Panel, Pick, Table, Text, Tick } from "../components/gateway/kit";
@@ -11,7 +12,6 @@ type Rule = { id: string; revision?: string; name: string; enabled: boolean; uni
 type Data = { mailReady: boolean; topics: { id: string; name: string }[]; rules: Rule[] };
 const path = "/api/fleet/alert-rules";
 const CHANNEL: Record<Channel, string> = { email: "Email", chat: "Slack or Google Chat", teams: "Microsoft Teams" };
-const when = (t: string) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 /** Who is told about what, for each part of the organisation. */
 export function AlertRules({ tree }: { tree: Tree | null | undefined }) {

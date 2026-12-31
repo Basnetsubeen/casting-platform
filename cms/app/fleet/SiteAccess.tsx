@@ -1,3 +1,4 @@
+import { localDateTime as date } from "../lib/local-time";
 import { RecoveryApproval } from "./RecoveryApproval";
 import { useEffect, useState } from "react";
 import { KeyRound, ShieldCheck, RefreshCw } from "lucide-react";
@@ -34,8 +35,6 @@ type Access = {
   peers: Peer[];
   license: { term: string; actor: string; revision: number; expires: string; acknowledged: number } | null;
 };
-const date = (v: string) =>
-  new Date(v).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "Cannot load site access.");
 
 export function SiteAccess({ call }: { call: Client }) {

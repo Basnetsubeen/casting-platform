@@ -1,3 +1,4 @@
+import { ExpressCheckout } from "./ExpressCheckout";
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { isBack } from "../utils/mediaUrl";
@@ -150,6 +151,7 @@ function Screen({ state, paired, clockOffsetMs, act, ...p }: TileViewProps & Ret
     const requests = [...state.requests].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     body = (
       <>
+        {state.bill && <ExpressCheckout key={state.bill.expiresAt} bill={state.bill} clockOffsetMs={clockOffsetMs} />}
         {state.wifi && <OwnWifi name={state.wifi.name} password={state.wifi.key} />}
         <section className="gs-section" aria-label="Requests">
           <h2 className="gs-heading">Requests</h2>

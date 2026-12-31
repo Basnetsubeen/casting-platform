@@ -1,3 +1,4 @@
+import { localDateTime as when } from "../lib/local-time";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Open, Panel, Pick, Table, Text, Tick } from "../components/gateway/kit";
 import SaveDrawer from "../components/wifi/SaveDrawer";
@@ -12,7 +13,6 @@ type Data = { releases: Release[]; running: Record<string, number>; able: string
 const path = "/api/fleet/releases";
 const COUNT: Record<Step, [string, string]> = { ...UPDATE_STEP, none: ["Not started", "status-unknown"], unknown: ["Can’t be updated from here", "status-unknown"] };
 const SHOWN: Step[] = ["done", "downloading", "installing", "waiting", "restarting", "checking", "returned", "refused", "paired", "unsupported", "none", "unknown"];
-const when = (t: string) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const plural = (n: number) => n.toLocaleString() + (n === 1 ? " hotel" : " hotels");
 
 /** System releases on their way to the hotels: a few first, then everyone. */

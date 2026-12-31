@@ -7,7 +7,7 @@ export type Dish = { id: string; name: string; price?: string | null; priceCents
 export type Menu = { name: string; category: string; ordering?: boolean; open?: boolean; opensAt?: number | null; closesAt?: number | null; readyMinutes?: number; items: Dish[] };
 export type Order = { id: string; number: number; lines: { name: string; qty: number }[]; totalCents: number; currency: string; state: string; createdAt: string; dueAt: string };
 
-export const money = (cents: number, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(cents / 100);
+import { money } from "../lib/money";
 export const ORDER_STATE: Record<string, string> = { NEW: "Sent to the kitchen", PREPARING: "Being prepared", ON_THE_WAY: "On its way", DELIVERED: "Delivered", CANCELLED: "Cancelled" };
 const clock = (m: number) => new Date(2000, 0, 1, 0, m).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 

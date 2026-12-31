@@ -1,5 +1,6 @@
 "use client";
 
+import { clock } from "../../lib/local-time";
 import { compareDrops } from "../../lib/media-review";
 import { TrendingUp, ArrowUpRight } from "lucide-react";
 import { useState } from "react";
@@ -16,7 +17,7 @@ type Plan = {
   incidents?: {step:string;hint:string;rooms:{room:string;id:string}[]}[] | null;
   on: boolean; proactive?: boolean; warnings?: {id:string;room:string;reason:string}[] | null; from: number; to: number; every: 1 | 7 | 30; held: boolean; waiting: number | null };
 const SHOW = [["all", "All"], ["Poor", "Poor"], ["Fair", "Fair"], ["Good", "Good"], ["Not known yet", "Not known"]] as const;
-const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`, mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const hours = (h: number) => (h < 0.1 ? "None" : h.toLocaleString(undefined, { maximumFractionDigits: h < 10 ? 1 : 0 }) + " h");
 

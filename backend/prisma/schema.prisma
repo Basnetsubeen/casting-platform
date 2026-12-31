@@ -1499,3 +1499,31 @@ model FleetImprovement {
   @@index([state,created])
   @@index([hotelId,created])
 }
+
+// One collectible balance per stay. Retain previous attempts for reconciliation.
+model ExpressBill {
+  id          String   @id @default(uuid())
+  roomId      String
+  roomNumber  String
+  stayId      String
+  activeStay  String?  @unique
+  folio       String
+  amountCents Int
+  currency    String
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  sessionId   String?  @unique
+  paymentId   String?  @unique
+  url         String?
+  expiresAt   DateTime?
+  state       String   @default("CREATING")
+  cancelBy    String?
+  postedBy    String?
+  paidAt      DateTime?
+  postedAt    DateTime?
+  nextCheck   DateTime @default(now())
+
+  @@index([state, nextCheck])
+  @@index([createdAt])
+}

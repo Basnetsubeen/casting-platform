@@ -71,7 +71,7 @@ async function fresh(file: string) {
 }
 
 async function main() {
-  const runner = dryRun ? dry : new SystemCommandRunner();
+  const runner = dryRun ? dry : new SystemCommandRunner(256 * 1024 * 1024);
   const inspector = new Inspector(runner, readPorts, { stateDir, now: Date.now, download, cpus: os.cpus().length, socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), list: downloadList, ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
 
   // The engine runs as its own user and connects here. It can write reports and nothing else.

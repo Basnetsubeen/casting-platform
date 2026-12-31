@@ -1,3 +1,4 @@
+import { careWriter } from "../care-writer.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -27,9 +28,7 @@ export async function offList(db: PrismaClient): Promise<string[]> {
 export async function sendersOf(db: PrismaClient) { const k = await load(db); return (source: string) => (k.guard ? k.senders[source]?.ok ?? [] : []); }
 
 export function registerChannelCare(app: FastifyInstance, db: PrismaClient, health: Health, attack: (ip: string) => Promise<unknown>, now: () => number = Date.now) {
-  const save = async (k: Kept) => { const payload = JSON.parse(JSON.stringify({ ...k, past: k.past.slice(0, 50) })); await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } }); };
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
+  const { save, serial } = careWriter<Kept>(db, ID);
   const since = new Map<string, { dead: boolean; at: number; last:number; pair:string }>();
   let unverified = 0;
   let held = false;

@@ -1,6 +1,7 @@
 ARG BASE=debian:bookworm-slim
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS build
 WORKDIR /src
+COPY shared-local/runner.ts shared-local/runner.ts
 COPY network-config-service/package*.json network-config-service/
 COPY portal-service/package*.json portal-service/
 RUN for dir in network-config-service portal-service; do (cd "$dir" && npm ci) || exit 1; done

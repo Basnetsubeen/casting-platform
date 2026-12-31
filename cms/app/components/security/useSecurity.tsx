@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as time } from "../../lib/local-time";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import library from "../../lib/app-library.json";
@@ -50,7 +51,7 @@ export type Data = { status: Status; events: { threats: Threat[]; apps: { networ
 
 const MORE = new Map(library.apps.map((a) => [a.id, a.name])), CATEGORY = new Map(library.categories.map((c) => [c.id, c.name]));
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", LAN: "Local network", IPTV: "TV network", PMS: "Property system" };
-export const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+export { time };
 export const ACTIONS: Record<Action, string> = { off: "Off", watch: "Report only", block: "Block" };
 /** Staff paste whole addresses. Keep the website name, which covers everything under it. */
 export const siteNames = (text: string) => [...new Set(text.split(/[\s,]+/).map((v) => v.toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:?#].*$/, "").replace(/^(\*\.|www\.)+/, "")).filter(Boolean))];

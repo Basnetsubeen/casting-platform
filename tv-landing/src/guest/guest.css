@@ -151,3 +151,18 @@
 .gs-confirm__title { margin: 0; font-family: var(--ec-headline, Georgia, serif); font-size: 64px; line-height: 1.2; }
 .gs-dial.is-editing { display: inline-flex; flex-direction: column; align-items: center; border-color: var(--ec-brass-light, #c8a86b); background: var(--ec-brass-light, #c8a86b); color: var(--ec-night, #1c1e22); }
 .gs-dial__arrow { font-size: 28px; line-height: 1; }
+
+.gs-folio {
+  color:#fffaf0; background:radial-gradient(ellipse at top right,#1b6766,transparent 68%),#092634;
+  border:2px solid #417372; border-radius:36px; padding:44px 58px;
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:50px;
+}
+.gs-folio-kicker { font:600 24px/1.4 system-ui; letter-spacing:.14em; color:#f4cf93; }
+.gs-folio h2 { margin:14px 0 10px; font:normal 72px/1.12 Georgia,serif; }
+.gs-folio strong { font-size:44px; color:#a3efdb; }
+.gs-folio p { max-width:39ch; margin:20px 0; line-height:1.35; font-size:31px; }
+.gs-folio .gs-button { font:600 30px/1.3 system-ui; background:#fff1d6; color:#0d2a36; }
+.gs-folio .gs-button:focus { outline:5px solid #9df6e6; outline-offset:6px; }
+.gs-folio-art { width:330px; fill:none; stroke:#f3d6a2; stroke-linecap:round; }
+.gs-folio-code { display:grid; gap:12px; place-items:center; font:500 26px/1.3 system-ui; font-variant-numeric:tabular-nums; }
+.gs-folio-code svg { border-radius:20px; }

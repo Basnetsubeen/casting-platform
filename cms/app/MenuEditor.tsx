@@ -1,5 +1,6 @@
 "use client";
 
+import { minute, clock } from "./lib/local-time";
 import { useState } from "react";
 import { usePoll } from "./components/console/bits";
 import { money } from "./components/wifi/shared";
@@ -170,8 +171,6 @@ export default function MenuEditor({
   </>;
 }
 
-const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
-const minute = (v: string) => { const [h, m] = v.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 
 /** The price guests pay. What was typed before as text is offered as a start, never used without saving. */
 function Price({ item, currency, onSave }: { item: MenuItem; currency?: string; onSave: (body: object) => Promise<boolean> }) {

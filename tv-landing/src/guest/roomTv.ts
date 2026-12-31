@@ -3,6 +3,7 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 
 /** Mirrors GET /api/tv/room (backend/src/guest-services/room-state.ts). Dates arrive as ISO strings. */
 export type RoomState = {
+  bill?: { amountCents: number; currency: string; state: "OPEN" | "PENDING" | "PAID" | "POSTED"; expiresAt: string; url: string | null };
   resetId?: string;
   room: string;
   now: string;

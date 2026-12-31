@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as when } from "../../lib/local-time";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
@@ -15,7 +16,6 @@ type Report = { running: boolean; next: number; last: { at: number; why: "start"
 const PATH = GATEWAY + "/guest-check", SAMPLES = 48;
 const STEP: Record<string, string> = { address: "Gets an address", names: "Finds websites", page: "Sees the sign-in page", closed: "Stays offline until sign-in", internet: "Verifies HTTPS", staff: "Can’t open staff pages", space: "Addresses left for others" };
 const WHY = { retry: "automatic recheck", start: "when this device started", hour: "the hourly test", change: "after a network change", asked: "asked for by staff" };
-const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const took = (ms: number) => (ms < 1000 ? Math.max(1, Math.round(ms)) + " ms" : (ms / 1000).toFixed(1) + " s");
 const mark = (ok: boolean | null) => (ok === null ? ["", "Unverified"] : ok ? ["status-online", "Works"] : ["status-offline", "Fails"]);
 
