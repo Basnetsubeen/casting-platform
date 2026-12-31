@@ -10,6 +10,7 @@ import { EventsView, GalleryView, ServicesView, WifiView } from "./views/TileLis
 import { WeatherView } from "./views/WeatherView";
 import { VideosView } from "./views/VideosView";
 import { FilmsView } from "./views/FilmsView";
+import { PhoneCallsView } from "./guest/PhoneCallsView";
 import { MusicView } from "./views/MusicView";
 import { DocumentsView } from "./views/DocumentsView";
 import { IptvView } from "./views/IptvView";
@@ -100,7 +101,7 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
     (codeFromQuery !== null && codeFromQuery !== "");
 
   const landing = useLiveData(wantsPair ? null : () => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
-  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films"].includes(view ?? "");
+  const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films", "phone"].includes(view ?? "");
   const meeting = useLiveData(roomNumber && view === "meeting" ? () => getJson<MeetingRoom>(`/api/rooms/${encodeURIComponent(roomNumber)}/meeting`) : null, 15_000, [view, roomNumber]);
   const meetingCode = useLiveData(
     view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`, true) : null, 60_000,
@@ -193,7 +194,7 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
     return withRoom(<CustomPageView apiBase={API_BASE} slug={customPageSlug} />);
   }
 
-  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv" || view === "guest-services" || view === "films") {
+  if (view === "menus" || view === "services" || view === "events" || view === "gallery" || view === "wifi" || view === "weather" || view === "videos" || view === "music" || view === "documents" || view === "iptv" || view === "guest-services" || view === "films" || view === "phone") {
     if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label={t("Loading…")} />);
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
@@ -205,6 +206,7 @@ function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }
     if (view === "weather") return withRoom(<WeatherView {...p} info={local.data} />);
     if (view === "guest-services") return withRoom(<GuestServicesView {...p} />);
     if (view === "films") return withRoom(<FilmsView {...p} />);
+    if (view === "phone") return withRoom(<PhoneCallsView {...p} />);
     const V = { services: ServicesView, events: EventsView, gallery: GalleryView, wifi: WifiView, videos: VideosView, music: MusicView, documents: DocumentsView }[view];
     return withRoom(<V {...p} />);
   }

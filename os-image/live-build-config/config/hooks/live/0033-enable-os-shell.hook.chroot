@@ -1,3 +1,5 @@
 #!/bin/sh
 set -e
 systemctl enable os-shell.service
+# Its tools are there to be typed. None of them should start a service of its own.
+systemctl disable smartmontools.service

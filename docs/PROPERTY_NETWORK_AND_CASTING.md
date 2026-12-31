@@ -47,7 +47,9 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 - **Only known devices** are the ones with a reserved address. Any other gets no address and reaches nothing past this network. Two devices on the same switch can still reach each other, and someone can copy a known device's hardware address. For proof of who connects, use [802.1X](#devices-that-sign-in-with-a-name-8021x).
 - **Speed limit** is for all devices together. Guest networks share a budget between guests instead.
 
-Not possible yet: several addresses for this device on one network, or a network that takes this device's address from another DHCP server.
+- **Also answers on.** Up to eight more addresses of this device in the same range, for equipment that still points at an old router. Private networks only. They move to the spare device with the rest.
+
+Not possible yet: a network that takes this device's address from another DHCP server.
 
 ### DHCP servers
 
@@ -66,6 +68,7 @@ Not possible yet: several addresses for this device on one network, or a network
 
 - Type an address to see which way traffic to it goes.
 - **Add static route** sends a destination to a router on any network except a guest one, or on an internet line with a fixed address. You can name a route and switch it off without deleting it.
+- A route can also **block** a destination: what goes there is dropped, whatever other route exists. Use it to keep private addresses from leaving on an internet line.
 - A route only shows the way. A policy still decides who may use it.
 
 `network-config-service/test/network-sockets.sh` checks the gateway address, bridge, DHCP, known devices and speed limit with a real kernel and real clients.
@@ -315,7 +318,9 @@ IPv6 never opens what IPv4 closes. Sign-in, plans, speed limits, policies, block
 - **While the line is down**, devices use IPv4 over the other lines.
 - **Rogue routers:** a device that announces itself as an IPv6 router is reported.
 
-Limits: one line gives IPv6, and not a PPPoE line. Devices need IPv4 as well, because names are looked up over IPv4. Networks with SSL inspection open websites over IPv4 only. No port forwarding, VPN, decoys or learned routes over IPv6. A spare device gets another block from the provider when it takes over. `network-config-service/test/ipv6.sh` tests it with a simulated provider, not a real one.
+A line that dials in with PPPoE works too: the provider then always gives the block, a fixed one too.
+
+Limits: one line gives IPv6. Devices need IPv4 as well, because names are looked up over IPv4. Networks with SSL inspection open websites over IPv4 only. No port forwarding, VPN, decoys or learned routes over IPv6. A spare device gets another block from the provider when it takes over. `network-config-service/test/ipv6.sh` tests it with a simulated provider, not a real one.
 
 ## Guest separation and QoS
 

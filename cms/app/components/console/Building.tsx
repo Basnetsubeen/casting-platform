@@ -6,6 +6,7 @@ import Link from "next/link";
 import type { Found } from "../../lib/live";
 import { byFloor, storeys } from "../../lib/rooms";
 import { Hotel3d, useSolid } from "../scene/View";
+import { usePlace } from "./bits";
 import { Mark } from "./Live";
 
 export type Window = { room: string; state: "cast" | "ok" | "warn" | "bad" | "none"; text: string };
@@ -16,13 +17,13 @@ const KEY: [Window["state"], string][] = [["cast", "Casting"], ["ok", "Ready"], 
 export default function Building({ rooms, found, lit, past, at, gear, open }: { rooms: Window[]; found: Found | null | undefined; /** Only these rooms stand out. */ lit: Set<string> | null; past: string | null; /** The moment on the day chart, or null for now. */ at: number | null; /** Equipment that answered at that moment. */ gear?: Map<string, boolean | null>; open: (room: string) => void }) {
   const [expanded, expand] = useState<boolean>();
   const detailed = expanded ?? rooms.length <= 12;
-  const { solid, lost, button } = useSolid("bd-mode");
+  const { solid, lost, button } = useSolid("bd-mode"), here = usePlace();
   const [query, search] = useState("");
   const [filter, choose] = useState("all");
   const shown = rooms.filter((r) => r.room.toLowerCase().includes(query.trim().toLowerCase())
     && (filter === "all" || r.state === filter || (filter === "issues" && (r.state === "warn" || r.state === "bad"))));
   const floors = byFloor(shown, (r) => r.room), order = [...floors.filter((f) => f.floor !== null).reverse(), ...floors.filter((f) => f.floor === null)];
-  const visible = new Set(shown.map((r) => r.room)), time = new Date(at ?? Date.now());
+  const visible = new Set(shown.map((r) => r.room));
   return <section className="bd op-rooms" aria-label="Every room" data-detail={(detailed && !solid) || undefined} data-solid={solid || undefined} data-past={past ? "" : undefined}>
     <header><h2>{past ? "Rooms at " + past : "Room status"}</h2>
       <div className="op-filter">
@@ -39,7 +40,7 @@ export default function Building({ rooms, found, lit, past, at, gear, open }: { 
     {(!detailed || solid) && <ul className="op-key" aria-label="Room status colours">{KEY.filter(([k]) => !past || k !== "cast" && k !== "warn").map(([k, name]) => <li key={k}><i className="bd-key" data-state={k} aria-hidden />{name}</li>)}</ul>}
     {!shown.length && <div className="op-no-rooms" role="status">No matching rooms
       <button type="button" className="bd-mode" onClick={() => { search(""); choose("all"); }}>Clear filters</button></div>}
-    {solid ? <Hotel3d floors={storeys(rooms.map((r) => r.room))} hour={time.getHours() + time.getMinutes() / 60} open={open} lost={lost}
+    {solid ? <Hotel3d floors={storeys(rooms.map((r) => r.room))} at={at} place={here} open={open} lost={lost}
       rooms={rooms.map((r) => ({ ...r, dim: !visible.has(r.room) || (!!lit && !lit.has(r.room)) }))} /> :
     <div className="bd-floors" data-small={detailed && rooms.length <= 12 || undefined}>{order.map((f) => { const bad = f.rooms.filter((r) => r.state === "bad").length; return <div className="bd-floor" key={f.label}><h3>{f.label}{bad > 0 && <small>{bad === f.rooms.length ? `All ${bad}` : bad} down</small>}</h3>
       <div className="bd-rooms">{f.rooms.map((r) => { const Shape = SHAPE[r.state]; return <button key={r.room} type="button" data-state={r.state} data-dim={(lit && !lit.has(r.room)) || undefined} title={r.room + ": " + r.text} aria-label={`Room ${r.room}: ${r.text}`} onClick={() => open(r.room)}><b>{detailed && "Room "}{r.room}</b>{detailed && <span>{r.text}</span>}{Shape ? <Shape size={10} strokeWidth={3} aria-hidden /> : <i className="op-dot" aria-hidden />}</button>; })}</div></div>; })}</div>}

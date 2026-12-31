@@ -26,7 +26,7 @@ export function checkSix(c: PortsConfig, inside: HotelNetwork[]): string[] {
   if (!six) return errors;
   const line = c.ports.find((p) => p.portId === six.wan && p.role === "WAN");
   if (!line) fail("Choose an internet line");
-  else if (line.pppoe) fail("Lines that dial in with PPPoE can’t carry it yet. Choose another line");
+  else if (line.pppoe && six.static) fail("A line that dials in with PPPoE gets its block from the provider, a fixed one too. Choose Given by the provider");
   for (const [what, all] of [["network", six.networks.map((n) => n.network)], ["part", six.networks.map((n) => n.id)]] as const) if (new Set<unknown>(all).size !== all.length) fail("Duplicate " + what);
   for (const { network } of six.networks) {
     const n = inside.find((v) => v.id === network);
@@ -51,22 +51,26 @@ export function checkSix(c: PortsConfig, inside: HotelNetwork[]): string[] {
   return errors;
 }
 
+/** The interface that carries IPv6. A line that dials in has one of its own. */
+export const sixLink = (c: PortsConfig) => c.ports.find((p) => p.portId === c.ipv6!.wan)?.interfaceName ?? c.ipv6!.wan;
+
 /** What the provider gave the line and each network. A network without an address has no IPv6 yet. */
 export async function sixNow(c: PortsConfig, runner: CommandRunner) {
   if (!c.ipv6) return undefined;
   const ask = async (...args: string[]) => JSON.parse((await runner.run("ip", ["-j", "-6", ...args])).stdout || "[]") as { ifname?: string; dev?: string; gateway?: string; addr_info?: { local?: string; deprecated?: boolean }[] }[];
   const [links, routes] = await Promise.all([ask("addr", "show", "scope", "global"), ask("route", "show", "default")]);
   const at = (id: string) => links.find((l) => l.ifname === id)?.addr_info?.find((a) => !a.deprecated)?.local ?? null;
-  return { line: at(c.ipv6.wan), router: routes.find((r) => r.dev === c.ipv6!.wan)?.gateway ?? null, networks: Object.fromEntries(c.ipv6.networks.map((n) => [n.network, at(n.network)])) };
+  const line = sixLink(c);
+  return { line: at(line), router: routes.find((r) => r.dev === line)?.gateway ?? null, networks: Object.fromEntries(c.ipv6.networks.map((n) => [n.network, at(n.network)])) };
 }
 
 /** Turns IPv6 on in the files of its line and networks. All other files stay as they were. */
 export function sixFiles(c: PortsConfig, files: NetworkdFile[]): NetworkdFile[] {
   const six = c.ipv6;
   if (!six) return files;
-  const fixed = six.static;
+  const fixed = six.static, uplink = sixLink(c);
   return files.map((f) => {
-    const link = /^(?:10|20)-(\w+)\.network$/.exec(f.filename)?.[1], mine = six.networks.find((n) => n.network === link), line = link === six.wan;
+    const link = /^(?:10|20)-(\w+)\.network$/.exec(f.filename)?.[1], mine = six.networks.find((n) => n.network === link), line = link === uplink;
     if (!mine && !line) return f;
     const auto = line && !fixed;
     const settings = line ? (fixed ? ["Address=" + fixed.address] : /^DHCP=/m.test(f.content) ? [] : ["DHCP=ipv6"])
@@ -76,7 +80,7 @@ export function sixFiles(c: PortsConfig, files: NetworkdFile[]): NetworkdFile[] 
       ? ["[DHCPv6]", "PrefixDelegationHint=::/56", "UseDNS=no", "UseNTP=no", "", "[IPv6AcceptRA]", "DHCPv6Client=always", "UseDNS=no", ""]
       : line
         ? ["[Route]", "Gateway=" + fixed!.gateway, "GatewayOnLink=yes", "", "[Route]", "Destination=" + fixed!.prefix, "Type=unreachable", ""]
-        : ["[IPv6SendRA]", "EmitDNS=no", "", ...(fixed ? ["[IPv6Prefix]", "Prefix=" + part(fixed.prefix, mine!.id) + "::/64"] : ["[DHCPPrefixDelegation]", "UplinkInterface=" + six.wan, "SubnetId=0x" + mine!.id.toString(16), "Token=static:::1"]), ""];
+        : ["[IPv6SendRA]", "EmitDNS=no", "", ...(fixed ? ["[IPv6Prefix]", "Prefix=" + part(fixed.prefix, mine!.id) + "::/64"] : ["[DHCPPrefixDelegation]", "UplinkInterface=" + uplink, "SubnetId=0x" + mine!.id.toString(16), "Token=static:::1"]), ""];
     const content = f.content.replace("LinkLocalAddressing=no", ["LinkLocalAddressing=ipv6", ...settings].join("\n")).replace("IPForward=ipv4", "IPForward=yes");
     return { ...f, content: (auto ? content.replace("IPv6AcceptRA=no", "IPv6AcceptRA=yes").replace("DHCP=ipv4", "DHCP=yes") : content) + "\n" + sections.join("\n") };
   });

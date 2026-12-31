@@ -6,6 +6,7 @@ Last updated: 2026-12-31
 
 ## Current state
 
+- Branch `gaps-2` (on PR #53, which merged everything up to `os-shell`) has no migration. A hotel's place travels in its report (`backend/src/fleet/place.ts`, rounded to two decimals). Phone settings live in `SiteConfig` (`phones`, `phone-room:<id>`): a room's code is tied to `stayId`. `shell-tools.list.chroot` feeds both the image and the practice shell.
 - 3D views use `three` (exact version). In `scene/stage.ts` always ask for a picture through `draw()`: the camera asks from inside a picture too, and two requests each time made it 13 times slower.
 - Branch `joined` merges `network-form` with the second line `adaptive-bfd`. Where both had built the same thing, one was kept: zones, service groups and hours as objects (`objects.ts` turns a saved `securityZones` or `window` into them when it reads one), announcements in `campaigns.ts` (with the second line's TV receipts), and one [containers page](SERVICE_CONTAINERS.md). There are two routing engines, `routing` and `dynamic`, and the plan check refuses both at once.
 - A new route that a TV calls must be in `DEVICE_ROUTES` (`backend/src/shield.ts`), or a hotel refuses it as a staff route. `console-audit.test.ts` checks this for `/api/tv/`.

@@ -370,6 +370,7 @@ const descriptions = {
   iptv: "Browse TV and radio channels",
   "guest-services": "Requests, wake-up call and feedback",
   films: "Rent a film for tonight",
+  phone: "Call from your own phone",
 };
 
 function Sunrise() {

@@ -270,7 +270,7 @@ export function startReporter(
   let includeProfiles=false, includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false, includeRelay = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeImages = false, includeDisplays = false, includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
+    includeImages = false, includeDisplays = false, includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false, includePlace = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -285,7 +285,7 @@ export function startReporter(
     let trial = false;
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked, wrong, images] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked, wrong, images, where] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
@@ -315,6 +315,7 @@ export function startReporter(
         includeUptime ? uptime?.().catch(() => undefined) : undefined,
         includeCauses ? causes?.().catch(() => undefined) : undefined,
         includeImages ? monitorImages().catch(() => null) : undefined,
+        includePlace ? app.localInfo?.place().catch(() => null) : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
@@ -357,6 +358,7 @@ export function startReporter(
         ...(recovery ? { recovery } : {}),
         ...(alerts ? { alerts } : {}),
         ...(arriving ? { setup: arriving } : {}),
+        ...(where ? { place: where } : {}),
         controls: observations(),
         ...(enabled
           ? {
@@ -405,7 +407,7 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeImages = includeDisplays = includeProfiles = includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
+      if (res.status === 400) includeImages = includeDisplays = includeProfiles = includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = includePlace = false;
       if (res.status !== 204) throw Error();
       includeImages = res.headers.get("x-fleet-images") === "1" && process.env.FLEET_SHARE_IMAGES !== "0";
       receiveWindows(includeImages ? res.headers.get("x-fleet-patches") : null);
@@ -420,6 +422,7 @@ export function startReporter(
       includeUsage = res.headers.get("x-fleet-usage") === "1";
       includeUptime = res.headers.get("x-fleet-uptime") === "1";
       includeCauses = res.headers.get("x-fleet-causes") === "1";
+      includePlace = res.headers.get("x-fleet-place") === "1";
       includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
       includeRelay = res.headers.get("x-fleet-relay") === "1";

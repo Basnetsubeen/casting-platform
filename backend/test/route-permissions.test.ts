@@ -74,6 +74,8 @@ const EXPECTED: Record<string, string> = {
   "GET /api/local-info/settings": "config.manage",
   "PUT /api/local-info/settings": "config.manage",
   "GET /api/local-info/airports": "config.manage",
+  "GET /api/local-info/towns": "config.manage",
+  "GET /api/local-info/place": "system.view",
   "POST /api/local-info/refresh": "config.manage",
   "PUT /api/admin/site-config": "config.manage",
   "PUT /api/landing-page": "content.manage",

@@ -22,6 +22,8 @@ type Settings = {
   flightsKeySet: boolean;
 };
 
+type Town = { name: string; country: string; lat: number; lon: number };
+const country = (code: string) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code; } catch { return code; } };
 const ZONES = Intl.supportedValuesOf("timeZone").filter((z) => z.includes("/"));
 const city = (z: string) => z.split("/").pop()!.replace(/_/g, " ");
 const num = (s: string) => (s.trim() === "" ? null : Number(s));
@@ -42,7 +44,8 @@ export default function LocalInfoPanel() {
   const [weatherKey, setWeatherKey] = useState("");
   const [nearby, setNearby] = useState<Airport[] | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [canLocate, setLocate] = useState(false);
+  useEffect(() => setLocate(window.isSecureContext && "geolocation" in navigator), []);
 
   const apply = (s: Settings) => {
     setSaved(s);
@@ -73,6 +76,12 @@ export default function LocalInfoPanel() {
       setBusy(false);
     }
   }
+
+  const [search, setSearch] = useState(""), [towns, setTowns] = useState<Town[] | null>(null);
+  const findTown = () => act(async () => { const list = await api<Town[]>(token!, "/api/local-info/towns?q=" + encodeURIComponent(search.trim())); setTowns(list); return list.length ? "Pick the town. Then move the numbers to the hotel itself if it is far from the airport." : "No town with an airport has that name. Try a larger one nearby."; });
+  // Browsers give the place only on a secure page, and ask the person first. It stays in this form until they save.
+  const useHere = () => act(() => new Promise<string>((done, fail) => navigator.geolocation.getCurrentPosition(({ coords: c }) => { setLat(c.latitude.toFixed(4)); setLon(c.longitude.toFixed(4)); done(`Filled in where this computer is, to about ${Math.round(c.accuracy).toLocaleString()} m. Save it if you are at the hotel.`); },
+    (e) => fail(new Error(e.code === 1 ? "The browser didn’t allow it. Search for the town instead." : "This computer doesn’t know where it is. Search for the town instead.")), { timeout: 15_000, maximumAge: 60_000 })));
 
   const findAirports = () =>
     act(async () => {
@@ -126,7 +135,13 @@ export default function LocalInfoPanel() {
 
       <section className="panel" style={{ display: "grid", gap: 12, padding: "18px 20px" }}>
         <h2 className="panel-title">Hotel location</h2>
-        <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>Decimal degrees, e.g. -33.8688 and 151.2093. In most map apps, right-click the hotel to copy them.</p>
+        <p style={{ color: "var(--muted)", margin: 0, fontSize: 13 }}>Decimal degrees, e.g. -33.8688 and 151.2093. In most map apps, right-click the hotel to copy them. The TV weather, the sky of the 3D hotel and head office’s map use it.</p>
+        <form style={{ display: "flex", gap: 12, alignItems: "end", flexWrap: "wrap" }} onSubmit={(e) => { e.preventDefault(); void findTown(); }}>
+          <label className="field"><span>Find a town</span><input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Sydney" /></label>
+          <button className="btn btn-sm" disabled={busy || search.trim().length < 2}>Find</button>
+          {canLocate && <button type="button" className="btn btn-sm" disabled={busy} onClick={useHere}>Use this computer’s location</button>}
+        </form>
+        {!!towns?.length && <div role="group" aria-label="Towns found" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{towns.map((t) => <button key={t.name + t.country} type="button" className="btn btn-sm" onClick={() => { setLat(String(t.lat)); setLon(String(t.lon)); setTowns(null); }}>{t.name}, {country(t.country)}</button>)}</div>}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))", gap: 12 }}>
           <label className="field"><span>Latitude</span><input className="input" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} /></label>
           <label className="field"><span>Longitude</span><input className="input" inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} /></label>

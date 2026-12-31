@@ -3,6 +3,8 @@ import { decodeCastMessage, encodeCastMessage, splitFrames, activeApp, hasAppSna
 import { classifyAdb, parseGetprop } from "../src/adapters/adb.js";
 import { parseTxt } from "../src/discovery.js";
 import { deriveStatus } from "../src/monitor.js";
+import { magicPacket, wakeAddress } from "../src/net.js";
+import { vendorAdapter } from "../src/adapters/vendor.js";
 
 describe("Cast v2 framing", () => {
   it("requires an explicit idle or identifiable active receiver", () => {
@@ -74,5 +76,26 @@ describe("status", () => {
   });
   it("is online when every applicable check passes", () => {
     expect(deriveStatus([check("reachability", true), check("cast-port", true), check("vendor-control", null)])).toBe("online");
+  });
+});
+
+describe("switching a sleeping TV on", () => {
+  const cards = { vlan30: [{ address: "10.10.30.1", netmask: "255.255.255.0", family: "IPv4", internal: false }], vlan40: [{ address: "10.12.0.1", netmask: "255.255.252.0", family: "IPv4", internal: false }], lo: [{ address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true }] } as never;
+  it("sends the wake signal to everyone on the TV's own network, so a TV without an address hears it", () => {
+    expect(wakeAddress("10.10.30.44", cards)).toBe("10.10.30.255");
+    expect(wakeAddress("10.12.2.9", cards)).toBe("10.12.3.255");
+    expect(wakeAddress("192.168.9.9", cards)).toBeNull();
+  });
+  it("repeats the TV's own number sixteen times", () => {
+    const p = magicPacket("AA:bb:cc:00:11:22");
+    expect(p).toHaveLength(102);
+    expect(p.subarray(0, 6).toString("hex")).toBe("ffffffffffff");
+    expect(p.subarray(96).toString("hex")).toBe("aabbcc001122");
+  });
+  it("is offered for LG, Samsung and Philips TVs, and says why when it can't be sent", async () => {
+    const tv = { id: "1", ip: "192.168.9.9", platform: "lg-webos", mac: "aa:bb:cc:00:11:22" } as never;
+    expect(vendorAdapter.actions(tv).map((a) => a.id)).toEqual(["wake"]);
+    expect(await vendorAdapter.run(tv, "wake", {}, {} as never)).toMatchObject({ ok: false, message: expect.stringContaining("network") });
+    expect(await vendorAdapter.run({ ...(tv as object), mac: undefined } as never, "wake", {}, {} as never)).toMatchObject({ ok: false, message: expect.stringContaining("MAC") });
   });
 });

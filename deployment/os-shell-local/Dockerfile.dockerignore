@@ -1,2 +1,4 @@
 *
 !os-image/live-build-config/config/includes.chroot/usr/local/sbin/os-shell
+!os-image/live-build-config/config/includes.chroot/etc/systemd/system/os-shell.service
+!os-image/live-build-config/config/package-lists/shell-tools.list.chroot

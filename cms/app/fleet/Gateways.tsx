@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { FLEET, Spark, TrendPanel, type View } from "../components/charts";
+import { Device3d, useSolid } from "../components/scene/View";
+import type { Jack } from "../components/scene/device";
 import type { Client } from "./Dashboard";
 import "./security.css";
 import "./gateways.css";
 
 type Finding = { id: string; level: "urgent" | "soon"; title: string; because: string[]; checks: string[]; explainedBy?: string };
-type Port = { id: string; role: string; light: string; speed: number; devices: number | null };
+type Port = { id: string; role: string; light: string; speed: number; devices: number | null; mbpsIn: number | null; mbpsOut: number | null };
 type Site = {
   id: string; name: string; region: string; simulated: boolean; received: string | null; state: string; findings: Finding[];
   gateway: null | { internet: string; latencyMs: number | null; ports: Port[]; release: string | null; uptimeSeconds: number; pendingChange: boolean; hours: { at: number; checks: number; failed: number; ms: number | null }[] };
@@ -71,7 +73,7 @@ function Ask({ call, hotel, close }: { call: Client; hotel?: Site; close: () => 
 const portText = (ports: Port[]) => ["lost", "attention", "ok"].flatMap((l) => { const n = ports.filter((p) => p.light === l).length; return n ? [n + " " + PORT[l]] : []; }).join(", ") || "No cable";
 
 function Gateway({ site, open, ask }: { site: Site; open: () => void; ask?: () => void }) {
-  const [more, show] = useState(false);
+  const [more, show] = useState(false), [port, choose] = useState<string | null>(null), { solid, lost, button } = useSolid("fl-btn");
   const g = site.gateway, [label, colour] = STATE[site.state] ?? STATE.unknown, silent = site.state === "silent";
   const checks = g?.hours.reduce((n, h) => n + h.checks, 0) ?? 0, failed = g?.hours.reduce((n, h) => n + h.failed, 0) ?? 0, first = site.findings[0];
   return <tbody>
@@ -86,8 +88,10 @@ function Gateway({ site, open, ask }: { site: Site; open: () => void; ask?: () =
       <td><ChevronDown size={17} data-open={more} aria-hidden /></td>
     </tr>
     {more && <tr className="gw-more"><td colSpan={8}><div>
-      <div className="fl-actions">{ask && <button className="fl-btn" onClick={ask}>Ask about it</button>}<button className="fl-btn" onClick={open}>Open hotel</button>{!silent && <a className="fl-btn" href={"/fleet/open?hotel=" + site.id} target="_blank" rel="opener">Open controller</a>}</div>
-      {g && <ul className="gw-ports" aria-label={silent ? "Ports in the last report" : "Ports"}>{g.ports.filter((p) => p.light !== "absent").map((p) => <li key={p.id} data-light={silent ? "off" : p.light}>
+      <div className="fl-actions">{ask && <button className="fl-btn" onClick={ask}>Ask about it</button>}{g && button}<button className="fl-btn" onClick={open}>Open hotel</button>{!silent && <a className="fl-btn" href={"/fleet/open?hotel=" + site.id} target="_blank" rel="opener">Open controller</a>}</div>
+      {g && solid && <div className="gw-solid"><Device3d chosen={port} pick={choose} lost={lost} lamp={{ colour: silent ? "off" : colour === "none" ? "off" : colour, signal: site.state === "locate" ? "fast" : "steady" }}
+        jacks={g.ports.filter((p) => p.light !== "absent" && p.id !== "port8").map((p) => ({ id: p.id, name: ROLE[p.role] ?? p.role, state: (silent ? "off" : p.light) as Jack["state"], usb: p.id === "port7", mbpsIn: silent ? null : p.mbpsIn, mbpsOut: silent ? null : p.mbpsOut }))} /></div>}
+      {g && <ul className="gw-ports" aria-label={silent ? "Ports in the last report" : "Ports"}>{g.ports.filter((p) => p.light !== "absent").map((p) => <li key={p.id} data-light={silent ? "off" : p.light} data-chosen={port === p.id || undefined}>
         <b>{p.id.replace("port", "")}</b> {ROLE[p.role]}<small>{PORT[p.light]}{!!p.devices && `, ${p.devices} devices`}</small></li>)}</ul>}
       {silent && <p>This hotel stopped reporting. The readings above are from its last report.</p>}
       {site.state === "unknown" && <p>This hotel hasn’t sent gateway readings{site.received ? ". Update its software, or check that the device service runs." : " yet."}</p>}

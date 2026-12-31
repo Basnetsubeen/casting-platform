@@ -36,24 +36,27 @@ function RouteList({ plan }: { plan: Plan }) {
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked || !usable.length} onClick={add}><Plus size={15} /> Add static route</button>}>
       <div className="cx-tools"><input className="input" type="search" aria-label="Find a route" placeholder="Name, network or address" title="Type an address to see which way it goes" value={find} onChange={(e) => setFind(e.target.value)} />
         {(["", ...Object.keys(KINDS)] as (RouteRow["kind"] | "")[]).filter((k) => !k || all.some((v) => v.kind === k)).map((k) => <button key={k} type="button" className="btn btn-sm" aria-pressed={kind === k} onClick={() => setKind(k)}>{k ? KINDS[k] : "All"} {k ? all.filter((v) => v.kind === k).length : all.length}</button>)}</div>
-      {ip && <p className="cx-hint cx-pad" role="status">{first ? <>Traffic to <span className="mono">{needle}</span> goes {first.via ? "to " + first.via + " " : ""}through {through(first)}.</> : live ? "No route that is in use covers this address." : "The gateway can’t say which routes are in use right now."}</p>}
+      {ip && <p className="cx-hint cx-pad" role="status">{first?.block ? <>Traffic to <span className="mono">{needle}</span> is dropped here.</> : first ? <>Traffic to <span className="mono">{needle}</span> goes {first.via ? "to " + first.via + " " : ""}through {through(first)}.</> : live ? "No route that is in use covers this address." : "The gateway can’t say which routes are in use right now."}</p>}
       <Table head={["Destination", "Name", "Type", "Next router", "Through", "Metric", "State"]} empty="No route matches.">
         {rows.map((v, k) => { const to = PLACE[v.kind]?.(v), [tone, text] = v.kind === "internet" && v.state === "idle" && all.some((o) => o.to === v.to && o.state === "used") ? ["", "Backup, waiting"] : STATES[v.state], at = v.at; return <tr key={v.kind + v.to + v.port + v.via + k} className={v.state === "off" ? "cx-off" : undefined} style={at === undefined ? { cursor: "default" } : undefined} onClick={at === undefined ? undefined : () => edit.open(at)}>
           <td className="mono">{at !== undefined ? <Open onClick={() => edit.open(at)}>{v.to || "New route"}</Open> : v.to === "0.0.0.0/0" ? "Everywhere else" : v.to}</td><td>{to ? <Link href={to}>{v.name}</Link> : v.name}</td><td>{KINDS[v.kind]}</td>
-          <td className="mono">{v.via ?? <span className="muted">Direct</span>}{at !== undefined && plan.routes[at].alternate && <small className="cx-hint" style={{ display: "block" }}>and {plan.routes[at].alternate}</small>}</td><td>{through(v)}</td><td>{v.metric ?? "—"}</td>
+          <td className={v.block ? undefined : "mono"}>{v.block ? "Blocked" : v.via ?? <span className="muted">Direct</span>}{at !== undefined && plan.routes[at].alternate && <small className="cx-hint" style={{ display: "block" }}>and {plan.routes[at].alternate}</small>}</td><td>{v.block ? "—" : through(v)}</td><td>{v.metric ?? "—"}</td>
           <td><span className={"status " + tone}>{text}</span></td></tr>; })}
       </Table>
     </Panel>
     <LiveRouting plan={plan} />
     {r && <Editor title={r.name || (r.destination ? "Route to " + r.destination : "New static route")} edit={edit} onRemove={() => update((d) => { d.routes.splice(i, 1); })}>
       <Text label="Name" wide value={r.name ?? ""} placeholder="Head office" onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />
-      <Text label="Destination network" wide mono value={r.destination} placeholder="172.16.0.0/16" hint="The network behind the other router." onChange={(v) => set((x) => { x.destination = v.trim(); })} />
-      <Pick label="The other router is on" wide value={r.portId} options={usable} onChange={(v) => set((x) => { x.portId = v; })} />
-      <Text label="Next router" mono value={r.gateway} placeholder={hop && SUBNET.test(hop.subnet) ? address(hop.subnet, 2) : "10.10.40.254"} hint={hop?.settings.pool ? "Outside the DHCP range, " + hop.settings.pool.start + " – " + hop.settings.pool.end + "." : undefined} onChange={(v) => set((x) => { x.gateway = v.trim(); })} />
-      <Text label="Second router (optional)" mono value={r.alternate ?? ""} hint="Shares the traffic. Its health is not checked." onChange={(v) => set((x) => { if (v.trim()) x.alternate = v.trim(); else delete x.alternate; })} />
+      <Pick label="What it does" wide value={r.block ? "block" : "send"} options={[["send", "Sends traffic to another router"], ["block", "Blocks: nothing goes there"]]}
+        hint={r.block ? "A closer route still wins, so the hotel’s own networks and links stay reachable. With a higher metric than a link, it stops traffic from going out over the internet while the link is down." : undefined}
+        onChange={(v) => set((x) => { if (v === "block") { x.block = true; delete x.portId; delete x.gateway; delete x.alternate; } else { delete x.block; x.portId = usable[0][0]; x.gateway = ""; } })} />
+      <Text label="Destination network" wide mono value={r.destination} placeholder={r.block ? "10.0.0.0/8" : "172.16.0.0/16"} hint={r.block ? undefined : "The network behind the other router."} onChange={(v) => set((x) => { x.destination = v.trim(); })} />
+      {!r.block && <><Pick label="The other router is on" wide value={r.portId ?? ""} options={usable} onChange={(v) => set((x) => { x.portId = v; })} />
+      <Text label="Next router" mono value={r.gateway ?? ""} placeholder={hop && SUBNET.test(hop.subnet) ? address(hop.subnet, 2) : "10.10.40.254"} hint={hop?.settings.pool ? "Outside the DHCP range, " + hop.settings.pool.start + " – " + hop.settings.pool.end + "." : undefined} onChange={(v) => set((x) => { x.gateway = v.trim(); })} />
+      <Text label="Second router (optional)" mono value={r.alternate ?? ""} hint="Shares the traffic. Its health is not checked." onChange={(v) => set((x) => { if (v.trim()) x.alternate = v.trim(); else delete x.alternate; })} /></>}
       <Num label="Metric" value={r.metric} min={1} max={65535} hint="The lowest number wins when two routes match." onChange={(v) => set((x) => { x.metric = v; })} />
       <Tick label="Use this route" checked={!r.off} onChange={(on) => set((x) => { if (on) delete x.off; else x.off = true; })} />
-      <p className="cx-hint span-2">A route only shows the way. What may use it is decided under <Link href="/security/policies">Policies</Link>.</p>
+      {!r.block && <p className="cx-hint span-2">A route only shows the way. What may use it is decided under <Link href="/security/policies">Policies</Link>.</p>}
     </Editor>}
   </>;
 }

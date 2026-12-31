@@ -29,8 +29,11 @@ services:
       context: .
       dockerfile: deployment/os-shell-local/Dockerfile
     hostname: practice-appliance
-    init: true
-    security_opt: ["no-new-privileges:true"]
+    # systemd runs inside, as on the device, and manages only this container's own services. Needs Docker 29 or newer.
+    security_opt: ["writable-cgroups=true"]
+    # For the firewall and packet tools. It reaches this container's own network only.
+    cap_add: [NET_ADMIN]
+    tmpfs: [/run, /run/lock, /tmp]
     mem_limit: 512m
     pids_limit: 512
     networks: [shell-practice]

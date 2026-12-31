@@ -282,6 +282,14 @@ class Setup(unittest.TestCase):
                                        {"interfaceName": "port5", "role": "CORPORATE", "subnet": "10.10.40.0/24"}]}
         self.assertEqual(p.hotel_networks(new), {"vlan120": "10.12.0.1", "port5": "10.10.40.1"})
 
+    def test_takes_over_every_address_the_device_answers_on(self):
+        plan = {"version": 2, "ports": [{"interfaceName": "port1", "role": "WAN", "staticWan": {"address": "203.0.113.2/30"}},
+                                        {"interfaceName": "port5", "role": "CORPORATE", "subnet": "10.10.40.0/24", "also": ["10.10.40.254"]},
+                                        {"interfaceName": "port3", "role": "VLAN_TRUNK", "tags": [{"id": 30, "subnet": "10.10.30.0/24", "gateway": "10.10.30.2", "also": ["10.10.30.1", "10.10.30.9"]}]}]}
+        with patch.object(p, "the_plan", return_value=plan), patch.object(p, "carrier", return_value=True):
+            self.assertEqual(sorted(p.gateway_addresses()), [("port1", "203.0.113.2"), ("port5", "10.10.40.1"), ("port5", "10.10.40.254"),
+                                                             ("vlan30", "10.10.30.1"), ("vlan30", "10.10.30.2"), ("vlan30", "10.10.30.9")])
+
     def test_only_listed_files_are_ever_written(self):
         with tempfile.TemporaryDirectory() as root:
             for name in ("etc/shadow", "../x", "etc/systemd/network/90-evil.network", "etc/systemd/network/10-port1.network/../../x", "opt/casting-platform/docker-compose.yml"):

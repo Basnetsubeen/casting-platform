@@ -37,3 +37,5 @@
 .fl-tools .fl-btn[aria-pressed=true] { background:#e0e7f6;border-color:#2451bd;color:#16347c }
 .fl-tools .fl-actions { margin:0 }
 .fl-tools .fl-search { margin-left:auto }
+.gw-solid { display: grid; grid-template-rows: minmax(0, 1fr); height: clamp(300px, 42vh, 440px); margin: 12px 0; border-radius: 10px; overflow: hidden; }
+.gw-ports li[data-chosen] { outline: 2px solid var(--accent); outline-offset: 1px; }

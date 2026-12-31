@@ -7,6 +7,7 @@ import type { Device } from "../../hooks/useDeviceManager";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { Spark } from "../charts";
 import { StatusLabel } from "../DevicesWorkspace";
+import type { Place } from "../scene/View";
 import { Panel, Table } from "../gateway/kit";
 
 /** Reads an endpoint every `every` ms. Null means it couldn't be read, undefined that it hasn't been yet. */
@@ -41,4 +42,10 @@ export function Trouble({ devices, loaded, error, more }: { devices: Device[]; l
     {error ? <p className="notice notice-error cx-pad" role="alert">{error}</p> : <Table head={["Status", "Device", "Room", "Problem"]} empty={!loaded ? "Loading…" : !devices.length ? "None added yet." : devices.every((d) => d.state.status === "online") ? "Every device is online." : "No problems found. Some devices haven’t been checked yet."}>
       {bad.slice(0, 8).map((d) => <tr key={d.id} style={{ cursor: "default" }}><td><StatusLabel status={d.state.status} /></td><td><Link href={"/rooms/devices?device=" + encodeURIComponent(d.id)}>{d.name}</Link></td><td>{d.roomNumber ?? "—"}</td><td style={{ whiteSpace: "normal" }}>{d.state.checks.find((c) => c.ok === false)?.detail ?? "Doesn’t answer"}</td></tr>)}</Table>}
   </Panel>;
+}
+
+/** Where this hotel is and its weather, for the sky of the 3D hotel. A page that already knows it passes it in. */
+export function usePlace(known?: Place | null): Place | null {
+  const own = usePoll<{ place: Place | null }>(known === undefined ? "/api/local-info/place" : null, 600_000);
+  return known === undefined ? own?.place ?? null : known;
 }

@@ -2,12 +2,11 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { dots, flowPlan } from "./places";
 import { beam, createStage, particles, translucent } from "./stage";
-import { brushed, drawn } from "./textures";
+import { brushed, GLOW, plate } from "./textures";
 
 export type Tone = "ok" | "warn" | "bad" | "none";
 /** `flow` is measured Mbps: null when nothing was measured. `stopped` counts harmful connections that were blocked. No `tone` means the state isn't part of this picture. */
 export type Stop = { id: string; name: string; note: string; side: "in" | "out"; tone?: Tone; flow: number | null; stopped?: number; dim?: boolean };
-const GLOW: Record<Tone, number> = { ok: 0x35e07a, warn: 0xffa51f, bad: 0xff3b2e, none: 0x7d8b99 }, MARK: Record<Tone, [string, string, string]> = { ok: ["✓", "#1f7a44", "#fff"], warn: ["!", "#ffb02e", "#2b1a00"], bad: ["×", "#c2261d", "#fff"], none: ["?", "#5b6876", "#fff"] };
 
 /** What comes in, the device, and what goes out. Dots on a link are measured traffic. Red dots end at the device: that is what it blocked. */
 export function flowScene(host: HTMLElement, stops: Stop[], centre: string, on: { over: (id: string | null, at: { x: number; y: number }) => void; open: (id: string) => void }, still: boolean) {
@@ -22,13 +21,7 @@ export function flowScene(host: HTMLElement, stops: Stop[], centre: string, on: 
   const box = own(new THREE.BoxGeometry(3, 0.62, 1.7), metal); box.position.y = 0.43;
   const slots = own(mergeGeometries([...Array.from({ length: 16 }, (_, i) => { const g = new THREE.BoxGeometry(0.05, 0.02, 0.9); g.translate(-1.2 + i * 0.16, 0.745, -0.2); return g; }), ...Array.from({ length: 6 }, (_, i) => { const g = new THREE.BoxGeometry(0.26, 0.2, 0.03); g.translate(-1.1 + i * 0.36, 0.42, 0.85); return g; })])!, dark, false); slots.receiveShadow = false;
   const phone = host.clientWidth < 600, brief = phone || Math.max(ins.length, outs.length) > 6, wide = phone ? 150 : brief ? 170 : 200;
-  // Only as wide as its words. It starts at the stand and grows away from the device.
-  const name = (text: string, side: -1 | 0 | 1, note?: string, tone?: Tone) => drawn(640, note === undefined ? 120 : 176, (c) => {
-    const big = "650 54px system-ui, sans-serif", small = "500 44px system-ui, sans-serif", indent = tone ? 104 : 28, second = note || "No reading"; c.font = big; let w = indent + c.measureText(text).width + 32; c.font = small; if (note !== undefined) w = Math.max(w, c.measureText(second).width + 60);
-    w = Math.min(632, w); const x = side > 0 ? 4 : side < 0 ? 636 - w : 320 - w / 2; c.fillStyle = "#0c131bdd"; c.beginPath(); c.roundRect(x, 4, w, c.canvas.height - 8, 26); c.fill(); c.textBaseline = "middle";
-    if (tone) { const [sign, back, ink] = MARK[tone]; c.fillStyle = back; c.beginPath(); c.arc(x + 54, 60, 34, 0, 7); c.fill(); c.fillStyle = ink; c.font = "bold 50px system-ui, sans-serif"; c.textAlign = "center"; c.fillText(sign, x + 54, 63); }
-    c.textAlign = "left"; c.fillStyle = "#fff"; c.font = big; c.fillText(text, x + indent, 62, w - indent - 24); if (note !== undefined) { c.fillStyle = "#c6d3df"; c.font = small; c.fillText(second, x + 28, 132, w - 52); } });
-  stage.sign(new THREE.SpriteMaterial({ map: name(centre, 0), depthTest: false }), new THREE.Vector3(0, 1.05, 0), wide, wide * 0.1875);
+  stage.sign(new THREE.SpriteMaterial({ map: plate(centre, 0), depthTest: false }), new THREE.Vector3(0, 1.05, 0), wide, wide * 0.1875);
   const dome = own(new THREE.SphereGeometry(2.3, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), translucent(new THREE.MeshPhysicalMaterial({ color: 0x9fc4ff, roughness: 0.12, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide }), 0x5fa0ff, 0.6), false); dome.scale.y = 0.72; dome.visible = false; dome.renderOrder = 3;
 
   // A round stand for each line and network, with a ring in the colour of its state, a label that names it, and its link.
@@ -65,7 +58,7 @@ export function flowScene(host: HTMLElement, stops: Stop[], centre: string, on: 
       const list = next.filter((s) => sets.has(s.id)), most = Math.max(1, ...list.map((s) => s.flow ?? 0));
       for (const s of list) { const v = sets.get(s.id)!, shown = [s.name, s.note, s.tone, s.dim].join("|"); if (shown === v.shown) continue; v.shown = shown;
         v.ring.color.set(s.tone ? GLOW[s.tone] : 0x5d9cff).multiplyScalar(s.dim ? 0.2 : 2.2); v.tube.color.set(s.flow === null ? 0x3b4550 : s.tone === "bad" ? 0x9c2d25 : 0x2c6bd6);
-        v.label.material.map?.dispose(); v.label.material.map = name(s.name, s.side === "in" ? -1 : 1, brief ? undefined : s.note, s.tone); v.label.material.opacity = s.dim ? 0.35 : 1; v.label.material.needsUpdate = true;
+        v.label.material.map?.dispose(); v.label.material.map = plate(s.name, s.side === "in" ? -1 : 1, brief ? undefined : s.note, s.tone); v.label.material.opacity = s.dim ? 0.35 : 1; v.label.material.needsUpdate = true;
         // A long side would be all labels: there, only what needs someone is named. Pointing at a stand names it.
         v.label.visible = (s.side === "in" ? ins : outs).length <= 12 || s.tone === "bad" || s.tone === "warn"; }
       flow = list.flatMap((s) => { const n = Math.min(dots(s.flow), Math.max(1, Math.round(4 + ((s.flow ?? 0) / most) * 10))); return Array.from({ length: n }, (_, i) => ({ line: sets.get(s.id)!.line, i, n, out: s.side === "out" })); }).slice(0, 220);

@@ -52,7 +52,7 @@ TV text uses `rem`. The base size rises to 20px at 1600px wide, 28px at 2560px a
 - Console: reuse `.btn`, `.btn-primary`, `.field` and `.input`. Icons come from `lucide-react`.
 - Radius is 10px for cards and 8px for controls. Shadow is `--shadow`.
 - Styling is plain CSS and CSS modules. There is no Tailwind.
-- 3D: `cms/app/components/scene`. `stage.ts` has the camera, sky, sun, soft shadows, wet reflection, shaded corners, light shafts, motion blur and colour grade. `hotel.ts`, `device.ts`, `flow.ts` and `city.ts` are the scenes, `View.tsx` puts them on a page, and `RoomWall` gives any page with rooms the hotel. Signs keep their size on screen, so text stays readable. Surfaces and the sky are worked out in `textures.ts`, so there are no picture files. A scene shows only readings, never decoration that looks like one, and the page always keeps a plain view.
+- 3D: `cms/app/components/scene`. `stage.ts` has the camera, sky, sun, soft shadows, wet reflection, shaded corners, light shafts, motion blur and colour grade. `hotel.ts`, `device.ts`, `flow.ts`, `city.ts`, `net.ts` and `globe.ts` are the scenes, `View.tsx` puts them on a page, and `RoomWall` gives any page with rooms the hotel. Signs keep their size on screen, so text stays readable. Surfaces and the sky are worked out in `textures.ts`, so there are no picture files. A scene shows only readings, never decoration that looks like one, and the page always keeps a plain view.
 
 ## Accessibility
 

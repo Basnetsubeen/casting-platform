@@ -1,4 +1,5 @@
 import { paths, programs, uses, linksFor } from "../transit.js";
+import { sixLink } from "../ipv6.js";
 import { behind, forwardTag, hostLists, hostSet, kinds, pairs, tagOf, type Rule } from "../objects.js";
 import { bridged, trunkDevice } from "../bonds.js";
 import { dotted, numberOf, range } from "../plan.js";
@@ -16,7 +17,7 @@ const oneOf = (ports: { interfaceName: string }[]) => `{ ${ports.map((p) => `"${
 
 /** IPv6 in chains of its own. There is no address translation, so nothing from the internet may begin a connection, and what IPv4 closes is closed here too. */
 function sixRules(config: PortsConfig, wans: { interfaceName: string }[], guests: { interfaceName: string }[], verdict: (i: number, rule: Rule) => string): string[] {
-  const six = config.ipv6!, wan = `"${six.wan}"`, has = (id: string) => six.networks.some((n) => n.network === id);
+  const six = config.ipv6!, link = sixLink(config), wan = `"${link}"`, has = (id: string) => six.networks.some((n) => n.network === id);
   const nets = oneOf(six.networks.map((n) => ({ interfaceName: n.network }))), strangers = guests.filter((g) => has(g.interfaceName));
   const failover = wans.length > 1;
   const policies = (config.rules ?? []).flatMap((rule, i) => {
@@ -41,6 +42,8 @@ function sixRules(config: PortsConfig, wans: { interfaceName: string }[], guests
     "  chain six {",
     ...(failover ? ["    jump six_line;"] : []),
     `    iifname ${nets} fib saddr . iif oif missing drop;`,
+    // The PPPoE header leaves 1492 bytes, and these packets never reach the rule for IPv4.
+    ...(link.startsWith("pppoe") ? ["iifname", "oifname"].map((way) => `    ${way} ${wan} tcp flags syn / syn,rst tcp option maxseg size > 1432 tcp option maxseg size set 1432;`) : []),
     ...REFUSE_SIX.map((r) => `    iifname ${nets} oifname != ${wan} ${r};`),
     "    ct state established,related accept;",
     ...(strangers.length ? [`    iifname ${oneOf(strangers)} ct state new add @six_sources { ether saddr limit rate over 200/second burst 1000 packets } drop;`] : []),
@@ -339,7 +342,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   // No direct ISP fallback, even for established sessions during relay maintenance.
   for (const id of protectedNets)
     lines.push(`    iifname "${id}" oifname ${oneOf(wans)} counter drop comment "Relay required";`);
-  if (six) lines.push(`    iifname ${oneOf([...six.networks.map((n) => n.network), six.wan].map((interfaceName) => ({ interfaceName })))} meta nfproto ipv6 goto six;`);
+  if (six) lines.push(`    iifname ${oneOf([...six.networks.map((n) => n.network), sixLink(config)].map((interfaceName) => ({ interfaceName })))} meta nfproto ipv6 goto six;`);
   // Encryption leaves less room in each packet. Both ends hear the smaller size when they connect.
   if (config.tunnels?.length) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "ipsec*" tcp flags syn / syn,rst tcp option maxseg size set 1360;`);
   // A link that carries whatever is routed there could otherwise bring packets that claim to come from the hotel.

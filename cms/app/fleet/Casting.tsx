@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import { City } from "./City";
 import quality from "../components/quality.module.css";
 import css from "./casting.module.css";
 
@@ -113,6 +114,9 @@ export function FleetCasting({ showHotel }: { showHotel: (id: string) => void })
         </div>
         <div className={quality.filters}>{filters.map(([key, title, n]) =>
           <button key={key} aria-pressed={filter === key} onClick={() => { select(key); go(1); }}>{title} <b>{n}</b></button>)}</div>
+        <City title="Casting at these hotels" note="A taller tower has more of its current guests casting. A low one has no reading." measure="Rooms that cast, %" show={showHotel} hotels={data.rows.map((r) => ({ id: r.id, name: r.name, region: r.region,
+          score: r.stays?.occupied ? Math.round((100 * r.stays.cast) / r.stays.occupied) : null, tone: r.flag === "missing" || r.week === null ? "none" as const : r.flag === "unused" ? "bad" as const : r.flag === "falling" ? "warn" as const : "ok" as const,
+          text: r.flag ? flags[r.flag] : num(r.week ?? 0) + " casts this week" }))} />
         <div className={quality.table}>
           <h2>{num(data.total)} {data.total === 1 ? "hotel" : "hotels"}{data.simulated > 0 && ", Includes simulated hotels"}</h2>
           {!data.total && <p>No hotels match.</p>}

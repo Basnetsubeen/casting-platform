@@ -1,4 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { applyPortsConfig } from "../src/apply.js";
 import { rebuild, staleLinks } from "../src/bonds.js";
 import { describeChanges } from "../src/describe.js";
 import { firstBootPlan } from "../src/gateway.js";
@@ -156,6 +160,68 @@ describe("static routes", () => {
   it("needs a network that is there and isn't for guests", () => {
     expect(checkPlan(routed({ portId: "vlan77" }))).not.toEqual([]);
     expect(checkPlan(plan((c) => { c.routes = [far({ portId: "port2", gateway: "10.10.20.2" })]; }))).not.toEqual([]);
+  });
+});
+describe("more addresses of this device on one network", () => {
+  const also = (list: string[], change: (c: PortsConfig) => void = () => {}) => plan((c) => { cameras(c).also = list; change(c); });
+  it("answers on each, next to its gateway address", () => {
+    const c = also(["10.10.100.254", "10.10.100.9"]);
+    expect(checkPlan(c)).toEqual([]);
+    // As single addresses they never become the one this device speaks from.
+    expect(file(c, "20-vlan100.network")).toContain("\nAddress=10.10.100.1/24\nAddress=10.10.100.254/32\nAddress=10.10.100.9/32\n");
+    expect(file(plan((v) => { v.ports[4].also = ["10.10.40.254"]; }), "10-port5.network")).toContain("\nAddress=10.10.40.254/32\n");
+  });
+  it.each([["outside the network", "10.10.99.1"], ["the network's own number", "10.10.100.0"], ["the broadcast address", "10.10.100.255"], ["inside the range given to devices", "10.10.100.50"], ["the gateway address", "10.10.100.1"]])("can't be %s", (_, ip) => {
+    expect(checkPlan(also([ip])).join()).toMatch(/Cameras|10\.10\.100\.0\/24/);
+  });
+  it("is never a device's or a next router's address, or given twice", () => {
+    expect(checkPlan(also(["10.10.100.254", "10.10.100.254"]))).not.toEqual([]);
+    expect(checkPlan(also(["10.10.100.254"], (c) => { cameras(c).pool!.reserved = [{ name: "NVR", mac: "00:11:22:33:44:55", address: "10.10.100.254" }]; })).join()).toMatch(/fixed address/);
+    expect(checkPlan(also(["10.10.100.254"], (c) => { c.routes = [{ portId: "vlan100", destination: "172.16.0.0/16", gateway: "10.10.100.254", metric: 1 }]; })).join()).toMatch(/another host/);
+  });
+  it("isn't for guests, whose sign-in knows one gateway, or for containers", () => {
+    expect(checkPlan(plan((c) => { c.ports[1].also = ["10.10.20.254"]; })).join()).toMatch(/guests/i);
+    expect(checkPlan(plan((v) => v.ports.push({ portId: "port8", interfaceName: "port8", role: "VLAN_TRUNK", mode: "TRUNK", vlanIds: [200], tags: [{ id: 200, subnet: "10.10.200.0/24", service: "LAN", also: ["10.10.200.254"] }] }))).join()).toMatch(/Containers/);
+  });
+  it("says so in the review", () => {
+    expect(describeChanges(plan(), also(["10.10.100.254"])).join("\n")).toContain("also answers on 10.10.100.254");
+    expect(describeChanges(also(["10.10.100.254"]), plan()).join("\n")).toContain("answers on its gateway address only");
+  });
+});
+describe("routes that block", () => {
+  const block = (more: object = {}) => ({ block: true as const, destination: "10.0.0.0/8", metric: 200, ...more });
+  const blocked = (more?: object) => plan((c) => { c.routes = [block(more)]; });
+  it("drop what goes there, while closer networks stay reachable", () => {
+    // The cameras' own 10.10.100.0/24 lies inside: the closest route wins.
+    expect(checkPlan(blocked())).toEqual([]);
+    expect(file(blocked(), "10-lo.network")).toBe("[Match]\nName=lo\n\n[Network]\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[Route]\nDestination=10.0.0.0/8\nType=blackhole\nMetric=200\n");
+    for (const c of [plan(), blocked({ off: true })]) expect(generateNetworkdFiles(c, zones).some((f) => f.filename === "10-lo.network")).toBe(false);
+  });
+  it("never cut off a network that is connected here", () => {
+    for (const destination of ["10.10.100.0/24", "10.10.100.64/26"]) expect(checkPlan(blocked({ destination })).join()).toMatch(/Route 1.*connected/);
+    for (const destination of ["127.0.0.0/8", "224.0.0.0/8", "10.1.0.0/8", "0.0.0.0/0"]) expect(checkPlan(blocked({ destination })).join()).toMatch(/Route 1/);
+  });
+  it("have no router, and other routes need one", () => {
+    expect(checkPlan(blocked({ gateway: "10.10.100.2" })).join()).toMatch(/Route 1.*router/);
+    expect(checkPlan(blocked({ portId: "vlan100" })).join()).toMatch(/Route 1.*router/);
+    expect(checkPlan(plan((c) => { c.routes = [{ destination: "172.16.0.0/16", metric: 1 }]; })).join()).toMatch(/Route 1.*network/);
+  });
+  it("can wait behind a link to the same place", () => {
+    const both = plan((c) => { c.routes = [{ portId: "vlan100", destination: "172.16.0.0/16", gateway: "10.10.100.2", metric: 100 }, block({ destination: "172.16.0.0/16" })]; });
+    expect(checkPlan(both)).toEqual([]);
+    both.routes![1].metric = 100; expect(checkPlan(both)).not.toEqual([]);
+  });
+  it("say so in the review", () => expect(describeChanges(plan(), blocked()).join("\n")).toMatch(/10\.0\.0\.0\/8.*blocked/));
+  it("go away at once when they are taken out, which networkd alone doesn't do", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "block-")), ran: string[] = [], paths = { networkdDir: dir, nftablesConfPath: join(dir, "nft"), portsConfigPath: join(dir, "ports.json") };
+    const apply = async (c: PortsConfig) => { ran.length = 0; await applyPortsConfig(c, zones, { run: async (cmd, args) => { ran.push([cmd, ...args].join(" ")); return { stdout: "", stderr: "" }; } }, paths); return ran.filter((l) => /^(ip|networkctl) /.test(l)); };
+    try {
+      expect(await apply(blocked())).toEqual(["networkctl reload"]);
+      expect(await apply(blocked())).toEqual(["networkctl reload"]);
+      expect(await apply(blocked({ destination: "172.16.0.0/12" }))).toEqual(["ip -4 route flush type blackhole proto static", "networkctl reload"]);
+      expect(await apply(plan())).toEqual(["ip -4 route flush type blackhole proto static", "networkctl reload"]);
+      expect(await apply(plan())).toEqual(["networkctl reload"]);
+    } finally { await rm(dir, { recursive: true }); }
   });
 });
 it("keeps container networks on their first address, which containers are told to use", () => {

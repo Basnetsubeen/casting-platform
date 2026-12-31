@@ -20,12 +20,12 @@ const plan = (sockets: string[], native?: number, more: (c: PortsConfig) => void
   more(c);
   return c;
 };
-const steps: [string, PortsConfig][] = [["alone", plan([])], ["sockets", plan(["port4", "port6"], 100)], ["fewer", plan(["port4"])], ["known", plan(["port4", "port6"], undefined, (c) => { Object.assign(c.ports[2].tags![1], { known: true, limit: { downKbps: 20000, upKbps: 20000 } }); })], ["again", plan([])]];
+const steps: [string, PortsConfig][] = [["alone", plan([])], ["sockets", plan(["port4", "port6"], 100)], ["fewer", plan(["port4"])], ["known", plan(["port4", "port6"], undefined, (c) => { Object.assign(c.ports[2].tags![1], { known: true, limit: { downKbps: 20000, upKbps: 20000 } }); })], ["more", plan(["port4"], undefined, (c) => { c.ports[2].tags![1].also = ["10.10.100.7"]; c.routes = [{ destination: "203.0.113.0/24", block: true, metric: 10 }]; })], ["again", plan([])]];
 steps.forEach(([name, c], i) => {
   const wrong = checkPlan(c); if (wrong.length) throw Error(name + ": " + wrong.join("; "));
   const dir = join(process.argv[2], name);
   mkdirSync(dir, { recursive: true });
-  for (const f of generateNetworkdFiles(c, zones)) if (/port[1346]\.|sw3|vlan/.test(f.filename)) writeFileSync(join(dir, f.filename), f.content);
+  for (const f of generateNetworkdFiles(c, zones)) if (/port[1346]\.|sw3|vlan|10-lo/.test(f.filename)) writeFileSync(join(dir, f.filename), f.content);
   writeFileSync(join(dir, "rules"), generateNftablesRuleset(c, zones));
   writeFileSync(join(dir, "delete"), i ? staleLinks(steps[i - 1][1], c).map((l) => l + "\n").join("") : "");
 });

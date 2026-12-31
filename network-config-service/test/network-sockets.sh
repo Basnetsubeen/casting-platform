@@ -62,6 +62,13 @@ rate() { at 4 iperf3 -c 198.51.100.1 -t 6 -O 1 -J "$@" | grep -A12 '"sum_receive
 up=$(rate); down=$(rate -R); echo "with a limit of 20 Mbps: up $((up / 1000000)), down $((down / 1000000)) Mbps"
 for way in up down; do ok "the limit holds, and leaves most of the speed ($way)" "[ $((${!way} / 1000)) -gt 12000 ] && [ $((${!way} / 1000)) -lt 22000 ]"; done
 
-apply again
-static 3 v100 10.10.100.30/24; ok "it goes back to one cable" "reach 3 $GW"; ok "and nothing is left behind" '[ ! -e /sys/class/net/sw3 ] && ip -o link show vlan100 | grep -q "vlan100@port3"'
+# The cameras still point at an old router's address, and one place on the internet is closed to everyone.
+apply more
+static 4 e0 10.10.100.31/24 10.10.100.7; ok "a device that still points at an old router goes on, because this device answers there" "reach 4 198.51.100.1"
+ok "the gateway's own address stays the first one it speaks from" '[ "$(ip -4 route get 10.10.100.31 | grep -oE "src [0-9.]+")" = "src $GW" ]'
+ip -n d1 addr add 203.0.113.9/32 dev lo; ip -n d1 addr add 203.0.112.9/32 dev lo; ip route replace 203.0.112.0/23 via 198.51.100.1
+no "a blocked destination is never reached, not even with a wider route to it" "reach 4 203.0.113.9 6"; ok "the one beside it is" "reach 4 203.0.112.9"
+
+ip -4 route flush type blackhole proto static; apply again  # the service clears it before networkd reads its files again
+static 3 v100 10.10.100.30/24; ok "it goes back to one cable" "reach 3 $GW"; no "the extra address is gone" "reach 3 10.10.100.7 4"; static 3 v100 10.10.100.30/24; ip route replace 203.0.112.0/23 via 198.51.100.1; ok "and the destination is open again" "reach 3 203.0.113.9"; ok "and nothing is left behind" '[ ! -e /sys/class/net/sw3 ] && ip -o link show vlan100 | grep -q "vlan100@port3"'
 [ $FAILED = 0 ] && echo ALL-PASS || { tail -30 /log; exit 1; }

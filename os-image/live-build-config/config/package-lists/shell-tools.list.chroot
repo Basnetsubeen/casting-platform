@@ -1,0 +1,55 @@
+# What people expect to find in a Linux root shell. The practice shell on a developer's computer installs the same list.
+# Compilers are left out on purpose: `apt install build-essential` adds them where they are needed.
+sudo
+bash-completion
+man-db
+less
+nano
+vim
+file
+tree
+bc
+jq
+git
+rsync
+wget
+curl
+zip
+unzip
+xz-utils
+tmux
+screen
+cron
+
+# Processes, files and disks
+procps
+psmisc
+lsof
+htop
+iotop-c
+sysstat
+strace
+fdisk
+gdisk
+parted
+smartmontools
+lshw
+pciutils
+usbutils
+
+# Network
+iproute2
+iputils-ping
+iputils-arping
+net-tools
+bind9-dnsutils
+traceroute
+mtr-tiny
+tcpdump
+nmap
+netcat-openbsd
+telnet
+socat
+iperf3
+whois
+ethtool

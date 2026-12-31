@@ -1,3 +1,11 @@
+/** Switches on every TV of one room. Fine when at least one took it: a room's second TV may be unplugged. */
+export async function tvsOn(room: string, devices: RoomDevice[], send: (id: string) => Promise<string | null>): Promise<void> {
+  const tvs = devices.filter((d) => d.roomNumber === room && ["android-tv", "lg-webos", "samsung-tizen", "philips"].includes(d.platform));
+  if (!tvs.length) throw new Error("No TV of this room is on the device list.");
+  const answers = await Promise.all(tvs.map((d) => send(d.id).catch((e: Error) => e.message)));
+  if (answers.every((a) => a !== null)) throw new Error(answers.join(". "));
+}
+
 export type RoomDevice = { id: string; name: string; roomNumber?: string; platform: string };
 
 /** Puts every TV of one room into standby. `send` answers null, or why it did not work. Throws when a TV may still be on. */

@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { nearestAirports, type Airport } from "./airports.js";
+import type { Place } from "../fleet/place.js";
 import { download } from "../iptv/guide-source.js";
 import { parseNews, type Headline } from "./news.js";
 import { flightsRequest, parseFlights, parseWeather, weatherUrl, type Board, type FlightsVia, type Units, type Weather } from "./providers.js";
@@ -93,6 +94,20 @@ export class LocalInfo {
 
   airport(iata: string | null): Airport | null {
     return (iata && this.airports.find((a) => a.iata === iata.toUpperCase())) || null;
+  }
+
+  /** For the hub's map and the sky of the 3D hotel. Null before someone sets the location. */
+  async place(): Promise<Place | null> {
+    const s = await this.store.settings(), near = (v: number) => Math.round(v * 100) / 100;
+    if (s.latitude === null || s.longitude === null) return null;
+    const now = (await this.snapshot()).weather?.now;
+    return { lat: near(s.latitude), lon: near(s.longitude), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(now && { weather: { code: now.code, temp: now.temp, unit: s.units === "celsius" ? "C" : "F" } }) };
+  }
+
+  /** Towns with an airport, by name. */
+  towns(search: string) {
+    const plain = (v: string) => v.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(), q = plain(search), seen = new Set<string>();
+    return this.airports.filter((a) => plain(a.city).startsWith(q) || plain(a.name).startsWith(q)).filter((a) => { const k = a.city + a.country; return !seen.has(k) && !!seen.add(k); }).slice(0, 12).map((a) => ({ name: a.city, country: a.country, lat: a.lat, lon: a.lon }));
   }
 
   nearest(lat: number, lon: number) {

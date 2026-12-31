@@ -50,7 +50,7 @@ export const DEVICE_ROUTES = new Set([
   "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
   "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "GET /api/tv/room/bill", "POST /api/tv/room/check-out", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch", "POST /api/tv/room/reset",
   "POST /api/tv/landing-receipt", "POST /api/tv/announcement-receipt",
-  "POST /api/tv/housekeeping/enter", "POST /api/tv/housekeeping", "GET /api/tv/speed", "POST /api/tv/speed",
+  "POST /api/tv/housekeeping/enter", "POST /api/tv/housekeeping", "GET /api/tv/phone", "GET /api/tv/speed", "POST /api/tv/speed",
   "GET /api/tv/films", "POST /api/tv/films/:id/watch", "PUT /api/tv/films/:id/position", "GET /api/tv/films/stream/:ticket",
   "GET /api/iptv/signal/:id", "GET /api/iptv/channels", "GET /api/iptv/guide", "GET /api/iptv/hls/channels", "GET /api/iptv/hls/guide", "GET /api/iptv/hls/earlier",
   "POST /api/iptv/watch", "POST /api/iptv/unlock", "POST /api/iptv/playback", "GET /live/:ticket/:file", "GET /media/files/:id",

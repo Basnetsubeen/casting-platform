@@ -17,6 +17,8 @@ export type NetSettings = {
   signIn?: false; nat?: false; dhcp?: false; relay?: string[];
   /** This device's own address here, which devices use as their gateway. Left out means the first one. */
   gateway?: string;
+  /** More addresses this device answers on here, inside the same range. */
+  also?: string[];
   /** What the whole network may use of the internet lines. Guests have `qos` instead. */
   limit?: { downKbps: number; upKbps: number };
   /** Only devices with a reserved address may connect. */
@@ -73,7 +75,8 @@ export type Plan = {
     forwardFrom?: string[]; local?: number; remote?: number; area?: string; exports?: string[];
   };
   /** `portId` is a port, or a VLAN network such as "vlan100". */
-  routes: { name?: string; off?: boolean; alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
+  /** With `block` there is no router and no network: what goes there is dropped. */
+  routes: { name?: string; off?: boolean; block?: true; alternate?: string; destination: string; gateway?: string; metric: number; portId?: string }[];
   rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn; tunnels?: Tunnel[]; routing?: Routing;
   multicast?: { networks: string[]; from?: string; channels?: string[]; sources?: string[] };
   /** Without `static` the provider gives the addresses. `id` is a network's place in the provider's block. */
@@ -284,6 +287,7 @@ export function setSubnet(d: Plan, id: string, subnet: string) {
   const first = Math.floor(toNumber(subnet.split("/")[0]) / 2 ** (32 - bits)) * 2 ** (32 - bits), fits = (ip: string) => toNumber(ip) > first && toNumber(ip) < first + 2 ** (32 - bits) - 1;
   if (s.pool && !(fits(s.pool.start) && fits(s.pool.end))) Object.assign(s.pool, { start: defaultPool(subnet).start, end: defaultPool(subnet).end });
   if (s.gateway && !fits(s.gateway)) delete s.gateway;
+  if (s.also) { s.also = s.also.filter(fits); if (!s.also.length) delete s.also; }
 }
 /** What the network form calls this network's type. */
 export const kindOfNew = (n: Net): NewNetwork["kind"] => !isSocket(n) ? "APPS" : n.role === "HOTSPOT" ? "GUEST" : n.role === "IPTV" ? "TV" : "LAN";
@@ -293,14 +297,14 @@ export function moveNetwork(d: Plan, id: string, to: { kind?: NewNetwork["kind"]
   // Containers sit on no port, so leaving them needs one.
   const on = to.on ?? (isSocket(net) ? net.portId : (d.ports.find((p) => p.role === "VLAN_TRUNK" && isSocket(p)) ?? freePorts(d)[0]).portId);
   const vlan = to.on ? to.vlan : isSocket(net) ? net.vlan : freeVlan(d);
-  const { name, internet, access, pool, off, signIn, nat, dhcp, gateway, limit, known, qos, preAuthHttps, preAuthSites } = net.settings, ports = (net.settings as Tag).ports;
+  const { name, internet, access, pool, off, signIn, nat, dhcp, gateway, also, limit, known, qos, preAuthHttps, preAuthSites } = net.settings, ports = (net.settings as Tag).ports;
   removeNetwork(d, id);
   const now = addNetwork(d, { kind, name: name ?? "", on, vlan, subnet: net.subnet }), s = settingsOf(d, now)! as Tag, guest = kind === "GUEST", apps = kind === "APPS";
   const keep = <K extends keyof Tag>(k: K, v: Tag[K] | undefined, may: boolean) => { if (v !== undefined && may) s[k] = v; };
   keep("internet", internet, kind === was);
   if (!apps) { if (pool) s.pool = pool; else if (dhcp === false) delete s.pool; }
   if (guest && s.pool) delete s.pool.dns;
-  keep("off", off, true); keep("nat", nat, true); keep("dhcp", dhcp, !apps); keep("gateway", gateway, !apps); keep("limit", limit, !guest); keep("known", known, !guest && !apps); keep("access", access, !guest && !apps);
+  keep("off", off, true); keep("nat", nat, true); keep("dhcp", dhcp, !apps); keep("gateway", gateway, !apps); keep("also", also, !guest && !apps); keep("limit", limit, !guest); keep("known", known, !guest && !apps); keep("access", access, !guest && !apps);
   keep("signIn", signIn, guest); keep("qos", qos, guest); keep("preAuthHttps", preAuthHttps, guest); keep("preAuthSites", preAuthSites, guest);
   keep("ports", ports, !apps && vlan !== undefined);
   rename(d, id, now);
@@ -328,7 +332,7 @@ export function reserve(d: Plan, id: string, device: { name: string; mac: string
 }
 
 export type LiveRoute = { destination: string; gateway: string | null; port: string; metric: number; kind: string; up: boolean };
-export type RouteRow = { to: string; via: string | null; port: string; metric: number | null; kind: "internet" | "network" | "static" | "vpn" | "learned" | "device"; name: string; state: "used" | "idle" | "off" | "draft" | "unknown"; at?: number };
+export type RouteRow = { to: string; via: string | null; port: string; metric: number | null; kind: "internet" | "network" | "static" | "vpn" | "learned" | "device"; name: string; state: "used" | "idle" | "off" | "draft" | "unknown"; block?: true; at?: number };
 /** Every way this device sends traffic: what the plan asks for, matched with what the device does now. */
 export function routeRows(d: Plan, applied: Plan, live: LiveRoute[] | null): RouteRow[] {
   const left = new Set(live ?? []), net = (cidr: string) => {
@@ -337,10 +341,10 @@ export function routeRows(d: Plan, applied: Plan, live: LiveRoute[] | null): Rou
     return dotted(Math.floor(toNumber(ip) / size) * size) + "/" + bits;
   };
   const any = (to: string) => (to === "default" ? "0.0.0.0/0" : to.includes("/") ? to : to + "/32");
-  const row = (kind: RouteRow["kind"], name: string, to: string, port: string, more: { via?: string | null; metric?: number; at?: number; off?: boolean; there?: boolean } = {}): RouteRow => {
+  const row = (kind: RouteRow["kind"], name: string, to: string, port: string, more: { via?: string | null; metric?: number; at?: number; off?: boolean; there?: boolean; block?: true } = {}): RouteRow => {
     const mine = [...left].filter((r) => any(r.destination) === to && r.port === port && (kind !== "static" || r.gateway === more.via));
     mine.forEach((r) => left.delete(r));
-    return { to, port, kind, name, via: more.via ?? mine[0]?.gateway ?? null, metric: more.metric ?? null, ...(more.at !== undefined && { at: more.at }),
+    return { to, port, kind, name, via: more.via ?? mine[0]?.gateway ?? null, metric: more.metric ?? null, ...(more.at !== undefined && { at: more.at }), ...(more.block && { block: true }),
       state: more.off ? "off" : more.there === false ? "draft" : !live ? "unknown" : mine.some((r) => r.up) ? "used" : "idle" };
   };
   const nets = networksOf(applied), wans = lines(applied), same = (r: Plan["routes"][number]) => { const { name: _, ...rest } = r; return JSON.stringify(rest); };
@@ -349,7 +353,7 @@ export function routeRows(d: Plan, applied: Plan, live: LiveRoute[] | null): Rou
     ...lines(d).flatMap((p) => { const there = wans.some((w) => w.portId === p.portId); return [row("internet", lineName(p), "0.0.0.0/0", device(p), { via: p.staticWan?.gateway, there }),
       ...(p.staticWan ? [row("internet", lineName(p), net(p.staticWan.address), p.portId, { there })] : [])]; }),
     ...networksOf(d).map((n) => row("network", n.name, net(n.subnet), n.id, { off: n.settings.off, there: nets.some((v) => v.id === n.id && v.subnet === n.subnet) })),
-    ...d.routes.map((r, at) => row("static", r.name || "Route " + (at + 1), r.destination, r.portId, { via: r.gateway, metric: r.metric, at, off: r.off, there: applied.routes.some((v) => same(v) === same(r)) })),
+    ...d.routes.map((r, at) => row("static", r.name || "Route " + (at + 1), r.destination, r.portId ?? "", { via: r.gateway ?? null, block: r.block, metric: r.metric, at, off: r.off, there: applied.routes.some((v) => same(v) === same(r)) })),
     ...(d.vpn ? [row("vpn", "Staff VPN", net(d.vpn.subnet), "wg-hotel", { there: !!applied.vpn }), ...d.vpn.sites.flatMap((s) => s.networks.map((to) => row("vpn", s.name, net(to), "wg-hotel", { there: !!applied.vpn?.sites.some((v) => v.networks.includes(to)) })))] : []),
     ...(d.tunnels ?? []).flatMap((t) => t.networks.map((to) => row("vpn", t.name, net(to), "ipsec" + t.id, { there: !!applied.tunnels?.some((v) => v.id === t.id && v.networks.includes(to)) }))),
   ];

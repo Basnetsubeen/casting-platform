@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { localDateTime as when } from "../../lib/local-time";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Cable, Cloud, Download, Network, RadioTower, Router, Server, Wifi } from "lucide-react";
 import { networkReport } from "../../lib/network-report";
 import { api } from "../../lib/api";
-import { KIND, span, tree, worked, type Days, type Item, type Kind, type Node, type Paths, type Port, type View, type Where } from "../../lib/equipment";
+import { KIND, knots, pieces, routeTo, span, tree, worked, type Days, type Item, type Kind, type Node, type Paths, type Port, type View, type Where } from "../../lib/equipment";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import { Net3d, useSolid } from "../scene/View";
 import { Spark } from "../charts";
 import { Tile, usePoll } from "../console/bits";
 import Drawer from "../Drawer";
@@ -39,7 +40,7 @@ const kbit = (v: number | null) => (v === null ? "—" : mbps(v * 1000));
 /** Network → Switches and access points. Reads them over SNMP. It can change a socket's power, link and networks, each where staff allowed that. */
 export default function Equipment() {
   const { token } = useCmsAuth(), [turn, again] = useState(0), q = "?n=" + turn;
-  const view = usePoll<View>("/api/dm/equipment" + q, 30_000), days = usePoll<Days>("/api/dm/equipment/days?days=30&n=" + turn, 300_000);
+  const view = usePoll<View>("/api/dm/equipment" + q, 30_000), days = usePoll<Days>("/api/dm/equipment/days?days=30&n=" + turn, 300_000), paths = usePoll<Paths>(view?.items.length ? "/api/ops/path-care" : null, 60_000);
   const [open, setOpen] = useState<string | null>(null), [form, setForm] = useState<Item | "new" | null>(null), [busy, setBusy] = useState(""), [note, say] = useState<{ text: string; bad?: boolean }>();
   useEffect(() => { setOpen(new URLSearchParams(window.location.search).get("id")); }, []);
   const [filter,filterBy] = useState(""), [search,searchFor] = useState("");
@@ -90,8 +91,8 @@ export default function Equipment() {
           <td><span className={"status " + (i.issues.length ? "status-degraded" : STATUS[i.status][1])}>{i.issues.length ? (i.issues.length === 1 ? "1 fault" : i.issues.length + " faults") : STATUS[i.status][0]}</span></td>
           <td>{i.system?.model || "—"}{i.system?.software && <small className="cx-hint">{i.system.software}</small>}</td><td className="cx-num">{i.ports ? `${i.ports.up} of ${i.ports.total}` : "—"}</td>
           <td><Strip days={days?.[i.id]} /></td><td className="cx-num">{i.system ? span(i.system.uptime) : "—"}</td></tr>)}</Table></Panel>
-    {items.length > 0 && <Carried />}
-    {items.length > 0 && <div className="overview-grid"><Panel title="How it is connected" note="Each line is a cable. The names are the sockets at its ends."><Tree nodes={tree(items, view.links)} onOpen={setOpen} /></Panel><Finder onOpen={setOpen} /></div>}
+    {items.length > 0 && <Carried data={paths} />}
+    {items.length > 0 && <Wiring items={items} links={view.links} paths={paths} onOpen={setOpen} />}
     {chosen && !form && <Details key={chosen.id + turn} item={chosen} days={days?.[chosen.id]} onClose={close} onEdit={() => setForm(chosen)} onGone={(text) => { setOpen(null); say({ text }); again((n) => n + 1); }} />}
     {form && <Form item={form === "new" ? undefined : form} onClose={done} onSaved={(i) => { setForm(null); say(i.status === "online" ? { text: `${i.name} saved and working.` } : { text: `${i.name} saved, but it can’t be read yet. ${i.problem ?? ""}`, bad: true }); again((n) => n + 1); }} />}
   </>;
@@ -104,8 +105,8 @@ function Strip({ days }: { days?: Days[string] }) {
 }
 
 /** Whether each of this device's networks reaches every switch socket that should have it. */
-function Carried() {
-  const data = usePoll<Paths>("/api/ops/path-care", 60_000), gaps = data?.networks.reduce((n, v) => n + v.missing.length, 0) ?? 0;
+function Carried({ data }: { data: Paths | null | undefined }) {
+  const gaps = data?.networks.reduce((n, v) => n + v.missing.length, 0) ?? 0;
   if (!data) return null;
   return <Panel title={data.at === null ? "Networks across the switches" : !data.read ? "No switch says which networks it carries" : gaps ? `${gaps} ${gaps === 1 ? "socket misses" : "sockets miss"} a network` : "Every network gets through"}
     note={data.at === null ? "The first comparison runs a minute or two after a start." : "Every five minutes, this device’s networks are compared with what each switch socket carries."} action={<Link className="btn btn-sm" href="/review/automatic">Repair automatically</Link>}>
@@ -114,6 +115,19 @@ function Carried() {
       <td className="eq-text">{n.missing.length ? <><span className="status status-degraded">{n.missing.some((m) => m.kind === "nowhere") ? "Every switch" : n.missing.slice(0, 3).map((m) => m.where).join(", ")}</span>{n.missing.length > 3 && ` and ${n.missing.length - 3} more`}</> : data.read ? <span className="status status-online">Nowhere</span> : "Not known"}</td></tr>)}</Table>
     {data.unread.length > 0 && <p className="cx-pad cx-hint">{data.unread.slice(0, 4).join(", ")}{data.unread.length > 4 && ` and ${data.unread.length - 4} more`} {data.unread.length === 1 ? "doesn’t" : "don’t"} say which networks {data.unread.length === 1 ? "it carries" : "they carry"}, so gaps there are not found.</p>}
   </Panel>;
+}
+
+/** Every cable the equipment reports, as a map or a list. The map follows one network, or the way to a device. */
+function Wiring({ items, links, paths, onOpen }: { items: Item[]; links: View["links"]; paths: Paths | null | undefined; onOpen: (id: string) => void }) {
+  const { solid, lost, button } = useSolid(), [vlan, follow] = useState(""), [at, found] = useState<string | null>(null);
+  const nodes = tree(items, links), all = pieces(nodes), network = paths?.networks.find((n) => String(n.vlan) === vlan), form = JSON.stringify(all.map((p) => ({ key: p.key, parent: p.parent, kind: p.node.kind ?? "other" })));
+  const shape = useMemo(() => JSON.parse(form), [form]), known = (key: string) => items.some((i) => i.id === key);
+  const list = <Panel title="How it is connected" note={solid ? "Each line is a cable. Dots are measured traffic. Choose a piece to open it." : "Each line is a cable. The names are the sockets at its ends."} action={<div className="cx-buttons">
+    {solid && !!paths?.networks.length && <select className="input" style={{ width: "auto" }} aria-label="Show on the map" value={network ? vlan : ""} onChange={(e) => follow(e.target.value)}><option value="">State of the equipment</option>{paths.networks.map((n) => <option key={n.vlan} value={n.vlan}>{n.name}, VLAN {n.vlan}</option>)}</select>}{button}</div>}>
+    {solid ? <Net3d shape={shape} knots={knots(all, items, { ...(network && { network, unread: paths!.unread }), route: at ? routeTo(all, at) : [] })} lost={lost} open={(key) => { if (known(key)) onOpen(key); }}
+      label={`${items.length} pieces of equipment and their cables. ${items.filter((i) => i.status === "offline").length} don’t answer.`} /> : <Tree nodes={nodes} onOpen={onOpen} />}</Panel>;
+  const finder = <Finder onOpen={onOpen} onFound={found} map={solid} />;
+  return solid ? <>{list}{finder}</> : <div className="overview-grid">{list}{finder}</div>;
 }
 
 function Tree({ nodes, onOpen }: { nodes: Node[]; onOpen: (id: string) => void }) {
@@ -127,9 +141,10 @@ export function usePlugged(mac?: string) {
   return good && found ? found[good] ?? null : found === null ? null : undefined;
 }
 export const plugged = (w: Where[string]) => `${w.name}, socket ${w.port}${w.label ? ` (${w.label})` : ""}${w.through ? `, through ${w.through}` : ""}`;
-function Finder({ onOpen }: { onOpen: (id: string) => void }) {
-  const [typed, setTyped] = useState(""), mac = (typed.replace(/[^0-9a-f]/gi, "").match(/.{1,2}/g) ?? []).join(":").toUpperCase(), full = mac.length === 17, found = usePlugged(full ? mac : undefined);
-  return <Panel title="Find a device’s socket" note="Type the MAC address from the device’s label or settings."><div className="cx-pad"><Text label="MAC address" mono value={typed} onChange={setTyped} placeholder="AA:BB:CC:DD:EE:FF" />
+function Finder({ onOpen, onFound, map }: { onOpen: (id: string) => void; onFound: (id: string | null) => void; map: boolean }) {
+  const [typed, setTyped] = useState(""), mac = (typed.replace(/[^0-9a-f]/gi, "").match(/.{1,2}/g) ?? []).join(":").toUpperCase(), full = mac.length === 17, found = usePlugged(full ? mac : undefined), where = found?.equipment ?? null;
+  useEffect(() => onFound(where), [where, onFound]);
+  return <Panel title="Find a device’s socket" note={"Type the MAC address from the device’s label or settings." + (map ? " The map lights the way to it." : "")}><div className="cx-pad"><Text label="MAC address" mono value={typed} onChange={setTyped} placeholder="AA:BB:CC:DD:EE:FF" />
     <p className="cx-hint" role="status" style={{ marginTop: 12 }}>{!full ? "Every TV, Chromecast and printer has one." : found === undefined ? "Looking…" : found === null ? "No switch has heard from that address in the last few minutes." : <Open onClick={() => onOpen(found.equipment)}>{plugged(found)}</Open>}</p></div></Panel>;
 }
 

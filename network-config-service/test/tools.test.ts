@@ -32,13 +32,14 @@ it("lists connected devices and routes, without failed lookups", async () => {
        { dst: "172.18.0.2", dev: "br-1", lladdr: "aa:bb:cc:00:00:02", state: ["STALE"] }]
     : [{ dst: "default", gateway: "192.0.2.1", dev: "port1", protocol: "dhcp", metric: 100 }, { dst: "10.10.40.0/24", dev: "port5", protocol: "kernel" },
        { dst: "172.16.0.0/16", protocol: "static", metric: 50, flags: [], nexthops: [{ gateway: "10.10.40.2", dev: "port5", weight: 1, flags: [] }, { gateway: "10.10.40.3", dev: "port5", weight: 1, flags: [] }] },
-       { dst: "10.9.0.0/24", dev: "ipsec1", protocol: "static", flags: ["linkdown"] }, { dst: "172.20.0.0/16", gateway: "10.10.40.4", dev: "port5", protocol: "bgp" }, { dst: "172.18.0.0/16", dev: "br-1", protocol: "kernel" }]) }));
+       { dst: "10.9.0.0/24", dev: "ipsec1", protocol: "static", flags: ["linkdown"] }, { dst: "172.20.0.0/16", gateway: "10.10.40.4", dev: "port5", protocol: "bgp" }, { dst: "172.18.0.0/16", dev: "br-1", protocol: "kernel" },
+       { type: "blackhole", dst: "10.0.0.0/8", protocol: "static", metric: 200, flags: [] }, { type: "blackhole", dst: "10.7.0.0/16", protocol: "bgp", flags: [] }]) }));
   const res = await app.inject({ url: "/tables" });
   expect(res.json()).toEqual({
     neighbours: [{ address: "10.10.40.7", mac: "aa:bb:cc:00:00:01", port: "port5", active: true }],
     routes: [{ destination: "default", gateway: "192.0.2.1", port: "port1", metric: 100, kind: "dhcp", up: true }, { destination: "10.10.40.0/24", gateway: null, port: "port5", metric: 0, kind: "kernel", up: true },
       { destination: "172.16.0.0/16", gateway: "10.10.40.2", port: "port5", metric: 50, kind: "static", up: true }, { destination: "172.16.0.0/16", gateway: "10.10.40.3", port: "port5", metric: 50, kind: "static", up: true },
-      { destination: "10.9.0.0/24", gateway: null, port: "ipsec1", metric: 0, kind: "static", up: false }, { destination: "172.20.0.0/16", gateway: "10.10.40.4", port: "port5", metric: 0, kind: "bgp", up: true }],
+      { destination: "10.9.0.0/24", gateway: null, port: "ipsec1", metric: 0, kind: "static", up: false }, { destination: "172.20.0.0/16", gateway: "10.10.40.4", port: "port5", metric: 0, kind: "bgp", up: true }, { destination: "10.0.0.0/8", gateway: null, port: "", metric: 200, kind: "static", up: true }],
   });
 });
 

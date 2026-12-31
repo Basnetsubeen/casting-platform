@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CELL, cityPlan, dots, flowPlan, hotelPlan, sunAt } from "../../cms/app/components/scene/places";
+import { CELL, cityPlan, dots, flowPlan, hotelPlan, netPlan, uncrowd, sunAt } from "../../cms/app/components/scene/places";
 
 const rooms = (floor: number, n: number) => ({ rooms: Array.from({ length: n }, (_, i) => String(floor * 100 + i + 1)) });
 
@@ -55,5 +55,29 @@ describe("3D flow and city", () => {
       for (const h of p.plots) expect(Math.abs(h.x) <= p.width / 2 && Math.abs(h.z) <= p.depth / 2).toBe(true);
     }
     expect(cityPlan([]).plots).toEqual([]);
+  });
+});
+
+describe("3D network map", () => {
+  const far = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+  const star = (top: number, floors: number, each: number) => [...Array.from({ length: top }, (_, i) => ({ key: "t" + i, parent: null })), ...Array.from({ length: floors }, (_, i) => ({ key: "f" + i, parent: "t" + (i % top) })), ...Array.from({ length: floors * each }, (_, i) => ({ key: "a" + i, parent: "f" + (i % floors) }))];
+  it("puts what hangs off a piece further out, with room between all of them", () => {
+    for (const [top, floors, each] of [[1, 0, 0], [1, 2, 1], [1, 12, 10], [3, 9, 4], [1, 1, 60]]) {
+      const list = star(top, floors, each), p = netPlan(list), at = new Map(list.map((n, i) => [n.key, p.spots[i]]));
+      expect(p.spots).toHaveLength(list.length);
+      for (const n of list) if (n.parent) expect(Math.hypot(at.get(n.key)!.x, at.get(n.key)!.z)).toBeGreaterThan(Math.hypot(at.get(n.parent)!.x, at.get(n.parent)!.z) + 1);
+      p.spots.forEach((a, i) => p.spots.slice(i + 1).forEach((b) => expect(far(a, b)).toBeGreaterThan(1.55)));
+      expect(Math.max(...p.spots.map((s) => Math.hypot(s.x, s.z)))).toBeLessThanOrEqual(p.reach + 0.001);
+    }
+  });
+  it("starts in the middle with one main switch, and draws nothing without any", () => {
+    expect(netPlan([{ key: "core", parent: null }]).spots[0]).toMatchObject({ x: 0, z: 0, level: 0 });
+    expect(netPlan([]).spots).toEqual([]);
+  });
+
+  it("leaves out a label that would cover a more important one, and only that one", () => {
+    const box = (x: number, y: number) => ({ x, y, w: 100, h: 20 });
+    expect(uncrowd([box(0, 0), box(60, 10), box(100, 0), box(60, 20), box(130, 25)])).toEqual([true, false, true, true, false]);
+    expect(uncrowd([])).toEqual([]);
   });
 });

@@ -16,8 +16,9 @@ export function hotelPlan(floors: { rooms: string[] }[]): Plan {
   return { spots, width, depth, front, aside, floors: floors.length, height: base + floors.length * CELL.h + 0.3 };
 }
 
+export type Sun = { x: number; y: number; z: number };
 /** Where the sun is at an hour of the day (0 to 24), as a direction. In front of the hotel at noon, behind it when it is low. Below the horizon at night. */
-export function sunAt(hour: number): { x: number; y: number; z: number } {
+export function sunAt(hour: number): Sun {
   const turn = ((hour - 6) / 12) * Math.PI, up = Math.sin(turn) * 0.95, across = Math.cos(turn);
   const z = up < 0 ? -0.9 - up * 0.9 : -0.9 + up * 1.65, size = Math.hypot(across, up, z);
   return { x: across / size, y: up / size, z: z / size };
@@ -45,4 +46,33 @@ export function cityPlan(regions: { hotels: string[] }[]) {
   }
   const depth = z + row; for (const p of [...areas, ...plots]) { p.x -= width / 2; p.z -= depth / 2; }
   return { areas, plots, width, depth };
+}
+
+/** Rings around the main piece: each ring hangs off the one inside it, and stays in its part of the circle. A crowded ring gets more rows. */
+export function netPlan(list: { key: string; parent: string | null }[]) {
+  const GAP = 1.9, STEP = 3, under = new Map<string | null, string[]>(); for (const n of list) under.set(n.parent, [...(under.get(n.parent) ?? []), n.key]);
+  const turn = new Map<string, number>(), rings: string[][] = [], top = under.get(null) ?? []; let leaf = 0;
+  const walk = (key: string, level: number): number => {
+    (rings[level] ??= []).push(key); const kids = (under.get(key) ?? []).map((k) => walk(k, level + 1));
+    const at = kids.length ? (kids[0] + kids[kids.length - 1]) / 2 : leaf++; turn.set(key, at); return at;
+  };
+  // With several main pieces the middle stays empty.
+  if (top.length > 1) rings[0] = []; top.forEach((k) => walk(k, top.length > 1 ? 1 : 0));
+  // The empty places keep the last row away from the first.
+  const slots = leaf > 12 ? leaf + 3 : Math.max(1, leaf), spots = new Map<string, { x: number; z: number; level: number }>(); let reach = 0;
+  rings.forEach((keys, level) => {
+    if (!level) { keys.forEach((k) => spots.set(k, { x: 0, z: 0, level })); return; }
+    const angle = (k: string) => (turn.get(k)! / slots) * Math.PI * 2, near = (a: string, b: string) => { const d = Math.abs(angle(a) - angle(b)); return Math.min(d, Math.PI * 2 - d); };
+    const least = (rows: number) => Math.max(reach + STEP, ...keys.map((k, i) => { const next = keys[i + rows] ?? keys[i % rows]; return next === k ? 0 : GAP / (2 * Math.sin(near(k, next) / 2)); }));
+    let rows = 1; while (rows < 4 && least(rows) > (reach + STEP) * 1.3) rows++;
+    const r = least(rows); keys.forEach((k, i) => { const own = r + (i % rows) * GAP; spots.set(k, { x: Math.cos(angle(k)) * own, z: Math.sin(angle(k)) * own, level }); });
+    reach = r + (Math.min(rows, keys.length) - 1) * GAP;
+  });
+  return { spots: list.map((n) => spots.get(n.key)!), reach, levels: rings.length };
+}
+
+/** Which labels can stand on the screen without covering each other. The first ones win, so the most important come first. */
+export function uncrowd(boxes: { x: number; y: number; w: number; h: number }[]) {
+  const kept: typeof boxes = [];
+  return boxes.map((b) => { const free = kept.every((k) => Math.abs(k.x - b.x) * 2 >= k.w + b.w || Math.abs(k.y - b.y) * 2 >= k.h + b.h); if (free) kept.push(b); return free; });
 }

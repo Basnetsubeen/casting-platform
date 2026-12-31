@@ -13,10 +13,11 @@ const c = firstBootPlan(["port1", "port2", "port3", "port4", "port5", "port6"], 
 Object.assign(c.ports[0], { interfaceName: "pppoe1", pppoe: { user: "hotel@isp.example", key: "a".repeat(32), dns: ["9.9.9.9"], vlan: 35 }, uplink });
 c.ports[3] = { portId: "port4", interfaceName: "port4", role: "WAN", mode: "ACCESS", vlanIds: [], uplink: { ...uplink, tier: 2 } };
 c.ports.push({ portId: USB_PORT, interfaceName: USB_PORT, role: "WAN", mode: "ACCESS", vlanIds: [], uplink: { ...uplink, tier: 3 } });
+c.ipv6 = { wan: "port1", networks: [{ network: "port2", id: 1 }] };
 const problems = checkPlan(c);
 if (problems.length) throw Error(problems.join("\n"));
 mkdirSync(join(out, "network"), { recursive: true });
 writeFileSync(join(out, "rules.nft"), generateNftablesRuleset(c, zones));
 for (const f of generateNetworkdFiles(c, zones)) writeFileSync(join(out, "network", f.filename), f.content);
-writeFileSync(join(out, "peer"), peerFile(c.ports[0], 'pa"ss\\word 1'));
+writeFileSync(join(out, "peer"), peerFile(c.ports[0], 'pa"ss\\word 1', true));
 writeFileSync(join(out, "plan.json"), JSON.stringify(c));

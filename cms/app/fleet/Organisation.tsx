@@ -2,8 +2,10 @@ import { TransferReview, reviewMessage } from "./TransferReview";
 import { useMemo, useState } from "react";
 import { Building2, ChevronDown, ChevronRight, Globe2, Layers, Plus, Tag } from "lucide-react";
 import Drawer from "../components/Drawer";
+import { usePoll } from "../components/console/bits";
+import { Net3d, useSolid } from "../components/scene/View";
 import type { Client } from "./Dashboard";
-import { indexTree, KINDS, type Index, type Kind, type Tree, type Unit } from "./tree";
+import { indexTree, orgMap, type HotelNow, KINDS, type Index, type Kind, type Tree, type Unit } from "./tree";
 
 export const UNIT_ICON = { REGION: Globe2, CLIENT: Building2, BRAND: Tag, GROUP: Layers };
 const REGIONS = ["APAC", "EMEA", "Europe", "America"];
@@ -57,6 +59,15 @@ function UnitEditor({ draft, index, call, close, saved }: { draft: Draft; index:
         : <button type="button" className="btn" onClick={() => setSure(true)}>Delete this part</button>}
     </section>}
   </Drawer>;
+}
+
+/** Regions, clients, brands and hotels in 3D, each with how it is now. A part opens its settings, a hotel its page. */
+function OrganisationMap({ index, edit, showHotel }: { index: Index; edit: (u: Unit) => void; showHotel: (id: string) => void }) {
+  const { solid, lost, button } = useSolid(), now = usePoll<{ hotels: (HotelNow & { id: string })[] }>("/api/fleet/now", 30_000);
+  const map = useMemo(() => orgMap(index, new Map((now?.hotels ?? []).map((h) => [h.id, h]))), [index, now]);
+  if (map.shape.length < 2 || !button) return null;
+  return <section className="panel"><div className="panel-head"><div><h2 className="panel-title">The organisation now</h2><p className="cx-hint">{now === null ? "How the hotels are can’t be read right now." : "Each part shows how its hotels are. Choose a part to change it, or a hotel to open it."}{map.left ? ` ${map.left.toLocaleString("en")} hotels without a known fault are only counted.` : ""}</p></div>{button}</div>
+    {solid && <Net3d shape={map.shape} knots={map.knots} lost={lost} label={`The organisation with ${index.places.length} parts.`} open={(key) => { const id = key.slice(2), u = key.startsWith("u:") && index.unit(id); if (u) edit(u); else if (key.startsWith("h:")) showHotel(id); }} />}</section>;
 }
 
 /** Where every hotel belongs: regions, clients, brands and units, nested in any order. */
@@ -114,6 +125,7 @@ export function Organisation({ call, tree, changed, showHotel }: { call: Client;
   }
   return <>{head}
     {note && <p className={"notice" + (note.bad ? " notice-error" : "")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
+    <OrganisationMap index={index} edit={(unit) => edit({ unit, parentId: unit.parentId })} showHotel={showHotel} />
     <section className="panel fo">
       <div className="panel-head"><input className="input" type="search" aria-label="Find a part or hotel" placeholder="Find a part or hotel" value={q} onChange={(e) => search(e.target.value)} />
         <span className="cx-hint">{hotels(tree.rows.length)} in {tree.units.length.toLocaleString()} {tree.units.length === 1 ? "part" : "parts"}</span></div>

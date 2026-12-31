@@ -1,4 +1,6 @@
+import dgram from "node:dgram";
 import net from "node:net";
+import os from "node:os";
 import type { CommandRunner } from "./runner.js";
 
 /** Resolves true when a TCP connection to ip:port opens within the timeout. */
@@ -70,4 +72,31 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) =>
   });
   await Promise.all(workers);
   return results;
+}
+
+const number = (ip: string) => ip.split(".").reduce((n, v) => n * 256 + Number(v), 0);
+
+/** Where everyone on the TV's own network hears it. A sleeping TV has no address of its own. Null when this device isn't on that network. */
+export function wakeAddress(ip: string, cards: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces()): string | null {
+  for (const c of Object.values(cards).flat()) {
+    if (!c || c.internal || c.family !== "IPv4") continue;
+    const size = 2 ** 32 - number(c.netmask), first = Math.floor(number(c.address) / size) * size, last = first + size - 1;
+    if (number(ip) > first && number(ip) < last) return [24, 16, 8, 0].map((b) => Math.floor(last / 2 ** b) % 256).join(".");
+  }
+  return null;
+}
+/** The standard wake signal: six bytes of 255, then the MAC address sixteen times. */
+export const magicPacket = (mac: string) => Buffer.from("ff".repeat(6) + mac.replace(/[^0-9a-f]/gi, "").repeat(16), "hex");
+
+export async function wakeOnLan(mac: string, ip: string): Promise<{ ok: boolean; message: string }> {
+  const to = wakeAddress(ip);
+  if (!to) return { ok: false, message: "This device has no address on the TV's network, so the wake signal can't reach it." };
+  const socket = dgram.createSocket("udp4"), send = () => new Promise<void>((done, fail) => socket.send(magicPacket(mac), 9, to, (e) => (e ? fail(e) : done())));
+  try {
+    await new Promise<void>((done, fail) => { socket.once("error", fail); socket.bind(0, done); });
+    socket.setBroadcast(true);
+    // Nothing answers it, and a busy Wi-Fi can lose one.
+    for (let i = 0; i < 3; i++) await send();
+    return { ok: true, message: "Wake signal sent. The TV doesn't confirm it." };
+  } catch (e) { return { ok: false, message: "The wake signal could not be sent: " + (e as Error).message }; } finally { socket.close(); }
 }

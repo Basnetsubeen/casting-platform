@@ -9,7 +9,7 @@ import { networks, type PortsConfig } from "./types.js";
 const ours = /^(port[1-8]|pppoe[1-6]|vlan\d{1,4})$/, routed = /^(port[1-8]|pppoe[1-6]|line[1-6]|vlan\d{1,4}|ipsec\d{1,2}|wg-hotel)$/;
 const neighbour = z.array(z.object({ dst: z.string(), dev: z.string(), lladdr: z.string().optional(), state: z.array(z.string()).default([]) }));
 const hop = z.object({ dev: z.string().optional(), gateway: z.string().optional(), flags: z.array(z.string()).default([]) });
-const route = z.array(hop.extend({ dst: z.string(), protocol: z.string().default(""), metric: z.number().default(0), nexthops: z.array(hop).optional() }));
+const route = z.array(hop.extend({ type: z.string().optional(), dst: z.string(), protocol: z.string().default(""), metric: z.number().default(0), nexthops: z.array(hop).optional() }));
 
 /** Who the gateway has heard from, and where it sends traffic. Docker's own networks are left out. */
 export async function tables(runner: CommandRunner) {
@@ -21,8 +21,9 @@ export async function tables(runner: CommandRunner) {
       .map((n) => ({ address: n.dst, mac: n.lladdr!, port: n.dev, active: n.state.includes("REACHABLE") })),
     // A route with a second router has one row for each. `kind` is who made it: kernel, static, dhcp, ospf or bgp.
     routes: route.parse(routes).flatMap((r) => (r.nexthops ?? [r])
-      .filter((h) => h.dev && routed.test(h.dev))
-      .map((h) => ({ destination: r.dst, gateway: h.gateway ?? null, port: h.dev!, metric: r.metric, kind: r.protocol, up: !h.flags.some((f) => f === "linkdown" || f === "dead") }))),
+      // A route that blocks leads to no link.
+      .filter((h) => (h.dev ? routed.test(h.dev) : r.type === "blackhole" && r.protocol === "static"))
+      .map((h) => ({ destination: r.dst, gateway: h.gateway ?? null, port: h.dev ?? "", metric: r.metric, kind: r.protocol, up: !h.flags.some((f) => f === "linkdown" || f === "dead") }))),
   };
 }
 
