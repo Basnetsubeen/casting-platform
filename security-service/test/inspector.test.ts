@@ -537,7 +537,7 @@ describe("countries, safe search and decoys", () => {
     expect(names()).toContain("216.239.38.120 www.youtube.com\n");
     expect(names()).not.toMatch(/ (google\.com|mail\.google\.com)$/m);
     expect(firewall()).toMatch(/iifname \{ "port2" \} meta l4proto \{ tcp, udp \} th dport 53 redirect/);
-    expect(ran("HUP dnsmasq")).toBeGreaterThan(0);
+    expect(ran("systemctl try-reload-or-restart dnsmasq")).toBeGreaterThan(0);
     await inspector.setPolicy({}); await inspector.idle();
     expect(names().trim()).toBe("");
     expect(firewall()).not.toContain("redirect");

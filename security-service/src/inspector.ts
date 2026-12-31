@@ -153,7 +153,8 @@ export class Inspector {
     this.countries = new Countries(countriesFile(opts.stateDir), opts.now, opts.registry ?? (async () => { throw Error("no address is set for it"); }), opts.leastBlocks);
     this.lists = new Lists(path.join(opts.stateDir, "lists"), opts.now, opts.list ?? (async () => { throw Error("lists can’t be downloaded here"); }));
     this.lookups = new DnsWatch(opts.now);
-    this.safeSearch = new SafeSearch(opts.namesDir ?? path.join(opts.stateDir, "names"), opts.resolve ?? (async () => []), () => this.runner.run("systemctl", ["kill", "-s", "HUP", "dnsmasq"]));
+    // systemd waits until dnsmasq has started. A signal sent while it starts would end it, and guests would get no addresses.
+    this.safeSearch = new SafeSearch(opts.namesDir ?? path.join(opts.stateDir, "names"), opts.resolve ?? (async () => []), () => this.runner.run("systemctl", ["try-reload-or-restart", "dnsmasq"]));
     this.flows = new Traffic(runner, opts.now, (ip) => this.countries.of(ip), (ip) => this.sixes.get(ip) ?? ip);
     this.habits = new Habits(opts.now);
     this.queues = Math.min(8, Math.max(1, Math.floor(opts.cpus / 2)));
