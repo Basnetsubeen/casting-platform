@@ -88,6 +88,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | A VPN as a side of a policy | Have, new. Staff VPN and links to other hotels |
 | OSPF and BGP | Have, new. [For IPv4](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Also over IPsec links. Tried with FRR, not with another maker's router |
 | 802.1X | Have, new. [A name and password, or a certificate, for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), with one setup file for Apple devices |
+| Passpoint (Hotspot 2.0) | Have, new. [Guests' phones join by themselves for the stay](PROPERTY_NETWORK_AND_CASTING.md#joining-by-itself-passpoint). Not yet tried on a real phone |
 | IPv6 | Have, new. [With the same sign-in, limits and blocks as IPv4](PROPERTY_NETWORK_AND_CASTING.md#ipv6). Tried with a simulated provider |
 | WPA3 with a password for each device | Have, new. [For devices the gateway knows](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room) |
 | Unknown files in a sandbox | Missing |

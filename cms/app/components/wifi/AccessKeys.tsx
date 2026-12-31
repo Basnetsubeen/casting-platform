@@ -19,7 +19,7 @@ type Account = { id?: string; name: string; vlan: number | null; mac?: string | 
 /** `apple` is missing on an older gateway. */
 type Certificate = { name: string; until: number; file: string; apple?: string; password: string };
 type Vlans = { guests: number | null; tvs: number | null; allowed: number | null; unknown: number | null };
-type Settings = { on: boolean; ssid: string; planId: string | null; tv: boolean; vlans: Vlans; clients: Client[]; accounts: Account[] };
+type Settings = { on: boolean; ssid: string; planId: string | null; tv: boolean; vlans: Vlans; clients: Client[]; accounts: Account[]; passpoint?: string | null };
 type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: string; vlan?: number | null; room: string | null; note: string | null; account: string | null };
 type SignIn = { on: boolean; up: boolean; error: string | null; server: string; ca: string | null; print: string | null };
 type Reply = { settings: Settings; status: { listening: boolean; error: string | null; keys: number; answers: Answer[]; signIn: SignIn | null } | null };
@@ -33,7 +33,7 @@ const WHY: Record<string, string> = {
   "bad-secret": "The secret on the access point is not the one shown here. Make a new one and enter it again.",
   unsigned: "The question wasn’t signed. Update the access point, or allow unsigned questions for it.",
   "sign-in": "It asked to sign in with a name, and no names are set up here.",
-  account: "Signed in with its own name and password.", certificate: "Signed in with its own certificate.",
+  account: "Signed in with its own name and password.", certificate: "Signed in with its own certificate.", passpoint: "Joined by itself with Passpoint.",
   "wrong-account": "The name, password or certificate is wrong, was replaced, or was taken off the list.",
 };
 const COLUMNS = ["When", "Device", "Asked by", "Answer", "Why"];
@@ -104,6 +104,7 @@ export default function AccessKeys() {
           {vlan("TVs and Chromecasts go to", "tvs", "The port’s own network")}
           {vlan("Allowed devices go to", "allowed", "The port’s own network")}
           {vlan("Unknown devices go to", "unknown", "Nowhere, refuse them")}
+          <Text label="Domain for Passpoint" value={s.passpoint ?? ""} placeholder="wifi.hotel.com" onChange={(v) => set({ passpoint: v.trim() || null })} hint="Phones then join by themselves, encrypted, once the guest taps a button on the sign-in page. Use a domain the hotel owns. Leave empty to turn it off." />
         </div>
         <div className="cx-actions"><span className="cx-hint cx-grow">{saved.on && status ? `${status.keys.toLocaleString()} passwords work now.` : ""}</span>
           {draft && <button type="button" className="btn" onClick={() => setDraft(null)}>Cancel</button>}
@@ -118,6 +119,7 @@ export default function AccessKeys() {
           <td>{last ? new Date(last.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : <span className="muted">None since the last restart</span>}</td></tr>; })}
       </Table>
       <p className="cx-hint cx-pad">On the access point, choose WPA2 with an external key for each user (often called PPSK, iPSK or DPSK) and RADIUS on ports 1812 and 1813.</p>
+      {saved.passpoint && <p className="cx-hint cx-pad">For Passpoint, make one more Wi-Fi on the access points: WPA2 or WPA3 Enterprise with this device as its RADIUS, and Hotspot 2.0 on. Enter <span className="mono">{saved.passpoint}</span> as the domain name and as the NAI realm, with EAP-TTLS and MSCHAPv2.</p>}
       <p className="cx-hint cx-pad">WPA3 asks for the password before a device has shown anything, so it works for devices the hotel already knows: those that joined once over WPA2 under the same Wi-Fi name, and those with a MAC address below. Keep WPA2 on 2.4 GHz and use WPA3 on 5 GHz. Many access points can’t do this on 6 GHz. The access point has to take WPA3 passwords from RADIUS; check its manual.</p>
     </Panel>
     <Panel title="Devices that sign in with a name" note="For tills, office computers and staff phones. Each has a name and password of its own (802.1X), so losing one never means changing the Wi-Fi password for all. With a MAC address, the same password is also its own Wi-Fi password, for printers and other devices that can’t sign in with a name."

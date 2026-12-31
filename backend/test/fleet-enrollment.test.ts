@@ -126,7 +126,18 @@ it.skipIf(!url)("pairs a port once over the appliance TLS listener and accepts t
     expect(site.journeys).not.toContain("1704 confirmed");
     expect(brief.problems.map((p:{hotel:string})=>p.hotel)).toEqual(["bb","bb"]);
     expect(brief.facts[0]).toMatchObject({average:10,delta:null,coverage:4});
+    // The charts show the same figures over time, only for hotels this person may see.
+    const filled=(f:{line:(number|null)[]})=>f.line.filter(v=>v!==null);
+    await db.fleetSample.updateMany({where:{hotelId:"cc"},data:{values:[99,0,...values.map(v=>v+100)]}});
+    const own=(await read(true,{},bearer(viewer.token))).json();
+    expect(own.times).toHaveLength(24);
+    expect(own.facts[0].line).toHaveLength(24);
+    expect(own.facts.map(filled)).toEqual(own.facts.map((f:{average:number|null})=>f.average===null?[]:[f.average]));
+    const both=(await read(true,{days:7})).json();
+    expect(both.times).toHaveLength(28);
+    expect(filled(both.facts[0])).toEqual([60]);
     const local=(await read(false,{focus:"casting"})).json();
+    expect(local.facts.map(filled)).toEqual([[1],[2],[1]]);
     expect(local.facts.map((f:{average:number})=>f.average)).toEqual([1,2,1]);
     expect((await read(false,{focus:"codes"},tech)).statusCode).toBe(403);
     expect((await read(false,{focus:"codes"})).json().summary).toContain("0 issued");

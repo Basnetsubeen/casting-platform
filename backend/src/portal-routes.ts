@@ -24,6 +24,7 @@ import {
 import { limitsFor } from "./fair-use.js";
 import { DuplicateCodeError, StayEndedError } from "./wifi-store.js";
 import { hotelWebsite } from "./hotel-website.js";
+import { androidPasspoint, applePasspoint } from "./passpoint.js";
 
 const signinBody = z.discriminatedUnion("method", [
   z.object({ method: z.literal("terms") }),
@@ -216,7 +217,24 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
       /** The guest's own allowance. Null when there is none. */
       data: limit.dataMb === null ? null : { usedMb: Math.floor(limit.usedBytes! / 1_000_000), totalMb: limit.dataMb, per: plan?.dataPer ?? "DAY", slowed: limit.reason === "data" },
       liveTv: !!db && session.method === "CODE" && (await getIptvSettings(db)).phoneLiveTv,
+      passpoint: !!(await app.roomWifi?.passpoint(session)),
     };
+  });
+
+  /** A file that lets this phone join by itself, encrypted, for the rest of the stay. It holds the guest's own code, so only their phone gets it. */
+  app.get("/api/portal/passpoint", async (req, reply) => {
+    const kind = z.object({ kind: z.enum(["apple", "android"]) }).safeParse(req.query);
+    if (!kind.success) return reply.badRequest("Open this from your phone.");
+    const session = await activeGuestSession(app, req.ip), mine = session && (await app.roomWifi?.passpoint(session));
+    if (!mine) return reply.forbidden("Sign in to the Wi-Fi with your room or a code first.");
+    const ca = (await app.portal.access?.(0).catch(() => null))?.signIn?.ca;
+    if (!ca) return reply.serviceUnavailable("This isn’t ready yet. Try again in a minute.");
+    mine.moves();
+    const file = { ...mine, ca, until: session.expiresAt };
+    reply.header("Cache-Control", "private, no-store");
+    if (kind.data.kind === "apple") return reply.type("application/x-apple-aspen-config").send(applePasspoint(file));
+    // Android refuses it with a file name.
+    return reply.header("Content-Transfer-Encoding", "base64").type("application/x-wifi-config").send(androidPasspoint(file));
   });
 
   app.post("/api/portal/signin", async (req, reply) => {

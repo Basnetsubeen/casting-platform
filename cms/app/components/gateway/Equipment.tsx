@@ -9,7 +9,9 @@ import { api } from "../../lib/api";
 import { KIND, knots, pieces, routeTo, span, tree, worked, type Days, type Item, type Kind, type Node, type Paths, type Port, type View, type Where } from "../../lib/equipment";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { Net3d, useSolid } from "../scene/View";
-import { Spark } from "../charts";
+import { tally } from "../../lib/report";
+import { Ranked, Spark } from "../charts";
+import Report, { Chart } from "../Report";
 import { Tile, usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import { mbps } from "../wifi/shared";
@@ -81,6 +83,13 @@ export default function Equipment() {
         </div>
         <div className="form-grid" style={{alignItems:"end",marginTop:12}}>
           <Text label="Find an asset" value={search} onChange={searchFor} placeholder="Name, serial, tag, location or IP" />
+          <Report className="btn" title="Network equipment, as built" sub={"Prepared "+when(Date.now())} disabled={!matches.length}>{()=><>
+            <div className="mr-charts">
+              {([["By type",(i:Item)=>KIND[i.kind]],["By state",(i:Item)=>STATUS[i.status][0]],["By model",(i:Item)=>i.system?.model||"Not known"],["By software",(i:Item)=>i.system?.software||"Not known"],["By location",(i:Item)=>i.place||i.system?.location||"Not entered"]] as const).map(([title,of])=>
+                <Chart key={title} title={title}><Ranked rows={tally(matches.map(of))} unit={["device","devices"]} empty="" /></Chart>)}
+            </div>
+            <Table head={["Name","Type","Address","Location","Model","Software","State"]} empty="">{matches.map(i=><tr key={i.id} style={{cursor:"default"}}>
+              <td>{i.name}</td><td>{KIND[i.kind]}</td><td className="mono">{i.address}</td><td>{i.place||i.system?.location}</td><td>{i.system?.model}</td><td>{i.system?.software}</td><td>{STATUS[i.status][0]}</td></tr>)}</Table></>}</Report>
           <button className="btn" type="button" disabled={!matches.length} onClick={()=>inventory(matches,view.links)}>
             <Download aria-hidden size={17}/> Export as-built CSV ({matches.length})
           </button>

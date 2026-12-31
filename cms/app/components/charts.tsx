@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { usePoll } from "./console/bits";
 import { Panel } from "./gateway/kit";
-import LineChart, { type Series } from "./LineChart";
+import LineChart, { roundUp, type Series } from "./LineChart";
 
 type Values = (number | null)[];
 export type Trends = { range: string; step: number; times: number[]; series: Record<string, Values>; top?: Record<string, { value: number; at: number } | null>; hotels?: Values };
@@ -49,6 +49,20 @@ export function Ranked({ rows, unit, empty, limit = 8 }: { rows: { name: string;
   const top = Math.max(...shown.map((r) => r.value)), all = shown.reduce((n, r) => n + r.value, 0);
   return <ol className="ch-ranked">{shown.map((r) => <li key={r.name}><span>{r.name}</span><i aria-hidden><b style={{ width: (r.value / top) * 100 + "%" }} /></i>
     <strong>{r.value.toLocaleString()} {r.value === 1 ? unit[0] : unit[1]}</strong><small>{r.note ?? Math.round((r.value / all) * 100) + "%"}</small></li>)}</ol>;
+}
+
+/** "2026-12" and "2026-12-24" as people write them. */
+const dated = (s: string) => (/^\d{4}-\d\d(-\d\d)?$/.test(s) ? new Date(s.padEnd(10, "-15") + "T12:00").toLocaleDateString([], s.length > 7 ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" }) : s);
+/** One column for each day or month. */
+export function Columns({ title, rows: given, unit = "" }: { title: string; rows: { name: string; value: number }[]; unit?: string }) {
+  if (!given.length) return null;
+  const rows = given.map((r) => ({ ...r, name: dated(r.name) }));
+  const top = roundUp(Math.max(...rows.map((r) => r.value))), say = (v: number) => (Math.round(v * 10) / 10).toLocaleString() + (unit ? " " + unit : ""), best = rows.reduce((a, b) => (b.value > a.value ? b : a));
+  const ends = rows.length > 2 ? [rows[0], rows[Math.floor((rows.length - 1) / 2)], rows[rows.length - 1]] : rows;
+  return <figure className="lc"><figcaption><strong>{title}</strong><span>{best.value ? `Highest: ${say(best.value)}, ${best.name}` : "None"}</span></figcaption>
+    <div className="lc-plot"><div className="lc-scale" aria-hidden>{[1, 0.5, 0].map((f) => <span key={f}>{f === 1 ? say(top) : (top * f).toLocaleString()}</span>)}</div>
+      <div className="ch-cols" role="img" aria-label={`${title}. ${rows.map((r) => `${r.name}: ${say(r.value)}`).join(", ")}`}>{rows.map((r) => <span key={r.name} title={`${r.name}: ${say(r.value)}`}><i style={{ height: (r.value / top) * 100 + "%" }} /></span>)}</div>
+      <div className="lc-axis" style={rows.length === 1 ? { justifyContent: "center" } : undefined}>{ends.map((r) => <span key={r.name}>{r.name}</span>)}</div></div></figure>;
 }
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

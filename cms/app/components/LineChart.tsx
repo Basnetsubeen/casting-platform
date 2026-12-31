@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { figures } from "../lib/report";
+import Report from "./Report";
 
 /** Checked for contrast and colour blindness on white. The order never changes, so a line keeps its colour. */
 const COLOURS = ["#2451bd", "#b4530a"];
@@ -53,7 +55,13 @@ export default function LineChart({ title, times, series, unit, max, height = 12
       </div>
       <div className="lc-axis">{[0, 0.25, 0.5, 0.75, 1].map((f) => <span key={f}>{stamp(times[0] + span * f, span)}</span>)}</div>
     </div>
-    <details className="cx-details"><summary>Show as a table</summary><p><button type="button" className="btn btn-sm" onClick={save}>Download as CSV</button></p><div className="table-wrap"><table className="dtable"><thead><tr><th>Time</th>{series.map((s) => <th key={s.name}>{s.name}</th>)}</tr></thead>
+    <details className="cx-details"><summary>Show as a table</summary><p className="cx-buttons"><Report title={title} sub={`${stamp(times[0], span, true)} to ${stamp(times[times.length - 1], span, true)}`}>{() => <>
+      <LineChart title={title} times={times} series={series} unit={unit} max={max} height={260} />
+      <div className="table-wrap"><table className="dtable"><thead><tr><th>Figures</th><th className="cx-num">Average</th><th className="cx-num">Highest</th><th className="cx-num">Lowest</th></tr></thead>
+        <tbody>{series.map((s) => { const f = figures(s.values); return <tr key={s.name} style={{ cursor: "default" }}><td>{s.name}</td><td className="cx-num">{show(f && f.average)}</td><td className="cx-num">{show(f && f.highest)}</td><td className="cx-num">{show(f && f.lowest)}</td></tr>; })}</tbody></table></div>
+      <div className="table-wrap" style={{ marginTop: 18 }}><table className="dtable"><thead><tr><th>Time</th>{series.map((s) => <th key={s.name} className="cx-num">{s.name}</th>)}</tr></thead>
+        <tbody>{rows.map((k) => <tr key={k} style={{ cursor: "default" }}><td>{stamp(times[k], span, true)}</td>{series.map((s) => <td key={s.name} className="cx-num">{show(s.values[k])}</td>)}</tr>)}</tbody></table></div></>}</Report>
+      <button type="button" className="btn btn-sm" onClick={save}>Download as CSV</button></p><div className="table-wrap"><table className="dtable"><thead><tr><th>Time</th>{series.map((s) => <th key={s.name}>{s.name}</th>)}</tr></thead>
       <tbody>{rows.map((k) => <tr key={k} style={{ cursor: "default" }}><td>{stamp(times[k], span, true)}</td>{series.map((s) => <td key={s.name} className="cx-num">{show(s.values[k])}</td>)}</tr>)}</tbody></table></div></details>
   </figure>;
 }

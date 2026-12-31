@@ -1,11 +1,15 @@
 "use client";
 
-import { Activity, ArrowUp, Download, Sparkles, X } from "lucide-react";
+import { Activity, ArrowUp, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { propertyName } from "../lib/cms-config";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import { known, Ranked } from "./charts";
+import { Table } from "./gateway/kit";
+import LineChart from "./LineChart";
+import Report, { Chart } from "./Report";
 import s from "./operationsAssistant.module.css";
 
 const topics = {
@@ -14,13 +18,13 @@ const topics = {
 };
 type Topic = keyof typeof topics;
 type Scope = { site?: string; unit?: string; region?: string; group?: string; brand?: string|null };
-type Fact = {label:string; average:number|null; peak:number|null; delta:number|null; sites:number; matched:number; coverage:number};
-type Report = {
+type Fact = {label:string; average:number|null; peak:number|null; delta:number|null; sites:number; matched:number; coverage:number; line?:(number|null)[]};
+type Findings = {
   at:number; summary:string; journeys?:string; source?:"rules"|"fallback"|"local"; note?:string; steps?:string[];
   simulated?:boolean; mixed?:boolean; sites?:number; stale?:number; latest?:number;
-  problems?:{hotel:string; metric:string; affected:number; readings:number}[]; facts?:Fact[];
+  problems?:{hotel:string; metric:string; affected:number; readings:number}[]; facts?:Fact[]; times?:number[];
 };
-type Answer = {focus:Topic; days:number; report:Report};
+type Answer = {focus:Topic; days:number; report:Findings};
 
 // Keep free text, including anything accidentally pasted, out of the API and logs.
 function topic(text:string,previous?:Topic):Topic|undefined {
@@ -38,26 +42,29 @@ function topic(text:string,previous?:Topic):Topic|undefined {
 const number=(value:number|null)=>value===null?"—":value.toLocaleString();
 const change=(f:Fact)=>f.delta===null?"—":(f.delta>0?"+":"")+number(f.delta);
 const period=(days:number)=>days===1?"Last 24 hours":"Last 7 days";
-const source=(r:Report)=>r.source==="local"?"Checks ranked by local AI":r.source==="fallback"?"Local model unavailable · rule-based checks":"Rule-based analysis";
-function context(r:Report) {
+const source=(r:Findings)=>r.source==="local"?"Checks ranked by local AI":r.source==="fallback"?"Local model unavailable · rule-based checks":"Rule-based analysis";
+function context(r:Findings) {
   return [
     r.mixed?"Contains simulated and live samples. Changes withheld.":r.simulated?"Simulated samples.":"",
     r.sites ? r.sites+" "+(r.sites===1?"hotel":"hotels")+" · "+r.stale+" missing recent readings":"",
     r.latest?"Latest reading · "+new Date(r.latest).toLocaleString():"",
   ].filter(Boolean);
 }
-const finding=(v:NonNullable<Report["problems"]>[number])=>v.hotel+" · "+v.metric+" in "+v.affected+" of "+v.readings+" readings";
-function download({report:r,focus,days}:Answer,scope:string) {
-  const lines = ["Aurora  /  "+scope,topics[focus]+"  /  "+period(days), "Prepared "+new Date(r.at).toISOString(),
-    ...context(r),"",r.summary,"",...(r.facts??[]).map(f=>f.label+" · average "+number(f.average)+" · peak "+number(f.peak)+
-      " · change "+change(f)+" · "+f.coverage+"% coverage · "+f.sites+" reporting · "+f.matched+" comparable"),
-    "",r.journeys??"","",...(r.problems??[]).map(finding),"",...(r.steps??[]).map(t=>"• "+t),"",source(r),r.note??""];
-  const url=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/plain;charset=utf-8"}));
-  const anchor=document.createElement("a");
-  anchor.href=url;
-  anchor.download="aurora-"+focus+"-"+days+"d-"+new Date(r.at).toISOString().slice(0,10)+".txt";
-  anchor.click();
-  setTimeout(()=>URL.revokeObjectURL(url),5000);
+const finding=(v:NonNullable<Findings["problems"]>[number])=>v.hotel+" · "+v.metric+" in "+v.affected+" of "+v.readings+" readings";
+/** The same answer on paper, with a chart for each figure. */
+function Printed({answer:{report:r}}:{answer:Answer}) {
+  const lines=(r.facts??[]).filter(f=>known(f.line)), rows=(r.facts??[]);
+  return <>
+    <p><strong>{r.summary}</strong></p>
+    {context(r).map(line=><p key={line} className="cx-hint">{line}</p>)}
+    {!!r.times && !!lines.length && <div className="mr-charts">{lines.map(f=><LineChart key={f.label} title={f.label} times={r.times!} unit="" series={[{name:"Average",values:f.line!}]}/>)}</div>}
+    {!!r.problems?.length && <Chart title="Most frequent issues, by readings affected"><Ranked rows={r.problems.map(v=>({name:v.hotel+" · "+v.metric,value:v.affected}))} unit={["reading","readings"]} empty=""/></Chart>}
+    {!!rows.length && <Table head={["Metric","Average","Peak","Change","Coverage","Reporting","Comparable"]} empty="">{rows.map(f=><tr key={f.label} style={{cursor:"default"}}>
+      <td>{f.label}</td><td>{number(f.average)}</td><td>{number(f.peak)}</td><td>{change(f)}</td><td>{f.coverage}%</td><td>{f.sites}</td><td>{f.matched}</td></tr>)}</Table>}
+    {!!r.steps?.length && <><h3>Recommended checks</h3><ol>{r.steps.map(v=><li key={v}>{v}</li>)}</ol></>}
+    {r.journeys && <><h3>Guest outcomes and follow-up</h3><p style={{whiteSpace:"pre-line"}}>{r.journeys}</p></>}
+    <p className="cx-hint">{r.note} {source(r)}.</p>
+  </>;
 }
 
 export default function OperationsAssistant({fleet=false,scope={},hotel}:{fleet?:boolean;scope?:Scope;hotel?:string}) {
@@ -85,7 +92,7 @@ export default function OperationsAssistant({fleet=false,scope={},hotel}:{fleet?
     wait(true);warn("");write("");range(span);
     const timer=setTimeout(()=>{controller.abort();warn("Analysis timed out. Try a shorter period or one hotel.");wait(false);},20000);
     try {
-      const report=await api<Report>(token,fleet?"/api/fleet/brief":"/api/ops/brief",{
+      const report=await api<Findings>(token,fleet?"/api/fleet/brief":"/api/ops/brief",{
         method:"POST",body:{...scope,focus,days:span},signal:controller.signal,
       });
       if(!controller.signal.aborted){
@@ -134,7 +141,7 @@ export default function OperationsAssistant({fleet=false,scope={},hotel}:{fleet?
             </table>}
             {!!r.problems?.length && <details><summary>Most frequent issues</summary><ul>{r.problems.map((v,j)=><li key={j}>{finding(v)}</li>)}</ul></details>}
             <p>{r.note}</p><small>{source(r)} · {new Date(r.at).toLocaleString()}</small>
-            <button className={s.export} type="button" onClick={()=>download(a,selection)}><Download size={16}/>Download report</button>
+            <Report className={s.export} label="Report with charts" title={topics[a.focus]+": "+selection} sub={period(a.days)+", prepared "+new Date(r.at).toLocaleString()}>{()=><Printed answer={a}/>}</Report>
           </article>;
         })}
       </div>

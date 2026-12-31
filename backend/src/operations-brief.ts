@@ -43,14 +43,17 @@ const fault=(k:Key)=>k.startsWith("missing") || k==="channelsDown";
 // Identical metric order to the controller. Fleet prepends score and delay.
 // Aggregate each property in SQL. Avoid sending raw samples or a giant
 // cross product of hotels, timestamps and metrics to the API server.
-function metrics(keys:Key[],fleet:boolean,split:Date) {
+function reading(fleet:boolean) {
   const col=(k:Metric)=>Prisma.raw('"values"['+(METRICS.indexOf(k)+(fleet?3:1))+']');
-  const value=(k:Key)=>{
+  return (k:Key)=>{
     if(k==="missingCast") return Prisma.sql`(${col("casts")}-${col("castsUp")})`;
     if(k==="missingTv") return Prisma.sql`(${col("tvs")}-${col("tvsUp")})`;
     if(k==="missingPad") return Prisma.sql`(${col("tablets")}-${col("tabletsUp")})`;
     return col(k);
   };
+}
+function metrics(keys:Key[],fleet:boolean,split:Date) {
+  const value=reading(fleet);
   return Prisma.join(keys.map(k=>{
     const v=value(k);
     return Prisma.sql`${k}::text,json_build_object(
@@ -61,6 +64,22 @@ function metrics(keys:Key[],fleet:boolean,split:Date) {
       'before',count(${v}) FILTER (WHERE "at"<${split}),
       'affected',count(*) FILTER (WHERE "at">=${split} AND ${v}>0))`;
   }));
+}
+
+/** The same averages, hour by hour or in six-hour steps, for the charts. Each hotel counts once in a step. */
+async function overTime(db:PrismaClient,keys:Key[],fleet:boolean,filter:Prisma.Sql,split:Date,end:Date,days:number) {
+  const value=reading(fleet), step=(days===1?1:6)*3600, count=days*24*3600/step;
+  const slot=Prisma.sql`floor((extract(epoch FROM s."at")-${+split/1000}::float8)/${step}::int)::int`;
+  const means=Prisma.join(keys.map(k=>Prisma.sql`avg(${value(k)})::float8`));
+  const each=Prisma.join(keys.map((_,i)=>Prisma.sql`avg(v[${i+1}::int])`));
+  const rows=await db.$queryRaw<{slot:number;v:(number|null)[]}[]>(Prisma.sql`
+    SELECT slot,array[${each}]::float8[] AS v FROM (
+      SELECT ${slot} AS slot,array[${means}] AS v FROM ${fleet?Prisma.sql`"FleetSample" s JOIN (SELECT id FROM "FleetHotel" ${filter}) h ON h.id=s."hotelId"`:Prisma.sql`"HotelSample" s`}
+      WHERE s."at">=${split} AND s."at"<${end}${fleet?Prisma.sql` AND s."hour">=${new Date(+split-3600000)}`:Prisma.empty}
+      GROUP BY 1${fleet?Prisma.sql`,s."hotelId"`:Prisma.empty}) x GROUP BY slot`);
+  const at=new Map(rows.map(r=>[r.slot,r.v]));
+  return {times:Array.from({length:count},(_,i)=>+split+i*step*1000),
+    lines:keys.map((_,k)=>Array.from({length:count},(_,i)=>round(at.get(i)?.[k]??null)))};
 }
 
 // A configured local model may sort already-supported checks. It cannot
@@ -171,6 +190,7 @@ export function registerBrief(app:FastifyInstance,db:PrismaClient,fleet:boolean,
     if(!rows.length)return reply.notFound("No accessible hotels in this selection.");
     const expected=days*24*(fleet?1:12);
     const {facts,stale,mixed,checks,problems,signals}=analyse(rows,keys,expected,now,fleet);
+    const {times,lines}=await overTime(db,keys,fleet,filter,split,end,days);
     const journeys=fleet && scope.site && (focus==="improve"||focus==="report") && !mixed
       ? await reportContent(db,scope.site,!!rows[0].simulated,end,days===7) : undefined;
     const source=mixed?"rules":await prioritise(checks,fetch,signals);
@@ -181,7 +201,7 @@ export function registerBrief(app:FastifyInstance,db:PrismaClient,fleet:boolean,
     const steps=checks.map(k=>guide[k]);
     if(stale || facts.some(f=>f.coverage<75))steps.unshift("Verify reporting and missing samples before drawing conclusions.");
     if(focus==="improve" && top)steps.push("Track the affected reading count after the fix. Compare an equal period with similar occupancy before rolling out changes.");
-    return {at:now,summary,source,journeys,facts,problems,steps,sites:rows.length,stale,simulated:rows.some(r=>r.simulated),mixed,
+    return {at:now,summary,source,journeys,times,facts:facts.map((f,i)=>({...f,line:lines[i]})),problems,steps,sites:rows.length,stale,simulated:rows.some(r=>r.simulated),mixed,
       latest:rows.reduce((a,r)=>Math.max(a,Number(r.at)),0)||null,
       note:(fleet?"Hourly fleet samples. Averages give each reporting property equal weight. Peak is the highest single property reading.":"Five-minute samples from this controller.")+
         " Change compares the preceding equal period, using sites with at least 75% coverage in both periods. Gaps are unknown."};

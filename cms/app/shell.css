@@ -620,3 +620,24 @@ legend.cx-hint { margin-bottom: 10px; }
 .wall-top i[data-state="bad"] { background: #c2261d; }
 .wall-top i[data-state="none"] { border-style: dashed; background: #16202e; }
 .wall-3d { display: grid; grid-template-rows: minmax(0, 1fr); height: clamp(380px, 56vh, 600px); }
+
+/* Reports with charts */
+dialog.rp { width: min(1080px, calc(100vw - 24px)); max-width: none; height: calc(100dvh - 32px); max-height: none; margin: auto; padding: 0; border: 0; border-radius: 12px; background: #fff; color: var(--ink); overflow: auto; }
+dialog.rp::backdrop { background: #081b32a1; }
+html:has(dialog.rp[open]) { overflow: hidden; }
+.rp-tools { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; gap: 10px; padding: 12px 20px; background: #fff; border-bottom: 1px solid var(--line); }
+.rp-sheet { padding-bottom: 32px; }
+.rp-sheet .lc details { display: none; }
+.rp-sheet .mr-charts { margin-bottom: 18px; }
+.rp-sheet .dtable td { white-space: normal; }
+.ch-cols { display: flex; gap: 2px; height: 130px; border-bottom: 1px solid var(--line); }
+.ch-cols > span { display: flex; flex: 1; align-items: flex-end; justify-content: center; min-width: 0; }
+.ch-cols i { width: 100%; max-width: 44px; border-radius: 4px 4px 0 0; background: #2451bd; }
+.mr-charts .ch-ranked { padding: 0; }
+.mr-charts .ch-ranked li { grid-template-columns: minmax(80px, 1.2fr) minmax(40px, 1fr) auto 40px; gap: 10px; min-height: 30px; font-size: 13px; }
+.mr-charts .ch-ranked i { display: block; }
+.op-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 8px 32px; margin: 0; padding: 0 20px 20px; list-style: none; }
+.op-parts li { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(60px, 1.6fr) 90px; align-items: center; gap: 12px; font-size: 14px; }
+.op-parts .rt-bar { grid-column: auto; margin: 0; }
+.op-parts small { color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+@media print { .rp-sheet .panel-head, .mr .ch-ranked li { break-inside: avoid; } }

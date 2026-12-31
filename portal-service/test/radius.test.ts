@@ -3,8 +3,8 @@ import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Access, NOTHING, pmkOf, readAttributes, type AccessSetup } from "../src/radius.js";
-import { account, certify, conceal, files, identity, reveal, type SignIn } from "../src/sign-in.js";
+import { accessSetup, Access, NOTHING, pmkOf, readAttributes, type AccessSetup } from "../src/radius.js";
+import { account, certify, conceal, files, identity, reveal, type Account, type SignIn } from "../src/sign-in.js";
 
 // Made with a separate Python program from room key ROOM1207KEYX on "Hotel Guest".
 const ANONCE = "7978f506baa16285f4f3f6cee4f425c0bd5e06883e37ede4a8d8e62c03d660ef";
@@ -218,6 +218,45 @@ describe("signing in with a name", () => {
     await server.apply({ ...setup, accounts: [{ ...who, cert: "4".repeat(30) }] });
     expect((await send(packet(step)))!.ok).toBe(true);
     expect((await server.read()).answers.at(-1)).toMatchObject({ why: "certificate", account: who.id });
+  });
+  describe("guests with Passpoint", () => {
+    const code = { id: "clx1room1207", key: "HK7PWXQ2MN4R", vlan: 20 };
+    let listed: Account[], domains: (string | undefined)[];
+    const start = async (over: object) => {
+      listed = []; domains = [];
+      server = new Access(await mkdtemp(join(tmpdir(), "access-")), [0, 0], { ...signIn, apply: async (a: Account[]) => { listed = a; } }, async (_old, _now, domain) => { domains.push(domain); return null as never; });
+      await server.apply({ ...setup, keys: [code], accounts: [], passpoint: "wifi.hotel.example", ...over });
+      await new Promise((r) => setTimeout(r, 10));
+    };
+    it("signs a guest in with their own code, on the guests’ network, and tells the backend whose it was", async () => {
+      await start({});
+      expect(listed).toEqual([{ id: expect.stringMatching(/^[0-9a-f]{12}$/), name: "clx1room1207@wifi.hotel.example", password: code.key, vlan: 20, guest: code.id }]);
+      expect(domains).toEqual(["wifi.hotel.example"]);
+      said = { code: 2, pass: [], keys: [], account: listed[0].id };
+      expect(await send(packet(step))).toMatchObject({ ok: true, vlan: "20" });
+      const last = (await server.read()).answers.at(-1)!;
+      expect(last).toMatchObject({ ok: true, why: "passpoint", id: code.id, vlan: 20 });
+      expect(last.account).toBeUndefined();
+    });
+    it("never lets a guest onto a network nobody chose, such as the staff Wi-Fi’s own", async () => {
+      await start({ keys: [{ ...code, vlan: null }] });
+      expect(listed).toEqual([]);
+    });
+    it("leaves out codes that could change FreeRADIUS’s settings", async () => {
+      await start({ keys: [{ ...code, key: 'a" Auth-Type := Accept' }, { ...code, id: 'b"\n' }, { ...code, id: "fine" }] });
+      expect(listed.map((a) => a.guest)).toEqual(["fine"]);
+      expect(accessSetup.safeParse({ ...setup, passpoint: 'x" y.z' }).success).toBe(false);
+    });
+    it("lets nobody in this way when it is off", async () => { await start({ passpoint: undefined }); expect(listed).toEqual([]); });
+    it("makes the certificate carry the domain, because Android checks it, and keeps the authority", async () => {
+      const own = await identity(null), next = await identity(own, Date.now(), "wifi.hotel.example");
+      expect(new X509Certificate(next.cert).checkHost("wifi.hotel.example")).toBeTruthy();
+      expect(new X509Certificate(next.cert).checkHost("signin.hotel.internal")).toBeTruthy();
+      expect(next.ca).toBe(own.ca);
+      expect(await identity(next, Date.now(), "wifi.hotel.example")).toBe(next);
+      // Turning it off changes nothing for devices that already trust it.
+      expect(await identity(next)).toBe(next);
+    }, 30_000);
   });
   it("never writes a name or password that could change FreeRADIUS’s settings", () => {
     for (const bad of [{ ...who, name: 'a" Auth-Type := Accept' }, { ...who, name: "a\nb" }, { ...who, password: 'x"'.repeat(10) }, { ...who, id: "1" }]) expect(account.safeParse(bad).success).toBe(false);

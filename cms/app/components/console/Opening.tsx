@@ -24,6 +24,8 @@ export default function Opening() {
     <Panel title={r.say} note={r.ready ? "Every check that matters was made and passed." : "Finish what stops the opening and check what isn’t known. The rest can wait."}>
       <div className="rt-top rt-one"><div className="rt-score"><div className="rt-bar" aria-hidden="true">{([["good", count("good")], ["part", count("part")], ["bad", count("bad")], ["unknown", count("unknown")]] as const).map(([k, n]) => !!n && <i key={k} data-is={k} style={{ flexGrow: n }} />)}</div>
         <small>{ORDER.filter(count).map((s) => `${STATE[s][0]}: ${count(s)}`).join(", ")}</small></div></div>
+      <ul className="op-parts">{[...new Set(r.checks.map((c) => c.area))].map((a) => { const mine = r.checks.filter((c) => c.area === a && c.state !== "unused"), done = mine.filter((c) => c.state === "good").length;
+        return !!mine.length && <li key={a}><span>{a}</span><div className="rt-bar" aria-hidden="true">{(["good", "part", "bad", "unknown"] as const).map((k) => { const n = mine.filter((c) => c.state === k).length; return !!n && <i key={k} data-is={k} style={{ flexGrow: n }} />; })}</div><small>{done} of {mine.length} done</small></li>; })}</ul>
     </Panel>
     {[...new Set(r.checks.map((c) => c.area))].map((a) => <Panel key={a} title={a}><Table head={["State", "Check", "Now", "What to do"]} empty="">
       {r.checks.filter((c) => c.area === a).sort((x, y) => ORDER.indexOf(x.state) - ORDER.indexOf(y.state)).map((c) => <tr key={c.id} style={still}>

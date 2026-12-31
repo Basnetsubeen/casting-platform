@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { inSubnet } from "./generators.js";
 import { keep, kept } from "./kept.js";
-import { account, attr, certify, conceal, identity, mppe, SERVER_NAME, SignIn, type Attr, type Identity } from "./sign-in.js";
+import { account, attr, certify, conceal, identity, mppe, SERVER_NAME, SignIn, type Account, type Attr, type Identity } from "./sign-in.js";
 
 const vlan = z.number().int().min(1).max(4094).nullable();
 export const macText = (v: string) => {
@@ -24,10 +24,12 @@ export const accessSetup = z.object({
   unknown: vlan,
   /** The hotel's own devices and staff, which sign in with a name (802.1X). */
   accounts: z.array(account).max(2000).default([]),
+  /** Hotspot 2.0. The hotel's own domain name: with it, a guest's code also signs in by name, as `<id of the code>@<domain>`. */
+  passpoint: z.string().max(100).regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/).optional(),
 }).strict();
 export type AccessSetup = z.infer<typeof accessSetup>;
 export const NOTHING: AccessSetup = { on: false, ssid: "", clients: [], keys: [], devices: [], unknown: null, accounts: [] };
-export type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: "key" | "known-key" | "own-key" | "device" | "unknown" | "wrong-key" | "no-key" | "unsigned" | "bad-secret" | "not-listed" | "sign-in" | "account" | "certificate" | "wrong-account"; id?: string; account?: string; vlan?: number | null };
+export type Answer = { n: number; at: number; mac: string | null; from: string; ok: boolean; why: "key" | "known-key" | "own-key" | "device" | "unknown" | "wrong-key" | "no-key" | "unsigned" | "bad-secret" | "not-listed" | "sign-in" | "account" | "certificate" | "passpoint" | "wrong-account"; id?: string; account?: string; vlan?: number | null };
 
 const REQUEST = 1, ACCEPT = 2, REJECT = 3, CHALLENGE = 11, ACCOUNTING = 4, ACCOUNTED = 5, STATUS = 12;
 const USER = 1, CALLED = 30, CALLING = 31, VENDOR = 26, EAP = 79, SIGNED = 80, EXTENDED = 245;
@@ -75,9 +77,15 @@ const tagged = (n: number) => Buffer.from([0, 0, 0, n]);
 const HOUR = Buffer.from([0, 0, 0x0e, 0x10]);
 const onVlan = (id: number | null) => (id === null ? [] : [attr(64, tagged(13)), attr(65, tagged(6)), attr(81, Buffer.from(String(id)))]);
 
+/** A guest without a network of their own is left out: on another Wi-Fi that asks us, such as the staff's, they would land on its network. */
+const guestsOf = (s: AccessSetup): Account[] => !s.passpoint ? [] : s.keys.flatMap((k) => k.vlan === null || !/^[A-Za-z0-9_-]{1,64}$/.test(k.id) || !/^[A-Za-z0-9-]{8,63}$/.test(k.key) ? []
+  : [{ id: createHash("sha256").update("guest:" + k.id).digest("hex").slice(0, 12), name: `${k.id}@${s.passpoint}`, password: k.key, vlan: k.vlan, guest: k.id }]);
+
 /** Tells access points and switches which devices may join, with which key and on which VLAN. */
 export class Access {
   private setup = NOTHING;
+  /** Everyone who signs in with a name, by the number FreeRADIUS answers with. */
+  private people = new Map<string, Account>();
   /** With `mac`, only that device may use it. */
   private keys: { id: string; key: string; vlan: number | null; mac?: string; pmk: Buffer }[] = [];
   private made = new Map<string, Buffer>();
@@ -114,19 +122,21 @@ export class Access {
       await Promise.all(every.slice(i, i + 64).map(async (k, at) => { const name = setup.ssid + "\0" + k.key, pmk = this.made.get(name) ?? (await pmkOf(k.key, setup.ssid)); made.set(name, pmk); keys[i + at] = { ...k, pmk }; }));
     if (version !== this.version) return;
     this.setup = setup; this.keys = keys; this.made = made;
+    this.people = new Map((setup.on ? [...guestsOf(setup), ...setup.accounts] : []).map((a) => [a.id, a]));
+    const people = [...this.people.values()];
     this.listed = new Map(setup.devices.map((d) => [d.mac, d.vlan]));
     const live = new Map(keys.map((k) => [k.id, k]));
     if (setup.on) for (const [mac, id] of this.known) if (!live.has(id) || (live.get(id)!.mac ?? mac) !== mac) this.known.delete(mac);
     for (const k of keys) if (k.mac) this.known.set(k.mac, k.id);
-    if (setup.on && setup.accounts.length) this.proof = await this.prove(this.proof).catch((e: Error) => { console.error(`device sign-in has no certificate: ${e.message}`); return this.proof; });
+    if (setup.on && (people.length || setup.passpoint)) this.proof = await this.prove(this.proof, Date.now(), setup.passpoint).catch((e: Error) => { console.error(`device sign-in has no certificate: ${e.message}`); return this.proof; });
     await this.keep();
     await this.listen(setup.on);
     // Not waited for: guests' passwords work without it, and `read` says when it is up.
-    this.starting = this.starting.then(() => this.signIn.apply(setup.on ? setup.accounts : [], this.proof)).catch((e: Error) => console.error(`device sign-in failed to start: ${e.message}`));
+    this.starting = this.starting.then(() => version === this.version ? this.signIn.apply(people, this.proof) : undefined).catch((e: Error) => console.error(`device sign-in failed to start: ${e.message}`));
   }
   /** Worth nothing until the backend lists its number with the device. */
   async certify(name: string) {
-    this.proof = await this.prove(this.proof);
+    this.proof = await this.prove(this.proof, Date.now(), this.setup.passpoint);
     await this.keep();
     return certify(this.proof, name);
   }
@@ -167,7 +177,7 @@ export class Access {
     if (wait && !fresh().some((a) => a.ok))
       await new Promise<void>((done) => { const end = () => { clearTimeout(timer); this.waiting.delete(end); done(); }, timer = setTimeout(end, wait); this.waiting.add(end); });
     return { on: this.setup.on, listening: this.socket.length === this.ports.length, error: this.error, keys: this.keys.length, n: this.n, answers: fresh(),
-      signIn: { on: this.setup.on && this.setup.accounts.length > 0, up: this.signIn.up, error: this.signIn.error, server: SERVER_NAME, ca: this.proof?.ca ?? null, print: this.proof ? new X509Certificate(this.proof.ca).fingerprint256 : null } };
+      signIn: { on: this.people.size > 0, up: this.signIn.up, error: this.signIn.error, server: SERVER_NAME, ca: this.proof?.ca ?? null, print: this.proof ? new X509Certificate(this.proof.ca).fingerprint256 : null } };
   }
 
   /** Null says nothing, which is the right answer to a packet that isn't provably from one of our devices. */
@@ -210,7 +220,7 @@ export class Access {
     const text = (type: number) => attrs.find((a) => a.type === type)?.value.toString("utf8") ?? "";
     const mac = macText(text(CALLING)) ?? macText(text(USER));
     const no = (why: Answer["why"]) => { this.record({ mac, from, ok: false, why }); return reply(REJECT); };
-    if (eap && mac && this.setup.accounts.length) {
+    if (eap && mac && this.people.size) {
       const key = [address, port, packet[1], authenticator.toString("hex")].join();
       let step = this.asked.get(key);
       if (!step) {
@@ -218,9 +228,9 @@ export class Access {
           if (!r) return null;
           const pass = r.pass.map((a) => attr(a.type, a.value));
           if (r.code === CHALLENGE) return reply(CHALLENGE, pass);
-          const who = this.setup.accounts.find((a) => a.id === r.account);
+          const who = this.people.get(r.account ?? "");
           if (r.code !== ACCEPT || !who) { this.record({ mac, from, ok: false, why: "wrong-account" }); return reply(REJECT, r.code === ACCEPT ? [] : pass); }
-          this.record({ mac, from, ok: true, why: who.cert ? "certificate" : "account", account: who.id, vlan: who.vlan });
+          this.record({ mac, from, ok: true, vlan: who.vlan, ...(who.guest ? { why: "passpoint", id: who.guest } : { why: who.cert ? "certificate" : "account", account: who.id }) });
           return reply(ACCEPT, [...pass, ...r.keys.map((k) => mppe(k.type, k.key, secret, authenticator)), ...onVlan(who.vlan), attr(27, HOUR), attr(29, tagged(1))]);
         }).catch(() => null);
         this.asked.set(key, step);
