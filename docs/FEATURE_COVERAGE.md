@@ -19,7 +19,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Messages to a room, a group or everyone, with templates | Have |
 | Emergency message on every screen | Have, with sound, on room TVs, lobby screens and iPads. A Chromecast keeps playing on its own input |
 | Wake-up calls, requests, survey, weather, flights | Have. An alarm [switches the TV on first](GUEST_SERVICES.md#alarms-that-switch-the-tv-on). Not tried on real TVs |
-| Calls from the guest's own phone, with a code on the TV | Have, new. [Through the hotel's 3CX, 8x8 or other phone system](GUEST_SERVICES.md#phone-calls). Not tried with a real one |
+| Calls from the guest's own phone, with a code on the TV and the room iPad | Have, new. [Through the hotel's 3CX, 8x8 or other phone system](GUEST_SERVICES.md#phone-calls). Not tried with a real one |
 | Lobby screens | Have |
 | Messages in the guest's language | Have, new. [Nine languages on the TV and the room iPad](GUEST_SERVICES.md#the-tv-in-the-guests-language). The hotel's own texts are not translated |
 | Bill on the TV and express check-out | Have, new. [FIAS and Oracle Hospitality](GUEST_SERVICES.md#the-bill-and-check-out-on-the-tv). Not tried with a real hotel's property system |

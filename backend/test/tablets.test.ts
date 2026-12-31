@@ -6,7 +6,7 @@ import { bearer, buildTestApp } from "./helpers.js";
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
-async function setup() {
+async function setup(calls?: Parameters<typeof registerTablets>[3]) {
   vi.stubEnv("ROOM_CONTROL_URL", "");
   const room = { id: "r1", roomNumber: "201", isActive: true, guestDisplayName: "Previous guest",
     guestDeparture: new Date(0), reservationId: "private" };
@@ -21,7 +21,7 @@ async function setup() {
     $transaction: (fn: (client: typeof tx) => Promise<unknown>) => fn(tx) };
   const server = await buildTestApp(app => {
     app.decorate("localInfo", { snapshot: async () => ({}) } as never);
-    registerTablets(app, db as unknown as PrismaClient);
+    registerTablets(app, db as unknown as PrismaClient, undefined, calls);
   });
   return { ...server, db, tx, roomTablet };
 }
@@ -138,7 +138,7 @@ it("caps the iPad at 10 open requests across all sources", async () => {
 });
 
 it("reports wakeAt as the next ring: null once answered, the snooze time while snoozed, else the set time", async () => {
-  const { app, db, roomTablet } = await setup();
+  const { app, db, roomTablet } = await setup(async (r) => ({ number: r.roomNumber }));
   const stay = randomUUID();
   const room = { id: "r1", roomNumber: "201", isActive: true, guestDisplayName: "Guest", reservationId: null, guestDeparture: null,
     pairingCodeUntil: new Date(0) };
@@ -155,6 +155,7 @@ it("reports wakeAt as the next ring: null once answered, the snooze time while s
   const read = async () => (await app.inject({ url: "/api/tablet", headers: { cookie: "hotelTablet=" + "f".repeat(64) } })).json();
   call = { at, snoozedUntil: null, answeredAt: null };
   const plain = await read();
+  expect(plain.phone).toEqual({ number: "201" });
   expect([plain.wakeAt, plain.requestOptions]).toEqual([at.toISOString(), ["Water"]]);
   call = { at, snoozedUntil, answeredAt: null };
   expect((await read()).wakeAt).toBe(snoozedUntil.toISOString());

@@ -110,7 +110,7 @@ A guest sets an alarm with the **Wake-up call** tile on the TV, or asks receptio
 
 A **Phone calls** tile shows a QR code on the TV. The guest scans it and calls from their own phone, through the hotel's phone system. The TV also shows the room's extension, numbers such as reception, and your note about prices.
 
-1. Under **Rooms and devices → Calls → Phone calls → Settings**, choose 3CX, 8x8 or another system, and tick **Show phone calls on the TVs**.
+1. Under **Rooms and devices → Calls → Phone calls → Settings**, choose 3CX, 8x8 or another system, and tick **Show phone calls on the TVs and iPads**.
 2. Give it a **link for every room**, a **code for one room**, or both:
    - *Link for every room*: a page anyone may open, such as a 3CX call link of reception or a ring group. No app is needed `[VERIFY with your 3CX version]`.
    - *Code for one room*: the link inside the set-up code your phone system makes for that room's extension. It signs the guest's phone in as that room, for calls to other rooms and outside.
@@ -121,7 +121,7 @@ A **Phone calls** tile shows a QR code on the TV. The guest scans it and calls f
 - 3CX set-up codes work once and only for a limited time, so make a new one for each guest `[VERIFY]`. For 8x8 no set-up by code was found: use a link, or its app with an account you give.
 - A code can sign a phone in, so it is never shown in the console again, only on that room's paired TV.
 - The TV tells guests to use the room phone or their mobile network in an emergency.
-- Not tried with a real 3CX or 8x8 account. The room iPad doesn't show it yet.
+- Not tried with a real 3CX or 8x8 account. The room iPad shows the same code and numbers under **Hotel → Phone**, with the same rule: a room's own code is for one stay.
 
 ## Not included
 

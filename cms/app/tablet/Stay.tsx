@@ -35,6 +35,7 @@ import {
   VolumeX,
   Wifi,
   X,
+  Phone,
   ClipboardList,
   Clock3,
   Utensils,
@@ -76,6 +77,8 @@ export type Snapshot = {
   routines: Saved;
   requests: { createdAt: string; id: string; title: string; doneAt: string | null }[];
   wifi: { ssid: string; password: string } | null;
+  /** Mirrors `ways` in backend/src/guest-services/phones.ts. Null when the room has no way to call. */
+  phone?: { system: "3cx" | "8x8" | "other"; name: string; link: string | null; own: boolean; number: string | null; calls: keyof typeof REACH; note: string; numbers: { label: string; number: string }[] } | null;
   features?: {cast:boolean;tv:boolean;radio:boolean};
   pairingHost?: string | null;
   pairingCode?: string | null;
@@ -95,6 +98,8 @@ const sceneIcons: Record<string, typeof Sun> = {
   Sleep: Moon,
   "All off": Power,
 };
+/** The same words as on the TV (tv-landing/src/guest/PhoneCallsView.tsx). */
+const REACH = { internal: "You can call inside the hotel.", national: "You can call inside the hotel and in this country.", international: "You can call inside the hotel, in this country and abroad." };
 const directory = [
   ["Housekeeping", Sparkles],
   ["Dining", Utensils],
@@ -102,6 +107,7 @@ const directory = [
   ["Services", ConciergeBell],
   ["Experiences", Sunrise],
   ["Local information", Plane],
+  ["Phone", Phone],
 ] as const;
 const nav = [
   ["My room", BedDouble],
@@ -112,6 +118,8 @@ const nav = [
 const formatClock = (date: Date) => date.toLocaleTimeString(tag(), { hour: "2-digit", minute: "2-digit" });
 const timeLabel = (at: string) => new Date(at).toLocaleTimeString(tag(), { hour: "2-digit", minute: "2-digit" });
 const escapeWifi = (s: string) => s.replace(/[\\;,:"]/g, (c) => "\\" + c);
+
+const appOf = (p: NonNullable<Snapshot["phone"]>) => ({ "3cx": "3CX", "8x8": "8x8", other: p.name })[p.system];
 
 /** Same rule as tv-landing/src/utils/pairUrl.ts: a bare IP address or localhost has no certificate. */
 const pairingOrigin = (host: string) =>
@@ -604,7 +612,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         {tab === "Hotel" && (
           <>
             <div className="directory">
-              {directory.map(([name, Icon]) => (
+              {directory.filter(([name]) => name !== "Phone" || data.phone).map(([name, Icon]) => (
                 <button key={name} onClick={() => open(name)}>
                   <Icon />
                   {t(name)}
@@ -837,6 +845,20 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
             ) : (
               <p>{t("Contact the front desk for guest Wi-Fi access.")}</p>
             ))}
+          {screen === "Phone" && (data.phone ? (
+            <>
+              <h3>{t("Call from your own phone")}</h3>
+              {data.phone.link && <>
+                <QRCodeSVG size={185} value={data.phone.link} role="img" aria-label={t("Code to call from your phone")} />
+                <p>{appOf(data.phone) && data.phone.own ? t("Scan with your phone’s camera or the {app} app.", { app: appOf(data.phone) }) : t("Scan with your phone’s camera.")} {t(REACH[data.phone.calls])}</p>
+                {data.phone.own && <p>{t("This code is for this room only. If it was used already, ask the front desk for a new one.")}</p>}
+              </>}
+              {data.phone.number && <p>{t("Your number here: {number}", { number: data.phone.number })}</p>}
+              {data.phone.numbers.map((n) => <article key={n.label}><h3>{n.label}</h3>{n.number}</article>)}
+              {data.phone.note && <p>{data.phone.note}</p>}
+              <p>{t("In an emergency, use the room phone or your mobile network.")}</p>
+            </>
+          ) : <p>{t("Phone calls aren’t available right now. Please ask the front desk.")}</p>)}
           {screen === "Housekeeping" && (
             <>
               {data.privacy && <p>{t("Do not disturb is on.")}</p>}

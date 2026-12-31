@@ -501,13 +501,13 @@ const money = async () => {
   const [{ adapter }, code] = await Promise.all([app.pmsStore.settings(), currency()]);
   return { currency: code, posts: adapter === "fias" || adapter === "ohip" };
 };
-const roomDevices = registerTablets(app, prisma, money);
+const roomDevices = registerTablets(app, prisma, money, (room) => phones.forRoom(room));
 registerTvPairing(app, prisma);
 registerHospitality(app, prisma);
 const expressBills = registerExpress(app, prisma, currency);
 registerTvRoom(app, prisma, money, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null), expressBills.forTv);
 registerGuestStaffRoutes(app, prisma);
-registerPhones(app, prisma);
+const phones = registerPhones(app, prisma);
 registerGuestMessages(app, prisma);
 const till = registerTill(app, prisma);
 till.start();

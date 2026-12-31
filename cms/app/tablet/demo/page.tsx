@@ -12,6 +12,7 @@ function exampleRoom(): Snapshot {
     hotel: "The Haven · Demo", room: "201", guest: "Alex", stay: "preview",
     weather: "22°C · Partly cloudy", privacy: false, routines: {}, wakeAt: null,
     requests: [], attribution: [], wifi: null,
+    phone: { system: "3cx", name: "", link: "https://calls.example.com/reception", own: false, number: "1201", calls: "international", note: "Calls abroad go on the room bill.", numbers: [{ label: "Reception", number: "9" }, { label: "Spa", number: "21" }] },
     menus: [
       { name: "Room service", category: "Dining", items: [
         { id: "d1", name: "Ricotta toast", description: "Local honey, fresh figs and sourdough", price: "$16" },

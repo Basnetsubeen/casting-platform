@@ -24,11 +24,14 @@ type Own = { number: string | null; link: string | null; stay: string | null };
 const ID = "phones", OFF: Settings = { on: false, system: "3cx", name: "", link: null, calls: "internal", note: "", numbers: [] };
 const ownId = (room: Pick<Room, "id">) => "phone-room:" + room.id;
 
-/** Calls through the hotel's own phone system, such as 3CX or 8x8. The TV shows how to reach it. The calls and their prices stay with that system. */
+/** Calls through the hotel's own phone system, such as 3CX or 8x8. The room's TV and iPad show how to reach it. The calls and their prices stay with that system. */
 export function registerPhones(app: FastifyInstance, db: PrismaClient) {
   const load = async (): Promise<Settings> => ({ ...OFF, ...((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as Partial<Settings> | undefined) });
   const save = (id: string, payload: Settings | Own) => db.siteConfig.upsert({ where: { id }, create: { id, payload }, update: { payload } });
   const ownOf = async (room: Pick<Room, "id">) => (await db.siteConfig.findUnique({ where: { id: ownId(room) } }))?.payload as Own | undefined;
+
+  /** A room's own code belongs to one stay. The next guest sees the hotel's. */
+  const ways = async (room: Pick<Room, "id" | "stayId">, { on: _on, ...set }: Settings) => { const own = await ownOf(room), mine = own?.stay === room.stayId ? own.link : null; return { ...set, link: mine ?? set.link, own: !!mine, number: own?.number ?? null }; };
 
   app.get("/api/phones", { preHandler: requireAnyPermission("guests.manage", "config.manage") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -64,10 +67,18 @@ export function registerPhones(app: FastifyInstance, db: PrismaClient) {
     if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
     const found = await roomTvFor(db, req);
     if (!found) return reply.unauthorized("Set up this TV.");
-    const { on, ...set } = await load(), { room, tv } = found;
-    if (!on) return { on: false };
+    const set = await load(), { room, tv } = found;
+    if (!set.on) return { on: false };
     if (tv.resetId || !occupied(room)) return { on: true, stay: null };
-    const own = await ownOf(room), mine = own?.stay === room.stayId ? own.link : null;
-    return { on: true, stay: room.stayId, ...set, link: mine ?? set.link, own: !!mine, number: own?.number ?? null };
+    return { on: true, stay: room.stayId, ...(await ways(room, set)) };
   });
+  return {
+    /** Null when this room has no way to call. */
+    async forRoom(room: Room) {
+      const set = await load();
+      if (!set.on || !occupied(room)) return null;
+      const w = await ways(room, set);
+      return w.link || w.numbers.length ? w : null;
+    },
+  };
 }

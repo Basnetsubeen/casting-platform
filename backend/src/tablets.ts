@@ -4,7 +4,7 @@ import { show } from "./campaigns.js";
 import { readPolicy } from "./fleet/execute.js";
 import { sharedRead } from "./tablet-catalog.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient, Room } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
@@ -54,7 +54,7 @@ const tokenFor = (req: FastifyRequest) => {
   return value ? hash(value) : "invalid";
 };
 
-export function registerTablets(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false })) {
+export function registerTablets(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), calls: (room: Room) => Promise<unknown> = async () => null) {
   const controls = roomControls(process.env, app.experience);
   const attempts = new AttemptLimiter(12, 60_000);
   const commands = new AttemptLimiter(60, 60_000);
@@ -199,11 +199,11 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
     const hotel = await readHotel();
     const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl, language: await spoken(room.tvClassId) };
     if (!occupied(room)) return { ...base, stay: null };
-    const [hardware, [policy, info, menus, services, announcements, groups, channels], requests, options, orders, cash] = await Promise.all([
+    const [hardware, [policy, info, menus, services, announcements, groups, channels], requests, options, orders, cash, phone] = await Promise.all([
       controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { title: true } }),
-      roomOrders(db, room, new Date()), money(),
+      roomOrders(db, room, new Date()), money(), calls(room),
     ]);
     const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{tvs:pendingScreens,publication:{select:roomMedia},wakeUpCall:{select:{at:true,snoozedUntil:true,answeredAt:true}}}} } });
     if (!current || current.stay !== tablet.stay || !occupied(current.room)) return { ...base, stay: null };
@@ -219,7 +219,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
       announcements: show(announcements, { roomNumber: room.roomNumber, guest: current.room, groups }, new Date()).map(({ title, message }) => ({ title, message })), routines: routines.parse(current.routines),
       weather: weather ? Math.round(weather.temp) + (info.units === "fahrenheit" ? "°F" : "°C") + " · " + weather.text : hotel?.weatherDisplay,
       attribution: info.attribution, flights: info.flights?.departures.slice(0, 8),
-      wifi: ssid ? { ssid, password: process.env.TABLET_WIFI_PASSWORD || "" } : null,
+      phone, wifi: ssid ? { ssid, password: process.env.TABLET_WIFI_PASSWORD || "" } : null,
       pairingHost: features.cast ? hotel?.pairingSiteHost : null, pairingCode: features.cast && !current.room.tvs.length && current.room.pairingCodeUntil > new Date() ? current.room.pairingCode : null };
   });
 
