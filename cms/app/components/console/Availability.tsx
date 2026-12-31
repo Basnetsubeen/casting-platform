@@ -1,5 +1,6 @@
 "use client";
 
+import { localDay as stamp } from "../../lib/local-time";
 import { useState } from "react";
 import { useAct } from "../../hooks/useAct";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -13,7 +14,6 @@ type Item = { id: string; name: string; kind: "service" | "equipment"; target: n
 type Data = { target: number; targets: Record<string, number>; equipment: boolean; items: Item[] };
 const RANGE: [string, string][] = [["1", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last year"]];
 const spell = (m: number) => (m < 1 ? (m ? "Under a minute" : "None") : m < 120 ? Math.round(m) + " min" : m < 2880 ? (m / 60).toFixed(1) + " h" : (m / 1440).toFixed(1) + " days");
-const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** One bar for each of the last 30 days, judged against the target. */
 function Strip({ item }: { item: Item }) {

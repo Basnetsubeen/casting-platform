@@ -10,6 +10,7 @@ import { personalizedWelcome } from "../pms/settings.js";
 import { occupied } from "./occupied.js";
 import { billState } from "./bill.js";
 import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack, type Money } from "./orders.js";
+import type { registerExpress } from "./express.js";
 import { roomTvFor } from "./token.js";
 import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
 
@@ -34,7 +35,8 @@ const WRITTEN = "Message from the guest";
 const stayKey = (surveyId: string, stayId: string) => createHash("sha256").update(surveyId + ":" + stayId).digest("hex");
 
 /** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
-export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null) {
+export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null,
+  checkout?: ReturnType<typeof registerExpress>["forTv"]) {
   const commands = new AttemptLimiter(60, 60_000);
 
   // A URL or a trusted subnet alone cannot identify a room TV.
@@ -94,7 +96,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     const staff = await db.housekeeper.count() > 0;
     // Reset receipts are per screen. A new arrival must never release a pending screen.
     if (found.tv.resetId || !occupied(room)) return { ...vacant, staff };
-    const [options, requests, messages, call, survey, orders, cash, ownWifi, bill, group] = await Promise.all([
+    const [options, requests, messages, call, survey, orders, cash, ownWifi, bill, group, express] = await Promise.all([
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
       db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },
         orderBy: { createdAt: "desc" }, take: 30, select: { id: true, title: true, note: true, createdAt: true, doneAt: true, source: true } }),
@@ -108,6 +110,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
       // Orders, messages and wake-up calls work without the bill.
       billState(app, db, room, now).catch(() => ({ bill: "off" as const, checkOut: null })),
       db.guestGroup.findFirst({ where: { stays: { has: room.stayId }, NOT: { pictures: { isEmpty: true } } }, orderBy: { name: "asc" } }),
+      checkout?.(room.id, room.stayId),
     ]);
     const shown = group ? await db.mediaGallery.findMany({ where: { id: { in: group.pictures }, type: "IMAGE", uploaded: true, isActive: true }, select: { id: true, url: true, title: true } }) : [];
     const album = shown.length ? { name: group!.name, pictures: group!.pictures.flatMap((id) => shown.find((p) => p.id === id) ?? []) } : null;
@@ -117,10 +120,13 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     const current = await db.room.findUniqueOrThrow({ where: { id: room.id }, select: { stayId: true, roomNumber: true, tvs: pendingScreens } });
     if (current.stayId !== room.stayId || current.roomNumber !== room.roomNumber)
       return reply.code(409).send({ message: "Refresh the room state." });
+    if (bill && !await db.roomTv.findFirst({ where: { id: found.tv.id, tokenHash: found.tv.tokenHash, resetId: null,
+      room: { id: room.id, stayId: room.stayId, isActive: true } }, select: { id: true } }))
+      return reply.conflict("Refresh the room state.");
     const state = wakeState(call, now);
     const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
     const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
-    return { ...vacant, staff, occupied: true, stay: room.stayId, canResetCasting: !room.meeting && !current.tvs.length, language: languageOf(room.guestLanguage), options, requests, messages, orders, currency: cash.currency, wifi: ownWifi, ...bill, album,
+    return { ...vacant, staff, occupied: true, stay: room.stayId, canResetCasting: !room.meeting && !current.tvs.length, language: languageOf(room.guestLanguage), options, requests, messages, orders, currency: cash.currency, wifi: ownWifi, ...bill, album, ...(express && { express }),
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
   });

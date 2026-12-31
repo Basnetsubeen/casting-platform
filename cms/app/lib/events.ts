@@ -1,3 +1,4 @@
+import { clock } from "./local-time";
 
 // Mirrors backend/src/events.ts and automation.ts. The server checks everything; this gives it names.
 export const LEVELS = ["info", "low", "medium", "high", "critical"] as const;
@@ -79,6 +80,6 @@ export const RECIPES: { rule: Rule; note: string }[] = [
 ];
 /** One sentence that says what an automation does. */
 export function describe(r: Rule, network: (id: string) => string) {
-  const w = r.when, clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const w = r.when;
   return KINDS[w.kind] + (w.count > 1 ? ` ${w.count} times in ${w.minutes} minutes` : "") + (w.level && w.level !== "info" ? `, ${w.level === "critical" ? "critical only" : LEVEL[w.level][0].toLowerCase() + " or worse"}` : "") + (w.network ? `, on ${network(w.network)}` : "") + (w.text ? `, with “${w.text}”` : "") + (w.from !== undefined && w.to !== undefined ? `, from ${clock(w.from)} to ${clock(w.to)}` : "");
 }

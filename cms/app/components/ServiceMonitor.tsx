@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as format, localTime as shortTime } from "../lib/local-time";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Bell, BellRing, CircleCheck, CircleHelp, CircleAlert, RefreshCw, ChevronDown, ArrowRight, Radio } from "lucide-react";
 import Link from "next/link";
@@ -20,7 +21,6 @@ type Report = { diagnostics?: Diagnostics; quality?: Quality; checkedAt: number 
   services: { id: string; name: string; state: keyof typeof states; detail: string }[];
   events: { name: string; action: keyof typeof actions; at: number }[]; open: Incident[]; history: Incident[] };
 const url = "/api/ops/monitor";
-const format = (t: number | string) => new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const preference = "hotel-service-notifications";
 function enabled() {
   try { return typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem(preference) === "on"; }
@@ -78,7 +78,6 @@ const destinations: Record<string, [string,string]> = {
   backup: ["maintenance", "Review backups"],
 };
 const feedLabels = { primary:"Primary healthy", standbyLost:"Backup lost", backup:"Backup needed", down:"No signal", unchecked:"Incomplete" };
-const shortTime = (t:number) => new Date(t).toLocaleTimeString(undefined, {hour:"2-digit",minute:"2-digit"});
 function ServiceHistory({report, stale, visit}: {report: Report; stale:boolean; visit:(section:string)=>void}) {
   const {can} = useCmsAuth();
   const [filter,setFilter] = useState<State | "all">("all");

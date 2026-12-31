@@ -1,5 +1,6 @@
 "use client";
 
+import { localTime as time } from "../../lib/local-time";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -17,7 +18,6 @@ type Room = { room: string; occupied: boolean; leaves: string | null; privacy: b
 type Tone = "bad" | "warn" | undefined;
 const FILTERS = { all: "All rooms", occupied: "Occupied", trouble: "Needs attention", casting: "Casting", asking: "Waiting for staff" } as const;
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
-const time = (v: string) => new Date(v).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 /** iPads check in every few seconds, so ten quiet minutes means it is off or out of reach. */
 const quiet = (x: Seen) => !x.lastSeen || Date.now() - Date.parse(x.lastSeen) > 600_000;
 

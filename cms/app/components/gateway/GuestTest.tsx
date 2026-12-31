@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as when } from "../../lib/local-time";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
@@ -18,7 +19,6 @@ const WHY = { retry: "automatic recheck", start: "when this device started", hou
 /** What an attacker on the guest Wi-Fi would try. */
 const ATTACKS = ["closed", "staff", "devices", "control"];
 const AROUND = "Internet without signing in";
-const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const took = (ms: number) => (ms < 1000 ? Math.max(1, Math.round(ms)) + " ms" : (ms / 1000).toFixed(1) + " s");
 const mark = (ok: boolean | null) => (ok === null ? ["", "Unverified"] : ok ? ["status-online", "Works"] : ["status-offline", "Fails"]);
 

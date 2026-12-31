@@ -1,3 +1,4 @@
+import { careWriter } from "./care-writer.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -24,10 +25,8 @@ export interface CastHands {
 /** A Chromecast that failed its test is restarted and tested again. Only what that doesn't fix reaches staff. */
 export function registerCastCare(app: FastifyInstance, db: PrismaClient, hands: CastHands, now: () => number = Date.now) {
   const load = async (): Promise<Kept> => ({ on: false, cases: [], past: [], ...((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as Partial<Kept> | undefined) });
-  const save = async (k: Kept) => { const payload = JSON.parse(JSON.stringify({ ...k, past: k.past.slice(0, 50) })); await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } }); };
   // One at a time: a test, a decision and the clock would otherwise overwrite each other's cases.
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
+  const { save, serial } = careWriter<Kept>(db, ID);
 
   const toStaff = async (c: Case, why: string) => {
     Object.assign(c, { state: "staff", why });

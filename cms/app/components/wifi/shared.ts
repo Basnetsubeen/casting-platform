@@ -171,7 +171,7 @@ export type Charge = {
   id: string; planName: string; areaName: string; roomNumber: string; amountCents: number; currency: string; promo: string | null; message: string | null; createdAt: string; doneBy: string | null;
   state: "WAITING" | "SENDING" | "POSTED" | "REFUSED" | "MANUAL" | "UNSURE" | "CANCELLED";
 };
-export const money = (cents: number, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(cents / 100);
+export { money } from "../../lib/money";
 
 export const mbps = (kbps: number) => `${+(kbps / 1000).toFixed(1)} Mbps`;
 export const toKbps = (mbpsText: string) => Math.round(parseFloat(mbpsText) * 1000);

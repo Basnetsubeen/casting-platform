@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as at } from "../../lib/local-time";
 import Link from "next/link";
 import { useState } from "react";
 import { useCastSessions } from "../../hooks/useCastSessions";
@@ -8,7 +9,6 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { TrendPanel } from "../charts";
 import { Panel, Table } from "../gateway/kit";
 
-const at = (v: string) => new Date(v).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 export default function Paired({ token }: { token: string }) {
   const { can } = useCmsAuth();

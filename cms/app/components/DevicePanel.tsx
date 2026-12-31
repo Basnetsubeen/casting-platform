@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as time, localTime as clock } from "../lib/local-time";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { UPDATE_STEP, type UpdateStep } from "../lib/updates";
@@ -25,7 +26,6 @@ type Data = { status: Status; history: { at: number; kind: string; text: string 
 const ROLE: Record<string, string> = { WAN: "Internet", HOTSPOT: "Guest Wi-Fi", VLAN_TRUNK: "Shared (VLANs)", IPTV: "TV headend", CORPORATE: "Staff network", PMS: "Booking system", LAN: "Private LAN", MGMT: "Management", PAIR: "Spare device", SPARE: "Not used" };
 const PORT_WORD = { ok: "Working", attention: "Needs attention", lost: "No link", off: "Empty", absent: "Not fitted" } as const;
 const INTERNET = { ok: "Works", names: "Website names fail", down: "No answer", unknown: "Not checked yet" } as const;
-const time = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const uptime = (n: number) => n >= 86_400 ? `${Math.floor(n / 86_400)} d ${Math.floor((n % 86_400) / 3600)} h` : `${Math.floor(n / 3600)} h ${Math.floor((n % 3600) / 60)} min`;
 const number = (id: string) => id.replace("port", "");
 
@@ -39,7 +39,6 @@ function InternetDay({ history }: { history: Bucket[] }) {
   const bars = Array.from({ length: 144 }, (_, i) => ({ at: end - (143 - i) * step, b: by.get(end - (143 - i) * step) }));
   const total = history.reduce((n, b) => n + b.checks, 0), failed = history.reduce((n, b) => n + b.failed, 0), known = history.filter((b) => b.ms !== null);
   const slowest = Math.max(50, ...known.map((b) => b.ms!));
-  const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return <figure className={d.day}>
     <div className={d.bars} aria-hidden>{bars.map(({ at, b }) => <i key={at} data-state={!b ? "none" : b.failed ? "failed" : "ok"}
       style={b && { height: b.failed === b.checks ? "100%" : Math.max(8, (100 * (b.ms ?? 0)) / slowest) + "%" }}

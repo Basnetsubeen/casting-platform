@@ -1,3 +1,4 @@
+import { localDateTime as when } from "../lib/local-time";
 import { useEffect, useState, type FormEvent } from "react";
 import { BellRing, ArrowRight, SlidersHorizontal, ShieldCheck, RefreshCw } from "lucide-react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
@@ -23,7 +24,6 @@ type Incident = {
   opened:string; escalated:string|null; closed:string|null; ackBy:string|null; attempts:number; score:number;
 };
 type Response = Draft & {actor:string;mailReady:boolean;open:number;urgent:number;reporting:number;total:number;rows:Incident[]};
-const when = (t:string) => new Date(t).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const message = (e:unknown) => e instanceof Error ? e.message : "Check the fleet service.";
 const fields = [
   ["threshold","Open at score ≤",0,100], ["urgent","Urgent at score ≤",0,100],

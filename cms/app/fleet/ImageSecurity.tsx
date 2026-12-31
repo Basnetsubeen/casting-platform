@@ -1,3 +1,4 @@
+import { localDateTime as time } from "../lib/local-time";
 import { useEffect, useState } from "react";
 import { CalendarClock, ChevronRight, ShieldCheck } from "lucide-react";
 import { api } from "../lib/api";
@@ -22,7 +23,6 @@ type Hotel = {
 type Result = {totals:Record<string,number>;size:number;total:number;rows:Hotel[]};
 type Prompt = {title:string;detail:string;submit:string;action:object};
 type Ask = (p:Prompt)=>void;
-const time = (v:string) => new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
 const short = (digest:string) => digest.slice(7,19);
 const stamp = (v:number|null) => v ? time(new Date(v*1000).toISOString()) : "Unavailable";
 

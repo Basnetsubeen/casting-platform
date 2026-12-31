@@ -1,5 +1,6 @@
 "use client";
 
+import { localTime as clock } from "../../lib/local-time";
 import { useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useAct } from "../../hooks/useAct";
@@ -16,7 +17,6 @@ import { bytes, when, type Area, type Plan } from "./shared";
 
 type Draft = { id?: string; title: string; place: string; from: string; to: string; openMinutes: number; planId: string; areaIds: string[]; devices: number; down: string; up: string; code: string; onScreens: boolean; castRooms: string[] };
 const OPENS: [string, string][] = [["0", "When it starts"], ["15", "15 minutes before"], ["30", "30 minutes before"], ["60", "1 hour before"], ["240", "4 hours before"], ["1440", "1 day before"]];
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 /** The end carries its day when that is another day. */
 const until = (m: Meeting) => new Date(m.startsAt).toDateString() === new Date(m.endsAt).toDateString() ? clock(m.endsAt) : new Date(m.endsAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 const state = (m: Meeting, now: number) => m.closed ? "Wi-Fi closed" : Date.parse(m.endsAt) <= now ? "Ended" : Date.parse(m.startsAt) <= now ? "On now" : Date.parse(m.startsAt) - m.openMinutes * 60_000 <= now ? "Wi-Fi open" : "Planned";

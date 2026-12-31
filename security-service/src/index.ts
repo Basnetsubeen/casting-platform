@@ -74,7 +74,7 @@ async function fresh(file: string) {
 }
 
 async function main() {
-  const runner = dryRun ? dry : new SystemCommandRunner();
+  const runner = dryRun ? dry : new SystemCommandRunner(256 * 1024 * 1024);
   const inspector = new Inspector(runner, readPorts, { between, stateDir, now: Date.now, download, cpus: os.cpus().length, six: () => Object.fromEntries(Object.entries(os.networkInterfaces()).map(([id, list]) => [id, [...new Set(list!.filter((i) => i.family === "IPv6" && !i.internal && !i.address.startsWith("fe80")).map((i) => half(i.address) + "::/64"))]])), own: () => Object.values(os.networkInterfaces()).flatMap((list) => list!.map((i) => i.mac.toLowerCase())), socket: eventsPath, registry: () => downloadRegistry(registryUrl), resolve: (name) => resolve4(name), list: downloadList, ...(namesDir ? { namesDir } : {}), ...(dryRun ? {} : { follow }) });
 
   // The engine runs as its own user and connects here. It can write reports and nothing else.

@@ -1,5 +1,6 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /sim
+COPY network-config-service/src/kept.ts network-config-service/src/kept.ts
 COPY iptv-hls/ hls/
 COPY iptv-probe/ probe/
 COPY headend-service/ headend/

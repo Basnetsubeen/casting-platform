@@ -319,12 +319,16 @@ echo "==> Generating appliance docker-compose.yml"
 # appliance needs no environment variable indirection for it.
 {
   echo 'version: "3.8"'
-  sed \
+  # BSD sed lacks GNU basic-regex alternation. Strip development restart
+  # policies by service before adding each appliance policy exactly once.
+  awk '
+    /^  [^ ]+:$/ { app = ($1 ~ /^(backend|cms|tv-landing|casting-proxy):$/) }
+    !(app && /^    restart:/)
+  ' "$REPO_ROOT/docker-compose.yml" | sed \
     -e 's#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock\n      REQUIRE_GUEST_POLICY: "1"\n      CASTING_MONITOR_REQUIRED: "1"#' \
     -e 's#- media:/data/media#- media:/data/media\n      - /var/lib/casting-monitor:/run/casting-monitor:ro#' \
     -e 's#- media:/data/media#- media:/data/media\n      - /srv/casting/fleet-device:/run/fleet-device:ro#' \
     -e 's#FLEET_TLS_MODE:#FLEET_DEVICE_TLS_DIR: ${FLEET_DEVICE_TLS_DIR:-}\n      FLEET_TLS_MODE:#' \
-    -e '/^  \(backend\|cms\|tv-landing\|casting-proxy\):$/,/^    build:/ { /^    restart: /d; }' \
     -e 's#build: \./backend#image: casting-platform/backend:appliance\n    restart: on-failure#' \
     -e 's#build: \./cms#image: casting-platform/cms:appliance\n    restart: "on-failure:2"#' \
     -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance\n    restart: "on-failure:2"#' \
@@ -340,8 +344,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${HEADEND_SOCKET_DIR:-/tmp/headend-service}#/run/headend-service#' \
     -e 's#\${OS_SHELL_SOCKET_DIR:-/tmp/os-shell}#/run/os-shell#' \
     -e 's#\${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}#/run/casting-backup-control#' \
-    -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#' \
-    "$REPO_ROOT/docker-compose.yml"
+    -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#'
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
 if ! grep -qF -- '/srv/casting/fleet-device:/run/fleet-device:ro' "$stage/opt/casting-platform/docker-compose.yml" ||
    ! grep -qF 'FLEET_DEVICE_TLS_DIR:' "$stage/opt/casting-platform/docker-compose.yml"; then

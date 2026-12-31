@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { localDateTime as when } from "../../lib/local-time";
 import { useCallback, useEffect, useState } from "react";
 import { Cable, Cloud, Download, Network, RadioTower, Router, Server, Wifi } from "lucide-react";
 import { networkReport } from "../../lib/network-report";
@@ -31,7 +32,6 @@ function inventory(items: Item[], links: View["links"]) {
 
 type Detail = Item & { list: Port[] };
 const STATUS = { online: ["Working", "status-online"], offline: ["Not answering", "status-offline"], unknown: ["Not read yet", ""] } as const;
-const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const share = (n: number | null) => (n === null ? "No checks yet" : n + "%");
 const speed = (p: Port) => (!p.up ? "—" : p.mbps >= 1000 ? p.mbps / 1000 + " Gbps" : p.mbps ? p.mbps + " Mbps" : "Up");
 const kbit = (v: number | null) => (v === null ? "—" : mbps(v * 1000));

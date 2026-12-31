@@ -1,5 +1,6 @@
 "use client";
 
+import { Express } from "./Express";
 import { useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -34,6 +35,7 @@ export default function ChargesPanel() {
   const q = find.trim(), todo = charges?.filter((c) => TODO.includes(c.state)) ?? [], rest = charges?.filter((c) => !TODO.includes(c.state) && (!q || c.roomNumber === q)) ?? [];
   const waiting = charges === null ? "Can’t be read right now." : charges ? "" : "Loading…";
   return <>
+    <Express />
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     <Panel title="Needs you" note="A charge is never sent twice by itself. When the property system doesn’t confirm one, check the guest’s bill and say what you found.">
       <Table head={["Room", "Item", "Amount", "When", "State", ""]} empty={waiting || "Nothing to do. Every charge has reached its bill."}>{todo.map((c) => row(c, true))}</Table></Panel>

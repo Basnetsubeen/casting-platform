@@ -1,5 +1,6 @@
 "use client";
 
+import { localDateTime as when } from "../../lib/local-time";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { api } from "../../lib/api";
@@ -16,7 +17,6 @@ type Item = Rule & { id: string; updatedBy: string; day: number; last: Run | nul
 type List = { items: Item[]; kinds: Kind[]; can: Do[] };
 type Preview = { days: number; matched: number; missing: string[]; runs: { at: number; title: string; room?: string }[] };
 const ROOT = "/api/ops/automations", STATE: Record<Run["state"], [string, string]> = { DONE: ["Done", "status-online"], FAILED: ["Problem", "status-offline"], TRIAL: ["Trial", ""], RUNNING: ["Running", ""] };
-const when = (at: string | number) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const clock = (m?: number) => (m === undefined ? "" : `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`), minutes = (t: string) => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : undefined);
 
 /** System → Automations. When this happens in one product, do that in another. */

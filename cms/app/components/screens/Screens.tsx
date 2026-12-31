@@ -1,5 +1,6 @@
 "use client";
 
+import { minute, clock } from "../../lib/local-time";
 import { revisionQuery } from "../../lib/revision";
 import { useState } from "react";
 import { useAct } from "../../hooks/useAct";
@@ -17,8 +18,6 @@ type Slot = { days: number[]; from: number; to: number; showId: string };
 type Screen = { id: string; revision: string; name: string; showId: string | null; schedule: Slot[]; paired: boolean; lastSeen: string | null; playing: string | null };
 type Media = { id: string; title: string; type: string; uploaded: boolean; url: string };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
-const minute = (v: string) => { const [h, m] = v.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 const live = (x: Screen) => !!x.lastSeen && Date.now() - Date.parse(x.lastSeen) < 180_000;
 const fileUrl = (m: Media) => (m.url.startsWith("/") ? backendUrl + m.url : m.url);
 
