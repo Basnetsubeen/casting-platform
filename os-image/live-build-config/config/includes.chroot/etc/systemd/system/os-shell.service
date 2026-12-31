@@ -1,0 +1,21 @@
+[Unit]
+Description=Root shell for administrators, opened from the console
+
+# No sandbox, unlike every other service here: its whole purpose is full control of this device.
+# To remove the feature from a device: systemctl mask --now os-shell
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -B /usr/local/sbin/os-shell
+RuntimeDirectory=os-shell
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+Restart=always
+RestartSec=2
+# The hotel's own services come first when a job in the shell uses every processor.
+Slice=user.slice
+# A job started with nohup outlives this service, and one that runs out of memory doesn't end every shell.
+KillMode=process
+OOMPolicy=continue
+
+[Install]
+WantedBy=multi-user.target

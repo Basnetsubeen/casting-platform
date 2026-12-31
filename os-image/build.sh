@@ -338,6 +338,7 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}#/run/iptv-probe#' \
     -e 's#\${IPTV_HLS_SOCKET_DIR:-/tmp/iptv-hls}#/run/iptv-hls#' \
     -e 's#\${HEADEND_SOCKET_DIR:-/tmp/headend-service}#/run/headend-service#' \
+    -e 's#\${OS_SHELL_SOCKET_DIR:-/tmp/os-shell}#/run/os-shell#' \
     -e 's#\${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}#/run/casting-backup-control#' \
     -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#' \
     "$REPO_ROOT/docker-compose.yml"
@@ -386,6 +387,12 @@ fi
 if ! grep -q -- '- /run/device-manager:/run/device-manager' \
      "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
   echo "error: generated appliance docker-compose.yml does not bind-mount /run/device-manager — the sed for DEVICE_MANAGER_SOCKET_DIR no longer matches docker-compose.yml" >&2
+  exit 1
+fi
+
+if ! grep -q -- '- /run/os-shell:/run/os-shell' \
+     "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"; then
+  echo "error: generated appliance docker-compose.yml does not bind-mount /run/os-shell — the sed for OS_SHELL_SOCKET_DIR no longer matches docker-compose.yml" >&2
   exit 1
 fi
 

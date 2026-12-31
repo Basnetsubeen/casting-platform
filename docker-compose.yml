@@ -92,6 +92,7 @@ services:
       HEADEND_SOCKET_PATH: /run/headend-service/headend.sock
       # Development on macOS only, like IPTV_PROBE_URL: headend-service with HEADEND_TCP_PORT set.
       HEADEND_SERVICE_URL: ${HEADEND_SERVICE_URL:-}
+      OS_SHELL_SOCKET_PATH: /run/os-shell/shell.sock
       IPTV_HLS_SOCKET_PATH: /run/iptv-hls/hls.sock
       # Development on macOS only, like IPTV_PROBE_URL: iptv-hls with IPTV_HLS_TCP_PORT set.
       IPTV_HLS_URL: ${IPTV_HLS_URL:-}
@@ -105,6 +106,7 @@ services:
       - ${IPTV_PROBE_SOCKET_DIR:-/tmp/iptv-probe}:/run/iptv-probe
       - ${IPTV_HLS_SOCKET_DIR:-/tmp/iptv-hls}:/run/iptv-hls
       - ${HEADEND_SOCKET_DIR:-/tmp/headend-service}:/run/headend-service
+      - ${OS_SHELL_SOCKET_DIR:-/tmp/os-shell}:/run/os-shell
       - ${BACKUP_CONTROL_DIR:-/tmp/casting-backup-control}:/run/casting-backup-control:ro
       - ${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}:/run/casting-backup-status:ro
       - media:/data/media

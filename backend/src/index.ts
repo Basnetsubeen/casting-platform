@@ -47,6 +47,7 @@ import { startCastFollow } from "./cast-follow.js";
 import { registerLogExport } from "./log-export.js";
 import { registerSecurityRoutes } from "./security-routes.js";
 import { registerApplianceRoutes } from "./appliance-routes.js";
+import { registerOsShell } from "./os-shell.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
 import { registerCastCare } from "./cast-care.js";
 import { registerCastTests } from "./cast-tests.js";
@@ -473,6 +474,7 @@ app.decorate("castEnded", async (room: string) => {
 });
 registerSecurityRoutes(app, securityService);
 registerApplianceRoutes(app, deviceStatus);
+registerOsShell(app, { socketPath: process.env.OS_SHELL_SOCKET_PATH ?? "/run/os-shell/shell.sock" });
 registerPortalRoutes(app, prisma);
 registerWifiRoutes(app, networkConfigSocketPath);
 registerAreaRoutes(app, networkConfigSocketPath);

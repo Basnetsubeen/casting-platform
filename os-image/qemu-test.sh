@@ -219,6 +219,23 @@ for i in $(seq 1 12); do
 done
 [ -n "$DM_OK" ] && echo "PASS: device-manager /health OK over its socket" \
   || { echo "FAIL: device-manager /health did not answer" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u device-manager --no-pager -l | tail -30" >&2 || true; exit 1; }
+SHELL_SAID=$(ssh "${SSH_OPTS[@]}" root@localhost "python3 -" 2>/dev/null <<'EOF' || true
+import base64, http.client, json, os, signal, socket, stat
+signal.alarm(60)
+P = "/run/os-shell/shell.sock"
+def ask(method, path, body=None):
+    c = http.client.HTTPConnection("localhost", timeout=20); c.sock = socket.socket(socket.AF_UNIX); c.sock.settimeout(20); c.sock.connect(P)
+    c.request(method, path, body and json.dumps(body)); return c.getresponse()
+key = json.loads(ask("POST", "/shells?owner=t", {"cols": 80, "rows": 24}).read())["id"]
+out, text = ask("GET", f"/shells/{key}/output?owner=t"), ""
+ask("POST", f"/shells/{key}/input?owner=t", {"text": 'touch /etc/shell-check && rm /etc/shell-check && systemctl is-active portal-service && docker ps -q >/dev/null && echo "uid=$(id -u) all=works"\r'}).read()
+while "uid=0 all=works" not in text: text += base64.b64decode(json.loads(out.readline()).get("data", "")).decode(errors="replace")
+ask("DELETE", f"/shells/{key}?owner=t").read()
+print("root", oct(stat.S_IMODE(os.stat(P).st_mode)), oct(stat.S_IMODE(os.stat("/run/os-shell").st_mode)))
+EOF
+)
+[ "$SHELL_SAID" = "root 0o600 0o700" ] && echo "PASS: the console's shell has full control of the device, and only root can reach it" \
+  || { echo "FAIL: the console's shell said '$SHELL_SAID'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u os-shell --no-pager -l | tail -20" >&2 || true; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "hotelctl summary --json" | grep -q '"total"' \
   && echo "PASS: hotelctl summary" \
   || { echo "FAIL: hotelctl summary" >&2; exit 1; }

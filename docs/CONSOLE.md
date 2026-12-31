@@ -302,7 +302,29 @@ Add one entry to `cms/app/lib/products.ts` and its component to `cms/app/compone
 
 ### Command line
 
-The terminal icon in the top bar, or **Ctrl+`**, opens a command line under any page. It stays open while you move between pages. It needs the network permission. **System → Users and access → Command line** lists every command.
+The terminal icon in the top bar, or **Ctrl+`**, opens a command line under any page. You type straight into it. It has two tabs:
+
+- **System shell**: the device's own Linux shell, as root. Administrators only.
+- **Settings commands**: the console's commands below. They need the network permission. **System → Users and access → Command line** lists them all.
+
+**Minimise** puts the window back behind its icon, with a green dot, and everything goes on. The next button makes it full size and back. **Close** ends the shell and what runs in it.
+
+#### System shell
+
+It can do anything on the device: run, stop and restart programs, edit files, install software and run scripts. `nano`, `top` and `less` work as in any terminal.
+
+- **It keeps going.** A job goes on while you minimise the window, change page, reload or lose the connection. What it printed is there when you come back. A shell that nobody looks at ends after four hours. Start a longer job with `nohup`.
+- **Nothing protects you here.** There is no undo, no check and no restart limit. A wrong command can stop the hotel's network or erase its data. Use the settings commands or the pages for settings: they check and undo changes, and don't lose yours when the device writes its files again.
+- **An update replaces the system.** Programs you installed may have to be installed again.
+- **Copy** with Ctrl+Shift+C or Cmd+C, or Ctrl+C while text is selected.
+- **The audit log** shows who opened and closed a shell, and when. It doesn't show what was typed, because that can include passwords.
+- **Not from the hub.** The shell opens only in the hotel's own console. One stolen hub account would otherwise control every hotel's operating system.
+
+An administrator's sign-in is now worth as much as the root key of the device. Give the role to few people, and keep **Known browsers** on so a stolen password needs approval. To remove the shell from a device, run `systemctl mask --now os-shell` in it.
+
+On a developer's computer the shell opens in a practice container, not on the computer itself.
+
+#### Settings commands
 
 | To | Type |
 | --- | --- |
@@ -320,9 +342,7 @@ The terminal icon in the top bar, or **Ctrl+`**, opens a command line under any 
 - **Tab** completes commands, services and settings. The up arrow brings back a command, and **Ctrl+C** stops one. Add `| match text` or `| not text` to see only some lines.
 - **Scripts.** Paste several lines at once. They stop at the first one that fails, so `apply` never runs without it.
 - **Restarts have limits.** A service can restart once a minute and five times an hour. The network, the firewall and the database can't be restarted alone, because the hotel would lose its network or its data.
-- **From the hub.** It works the same in a hotel's console that you opened from the hub.
-
-It isn't a Linux shell: it can't run other programs or open files. That way a stolen staff password can't take over the operating system. Engineers with an SSH key still have a full shell on the device.
+- **From the hub.** They work the same in a hotel's console that you opened from the hub.
 
 ## Hub
 

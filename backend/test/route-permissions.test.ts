@@ -34,6 +34,11 @@ const EXPECTED: Record<string, string> = {
   "POST /api/appliance/services/:id/restart": "network.manage",
   "POST /api/appliance/restart": "network.manage",
   "PUT /api/appliance/pin": "network.manage",
+  "POST /api/os-shell": "system.shell",
+  "GET /api/os-shell/:id/output": "system.shell",
+  "POST /api/os-shell/:id/input": "system.shell",
+  "PUT /api/os-shell/:id/size": "system.shell",
+  "DELETE /api/os-shell/:id": "system.shell",
   "PUT /api/security/policy": "network.manage",
   "GET /api/security/incidents": "network.manage",
   "PUT /api/security/incidents/:id": "network.manage",
@@ -145,7 +150,7 @@ const EXPECTED: Record<string, string> = {
 
 describe("console route permissions", () => {
   it("guards every protected route with the permission the spec assigns", () => {
-    const source = ["index.ts", "campaigns.ts", "rating.ts", "traffic-history.ts", "events.ts", "shield.ts", "security-routes.ts", "appliance-routes.ts", "casting-insights.ts", "tablets.ts", "backup-status.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
+    const source = ["index.ts", "campaigns.ts", "rating.ts", "traffic-history.ts", "events.ts", "shield.ts", "security-routes.ts", "appliance-routes.ts", "os-shell.ts", "casting-insights.ts", "tablets.ts", "backup-status.ts", "pms/routes.ts", "tv/routes.ts", "local-info/routes.ts", "media/routes.ts"].map((f) => readFileSync(path.join(SRC, f), "utf8")).join("\n");
     expect(guardedRoutes(source)).toEqual(EXPECTED);
   });
 

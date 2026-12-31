@@ -181,6 +181,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 ## Change log
 
 - 2026-12-31: One form for each network, a list of DHCP servers and leases, and one table of every route (`network-form`). Extra ports join a network through a VLAN-aware bridge that exists only while it is used, so other hotels' ports don't change.
+- 2026-12-31: The owner asked for a full root shell in the console after all (`os-shell`). A stolen administrator sign-in then gives root, so the guide says who should have the role. It uses plain requests instead of a WebSocket, so the shield, the permission check and the audit log cover it like any other route. It never crosses from the hub.
 - 2026-12-31: Added a command line to the console (`command-line`). It runs in the browser and uses the pages' own routes, so there is no second set of permissions or checks. A root shell was left out on purpose: one stolen password would own the operating system. New host routes give services, processes and logs, and restart one service.
 - 2026-12-31: Containers can join a gateway network chosen in the console (`container-networks`). They use a virtual port and macvlan instead of a Docker bridge, because the firewall lets Docker's own bridges through unfiltered. The suggested addresses for a new network no longer overlap a larger one.
 - 2026-12-31: Added backup internet over USB, fixed backups at hotels with a PPPoE line, and stopped network changes from restarting every internet line (`usb-backup`).

@@ -8,7 +8,7 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 |---|---|---|---|
 | Status light, port picture, port health | Yes | Yes | Yes. [Device and ports](DEVICE_STATUS.md) says what is wrong and what to try |
 | Internet speed of answer and loss over time | Yes | Yes | Yes, 24 hours in ten-minute steps |
-| Command line in the browser | Not checked | Not checked | [Yes](CONSOLE.md#command-line), with the same checks and undo as the pages |
+| Command line in the browser | Not checked | Not checked | [Yes](CONSOLE.md#command-line), with the same checks and undo as the pages, and a [root shell](CONSOLE.md#system-shell) for administrators |
 | Backup internet, load sharing, health checks | Yes | Yes | Yes. SD-WAN rules choose the line for a network, port, address list, or a guest’s app or website, and can leave a line whose delay, jitter or loss is too high |
 | A Wi-Fi password for each room or person | [Yes, from a RADIUS server](https://documentation.meraki.com/Wireless/Design_and_Configure/Configuration_Guides/Encryption_and_Authentication/IPSK_with_RADIUS_Authentication) | Not checked | Yes, with the RADIUS server built in. TP-Link Omada has [its own version](https://support.omadanetworks.com/en/document/13178/). [Limits](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room) |
 | Mobile or Wi-Fi hotspot as backup | Yes | Yes | [An Android phone or a modem over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb), or a 4G or 5G router on a port. Not a Wi-Fi hotspot. Not tried with a real phone yet |

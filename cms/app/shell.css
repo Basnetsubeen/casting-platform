@@ -571,18 +571,27 @@ legend.cx-hint { margin-bottom: 10px; }
 .cap-bar[data-tone="bad"] i { background: #b4232a; }
 
 /* Command line */
-.console { --cl: min(44vh, 400px); }
+.console { --cl: 62vh; }
 .console:has(.cl[data-big]) { --cl: calc(100vh - var(--top) - 24px); }
 @media (min-width: 1001px) { .cx-brand { min-width: max-content; } }
 .cl-open { display: grid; place-items: center; width: 38px; height: 38px; border: 0; border-radius: 6px; background: none; color: #e4eaf6; cursor: pointer; }
+.cl-open { position: relative; }
+/* Minimised: it waits behind the icon it came from. */
+.console:has(.cl[hidden]) .cl-open::after { content: ""; position: absolute; right: 5px; bottom: 6px; width: 8px; height: 8px; border-radius: 50%; background: #7ddc9a; }
 .cl-open:hover { background: #26395f; }
 .cl { position: fixed; left: calc(var(--rail) + var(--pages)); right: 0; bottom: 0; z-index: 24; display: flex; flex-direction: column; height: var(--cl); background: #0f1a31; color: #dfe7f7; box-shadow: 0 -8px 30px #0b1f4040; }
-.console:has(.cl) .cx-bar { bottom: var(--cl); }
-.console:has(.cl) .cx-main { padding-bottom: calc(var(--cl) + 96px); }
+.cl[hidden], .cl [hidden] { display: none; }
+.console:has(.cl:not([hidden])) .cx-bar { bottom: var(--cl); }
+.console:has(.cl:not([hidden])) .cx-main { padding-bottom: calc(var(--cl) + 96px); }
 .cl header { display: flex; align-items: center; gap: 6px; padding: 5px 10px 5px 16px; background: #1a2b4c; font-size: 13px; }
 .cl header span { flex: 1; margin-left: 8px; color: #b3c1de; }
 .cl header button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; height: 32px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: #e4eaf6; font: inherit; cursor: pointer; }
 .cl header button:hover { background: #2b4170; }
+.cl-tabs { display: flex; gap: 2px; }
+.cl header .cl-tabs button { padding: 0 12px; color: #b3c1de; }
+.cl header .cl-tabs [aria-pressed="true"] { background: #33508a; color: #fff; font-weight: 600; }
+.cl-os { flex: 1; min-height: 0; padding: 8px 4px 8px 14px; }
+.cl-os > div { height: 100%; }
 .cl :focus-visible { outline-color: #adcaff; }
 .cl-log { flex: 1; min-height: 0; overflow: auto; padding: 10px 16px; }
 .cl-log pre, .cl form { font: 13px/1.55 var(--font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace); }
@@ -591,9 +600,9 @@ legend.cx-hint { margin-bottom: 10px; }
 .cl-log [data-tone="dim"] { color: #9fb0d3; }
 .cl-log [data-tone="bad"] { color: #ffaaa3; white-space: pre-wrap; }
 .cl-log [data-tone="good"] { color: #9fe0b1; white-space: pre-wrap; }
-.cl form { display: flex; align-items: center; gap: 9px; padding: 8px 16px 11px; border-top: 1px solid #263a63; }
-.cl label { color: #adcaff; }
-.cl input { flex: 1; min-width: 120px; padding: 3px 4px; border: 0; background: none; color: #fff; font: inherit; caret-color: #adcaff; }
-.cl input:focus-visible { outline: 0; }
-.cl form:focus-within { box-shadow: inset 3px 0 #adcaff; }
-@media (max-width: 1000px) { .cl { left: 0; } .cl input { font-size: 16px; } }
+.cl form { display: flex; align-items: baseline; gap: 1ch; margin-top: 8px; }
+.cl label { color: #fff; font-weight: 600; white-space: pre; }
+#cl-input { flex: 1; min-width: 120px; min-height: 0; height: auto; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: none; color: #fff; font: inherit; caret-color: #adcaff; }
+#cl-input:focus, #cl-input:focus-visible { outline: 0; box-shadow: none; }
+@media (max-width: 1000px) { .cl { left: 0; } #cl-input { font-size: 16px; } }
+@media (max-width: 720px) { .cl header { flex-wrap: wrap; padding-left: 8px; } .cl header span { display: none; } .cl-tabs { margin-right: auto; } .cl header .cl-tabs button { padding: 0 8px; } }

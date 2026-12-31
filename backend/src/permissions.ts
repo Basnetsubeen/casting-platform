@@ -10,6 +10,8 @@ export const PERMISSIONS = [
   "devices.control",
   "devices.manage",
   "users.manage",
+  /** Full control of the device's operating system. Administrators only, and never from the hub. */
+  "system.shell",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 

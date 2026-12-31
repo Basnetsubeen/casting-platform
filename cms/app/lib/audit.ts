@@ -4,6 +4,7 @@ const text = (v: string) => { try { return decodeURIComponent(v); } catch { retu
 // First match wins. A sentence starting with "+" gets the verb for its method.
 const NAMES: [RegExp, string][] = [
   [/^\/ops\/ask$/, "Asked a question about the hotel"],
+  [/^\/os-shell$/, "Opened a root shell"], [/^\/os-shell\/[^/]+$/, "Closed a root shell"], [/^\/os-shell\//, "Typed in a root shell"],
   [/^\/ops\/automations\/preview$/, "Tried an automation on the last week"], [/^\/ops\/automations/, "+ an automation"],
   [/^\/ops\/review\/security$/, "Decided about a blocked or new device"], [/^\/ops\/review\/staff$/, "Decided about a held sign-in"], [/^\/ops\/review\/casting$/, "Decided about a casting repair"], [/^\/ops\/review\/iptv$/, "Decided about a TV channel"], [/^\/ops\/review/, "Decided something under Review"],
   [/^\/ops\/room-ready$/, "Changed whether rooms are got ready automatically"], [/^\/ops\/change-watch$/, "Changed whether a harmful network change is undone automatically"], [/^\/ops\/path-care$/, "Changed whether missing networks are added on switches"], [/^\/ops\/router-care$/, "Changed whether a stranger’s router is cut off automatically"], [/^\/ops\/cast-care$/, "Changed whether Chromecasts are repaired automatically"], [/^\/admin\/iptv\/care$/, "Changed how TV channels are looked after"],

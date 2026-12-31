@@ -95,7 +95,7 @@ it("says plainly when the hotel is silent or doesn't allow it", async () => {
 });
 it("never lets the hub change accounts or answer sign-ins, whatever the address looks like", async () => {
   for (const [m, p] of [["POST", "/api/users"], ["POST", "/api/%75sers"], ["DELETE", "/api/users/1"], ["POST", "/api/auth/login"], ["GET", "/api/auth/passkeys"], ["POST", "/api/ops/review/staff"], ["POST", "/api/ops/review/st%61ff"], ["GET", "/api/fleet/hotels"],
-    ["GET", "/health"], ["GET", "/api/../health"], ["GET", "/api/%2e%2e/health"], ["GET", "/api/x%"], ["GET", "//evil.example/api/"], ["POST", "/api/portal/signin"], ["POST", "/api/pair"], ["POST", "/api/wifi/access/accounts/0a1b2c3d4e5f/certificate"]] as const) expect([p, mayCross(m, p)]).toEqual([p, false]);
+    ["GET", "/health"], ["GET", "/api/../health"], ["GET", "/api/%2e%2e/health"], ["GET", "/api/x%"], ["GET", "//evil.example/api/"], ["POST", "/api/portal/signin"], ["POST", "/api/pair"], ["POST", "/api/os-shell"], ["GET", "/api/os-shell/x/output"], ["POST", "/api/os%2dshell/x/input"], ["POST", "/api/wifi/access/accounts/0a1b2c3d4e5f/certificate"]] as const) expect([p, mayCross(m, p)]).toEqual([p, false]);
   for (const [m, p] of [["GET", "/api/users"], ["GET", "/api/auth/me"], ["POST", "/api/ops/review/security"], ["GET", "/api/wifi/codes?q=a%20b"], ["GET", "/media/files/x"], ["POST", "/api/ops/tablets/expected"], ["POST", "/api/dm/setup/expected"], ["PUT", "/api/security/certificate"]] as const) expect([p, mayCross(m, p)]).toEqual([p, true]);
   const sid = await session();
   expect((await go(sid, "POST", "/api/users", "admin", {})).statusCode).toBe(403);
