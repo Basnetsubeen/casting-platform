@@ -289,12 +289,12 @@ A TV names its own room, so packages decide what is offered. They are not a lock
 
 ### A new guest network with its own sign-in page
 
-1. **Network → Networks and VLANs → Add network.** Choose guest, a VLAN number and an address range. Tick DHCP to hand out addresses.
-2. Leave **Captive portal** ticked so guests sign in first. Choose the service area for the network in the same place.
+1. **Network → Networks and VLANs → Add network.** Choose guest, a port or VLAN number, the addresses and the default gateway. Leave DHCP and NAT ticked. [Every setting](PROPERTY_NETWORK_AND_CASTING.md#one-form-for-each-network) is in this form.
+2. Leave **Captive portal** ticked so guests sign in first, and choose the service area under it.
 3. **Network → DHCP** to add options or reserved addresses.
 4. **Review**, then **Apply**. Confirm within two minutes, or the change undoes itself.
 5. **Guest gateway → Service areas.** Add an area if the network needs its own page and plans.
-6. **Works together**, on the networks page, says whether a guest can sign in now.
+6. **What guests get on each network**, on the same page, says whether a guest can sign in now.
 
 ### Adding a page
 
@@ -307,6 +307,7 @@ The terminal icon in the top bar, or **Ctrl+`**, opens a command line under any 
 | To | Type |
 | --- | --- |
 | See what is wrong | `status`, `services`, `processes`, `lines`, `ports`, `history` |
+| See who has an address, and every route | `leases`, `devices`, `routes` |
 | Read a log, or watch it live | `logs portal-service 50 errors`, `logs backend follow` |
 | Test the way out | `ping example.com`, `lookup example.com`, `test`, `capture port2 20` |
 | Read settings | `show network rules`, `show network "Guest Wi-Fi"`, `show security` |

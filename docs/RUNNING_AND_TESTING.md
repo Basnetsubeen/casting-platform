@@ -171,7 +171,7 @@ npx tsx test/print-switches.mts /tmp/sw
 docker run --rm --privileged -v /tmp/sw:/c:ro -v "$PWD/test/switches.sh:/t.sh:ro" debian:12-slim timeout 170 bash /t.sh
 ```
 
-`test/auto-lines.sh` does the same for internet lines: a real PPPoE provider on a VLAN and a DHCP modem, which back each other up. `test/containers.sh` puts containers on the gateway's networks with a real Docker and firewall, moves them and cuts the power. Their first lines hold the commands.
+`test/auto-lines.sh` does the same for internet lines: a real PPPoE provider on a VLAN and a DHCP modem, which back each other up. `test/network-sockets.sh` puts one network on a trunk and two more ports, with real DHCP clients. `test/containers.sh` puts containers on the gateway's networks with a real Docker and firewall, moves them and cuts the power. Their first lines hold the commands.
 
 ---
 

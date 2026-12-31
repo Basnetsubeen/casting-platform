@@ -1,5 +1,5 @@
 import { DHCP_OPTIONS, dotted, listOf, numberOf, range, vendorFields } from "../plan.js";
-import { trunkDevice } from "../bonds.js";
+import { bridged, cable, trunkDevice } from "../bonds.js";
 import { sixFiles } from "../ipv6.js";
 import { MANAGEMENT_SUBNET, APPS_LINK, APPS_PORT, ipsecName, USB_PORT, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
 
@@ -149,6 +149,13 @@ const tunnelFiles = ({ tunnels = [] }: PortsConfig): NetworkdFile[] =>
 
 export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
   const joinedTo = (id: string) => config.ports.find((p) => p.bond && (p.portId === id || p.bond.with.includes(id)));
+  const routesOn = (name: string) => (config.routes ?? []).filter((r) => r.portId === name && !r.off).flatMap((route) => ["", "[Route]", "Destination=" + route.destination,
+    ...(route.alternate ? [route.gateway, route.alternate].map((hop) => "MultiPathRoute=" + hop + "@" + name + " 1") : ["Gateway=" + route.gateway]), "Metric=" + route.metric]);
+  /** The network that uses this port as one more socket. */
+  const lentTo = (id: string) => config.ports.flatMap((port) => (port.tags ?? []).filter((t) => t.ports?.includes(id)).map((t) => ({ port, tag: t.id })))[0];
+  /** Joins a cable to the switch inside this device. `plain` is where devices without a VLAN number go. */
+  const inSwitch = (port: PortConfig, ids: number[], plain?: number) =>
+    ["Bridge=" + trunkDevice(port), ...ids.flatMap((id) => ["", "[BridgeVLAN]", "VLAN=" + id, ...(id === plain ? ["PVID=" + id, "EgressUntagged=" + id] : [])])];
   if (config.version === 2)
     // An adapter nobody chose is held closed, which also drops the address it had while it was a line.
     return sixFiles(config, [...(config.ports.some((p) => p.portId === USB_PORT) ? [] : [{ filename: `10-${USB_PORT}.network`, content: ["[Match]", "Name=" + USB_PORT, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ""].join("\n") }]), ...config.ports.flatMap((port) => {
@@ -159,9 +166,9 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         { filename: `10-${APPS_PORT}.netdev`, content: ["[NetDev]", "Name=" + APPS_PORT, "Kind=veth", "", "[Peer]", "Name=" + APPS_LINK, ""].join("\n") },
         { filename: `10-${APPS_LINK}.network`, content: ["[Match]", "Name=" + APPS_LINK, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ""].join("\n") },
       ];
-      const lan = (cidr: string) => {
+      const lan = (cidr: string, gateway?: string) => {
         const { start, bits } = range(cidr);
-        return ["Address=" + dotted(start + 1) + "/" + bits, "IPForward=ipv4"];
+        return ["Address=" + (gateway ?? dotted(start + 1)) + "/" + bits, "IPForward=ipv4"];
       };
       if (port.role === "WAN") {
         if (port.staticWan)
@@ -209,10 +216,12 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
           );
         }
       }
-      if (port.subnet) lines.push(...lan(port.subnet));
+      if (port.subnet) lines.push(...lan(port.subnet, port.gateway));
       // A joined port only lends its cable. The VLANs sit on the link made of all of them.
       const vlans: string[] = [], joined = joinedTo(port.portId);
-      if (joined) lines.push("Bond=" + trunkDevice(joined));
+      if (joined) lines.push("Bond=" + cable(joined));
+      const own = lentTo(port.portId);
+      if (own) lines.push(...inSwitch(own.port, [own.tag], own.tag));
       // No router or DNS is offered, so a laptop plugged in here keeps its own internet.
       if (port.role === "MGMT")
         lines.push(
@@ -228,7 +237,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         );
       for (const tag of port.tags ?? []) {
         const vlan = "vlan" + tag.id;
-        (joined ? vlans : lines).push("VLAN=" + vlan);
+        (joined || bridged(port) ? vlans : lines).push("VLAN=" + vlan);
         files.push({
           filename: "20-" + vlan + ".netdev",
           content: ["[NetDev]", "Name=" + vlan, "Kind=vlan", "", "[VLAN]", "Id=" + tag.id, ""].join("\n"),
@@ -242,32 +251,33 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "[Network]",
             "LinkLocalAddressing=no",
             "IPv6AcceptRA=no",
-            ...lan(tag.subnet),
+            ...lan(tag.subnet, tag.gateway),
             ...(tag.service === "GUEST" ? [] : dhcpServer(tag.subnet, tag)),
+            ...routesOn(vlan),
             "",
           ].join("\n"),
         });
       }
-      if (port.bond) {
+      const members = bridged(port) ? inSwitch(port, port.vlanIds, port.native) : [];
+      if (bridged(port)) {
         const link = trunkDevice(port);
+        if (!port.bond) lines.push(...members);
+        files.push(
+          // It speaks spanning tree, so two cables to one switch can't make a loop. It never asks to be in charge.
+          { filename: "15-" + link + ".netdev", content: ["[NetDev]", "Name=" + link, "Kind=bridge", "", "[Bridge]", "DefaultPVID=none", "VLANFiltering=yes", "STP=yes", "ForwardDelaySec=4", "Priority=61440", "MulticastSnooping=no", ""].join("\n") },
+          { filename: "15-" + link + ".network", content: ["[Match]", "Name=" + link, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ...vlans, ...port.vlanIds.flatMap((id) => ["", "[BridgeVLAN]", "VLAN=" + id]), ""].join("\n") },
+        );
+      }
+      if (port.bond) {
+        const link = cable(port);
         const mode = port.bond.mode === "LACP" ? ["Mode=802.3ad", "LACPTransmitRate=fast", "TransmitHashPolicy=layer3+4"] : ["Mode=active-backup"];
         files.push(
           { filename: "15-" + link + ".netdev", content: ["[NetDev]", "Name=" + link, "Kind=bond", "", "[Bond]", ...mode, "MIIMonitorSec=100ms", ""].join("\n") },
-          { filename: "15-" + link + ".network", content: ["[Match]", "Name=" + link, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ...vlans, ""].join("\n") },
+          { filename: "15-" + link + ".network", content: ["[Match]", "Name=" + link, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ...(bridged(port) ? members : vlans), ""].join("\n") },
         );
       }
       if (port.subnet && port.role !== "HOTSPOT") lines.push(...dhcpServer(port.subnet, port));
-      for (const route of config.routes ?? [])
-        if (route.portId === name)
-          lines.push(
-            "",
-            "[Route]",
-            "Destination=" + route.destination,
-            ...(route.alternate
-              ? [route.gateway, route.alternate].map((hop) => "MultiPathRoute=" + hop + "@" + name + " 1")
-              : ["Gateway=" + route.gateway]),
-            "Metric=" + route.metric,
-          );
+      lines.push(...routesOn(name));
       return [{ filename: "10-" + name + ".network", content: [...lines, ""].join("\n") }, ...files];
     }), ...vpnFiles(config), ...tunnelFiles(config)]);
   const files: NetworkdFile[] = [];

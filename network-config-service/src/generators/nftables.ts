@@ -1,5 +1,6 @@
 import { behind, forwardTag, hostLists, hostSet, kinds, pairs, tagOf, type Rule } from "../objects.js";
-import { numberOf, range } from "../plan.js";
+import { bridged, trunkDevice } from "../bonds.js";
+import { dotted, numberOf, range } from "../plan.js";
 import { ipsecName, limited, LINE_MASK, lineMark, MANAGEMENT_SUBNET, nameSet, networks, OPENED_MARK, PROTECTION_MARK, REFUSE_SIX, VPN_INTERFACE, type HotelNetwork, type PortsConfig, type Service, type ZoneConfig } from "../types.js";
 import { sideOf } from "../routing.js";
 
@@ -105,7 +106,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       return numberOf(address) >= start && numberOf(address) <= end;
     })!.id;
   /** The gateway's own address on a network, which it uses for connections it carries on for that network. */
-  const own = (subnet: string) => {
+  const own = ({ subnet, gateway }: HotelNetwork) => {
+    if (gateway) return gateway;
     const n = range(subnet).start + 1;
     return [24, 16, 8, 0].map((bits) => Math.floor(n / 2 ** bits) % 256).join(".");
   };
@@ -155,14 +157,19 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const targets = (p: ReturnType<typeof pairs>[number], listed?: string) =>
     [...(p.targets.length ? [" ip daddr " + some(p.targets, listed)] : []), ...(p.hosts ? [" ip daddr @" + p.hosts] : []), ...(listed ? [] : p.targets.length ? [] : [""])];
   if (six) lines.push(...sixRules(config, wans, guests, verdict));
+  /** Before anything else, so a device nobody listed gets no address either. */
+  const strangers = () => { for (const n of inside) if (n.known && n.pool?.reserved) lines.push(`    iifname "${n.id}" ether saddr != { ${n.pool.reserved.map((d) => d.mac).join(", ")} } drop comment "Known devices only";`); };
   lines.push("  chain input {");
   lines.push("    type filter hook input priority 0; policy drop;");
   const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
   dark("iifname");
+  strangers();
   if (managed)
     for (const guest of guests) {
       lines.push(`    iifname "${guest.interfaceName}" ip saddr 0.0.0.0 udp dport 67 accept`);
       lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop`);
+      // The portal keeps the first address for itself in its speed limits, wherever the gateway is.
+      if (find(guest.interfaceName).gateway) lines.push(`    iifname "${guest.interfaceName}" ip saddr ${dotted(range(guest.subnet!).start + 1)} drop`);
     }
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
@@ -256,6 +263,15 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("    type filter hook forward priority 0; policy drop;");
   dark("iifname");
   dark("oifname");
+  strangers();
+  // Docker has the kernel show the firewall what only passes between sockets of one network.
+  for (const p of config.ports) if (bridged(p)) lines.push(`    iifname "${trunkDevice(p)}" oifname "${trunkDevice(p)}" accept comment "Between sockets of one network";`);
+  for (const n of inside)
+    if (n.limit) {
+      // An eighth of a second may pass at once, or one slow answer would halve the speed.
+      const over = (kbps: number) => `limit rate over ${Math.round(kbps / 8)} kbytes/second burst ${Math.max(256, Math.ceil(kbps / 64))} kbytes drop comment "Speed limit";`;
+      lines.push(`    iifname "${n.id}" oifname ${oneOf(wans)} ${over(n.limit.upKbps)}`, `    iifname ${oneOf(wans)} oifname "${n.id}" ${over(n.limit.downKbps)}`);
+    }
   lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
   if (managed) {
     for (const guest of guests) {
@@ -362,13 +378,13 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       // Opened connections go on from the gateway's own address on their network. They keep to the same lines.
       lines.push("  chain lines_opened {", "    type route hook output priority -150; policy accept;");
       for (const s of config.steering)
-        lines.push(`    ip saddr ${own(find(s.from).subnet)} ct state new${bound(s)}${portMatch(s)} ${send(s)}`);
-      lines.push(`    ip saddr { ${[...new Set(config.steering.map((s) => own(find(s.from).subnet)))].join(", ")} } ct mark and ${LINE_MASK} != 0 meta mark set ct mark and ${LINE_MASK};`, "  }", "");
+        lines.push(`    ip saddr ${own(find(s.from))} ct state new${bound(s)}${portMatch(s)} ${send(s)}`);
+      lines.push(`    ip saddr { ${[...new Set(config.steering.map((s) => own(find(s.from))))].join(", ")} } ct mark and ${LINE_MASK} != 0 meta mark set ct mark and ${LINE_MASK};`, "  }", "");
       const only = config.steering.filter((s) => s.only);
       if (only.length) {
         lines.push("  chain lines_only {", "    type filter hook postrouting priority 90; policy accept;");
         for (const s of only)
-          lines.push(`    oifname ${oneOf(wans.filter((w) => w.portId !== s.wan))} ip saddr ${own(find(s.from).subnet)}${bound(s)}${portMatch(s)} drop;`);
+          lines.push(`    oifname ${oneOf(wans.filter((w) => w.portId !== s.wan))} ip saddr ${own(find(s.from))}${bound(s)}${portMatch(s)} drop;`);
         lines.push("  }", "");
       }
     }

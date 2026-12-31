@@ -100,7 +100,9 @@ export function guestNetFrom(
     throw Error("Invalid website name");
   if ([...(dns?.servers ?? []), ...(dns?.names ?? []).map((n) => n.address)].some((ip) => intToIp(ipToInt(ip)) !== ip))
     throw Error("Invalid DNS address");
-  const gatewayIp = intToIp(base + 1);
+  const gatewayIp = guest.gateway ?? intToIp(base + 1), own = ipToInt(gatewayIp);
+  if (!inSubnet(gatewayIp, subnet) || own === base || own === base + size - 1 || (own >= (pool ? ipToInt(pool.start) : base + 10) && own <= (pool ? ipToInt(pool.end) : base + size - 6)))
+    throw Error("Invalid guest gateway address");
   return {
     guestIf: guest.interfaceName,
     ...(guest.signIn === false ? { open: true as const } : {}),

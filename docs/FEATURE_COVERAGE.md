@@ -63,7 +63,8 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 
 | Step in a leading firewall | Ours |
 | --- | --- |
-| Interfaces, VLANs, joined ports, DHCP | Have |
+| Interfaces, VLANs, joined ports, DHCP | Have. One form sets the port, VLAN, bridge, gateway address, DHCP, NAT and hotspot of a network |
+| Route table for every network, static routes | Have, with a search for the way to one address |
 | Zones | Have, new. A zone can't mix guest and hotel networks |
 | Address lists | Have |
 | Service groups | Have, new. Eleven ready-made ones, all editable |

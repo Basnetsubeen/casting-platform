@@ -4,7 +4,7 @@
 
 Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for policies, NAT, SD-WAN and VPN. Edits collect in one bar at the bottom of the page. **Review** lists each change in plain words before you apply it. Keep the management path available while confirming an appliance change. The existing trial and automatic revert workflow covers the new fields. Localhost uses the simulator. Its preview does not configure the host network.
 
-- Each LAN, management and IPTV access network and each tagged IPTV network can have a separate DHCP pool and lease. Only enable a pool if this appliance should serve DHCP on that segment. The first usable address belongs to the gateway. A VLAN can carry a guest, private or TV network. A private VLAN takes the options of any other network.
+- Each LAN, management and IPTV access network and each tagged IPTV network can have a separate DHCP pool and lease. Only enable a pool if this appliance should serve DHCP on that segment. The gateway has the first usable address unless you [choose another](#one-form-for-each-network). A VLAN can carry a guest, private or TV network. A private VLAN takes the options of any other network.
 - Each Guest Wi-Fi interface has a separate dnsmasq scope. Customising its range and lease leaves one DHCP owner. When customisation is off, automatic guest DHCP remains enabled. Deploy the matching portal service and network service together.
 - **Address lists** and **Policies** let staff reuse named IPv4 address lists and populate a rule from a service preset. The rule stores the actual protocol and port. An allow from management stays inside the selected PMS, LAN or IPTV subnet. WAN blocks require an enabled internet path. Existing sessions may continue.
 - **Port forwarding** (Security → NAT and port forwarding) lets the internet reach one device, such as a camera recorder. Fill in **Allowed from** so that only known addresses can connect. The target can be on the staff, private, booking system or TV headend network, never the guest network, and needs a fixed address. With more than one internet line, choose the line it arrives on.
@@ -15,8 +15,8 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 - **Test connection** sends four pings from the gateway and lists the routers on the way. It works while a change waits for confirmation. No reply does not prove a fault, because some hosts ignore pings.
 - **Export** saves the active gateway settings as a file. **Import** checks a file on the gateway and opens it as unsaved edits for review. Nothing is applied until you apply it. The file must list the same physical ports. It holds network addresses, so store it safely.
 - **Websites guests can open before sign-in** lists up to 64 names per guest port, such as a payment page. Each name includes its subdomains. The gateway learns addresses from its own DNS answers and opens TCP 443 only, never private addresses. Other sites on the same shared server become reachable too. Only names looked up through the gateway open.
-- **DNS** sets up to three DNS servers and points hotel names at servers inside the hotel. Changing it restarts the guest network for a few seconds, under the usual two-minute confirm or revert.
-- **DHCP options** (Network → DHCP) send extra settings by option number, such as a time server or an access point controller. A reserved address always goes to the same device.
+- **DNS** lists which name servers each network uses. It also sets up to three DNS servers for guests and points hotel names at servers inside the hotel. Changing it restarts the guest network for a few seconds, under the usual two-minute confirm or revert.
+- **DHCP options** (Network → DHCP) send extra settings by option number, such as a time server or an access point controller. A reserved address always goes to the same device. See [DHCP servers](#dhcp-servers).
 - **Policies** are checked from top to bottom and the first match decides. Networks stay closed to each other unless a policy opens them.
 - **Source NAT** (Security → NAT and port forwarding) sends a network out from its own public address.
 - **SD-WAN** chooses which internet line a network or service uses. A rule can fall back to another line or never leave the chosen one. It needs two or more internet lines. On a guest network a rule can name apps and websites, such as films on the cheaper line. The guest DNS learns their addresses as devices look them up, so:
@@ -26,7 +26,49 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 - **SD-WAN by quality.** Set the most delay, jitter and loss a line may have. A line over its limit is left while another is better, and used again once it recovers. When every line is over, all stay in use.
 - **VPN** uses WireGuard on UDP 51821. Create one profile for each person and device, and choose the networks it can reach. The private key is shown once. **Linked sites** join another hotel or a head office. IPsec and shared-key VPNs are not supported.
 - **Pre-login HTTPS passthrough** permits TCP 443 to explicit public IPv4 addresses on the guest WAN path before authentication. Leave it blank unless a dedicated endpoint is needed. Shared IPs permit access to all services on that address and port, outside plan limits. This does not open other room networks. Wi-Fi plans and per-device shaping still govern authenticated clients.
-- **Routing** can distribute traffic for a static destination across two on-link routers with equal weights using [networkd multipath routes](https://man7.org/linux/man-pages/man5/systemd.network.5.html). Both routers need a usable path. Keep next hops outside DHCP pools. Those destination-specific routes stay fixed. Automatic health checks apply to the multi-WAN default route. The fenced active/passive VM pair in `os-image/ha` covers appliance ownership separately.
+- **Routes** shows [every route](#routes). It can also distribute traffic for a static destination across two on-link routers with equal weights using [networkd multipath routes](https://man7.org/linux/man-pages/man5/systemd.network.5.html). Both routers need a usable path. Keep next hops outside DHCP pools. Those destination-specific routes stay fixed. Automatic health checks apply to the multi-WAN default route. The fenced active/passive VM pair in `os-image/ha` covers appliance ownership separately.
+
+## One form for each network
+
+**Network → Networks and VLANs → Add network** has every setting in one form. Click a network later to change any of them.
+
+| Part | What you choose |
+|---|---|
+| Type and name | Guest, private, TV or container network, and whether it is on |
+| Interface | The port, and its VLAN number. Whether devices on that port need no VLAN number. **Bridge**: other unused ports that join the same network |
+| Addresses | The network, and the **default gateway**: this device's own address there |
+| DHCP | On or off, first and last address, lease time, name servers, and **Only known devices may connect** |
+| Internet and NAT | Internet on or off, NAT on or off, the public address it leaves as, and a speed limit for the whole network |
+| Hotspot | Guest networks only: the captive portal, the **service area**, and websites that open before sign-in |
+| May open connections to | Each network you tick becomes a policy |
+
+- **Bridge.** A plain device on a bridged port joins this network only. It can't reach another VLAN, even if it sends that VLAN's number. The bridge starts from a port that carries VLANs. Changing it interrupts the networks on that port for a few seconds.
+- **Service area.** It is saved once you keep the change. If you close the page before that, choose the area again.
+- **Only known devices** are the ones with a reserved address. Any other gets no address and reaches nothing past this network. Two devices on the same switch can still reach each other, and someone can copy a known device's hardware address. For proof of who connects, use [802.1X](#devices-that-sign-in-with-a-name-8021x).
+- **Speed limit** is for all devices together. Guest networks share a budget between guests instead.
+
+Not possible yet: several addresses for this device on one network, or a network that takes this device's address from another DHCP server.
+
+### DHCP servers
+
+**Network → DHCP** has a row for each network: whether its server runs, the range, how much of it is in use, the lease time and who may connect. A network where you ticked DHCP is in the list at once.
+
+- **Add DHCP** starts a server on a network that has none, or makes a new network with one.
+- **Addresses in use** shows who has an address and for how long. Click a device to give it a name, always give it this address, or let it into a guest network without signing in.
+- A guest network keeps leases for 4 hours unless you choose otherwise. A new private or TV network keeps them for 1 day.
+- A phone often makes up its hardware address, and the page says so. A name or reserved address stops fitting when it makes up a new one.
+- After this device restarts, private networks list a device once it renews its address or sends traffic.
+- Guests ask this device for website names. Other networks get the internet line's own name servers, unless you set some.
+
+### Routes
+
+**Network → Routes** lists every route: internet lines, each hotel network, static routes, VPNs and what other routers told this device. Each row says whether it is in use.
+
+- Type an address to see which way traffic to it goes.
+- **Add static route** sends a destination to a router on any network except a guest one, or on an internet line with a fixed address. You can name a route and switch it off without deleting it.
+- A route only shows the way. A policy still decides who may use it.
+
+`network-config-service/test/network-sockets.sh` checks the gateway address, bridge, DHCP, known devices and speed limit with a real kernel and real clients.
 
 ## Switches on each network
 
@@ -41,7 +83,7 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 
 Ticking **Captive portal** on another kind of network makes it a guest network, and its devices can no longer reach other networks.
 
-**Network → Networks and VLANs → Works together** follows each guest network to its service area, sign-in page, plans and codes, and says what would stop a guest.
+**Guest gateway → Service areas → What guests get on each network** follows each guest network to its service area, sign-in page, plans and codes, and says what would stop a guest.
 
 ## Automatic WAN selection
 
@@ -267,7 +309,7 @@ Limits: one line gives IPv6, and not a PPPoE line. Devices need IPv4 as well, be
 
 ## Guest separation and QoS
 
-Give each guest port a different aligned IPv4 network from /16 to /27. Use the first usable address as its gateway. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.
+Give each guest port a different aligned IPv4 network from /16 to /27. Its gateway is the first usable address unless you choose another. Guests on different ports cannot route directly to each other. Configure client isolation on the access points for guests on the same segment. DHCP advertises each segment’s own welcome URL and unsigned HTTP requests redirect there. Do not hide guest source IPs behind another NAT before the appliance.
 
 Enable **Share a bandwidth budget** to set total signed-in download and upload limits separately for each guest interface. Device plans cap each direction. The download speed threshold selects the higher priority group in both directions when borrowing unused bandwidth. HTB and fair queuing separate clients, with a dedicated upload interface for each guest port. The budget excludes pre-login exceptions and control traffic. If a device’s queue fails to install, access stays blocked until reconciliation succeeds.
 

@@ -81,7 +81,7 @@ const qos = z
   .strict()
   .optional();
 const preAuth = { qos, preAuthHttps: z.array(ip).max(32).optional(), preAuthSites: z.array(host).max(64).optional() };
-const switches = { off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
+const switches = { gateway: ip.optional(), known: z.boolean().optional(), limit: qos.unwrap().omit({ priorityKbps: true }).strict().optional(), off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
 const portNumber = z.number().int().min(1).max(65535);
 const service = { port: portNumber.optional(), portEnd: portNumber.optional() };
 const publicKey = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/, "Paste the whole public key");
@@ -107,6 +107,7 @@ const schema = z
             mode: z.enum(["ACCESS", "TRUNK"]),
             vlanIds: z.array(vid).max(64),
             bond: z.object({ with: z.array(id).min(1).max(3), mode: z.enum(["LACP", "BACKUP"]) }).strict().optional(),
+            native: vid.optional(),
             subnet: net.optional(),
             uplink: z
               .object({
@@ -124,7 +125,7 @@ const schema = z
             name: label.optional(),
             tags: z
               .array(
-                z.object({ id: vid, subnet: net, pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...switches, ...preAuth }).strict(),
+                z.object({ id: vid, subnet: net, ports: z.array(id).min(1).max(5).optional(), pool, name: label.optional(), service: z.enum(["GUEST", "LAN"]).optional(), internet: z.boolean().optional(), access: z.boolean().optional(), ...switches, ...preAuth }).strict(),
               )
               .max(64)
               .optional(),
@@ -181,7 +182,9 @@ const schema = z
       .array(
         z
           .object({
-            portId: id,
+            name: label.optional(),
+            off: z.boolean().optional(),
+            portId: z.union([id, z.string().regex(/^vlan[1-9]\d{0,3}$/)], "Choose a network"),
             destination: net,
             alternate: ip.optional(),
             gateway: ip,
@@ -409,6 +412,14 @@ export function checkPlan(c: PortsConfig): string[] {
       once("joined port " + other.slice(4));
       if (ports.find((v) => v.portId === other)?.role !== "SPARE") reject("Port " + other.slice(4) + " must be unused before it can be joined");
     }
+    if (p.native !== undefined && (!trunk || name === APPS_PORT || !p.vlanIds.includes(p.native))) reject("Devices without a VLAN number need one of the networks on this port");
+    for (const t of p.tags ?? [])
+      for (const other of t.ports ?? []) {
+        once("socket " + other.slice(4));
+        if (name === APPS_PORT) reject("Containers have no sockets");
+        else if (other === USB_PORT || other === APPS_PORT || ports.find((v) => v.portId === other)?.role !== "SPARE" || ports.some((v) => v.bond?.with.includes(other)))
+          reject("Port " + other.slice(4) + " must be unused before VLAN " + t.id + " can use it");
+      }
     const access = !trunk && !["SPARE", "WAN", "MGMT", "PAIR"].includes(role);
     if (
       p.mode !== (trunk ? "TRUNK" : "ACCESS") ||
@@ -426,7 +437,9 @@ export function checkPlan(c: PortsConfig): string[] {
       (p.access && !["LAN", "IPTV", "CORPORATE"].includes(role)) ||
       ((p.nat !== undefined || p.dhcp !== undefined) && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role)) ||
       (p.off !== undefined && !["LAN", "IPTV", "CORPORATE", "HOTSPOT", "PMS"].includes(role)) ||
-      (p.signIn !== undefined && role !== "HOTSPOT")
+      (p.signIn !== undefined && role !== "HOTSPOT") ||
+      (p.gateway !== undefined && !access) ||
+      ((p.limit || p.known) && !["LAN", "IPTV", "CORPORATE", "HOTSPOT"].includes(role))
     )
       reject("Incompatible settings for " + role);
     if (p.off && role === "CORPORATE") reject("The staff network can’t be turned off. It is the way back in");
@@ -455,7 +468,19 @@ export function checkPlan(c: PortsConfig): string[] {
         );
       if (p.staticWan && (!host(numberOf(p.staticWan.gateway)) || numberOf(p.staticWan.gateway) === r.value))
         reject("Choose a different gateway on the WAN subnet");
-      const scope = p.pool ?? p.tags?.find((t) => t.subnet === cidr)?.pool;
+      const n = p.subnet === cidr ? p : p.tags?.find((t) => t.subnet === cidr), guests = guestSubnets.includes(cidr);
+      const ours = n?.gateway ? numberOf(n.gateway) : r.start + 1;
+      if (n?.gateway && name === APPS_PORT) reject(cidr + " · Containers always use the first address as their gateway");
+      else if (n?.gateway) {
+        // Without a range of their own, guests get addresses from the whole network.
+        const from = n.pool ? numberOf(n.pool.start) : guests ? r.start + 10 : 0, to = n.pool ? numberOf(n.pool.end) : guests ? r.end - 5 : -1;
+        if (!host(ours) || (ours >= from && ours <= to)) reject("Choose a gateway address inside " + cidr + ", outside the range given to devices");
+      }
+      if (n?.limit && guests) reject(cidr + " · Guests share a speed budget instead of a speed limit");
+      if (n?.known && guests) reject(cidr + " · For guests, use Allowed devices");
+      else if (n?.known && name === APPS_PORT) reject(cidr + " · Containers are chosen under Containers");
+      else if (n?.known && !n.pool?.reserved?.length) reject(cidr + " · Reserve an address for a device first, or nothing can connect");
+      const scope = n?.pool;
       if (scope) {
         const start = numberOf(scope.start),
           end = numberOf(scope.end);
@@ -466,7 +491,7 @@ export function checkPlan(c: PortsConfig): string[] {
         for (const d of scope.reserved ?? []) {
           once(cidr + " device " + d.mac);
           once("fixed address " + d.address);
-          if (!host(numberOf(d.address)) || numberOf(d.address) === r.start + 1)
+          if (!host(numberOf(d.address)) || numberOf(d.address) === ours)
             reject(d.name + " · Choose a fixed address inside " + cidr);
         }
       }
@@ -519,20 +544,20 @@ export function checkPlan(c: PortsConfig): string[] {
         errors.push("Pre-login HTTPS requires a public, non-site IPv4 address");
     }
   for (const [i, route] of routes.entries()) {
-    const p = ports.find((p) => p.portId === route.portId);
-    const link = p?.subnet ?? p?.staticWan?.address;
+    const p = ports.find((p) => p.portId === route.portId), n = networks(parsed.data).find((v) => v.id === route.portId);
+    const link = n?.subnet ?? p?.subnet ?? p?.staticWan?.address, pool = (n ?? p)?.pool;
     const dest = range(route.destination);
     const fail = (msg: string) => errors.push("Route " + (i + 1) + " · " + msg);
-    if (!link || p?.role === "HOTSPOT") fail("Choose a static non-guest access port");
+    if (!link || (n ?? p)?.role === "HOTSPOT") fail("Choose a network that isn’t for guests, or a line with a fixed address");
     else {
       const r = range(link);
       if (route.alternate === route.gateway) fail("Choose two distinct next hops");
       for (const addr of [route.gateway, route.alternate]) {
         if (!addr) continue;
         const hop = numberOf(addr);
-        if (hop <= r.start || hop >= r.end || hop === (p?.staticWan ? r.value : r.start + 1))
+        if (hop <= r.start || hop >= r.end || hop === (p?.staticWan ? r.value : n?.gateway ? numberOf(n.gateway) : r.start + 1))
           fail("Next hop must be another host on the selected link");
-        if (p?.pool && hop >= numberOf(p.pool.start) && hop <= numberOf(p.pool.end))
+        if (pool && hop >= numberOf(pool.start) && hop <= numberOf(pool.end))
           fail("Next hop overlaps the DHCP pool");
       }
     }

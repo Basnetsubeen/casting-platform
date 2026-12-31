@@ -1,10 +1,11 @@
 import { afterEach, expect, it } from "vitest";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import path from "node:path";
+import path, { join } from "node:path";
 import { buildApp } from "../src/app.js";
 import type { CommandRunner } from "../src/apply.js";
-import { headersOnly } from "../src/tools.js";
+import { headersOnly, leases } from "../src/tools.js";
+import type { PortsConfig } from "../src/types.js";
 
 const closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const close of closers.splice(0)) await close(); });
@@ -29,12 +30,40 @@ it("lists connected devices and routes, without failed lookups", async () => {
   const app = await setup(async (_, args) => ({ stderr: "", stdout: JSON.stringify(args.includes("neigh")
     ? [{ dst: "10.10.40.7", dev: "port5", lladdr: "aa:bb:cc:00:00:01", state: ["REACHABLE"] }, { dst: "10.10.40.8", dev: "port5", state: ["FAILED"] },
        { dst: "172.18.0.2", dev: "br-1", lladdr: "aa:bb:cc:00:00:02", state: ["STALE"] }]
-    : [{ dst: "default", gateway: "192.0.2.1", dev: "port1", protocol: "dhcp", metric: 100 }, { dst: "10.10.40.0/24", dev: "port5", protocol: "kernel" }]) }));
+    : [{ dst: "default", gateway: "192.0.2.1", dev: "port1", protocol: "dhcp", metric: 100 }, { dst: "10.10.40.0/24", dev: "port5", protocol: "kernel" },
+       { dst: "172.16.0.0/16", protocol: "static", metric: 50, flags: [], nexthops: [{ gateway: "10.10.40.2", dev: "port5", weight: 1, flags: [] }, { gateway: "10.10.40.3", dev: "port5", weight: 1, flags: [] }] },
+       { dst: "10.9.0.0/24", dev: "ipsec1", protocol: "static", flags: ["linkdown"] }, { dst: "172.20.0.0/16", gateway: "10.10.40.4", dev: "port5", protocol: "bgp" }, { dst: "172.18.0.0/16", dev: "br-1", protocol: "kernel" }]) }));
   const res = await app.inject({ url: "/tables" });
   expect(res.json()).toEqual({
     neighbours: [{ address: "10.10.40.7", mac: "aa:bb:cc:00:00:01", port: "port5", active: true }],
-    routes: [{ destination: "default", gateway: "192.0.2.1", port: "port1", metric: 100 }, { destination: "10.10.40.0/24", gateway: null, port: "port5", metric: 0 }],
+    routes: [{ destination: "default", gateway: "192.0.2.1", port: "port1", metric: 100, kind: "dhcp", up: true }, { destination: "10.10.40.0/24", gateway: null, port: "port5", metric: 0, kind: "kernel", up: true },
+      { destination: "172.16.0.0/16", gateway: "10.10.40.2", port: "port5", metric: 50, kind: "static", up: true }, { destination: "172.16.0.0/16", gateway: "10.10.40.3", port: "port5", metric: 50, kind: "static", up: true },
+      { destination: "10.9.0.0/24", gateway: null, port: "ipsec1", metric: 0, kind: "static", up: false }, { destination: "172.20.0.0/16", gateway: "10.10.40.4", port: "port5", metric: 0, kind: "bgp", up: true }],
   });
+});
+
+it("lists the addresses DHCP gave out, from both of its servers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "leases-")); closers.push(() => rm(dir, { recursive: true, force: true }));
+  // As systemd 252 answers for a network with one device on it.
+  const answer = { type: "a(uayayayayt)", data: [[2, [1, 2, 0, 0, 0, 0, 153], [10, 10, 100, 77], [0, 0, 0, 0], [2, 0, 0, 0, 0, 153, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 91_895_608_684]] };
+  const asked: string[] = [];
+  const run: CommandRunner["run"] = async (command, args) => {
+    if (command === "pgrep") return { stdout: "77\n", stderr: "" };
+    asked.push(args[3]); // The link.
+    if (args[3].endsWith("/_312")) return { stdout: JSON.stringify(answer), stderr: "" };
+    throw Error("Unknown object");
+  };
+  await writeFile(join(dir, "dnsmasq.leases"), "1800000000 aa:bb:cc:00:00:09 10.10.20.31 Sams-iPhone 01:aa\nduid 00:01\n1800000000 1 2001:db8::9 * 00:01\n");
+  const config = { version: 2, ports: [
+    { portId: "port2", interfaceName: "port2", role: "HOTSPOT", mode: "ACCESS", vlanIds: [], subnet: "10.10.20.0/24" },
+    { portId: "port3", interfaceName: "port3", role: "VLAN_TRUNK", mode: "TRUNK", vlanIds: [100, 30, 40], tags: [{ id: 100, subnet: "10.10.100.0/24", pool: { start: "10.10.100.10", end: "10.10.100.99", lease: 600 } },
+      { id: 30, subnet: "10.10.30.0/24", pool: { start: "10.10.30.10", end: "10.10.30.99", lease: 600 } }, { id: 40, subnet: "10.10.40.0/24" }] }] } as unknown as PortsConfig;
+  const got = await leases({ run }, config, { guests: join(dir, "dnsmasq.leases"), index: async (id) => ({ vlan100: "12", vlan30: "5" })[id]!, uptime: async () => 91_895, now: () => 1_700_000_000_000 });
+  expect(asked.sort()).toEqual(["/org/freedesktop/network1/link/_312", "/org/freedesktop/network1/link/_35"]);
+  // No device names: a phone's is often its owner's. Vlan 40 hands nothing out, and vlan 30's server did not answer.
+  expect(got).toEqual({ running: ["port2", "vlan100"], leases: [
+    { network: "port2", address: "10.10.20.31", mac: "aa:bb:cc:00:00:09", ends: 1_800_000_000_000 },
+    { network: "vlan100", address: "10.10.100.77", mac: "02:00:00:00:00:99", ends: 1_700_000_000_609 }] });
 });
 
 it("looks a name up the way the gateway does", async () => {

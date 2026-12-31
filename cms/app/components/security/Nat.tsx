@@ -1,13 +1,33 @@
 "use client";
 
+import Link from "next/link";
 import { Plus } from "lucide-react";
-import { lineName, lines, nameOf, networksOf } from "../../lib/gateway";
+import { lineName, lines, nameOf, networksOf, settingsOf } from "../../lib/gateway";
 import { useLiveSecurity } from "./Policies";
 import { useGateway } from "../gateway/GatewayProvider";
 import { Editor, Ends, lineOptions, List, netOptions, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, when, WithPlan } from "../gateway/kit";
 
 export default function Nat() {
-  return <WithPlan>{() => <><Incoming /><OneToOne /><Outgoing /></>}</WithPlan>;
+  return <WithPlan>{() => <><Leaving /><Outgoing /><Incoming /><OneToOne /></>}</WithPlan>;
+}
+/** How every network looks from the internet, so nobody has to open each one. */
+function Leaving() {
+  const { plan, state, update } = useGateway(), edit = useEditing<string>(), d = plan!, nets = networksOf(d).filter((n) => n.role !== "PMS"), n = nets.find((v) => v.id === edit.key), wans = lines(d).map(lineName).join(", ") || "—";
+  const own = (id: string) => (d.nat ?? []).filter((r) => r.from === id), steered = (id: string) => (d.steering ?? []).filter((r) => r.from === id);
+  return <>
+    <Panel title="NAT for each network" note="With NAT, devices share the hotel’s internet address. Without it they keep their own, and the provider needs a route back.">
+      <Table head={["Network", "Addresses inside", "NAT", "Leaves as", "Through", "Internet"]} empty="No networks yet.">
+        {nets.map((v) => { const live = networksOf(state!.config).find((o) => o.id === v.id), on = v.settings.nat !== false; return <tr key={v.id} onClick={() => edit.open(v.id)}><td><Open onClick={() => edit.open(v.id)}>{v.name}</Open></td><td className="mono">{v.subnet}</td>
+          <td><span className={"status " + (on ? "status-online" : "")}>{on ? "On" : "Off"}</span>{(!live || (live.settings.nat !== false) !== on) && <small className="cx-hint" style={{ display: "block" }}>After you apply</small>}</td>
+          <td className="mono">{!on ? "Its own addresses" : own(v.id).map((r) => r.address).join(", ") || <span className="muted">The line’s own address</span>}</td><td>{steered(v.id).length ? [...new Set(steered(v.id).map((r) => nameOf(d, r.wan)))].join(", ") + " first" : wans}</td><td>{v.internet ? "Yes" : <span className="muted">No</span>}</td></tr>; })}
+      </Table>
+    </Panel>
+    {n && <Editor title={"NAT for " + n.name} edit={edit}>
+      <Tick label="Share the hotel’s internet address (NAT)" checked={n.settings.nat !== false} onChange={(on) => update((x) => { const s = settingsOf(x, n.id)!; if (on) delete s.nat; else s.nat = false; })} hint={n.settings.nat === false ? "Devices keep their own addresses. Your internet provider needs a route back to " + n.subnet + "." : undefined} />
+      <Tick label="Devices can use the internet" checked={n.internet} onChange={(on) => update((x) => { settingsOf(x, n.id)!.internet = on; })} />
+      <p className="cx-hint span-2">Everything else about it is under <Link href={"/network/networks?open=" + n.id}>Networks and VLANs</Link>. To choose its internet line, use <Link href="/security/sd-wan">SD-WAN</Link>.</p>
+    </Editor>}
+  </>;
 }
 function Incoming() {
   const { plan, state, update, locked } = useGateway();

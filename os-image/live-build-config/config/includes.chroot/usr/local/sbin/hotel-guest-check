@@ -64,7 +64,7 @@ def networks(plan):
             if not subnet or port.get("role") in ("WAN", "SPARE") or n.get("off"):
                 continue
             net, name = ipaddress.ip_network(subnet, strict=False), f"vlan{n['id']}" if tags is not None else port["interfaceName"]
-            own[name] = str(net.network_address + 1)
+            own[name] = n.get("gateway") or str(net.network_address + 1)
             if not guest:
                 inside.append(name)
             if guest:
@@ -94,7 +94,7 @@ def served(plan):
             guest = n.get("service") == "GUEST" if tags is not None else port.get("role") == "HOTSPOT"
             subnet = n.get("subnet") or (STANDARD if guest else None)
             if subnet and port.get("role") not in ("WAN", "SPARE") and not n.get("off") and n.get("dhcp") is not False:
-                found.append({"id": f"vlan{n['id']}" if tags is not None else port["interfaceName"], "guest": guest, "gateway": str(ipaddress.ip_network(subnet, strict=False).network_address + 1)})
+                found.append({"id": f"vlan{n['id']}" if tags is not None else port["interfaceName"], "guest": guest, "gateway": n.get("gateway") or str(ipaddress.ip_network(subnet, strict=False).network_address + 1)})
     return found
 
 

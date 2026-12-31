@@ -197,7 +197,7 @@ function Topology({ current, previous, stale, open }: { current: State; previous
         )}
         {p.role === "HOTSPOT" && p.subnet && (
           <span>
-            Portal, {address(p.subnet, 1)}
+            Portal, {p.gateway ?? address(p.subnet, 1)}
             <br />
             DHCP, {p.pool?.start ?? address(p.subnet, 10)} – {p.pool?.end ?? address(p.subnet, -6)}
           </span>

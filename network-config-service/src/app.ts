@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { reach, reachSchema, ReachError } from "./reach.js";
-import { capture, captureSchema, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
+import { capture, captureSchema, leases, lookup, lookupSchema, policyHits, systemResolve, tables } from "./tools.js";
 import { LineLog, type LineOptions } from "./lines.js";
 import { askPair, pairCommand } from "./pair.js";
 import { speedTest } from "./speed.js";
@@ -181,6 +181,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   });
 
   app.get("/tables", () => tables(runner));
+  app.get("/leases", async () => leases(runner, await loadPortsConfig(options.paths.portsConfigPath)));
   // null means "could not be read", never "no traffic".
   app.get("/live", async () => {
     if (options.gateway?.simulation) return { policies: null, forwards: null, seen: null, peers: null, tunnels: null, routing: null };

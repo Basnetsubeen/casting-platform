@@ -168,8 +168,16 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - Docker's macvlan networks don't survive a start in which their parent interface is missing: Docker gives up on the containers and forgets the network until it is made again. `casting-workloads` does that once at each start.
 - Docker allows one macvlan network for each parent interface, so containers on a VLAN whose addresses changed have to move together.
 
+- `in` is a reserved word in bash, so it can't name a function in a drill.
+- A VLAN that is native on a port leaves it without a number in both directions. A device behind that port that sends the number is then not heard.
+- With `br_netfilter` loaded, what passes between two ports of a bridge goes through our firewall as `iifname sw3 oifname sw3`. It needs its own accept rule.
+- networkd 252 gives its DHCP leases only over D-Bus (`DHCPServer.Leases`, with the end in microseconds since boot), and forgets the list when it restarts. The DHCP page adds devices the gateway has heard from.
+- networkd's DHCP server hands out the internet line's name servers when none are set, not its own address.
+- The console sends back what a route gave it. A route that checks bodies strictly must not return a field it refuses: `createdAt` made every service area impossible to edit.
+
 ## Change log
 
+- 2026-12-31: One form for each network, a list of DHCP servers and leases, and one table of every route (`network-form`). Extra ports join a network through a VLAN-aware bridge that exists only while it is used, so other hotels' ports don't change.
 - 2026-12-31: Added a command line to the console (`command-line`). It runs in the browser and uses the pages' own routes, so there is no second set of permissions or checks. A root shell was left out on purpose: one stolen password would own the operating system. New host routes give services, processes and logs, and restart one service.
 - 2026-12-31: Containers can join a gateway network chosen in the console (`container-networks`). They use a virtual port and macvlan instead of a Docker bridge, because the firewall lets Docker's own bridges through unfiltered. The suggested addresses for a new network no longer overlap a larger one.
 - 2026-12-31: Added backup internet over USB, fixed backups at hotels with a PPPoE line, and stopped network changes from restarting every internet line (`usb-backup`).

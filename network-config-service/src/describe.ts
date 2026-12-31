@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { APPS_PORT, networks, USB_PORT, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
 
-type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp">;
+type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "gateway" | "limit" | "known" | "ports" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp">;
 type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", IPTV: "TV network", PMS: "Property system", LAN: "Private network" };
 const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "staff network", IPTV: "TV network", PMS: "property system network", LAN: "private network" };
@@ -32,11 +32,16 @@ function dhcp(now: Settings["pool"], was?: Settings["pool"]) {
   const rest = was && (now.lease !== was.lease || now.domain !== was.domain || !same(now.dns, was.dns)) ? ["DHCP settings"] : [];
   return [...range, ...more, ...rest];
 }
+const sockets = (ids: string[]) => (ids.length === 1 ? "port " : "ports ") + ids.map((v) => v.slice(4)).join(", ").replace(/, ([^,]+)$/, " and $1");
 function changed(now: Net, was: Net) {
   const a = now.settings, b = was.settings;
   return [
     ...(now.name === was.name ? [] : ["name was " + was.name]), ...(now.kind === was.kind ? [] : ["now a " + now.kind]),
     ...(a.subnet === b.subnet ? [] : ["network " + b.subnet + " → " + a.subnet]), ...(now.port === was.port ? [] : ["moves to port " + now.port.slice(4)]),
+    ...(a.gateway === b.gateway ? [] : ["gateway address " + (a.gateway ?? "back to the first one")]),
+    ...(same(a.ports ?? [], b.ports ?? []) ? [] : [a.ports?.length ? "also on " + sockets(a.ports) : "no other sockets"]),
+    ...(same(a.limit, b.limit) ? [] : [a.limit ? "speed limit " + a.limit.downKbps / 1000 + " / " + a.limit.upKbps / 1000 + " Mbps" : "no speed limit"]),
+    ...(!!a.known === !!b.known ? [] : [a.known ? "only known devices may connect" : "any device may connect"]),
     ...(!!a.off === !!b.off ? [] : ["network turned " + (a.off ? "off" : "on")]),
     ...((a.signIn ?? true) === (b.signIn ?? true) ? [] : [a.signIn === false ? "sign-in page off, everyone goes straight online" : "sign-in page on"]),
     ...((a.nat ?? true) === (b.nat ?? true) ? [] : ["NAT " + (a.nat === false ? "off" : "on")]),
@@ -86,10 +91,11 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
     else if (p.role === "WAN" && !same(p, o)) out.push("Change " + lineName(p) + " (" + portNo(p) + "): " + ([...(lineName(p) === lineName(o!) ? [] : ["name was " + lineName(o!)]), ...line(p, o)].join(", ") || "settings"));
     for (const n of after.filter((v) => v.port === p.portId)) {
       const m = before.find((v) => v.id === n.id);
-      if (!m) { const d = dhcp(n.settings.pool); out.push("Add " + n.kind + " " + n.name + place(n) + (d.length ? ". " + d.join(", ") : "")); }
+      if (!m) { const { subnet, pool, internet } = n.settings, d = [...changed(n, { ...n, settings: { subnet, pool, internet } as Net["settings"] }), ...dhcp(pool)]; out.push("Add " + n.kind + " " + n.name + place(n) + (d.length ? ". " + d.join(", ") : "")); }
       else { const c = changed(n, m); if (c.length) out.push("Change " + n.name + ": " + c.join(", ")); }
     }
     for (const n of before.filter((v) => v.port === p.portId && !after.some((x) => x.id === v.id))) out.push("Remove " + n.name + place(n));
+    if (p.native !== o?.native) out.push(p.native === undefined ? "Devices on port " + p.portId.slice(4) + " need a VLAN number again" : quoted(after.find((n) => n.vlan === p.native)?.name ?? "") + ": devices on port " + p.portId.slice(4) + " need no VLAN number");
     if (!same(p.bond, o?.bond)) {
       const all = [p.portId, ...(p.bond?.with ?? [])].map((v) => v.slice(4)).sort();
       out.push(p.bond ? "Join ports " + all.slice(0, -1).join(", ") + " and " + all.at(-1) + " as one link (" + (p.bond.mode === "LACP" ? "LACP" : "one at a time") + ")" : "Port " + p.portId.slice(4) + " is no longer joined with another port");
@@ -99,7 +105,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   if (!now.ports.some((p) => p.portId === APPS_PORT)) for (const n of before.filter((v) => v.port === APPS_PORT)) out.push("Remove " + n.name + place(n));
   if (was.ports.some((p) => p.portId === USB_PORT) && !now.ports.some((p) => p.portId === USB_PORT)) out.push("Remove backup internet over USB");
   out.push(
-    ...listed("route", "routes", was.routes, now.routes, (r) => r.destination, (r) => " through " + r.gateway),
+    ...listed("route", "routes", was.routes, now.routes, (r) => (r.name ? quoted(r.name) + " to " : "") + r.destination, (r) => " through " + r.gateway + (r.off ? ", switched off" : "")),
     ...listed("zone", "zones", was.zones, now.zones, (z) => quoted(z.name), (z) => ": " + list(z.networks.map(named))),
     ...listed("service group", "service groups", was.services, now.services, (s) => quoted(s.name), (s) => ": " + list(ports(s))),
     ...listed("hours", "hours", was.schedules, now.schedules, (s) => quoted(s.name), (s) => ": " + (s.days.length === 7 ? "every day" : [...s.days].sort().map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ")) + (s.from === s.to ? ", all day" : " " + s.from + "–" + s.to)),

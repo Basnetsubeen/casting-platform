@@ -286,6 +286,7 @@ export const COMMANDS: Command[] = [
     c.print(table((s.uplinks?.links ?? []).map((l) => ({ line: l.id, name: s.config.ports.find((p) => p.portId === l.id)?.name, working: l.healthy, used: l.active, address: s.given?.find((g) => g.id === l.id)?.address ?? s.config.ports.find((p) => p.portId === l.id)?.staticWan?.address, "delay ms": l.latency, "jitter ms": l.jitter, "loss %": l.loss }))));
   } },
   { name: "devices", use: "devices", what: "Addresses the gateway has heard from, on every network", group: "Look", run: async (_, c) => c.print(table((await c.call<{ neighbours: Tree[] }>(GATEWAY + "/tables")).neighbours)) },
+  { name: "leases", use: "leases", what: "Addresses DHCP gave out, and until when", group: "Look", run: async (_, c) => c.print(table((await c.call<{ leases: { ends: number }[] }>(GATEWAY + "/leases")).leases.map((l) => ({ ...l, ends: new Date(l.ends).toISOString().slice(0, 16).replace("T", " ") + " UTC" })))) },
   { name: "routes", use: "routes", what: "Where the gateway sends traffic now", group: "Look", run: async (_, c) => c.print(table((await c.call<{ routes: Tree[] }>(GATEWAY + "/tables")).routes)) },
   { name: "history", use: "history", what: "Network changes: who, when and what", group: "Look", run: async (_, c) => c.print((await c.call<State>(GATEWAY)).history.slice(0, 20).map((h) => `${time(h.time)}  ${h.actor}  ${h.event}${h.changes.map((v) => "\n    " + v).join("")}`).join("\n") || "No changes yet.") },
 

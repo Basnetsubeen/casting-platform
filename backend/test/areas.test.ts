@@ -236,6 +236,11 @@ describe("staff", () => {
     expect(await bad({ bindings: [], methods: ["code"] })).toBe(409); // same name
     expect((await app.inject({ method: "PATCH", url: "/api/wifi/plans/" + basic.id, headers: it_, payload: { active: false } })).json().message).toMatch(/Guest rooms/);
   });
+  it("can save an area exactly as the console was given it", async () => {
+    await add({ methods: ["code"] });
+    const [{ id, passwordNow: _now, ...rest }] = (await call("GET", "/api/wifi/areas")).json();
+    expect((await call("PUT", "/api/wifi/areas/" + id, { ...rest, rememberDays: 0 })).json()).toMatchObject({ id });
+  });
   it("need the right permission", async () => {
     expect((await call("POST", "/api/wifi/areas", area(), desk)).statusCode).toBe(403);
     expect((await call("POST", "/api/wifi/portals", { name: "X", design: {} }, desk)).statusCode).toBe(403);

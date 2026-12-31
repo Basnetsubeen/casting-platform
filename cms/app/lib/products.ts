@@ -186,12 +186,12 @@ export const PRODUCTS: Product[] = [
     ] }, { pages: [
       { id: "spare", label: "Spare device", note: "A second device that takes over when this one stops.", perm: NET, words: "warm spare high availability ha failover redundancy pair standby backup device" },
     ] }, { label: "Networks", pages: [
-      { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks, and IPv6 for them.", perm: NET, words: "vlan subnet tag trunk ipv6 prefix delegation dhcpv6" },
+      { id: "networks", label: "Networks and VLANs", note: "Guest, staff, TV and private networks, and IPv6 for them.", perm: NET, words: "vlan subnet tag trunk bridge gateway hotspot nat dhcp ipv6 prefix delegation dhcpv6" },
       { id: "containers", label: "Containers", note: "Your own software on this device: which network it is on, and whether it runs.", perm: NET, words: "docker container workload custom image radius virtual interface veth bridge service" },
     ] }, { pages: [
-      { id: "dhcp", label: "DHCP", note: "Address ranges, options and reserved addresses for each network.", perm: NET, words: "lease pool option reservation" },
+      { id: "dhcp", label: "DHCP", note: "The servers that give out addresses, who has one now, lease times and reserved addresses.", perm: NET, words: "lease pool option reservation server running client list whitelist remember" },
       { id: "multicast", label: "TV multicast", note: "Keep channels running, and pass them between networks (IGMP).", perm: NET, words: "igmp querier proxy snooping iptv multicast channel udp rtp" },
-      { id: "routes", label: "Routes", note: "Networks reached through other routers: typed in, or learned over OSPF and BGP.", perm: NET, words: "static routing next hop dynamic ospf bgp frr as number" },
+      { id: "routes", label: "Routes", note: "Every way traffic leaves this gateway, and static routes of your own.", perm: NET, words: "static routing next hop dynamic ospf bgp frr as number" },
       { id: "dns", label: "DNS", note: "The servers guests use, and names inside the hotel.", perm: NET, words: "name server" },
       { id: "guest-test", label: "Guest test", note: "A pretend guest joins every guest network each hour and tries what a real guest would.", perm: NET, words: "synthetic client simulated probe minis sensor dhcp dns captive portal isolation health check sign-in" },
       { id: "tools", label: "Test and capture", note: "Reach an address, look up a name, see tables or record traffic.", perm: NET, words: "ping traceroute arp packet capture lookup troubleshoot" },

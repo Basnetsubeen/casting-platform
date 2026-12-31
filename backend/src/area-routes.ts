@@ -18,7 +18,7 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
   const desk = { preHandler: requirePermission("guests.manage") };
   const either = { preHandler: requireAnyPermission("guests.manage", "network.manage") };
   const id = (req: { params: unknown }) => (req.params as { id: string }).id;
-  const seen = ({ secret, brand, ...a }: Area) => ({ ...a, brand: brand && { url: brand.url, fallback: brand.fallback, hasKey: true }, passwordNow: passwordNow({ secret, password: a.password }, new Date()) });
+  const seen = ({ secret, brand, createdAt: _made, ...a }: Area & { createdAt?: Date }) => ({ ...a, brand: brand && { url: brand.url, fallback: brand.fallback, hasKey: true }, passwordNow: passwordNow({ secret, password: a.password }, new Date()) });
 
   /** Why guests couldn't sign in with these settings, or null. Fills in the addresses of the chosen networks. */
   async function problem(data: AreaInput, self?: Area): Promise<{ status: 400 | 409 | 502; message: string } | null> {

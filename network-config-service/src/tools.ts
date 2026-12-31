@@ -1,12 +1,15 @@
 import { spawn } from "node:child_process";
 import { Resolver } from "node:dns/promises";
+import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import type { CommandRunner } from "./apply.js";
-import { host } from "./plan.js";
+import { host, numberOf, range } from "./plan.js";
+import { networks, type PortsConfig } from "./types.js";
 
-const ours = /^(port[1-8]|pppoe[1-6]|vlan\d{1,4})$/;
+const ours = /^(port[1-8]|pppoe[1-6]|vlan\d{1,4})$/, routed = /^(port[1-8]|pppoe[1-6]|line[1-6]|vlan\d{1,4}|ipsec\d{1,2}|wg-hotel)$/;
 const neighbour = z.array(z.object({ dst: z.string(), dev: z.string(), lladdr: z.string().optional(), state: z.array(z.string()).default([]) }));
-const route = z.array(z.object({ dst: z.string(), dev: z.string().optional(), gateway: z.string().optional(), metric: z.number().default(0) }));
+const hop = z.object({ dev: z.string().optional(), gateway: z.string().optional(), flags: z.array(z.string()).default([]) });
+const route = z.array(hop.extend({ dst: z.string(), protocol: z.string().default(""), metric: z.number().default(0), nexthops: z.array(hop).optional() }));
 
 /** Who the gateway has heard from, and where it sends traffic. Docker's own networks are left out. */
 export async function tables(runner: CommandRunner) {
@@ -16,10 +19,40 @@ export async function tables(runner: CommandRunner) {
     neighbours: neighbour.parse(heard)
       .filter((n) => ours.test(n.dev) && n.lladdr && !n.state.includes("FAILED"))
       .map((n) => ({ address: n.dst, mac: n.lladdr!, port: n.dev, active: n.state.includes("REACHABLE") })),
-    routes: route.parse(routes)
-      .filter((r) => r.dev && ours.test(r.dev))
-      .map((r) => ({ destination: r.dst, gateway: r.gateway ?? null, port: r.dev!, metric: r.metric })),
+    // A route with a second router has one row for each. `kind` is who made it: kernel, static, dhcp, ospf or bgp.
+    routes: route.parse(routes).flatMap((r) => (r.nexthops ?? [r])
+      .filter((h) => h.dev && routed.test(h.dev))
+      .map((h) => ({ destination: r.dst, gateway: h.gateway ?? null, port: h.dev!, metric: r.metric, kind: r.protocol, up: !h.flags.some((f) => f === "linkdown" || f === "dead") }))),
   };
+}
+
+const LEASES = z.object({ data: z.array(z.tuple([z.number(), z.array(z.number()), z.array(z.number()).length(4), z.array(z.number()), z.array(z.number()).min(6), z.number()])) });
+export type Lease = { network: string; address: string; mac: string; ends: number };
+/** Addresses given out now. systemd-networkd serves the hotel's own networks and dnsmasq the guests'. A phone's name is left out: it is often its owner's.
+ *  networkd forgets its list when it starts again; devices then show once they ask to keep their address. */
+export async function leases(runner: CommandRunner, config: PortsConfig, from = {
+  guests: "/var/lib/portal-service/dnsmasq.leases", index: (id: string) => readFile("/sys/class/net/" + id + "/ifindex", "utf8"), uptime: async () => Number((await readFile("/proc/uptime", "utf8")).split(" ")[0]), now: Date.now,
+}) {
+  const nets = networks(config).filter((n) => n.dhcp && !n.off && (n.role === "HOTSPOT" || n.pool)), guests = nets.filter((n) => n.role === "HOTSPOT");
+  const running: string[] = [], out: Lease[] = [];
+  if (guests.length && (await runner.run("pgrep", ["-x", "dnsmasq"]).then((r) => !!r.stdout.trim(), () => false))) running.push(...guests.map((n) => n.id));
+  for (const line of (await readFile(from.guests, "utf8").catch(() => "")).split("\n")) {
+    const [ends, mac, address] = line.split(" "), at = numberOf(address ?? ""), home = guests.find((n) => at >= range(n.subnet).start && at <= range(n.subnet).end);
+    if (home && /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(mac)) out.push({ network: home.id, address, mac: mac.toLowerCase(), ends: Number(ends) * 1000 });
+  }
+  const up = await from.uptime().catch(() => null);
+  await Promise.all(nets.filter((n) => n.role !== "HOTSPOT").map(async (n) => {
+    try {
+      // D-Bus writes the first digit of a name as its code: link 12 is _312.
+      const link = "/org/freedesktop/network1/link/_3" + (await from.index(n.id)).trim();
+      const { stdout } = await runner.run("busctl", ["-j", "get-property", "org.freedesktop.network1", link, "org.freedesktop.network1.DHCPServer", "Leases"]);
+      for (const [, , ip, , mac, ends] of LEASES.parse(JSON.parse(stdout)).data)
+        out.push({ network: n.id, address: ip.join("."), mac: mac.slice(0, 6).map((v) => v.toString(16).padStart(2, "0")).join(":"), ends: up === null ? 0 : Math.round(from.now() + ends / 1000 - up * 1000) });
+      running.push(n.id);
+    } catch { /* Not running. The page says so. */ }
+  }));
+  const place = (v: Lease) => numberOf(v.address);
+  return { running: running.sort(), leases: out.sort((a, b) => a.network.localeCompare(b.network) || place(a) - place(b)) };
 }
 
 export const lookupSchema = z.object({ name: host }).strict();

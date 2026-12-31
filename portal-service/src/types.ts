@@ -62,9 +62,11 @@ export interface PortRoleEntry {
   dns?: GuestDns;
   pool?: DhcpPool;
   subnet?: string;
+  /** This device's own address there, when it isn't the first one. */
+  gateway?: string;
   interfaceName: string;
   /** Networks on a shared port. Only the guest ones concern this service. */
-  tags?: { id: number; service?: string; subnet: string; pool?: DhcpPool; signIn?: boolean; dhcp?: boolean; qos?: QoS; preAuthHttps?: string[]; preAuthSites?: string[] }[];
+  tags?: { id: number; service?: string; subnet: string; gateway?: string; pool?: DhcpPool; signIn?: boolean; dhcp?: boolean; qos?: QoS; preAuthHttps?: string[]; preAuthSites?: string[] }[];
 }
 
 /** Default for legacy appliances. */

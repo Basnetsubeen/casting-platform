@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api } from "../../lib/api";
-import { addUsb, assign, address, freePorts, isSocket, joinedTo, lineNow, lines, networksOf, portNumber, removeUsb, setLine, ROLES, usedBy, USB_PORT, type Port, type Role, type State } from "../../lib/gateway";
+import { addUsb, assign, address, freePorts, gatewayOf, isSocket, joinedTo, lentTo, lineNow, lines, networksOf, portNumber, removeUsb, setLine, ROLES, SUBNET, usedBy, USB_PORT, type Port, type Role, type State, type Tag } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
 
-const where = (p: Port, given: State["given"]) => p.subnet ? address(p.subnet, 1) + "/" + p.subnet.split("/")[1]
+const where = (p: Port, given: State["given"]) => p.subnet ? gatewayOf({ subnet: p.subnet, settings: p }) + "/" + p.subnet.split("/")[1]
   : p.role === "WAN" ? lineNow(p, given).text : (p.role === "MGMT" ? "10.254.254.1/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? p.tags.length + (p.tags.length === 1 ? " VLAN" : " VLANs") : "—");
 export const portName = (p: Port, whole?: Port) => whole ? "With port " + portNumber(whole.portId) : p.name || (p.role === "SPARE" ? "Port " + portNumber(p.portId) : ROLES[p.role]);
 function link(live: State["ports"][number] | undefined, simulation: boolean): [string, string] {
@@ -30,7 +30,7 @@ function Ports() {
   const live = (id: string) => (current ?? state!).ports.find((v) => v.portId === id);
   const p = plan!.ports.find((v) => v.portId === edit.key);
   const set = (change: (v: Port) => void) => update((d) => change(d.ports.find((v) => v.portId === edit.key)!));
-  const named = (v: Port) => portName(v, joinedTo(plan!, v.portId));
+  const named = (v: Port) => { const n = lentTo(plan!, v.portId); return n ? n.name : portName(v, joinedTo(plan!, v.portId)); };
   /** What the link itself says about one of its ports. */
   const part = (id: string) => (current ?? state!).joined?.flatMap((l) => l.ports ?? []).find((v) => v.portId === id)?.state;
   // The staff, property system and management ports exist once, so choosing one on another port moves it.
@@ -49,12 +49,14 @@ function Ports() {
     </section>
     <Panel title="Ports">
       <Table head={["Port", "Name", "Used for", "Address", "Link", "Speed", "MAC address"]} empty="No ports are mapped on this server.">
-        {plan!.ports.filter(isSocket).map((v) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <tr key={v.portId} onClick={() => edit.open(v.portId)}>
-          <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{named(v)}</td><td>{joinedTo(plan!, v.portId) ? "Joined port" : ROLES[v.role] + (v.bond ? ", joined link" : "")}</td><td className="mono">{where(v, (current ?? state!).given)}</td>
-          <td><span className={"status " + (part(v.portId) ? JOINED[part(v.portId)!][0] : tone)}>{part(v.portId) ? JOINED[part(v.portId)!][1] : text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>; })}
+        {plan!.ports.filter(isSocket).map((v) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <Fragment key={v.portId}><tr onClick={() => edit.open(v.portId)}>
+          <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{named(v)}</td><td>{joinedTo(plan!, v.portId) ? "Joined port" : lentTo(plan!, v.portId) ? "Bridged to port " + portNumber(lentTo(plan!, v.portId)!.portId) : ROLES[v.role] + (v.bond ? ", joined link" : "")}</td><td className="mono">{where(v, (current ?? state!).given)}</td>
+          <td><span className={"status " + (part(v.portId) ? JOINED[part(v.portId)!][0] : tone)}>{part(v.portId) ? JOINED[part(v.portId)!][1] : text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>
+          {networksOf(plan!).filter((n) => n.portId === v.portId && n.vlan !== undefined).map((n) => <tr key={n.id} style={{ cursor: "default" }}><td className="muted">VLAN {n.vlan}</td><td><Link href={"/network/networks?open=" + n.id}>{n.name}</Link></td>
+            <td>{ROLES[n.role]}{!!(n.settings as Tag).ports?.length && ", bridged with port " + (n.settings as Tag).ports!.map(portNumber).join(", ")}</td><td className="mono">{SUBNET.test(n.subnet) ? gatewayOf(n) + "/" + n.subnet.split("/")[1] : "—"}</td><td>{n.settings.off ? "Switched off" : ""}</td><td /><td /></tr>)}</Fragment>; })}
       </Table>
     </Panel>
-    {p && <Editor title={usb ? "Backup over USB" : "Port " + portNumber(p.portId)} edit={edit} {...(usb && { onRemove: () => update(removeUsb), blocked: usedBy(plan!, USB_PORT) })}>
+    {p && lentTo(plan!, p.portId) ? <Editor title={"Port " + portNumber(p.portId)} edit={edit}><p className="span-2">This port is one more socket of <Link href={"/network/networks?open=" + lentTo(plan!, p.portId)!.id}>{lentTo(plan!, p.portId)!.name}</Link>. Take it off that network to use it for something else.</p></Editor> : p && <Editor title={usb ? "Backup over USB" : "Port " + portNumber(p.portId)} edit={edit} {...(usb && { onRemove: () => update(removeUsb), blocked: usedBy(plan!, USB_PORT) })}>
       {usb ? <p className="cx-hint span-2">For an Android phone with USB tethering on, or a USB modem that works as a network adapter. iPhones can’t be used. While it waits it uses about 100 MB of mobile data a month for its checks.</p> : <Pick label="Used for" wide value={p.role} options={Object.entries(ROLES)} onChange={(v) => {
         const users = usedBy(plan!, p.portId).concat((p.tags ?? []).flatMap((t) => usedBy(plan!, "vlan" + t.id)));
         if (!["CORPORATE", "PMS", "MGMT", "PAIR"].includes(v) && users.length && !confirm("These use this port and need changing afterwards: " + users.join(", ") + ". Continue?")) return;
@@ -63,8 +65,8 @@ function Ports() {
       {p.role !== "SPARE" && <Text label="Name" wide value={p.name ?? ""} placeholder={ROLES[p.role]} onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />}
       {p.role === "WAN" && <Wan p={p} set={set} many={lines(plan!).length > 1} problem={state!.config.ports.some((v) => v.portId === p.portId && v.role === "WAN") ? lineNow(p, (current ?? state!).given).problem : undefined} />}
       {p.subnet !== undefined && <>
-        <Text label="Network" wide mono value={p.subnet} placeholder="10.10.50.0/24" onChange={(v) => set((x) => { x.subnet = v; })} hint={/\/\d+$/.test(p.subnet) ? <>This device answers on {address(p.subnet, 1)}.</> : undefined} />
-        <p className="cx-hint span-2">Internet access, DHCP and sign-in are under <Link href="/network/networks">Networks and VLANs</Link>.</p>
+        <Text label="Network" wide mono value={p.subnet} placeholder="10.10.50.0/24" onChange={(v) => set((x) => { x.subnet = v; })} hint={/\/\d+$/.test(p.subnet) ? <>This device answers on {gatewayOf({ subnet: p.subnet, settings: p })}.</> : undefined} />
+        <p className="cx-hint span-2">The gateway address, internet access, DHCP and sign-in are under <Link href={"/network/networks?open=" + p.portId}>Networks and VLANs</Link>.</p>
       </>}
       {p.role === "VLAN_TRUNK" && <Join p={p} free={freePorts(plan!)} set={set} />}
       {p.tags && <div className="span-2" style={{ lineHeight: 1.7 }}><strong>Networks on this port</strong><ul className="cx-plainlist">{networksOf(plan!).filter((n) => n.portId === p.portId).map((n) => <li key={n.id}>VLAN {n.vlan}, {n.name}, <span className="mono">{n.subnet}</span></li>)}</ul>

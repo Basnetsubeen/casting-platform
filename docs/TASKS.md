@@ -4,6 +4,7 @@ Updated 2026-12-31. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
+- [ ] `network-form` (not merged, built on `command-line`): [one form for each network](PROPERTY_NETWORK_AND_CASTING.md#one-form-for-each-network) with its gateway address, bridge, DHCP, NAT and service area, plus [DHCP servers and leases](PROPERTY_NETWORK_AND_CASTING.md#dhcp-servers) and [every route](PROPERTY_NETWORK_AND_CASTING.md#routes). It also fixes saving a service area, which failed for every area. No migration. Needs a new appliance image
 - [ ] `command-line` (not merged, built on `container-networks`): a [command line](CONSOLE.md#command-line) in the console for status, processes, logs, tests, settings and restarts. No migration. Needs a new appliance image
 - [ ] `container-networks` (not merged, built on `own-ca`): [networks for containers](PROPERTY_NETWORK_AND_CASTING.md#networks-for-containers), chosen and switched on in the console. No migration. Needs a new appliance image. Update the hub first
 - [ ] `own-ca` (not merged): [your company's own certificate authority](SECURITY_GATEWAY.md#your-companys-own-certificate-authority) for SSL inspection, a reminder before that certificate ends, and [one setup file for iPhone, iPad and Mac](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x). No migration. Needs a new appliance image
@@ -34,6 +35,7 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Bridge an unused port onto a VLAN of the real switch port. See a laptop on it get an address, and the TVs on the same trunk stay up
 - [ ] Print a test and a real order on each receipt printer model. Pull the paper out and see the order wait, then print
 - [ ] Turn on room status for one FIAS and one Oracle hotel, mark one room, and see it change in the property system
 - [ ] On each switch brand you use, take a guest VLAN off one access point's socket at a quiet hour. See it named under **Switches and access points**, then added back. If the switch shows **Not known**, it does not offer the standard VLAN list

@@ -23,7 +23,7 @@ const KINDS: Record<string, string> = { tv: "TV", "cast-dongle": "Chromecast", s
 const FILTER: Record<"all" | Sort, string> = { all: "All", unknown: "Not recognised", hotel: "Hotel devices", guest: "Guest devices" };
 const PAGE = 100;
 /** Phones and laptops make up an address like this for privacy, and change it. */
-const madeUp = (mac: string) => (parseInt(mac.slice(0, 2), 16) & 2) === 2;
+export const madeUp = (mac: string) => (parseInt(mac.slice(0, 2), 16) & 2) === 2;
 
 /** Network → Connected devices. */
 export default function Connected() {
@@ -35,7 +35,7 @@ function Devices() {
   const heard = usePoll<Heard>("/api/network/gateway/tables" + q, 15_000), managed = usePoll<Managed[]>("/api/dm/devices", 60_000), sessions = usePoll<Session[]>("/api/wifi/sessions?active=1", 15_000);
   const allowed = usePoll<{ mac: string; name: string }[]>("/api/wifi/allowed-devices", 60_000), known = usePoll<{ mac: string; name: string }[]>("/api/network/known-devices" + q, 60_000);
   const security = usePoll<Security>("/api/security" + q, 30_000), traffic = usePoll<Traffic>("/api/security/traffic", 30_000);
-  const [find, setFind] = useState(""), [net, setNet] = useState(""), [sort, setSort] = useState<"all" | Sort>("all"), [shown, more] = useState(PAGE), [picked, pick] = useState<string[]>([]);
+  const [find, setFind] = useState(""), [net, setNet] = useState(() => (typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("net") ?? "")), [sort, setSort] = useState<"all" | Sort>("all"), [shown, more] = useState(PAGE), [picked, pick] = useState<string[]>([]);
   const [editing, edit] = useState<Row | null>(null), [name, setName] = useState(""), [busy, setBusy] = useState(false), [note, say] = useState<{ text: string; bad?: boolean }>();
   const socket = usePlugged(editing?.mac);
   if (!heard) return <Panel title="Devices"><div className="empty">{heard === null ? <p role="alert">The gateway can’t say what is connected right now.</p> : "Loading…"}</div></Panel>;
