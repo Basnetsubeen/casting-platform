@@ -36,7 +36,7 @@ export type Send = (s: EmailSettings, m: Message) => Promise<string[]>;
 const DEFAULTS: EmailSettings = { hotelName: "", consoleUrl: "", host: "", port: 587, security: "starttls", user: "",
   password: "", from: "", recipients: [], thresholdMinutes: 5, warnings: true };
 
-async function load(db: PrismaClient): Promise<EmailSettings> {
+export async function loadEmail(db: PrismaClient): Promise<EmailSettings> {
   const row = await db.siteConfig.findUnique({ where: { id: ID } });
   return { ...DEFAULTS, ...(row?.payload as Partial<EmailSettings> | undefined) };
 }
@@ -111,7 +111,7 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
     if (running || now < retryAt || now < pausedUntil) return;
     running = true;
     try {
-      const s = await load(db);
+      const s = await loadEmail(db);
       if (!ready(s)) return;
       const open = await db.alert.findMany({ where: { clearedAt: null, ackAt: null, ...(!s.warnings && { severity: "critical" }) },
         orderBy: [{ severity: "asc" }, { openedAt: "asc" }] });
@@ -147,14 +147,14 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
 
   /** One message outside the alert list, within the same hourly limit. False when it could not go out. */
   async function notify(subject: string, lines: string[], now = Date.now()) {
-    const s = await load(db);
+    const s = await loadEmail(db);
     if (!ready(s) || now < retryAt || now < pausedUntil) return false;
     return deliver(s, compose(s, subject, [{ title: subject, lines }]), now);
   }
 
   /** One message to people the hotel chose, apart from the alert list and its hourly limit. Says in words why it could not go out. */
   async function mail(to: string[], build: (s: EmailSettings) => Message): Promise<{ sent: boolean; error: string | null }> {
-    const s = { ...await load(db), recipients: to };
+    const s = { ...await loadEmail(db), recipients: to };
     if (!ready(s)) return { sent: false, error: "Set the hotel name, mail server and From address under System, Alert email first." };
     try {
       const refused = await send(s, build(s));
@@ -168,13 +168,13 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
   const view = ({ password, ...s }: EmailSettings) => ({ ...s, passwordSet: !!password, ready: ready({ ...s, password }), lastError });
   app.get(path, opts, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
-    return view(await load(db));
+    return view(await loadEmail(db));
   });
   app.put(path, opts, async (req, reply) => {
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const { password, ...rest } = parsed.data;
-    const old = await load(db);
+    const old = await loadEmail(db);
     const payload = { ...old, ...rest, password: password === null ? "" : password || old.password };
     // Otherwise the saved password could be sent to a server of someone's choosing.
     if (password === undefined || password === "") {
@@ -187,7 +187,7 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
     return view(payload);
   });
   app.post(path + "/test", opts, async (_req, reply) => {
-    const s = await load(db);
+    const s = await loadEmail(db);
     if (!ready(s)) return reply.badRequest("Save the hotel name, mail server, From address and a recipient first.");
     try {
       const refused = await send(s, compose(s, "Test email", [{ title: "Alert emails are working.", lines: ["Sent from the hotel console."] }]));

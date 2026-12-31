@@ -1521,9 +1521,13 @@ model ExpressBill {
   cancelBy    String?
   postedBy    String?
   paidAt      DateTime?
+  checkedOutAt DateTime?
+  guestMail    String @default("OFF")
+  deskMail     String @default("OFF")
   postedAt    DateTime?
   nextCheck   DateTime @default(now())
 
+  @@index([guestMail, deskMail])
   @@index([state, nextCheck])
   @@index([createdAt])
 }

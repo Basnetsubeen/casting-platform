@@ -1,5 +1,6 @@
 "use client";
 
+import { Hospitality } from "./Hospitality";
 import { useState } from "react";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -9,16 +10,16 @@ import styles from "./Express.module.css";
 
 type Room = { id: string; roomNumber: string; stayId: string };
 type Bill = { id: string; state: string; paymentId: string | null; folio: string; roomNumber: string;
-  amountCents: number; currency: string; createdBy: string; available: boolean };
+  amountCents: number; currency: string; createdBy: string; available: boolean; deskMail: string; guestMail: string; checkedOutAt: string | null };
 type Desk = { enabled: boolean; rooms: Room[]; bills: Bill[]; currency: string };
 const labels: Record<string, string> = {
-  OPEN: "Ready on TV", CREATING: "Verifying link", PENDING: "Payment pending", PAID: "Payment received",
+  POSTED: "Posted to PMS", OPEN: "Ready on TV", CREATING: "Verifying link", PENDING: "Payment pending", PAID: "Payment received",
   CANCELLING: "Confirming cancellation", REVIEW: "Check Stripe before taking any payment",
 };
 const path = "/api/wifi/express";
 
 export function Express() {
-  const { token } = useCmsAuth();
+  const { token, can } = useCmsAuth();
   const [version, refresh] = useState(0);
   const data = usePoll<Desk>(path + "?v=" + version, 8000);
   const [room, select] = useState<Room>();
@@ -44,6 +45,7 @@ export function Express() {
     <header><div><small>GUEST PAYMENTS</small><h2>Express checkout</h2></div>
       <strong>{data ? data.enabled ? "Stripe · Test mode" : "Payments off" : "Checking connection"}</strong></header>
     <div className={styles.body}>
+      {can("config.manage") && <Hospitality />}
       {data === null && <p role="alert">Payment status unavailable. Verify with the front desk before taking payment.</p>}
       {data && !data.enabled && <details><summary>Set up Stripe test payments</summary>
         <p>Configure STRIPE_TEST_SECRET and STRIPE_SUCCESS_URL on this Controller, then restart the backend. Never enter a key on the TV. Live keys are blocked.</p></details>}
@@ -67,8 +69,8 @@ export function Express() {
       <div role="status">{message}</div>
       {data?.bills.map(b => <article key={b.id}>
         <div><b>Room {b.roomNumber} · {money(b.amountCents, b.currency)}</b>
-          <small>Folio {b.folio} · {b.createdBy}</small>{b.paymentId && <small>{b.paymentId}</small>}</div>
-        <strong>{b.state === "OPEN" && !b.available ? "Link unavailable" : labels[b.state]}</strong>
+          <small>Folio {b.folio} · {b.createdBy}</small>{b.paymentId && <><small>{b.paymentId}</small><small>Receipt · {b.guestMail}　Desk · {b.deskMail}</small></>}</div>
+        <strong>{b.checkedOutAt && "Checked out · "}{b.state === "OPEN" && !b.available ? "Link unavailable" : labels[b.state]}</strong>
         {["OPEN", "CREATING"].includes(b.state) && <button className="btn" disabled={busy}
           onClick={() => send("/" + b.id + "/cancel", "Withdraw the payment link for folio " + b.folio + "?")}>Cancel link</button>}
         {b.state === "PAID" && <button className="btn" disabled={busy}

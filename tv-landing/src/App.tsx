@@ -24,6 +24,7 @@ import { SetupTvView } from "./guest/SetupTvView";
 import { needsSetup, roomFetch } from "./guest/roomTv";
 import { useRoomState } from "./guest/useRoomState";
 import { entryFor } from "./utils/entry";
+import { StayGreeting } from "./guest/StayGreeting";
 import { RoomOverlay } from "./guest/RoomOverlay";
 import { GuestServicesView } from "./guest/GuestServicesView";
 // Fonts ship with the app: TVs must look right without internet, and guests' phones can't reach Google before Wi-Fi sign-in.
@@ -69,7 +70,7 @@ function EnrolledScreen() {
   if (!room.paired && needsSetup()) return <SetupTvView title="Contact reception to reconnect this TV"
     onCancel={() => window.location.reload()}
     onDone={number => window.location.replace("?view=tv&room=" + encodeURIComponent(number))} />;
-  return <Screen key={room.generation} enrollment={room} />;
+  return <><Screen key={room.generation} enrollment={room} /><StayGreeting state={room.state} /></>;
 }
 
 function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }) {

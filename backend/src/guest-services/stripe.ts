@@ -11,6 +11,7 @@ const session = z.object({
   status: z.enum(["open", "expired", "complete"]),
   payment_status: z.enum(["unpaid", "paid", "no_payment_required"]),
   payment_intent: z.string().nullable(),
+  customer_details: z.object({ email: z.string().nullish() }).nullish(),
   expires_at: z.number().int(),
   url: z.string().nullish(),
 });

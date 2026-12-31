@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "../auth.js";
+import { deliver } from "./hospitality.js";
 import { occupied } from "./occupied.js";
 import { verifySession, testCheckout, type CheckoutProvider } from "./stripe.js";
 
@@ -52,6 +53,7 @@ export function registerExpress(app: FastifyInstance, db: PrismaClient, currency
       await db.expressBill.updateMany({ where, data: {
         sessionId: session.id, state, nextCheck, expiresAt: new Date(session.expires_at * 1000),
         url: state === "OPEN" ? session.url : null,
+        ...(state === "PAID" && { guestMail: "QUEUED", deskMail: "QUEUED" }),
         ...(paid && { paidAt: new Date(), paymentId: session.payment_intent }),
         ...(expired && { activeStay: null }),
       } });
@@ -71,6 +73,15 @@ export function registerExpress(app: FastifyInstance, db: PrismaClient, currency
         orderBy: { nextCheck: "asc" }, take: 40 });
       for (let i = 0; i < rows.length; i += 5)
         await Promise.all(rows.slice(i, i + 5).map(b => sync(b, provider)));
+      const mail = await db.expressBill.findMany({ where: { paidAt: { not: null }, OR: [
+        { guestMail: "QUEUED" }, { deskMail: "QUEUED" }] }, orderBy: { updatedAt: "asc" }, take: 10 });
+      for (const b of mail) {
+        try { await deliver(db, b, provider); }
+        catch {
+          await db.expressBill.updateMany({ where: { id: b.id, guestMail: "QUEUED" }, data: { guestMail: "CHECK" } });
+          app.log.warn({ billId: b.id }, "Check payment notifications");
+        }
+      }
     } finally { busy = false; }
   }
   if (provider) {
@@ -85,9 +96,10 @@ export function registerExpress(app: FastifyInstance, db: PrismaClient, currency
       provider ? db.room.findMany({ where: { isActive: true, tvs: { some: paired } }, orderBy: { roomNumber: "asc" },
         select: { id: true, roomNumber: true, stayId: true, guestDisplayName: true, reservationId: true,
           isActive: true, guestDeparture: true, meeting: true } }) : [],
-      db.expressBill.findMany({ where: { state: { notIn: ["EXPIRED", "POSTED"] } },
+      db.expressBill.findMany({ where: { OR: [{ state: { notIn: ["EXPIRED", "POSTED"] } },
+        { state: "POSTED", OR: [{ checkedOutAt: null }, { checkedOutAt: { gt: new Date(Date.now() - 86_400_000) } }] }] },
         orderBy: { createdAt: "desc" }, select: { id: true, roomNumber: true, folio: true, amountCents: true,
-          currency: true, state: true, paymentId: true, createdBy: true, expiresAt: true, url: true } }),
+          currency: true, state: true, paymentId: true, checkedOutAt: true, deskMail: true, guestMail: true, createdBy: true, expiresAt: true, url: true } }),
       currency(),
     ]);
     return { enabled: !!provider, currency: code, rooms: rooms.filter(r => occupied(r) && !r.meeting)

@@ -14,3 +14,14 @@
 .body article, .body [role=status]:not(:empty) { border-top:1px solid #d8e3e4; padding-top:16px; margin-top:16px; overflow-wrap:anywhere; }
 .body article small { display:block; color:#526974; }
 .body article strong { color:#086459; }
+
+.hotel { margin:14px 0; }
+.body .editor { grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); margin-top:18px; align-items:start; }
+.editor fieldset, .preview { display:grid; gap:14px; min-width:0; border:1px solid #d3e4e4; padding:20px; border-radius:14px; }
+.editor legend { padding:0 8px; font-weight:650; }
+.body .editor input[type=checkbox] { width:19px; height:19px; accent-color:#00695e; }
+.body .editor label:has(input[type=checkbox]) { grid-template-columns:auto 1fr; align-items:center; }
+.preview { overflow-wrap:anywhere; background:#10323c; color:white; }
+.preview b { color:#ade8d8; }
+.preview h3 { margin:0; font:normal 24px Georgia,serif; color:inherit; }
+.body .editor > div:last-child { grid-column:1/-1; }
