@@ -175,7 +175,7 @@ export class Uplinks {
     const { stdout } = await this.runner.run("ip", ["-N", "-4", "rule", "show"]);
     const current = new Map<string, string[]>();
     for (const line of stdout.split("\n").map(normalize)) {
-      const priority = /^priority (12300|123[12][1-6]) /.exec(line)?.[1];
+      const priority = /^priority (12300|123[12][1-7]) /.exec(line)?.[1];
       if (!priority || /\bproto (\S+)/.exec(line)?.[1] !== protocol) continue;
       const entries = current.get(priority) ?? [];
       entries.push(line);
