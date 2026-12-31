@@ -93,6 +93,10 @@ legend.cx-hint { margin-bottom: 10px; }
 .cx-plainlist { margin: 0; padding: 0; list-style: none; }
 .cx-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .cx-choice { display: grid; gap: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); text-align: left; cursor: pointer; }
+.cx-choice:has(> input) { grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; font-size: 14px; line-height: 1.5; }
+.cx-choice > input { margin: 3px 0 0; }
+.cx-choice > input + span > strong { display: block; font-size: 15px; }
+.cx-choices:has(> .cx-choice > input) { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); margin-bottom: 20px; }
 .cx-choice:hover { border-color: #7098e9; }
 .cx-choice[aria-pressed="true"], .cx-choice[aria-checked="true"], .cx-choice:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
 .cx-room { display: flex; flex-wrap: wrap; gap: 10px; padding: 18px 20px; }
@@ -124,7 +128,7 @@ legend.cx-hint { margin-bottom: 10px; }
 .cx-panel > :first-child { margin-top: 0; }
 .cx-details { margin-top: 14px; font-size: 14px; }
 .cx-details summary { cursor: pointer; }
-.cx-details pre { max-height: 300px; overflow: auto; padding: 12px; border-radius: 6px; background: #f3f4f8; font-size: 12px; white-space: pre-wrap; }
+.cx-details pre, .cx-code { max-height: 300px; overflow: auto; padding: 12px; border-radius: 6px; background: #f3f4f8; font-size: 12px; white-space: pre-wrap; }
 .cx-changes { display: grid; gap: 8px; margin: 0 0 16px; padding-left: 20px; line-height: 1.5; }
 
 /* one table and link look on every page */

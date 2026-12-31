@@ -80,7 +80,12 @@ export type Net = { id: string; name: string; role: Role; subnet: string; intern
 const INSIDE: Role[] = ["HOTSPOT", "CORPORATE", "IPTV", "PMS", "LAN"];
 /** A phone or modem on USB. It is only in the plan while the hotel wants it as a backup line. */
 export const USB_PORT = "port7";
-export const portNumber = (portId: string) => portId === USB_PORT ? "USB" : portId.replace("port", "");
+/** Inside this device: where containers join its networks. It has no socket, and is only in the plan while it has a network. */
+export const APPS_PORT = "port8";
+export const isSocket = (p: { portId: string }) => p.portId !== APPS_PORT;
+export const portNumber = (portId: string) => portId === USB_PORT ? "USB" : portId === APPS_PORT ? "Containers" : portId.replace("port", "");
+export const placeOf = (n: Net) => !isSocket(n) ? "Inside this device" : "Port " + portNumber(n.portId) + (n.vlan === undefined ? "" : ", VLAN " + n.vlan);
+export const kindOf = (n: Net) => isSocket(n) ? ROLES[n.role] : "Container network";
 const toNumber = (ip: string) => ip.split(".").reduce((total, v) => total * 256 + Number(v), 0);
 const dotted = (n: number) => [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
 /** An address counted from the start of a network, or from its end when negative. */
@@ -128,20 +133,30 @@ export function settingsOf(d: Plan, id: string): NetSettings | undefined {
 }
 
 export function freeSubnet(d: Plan) {
-  const used = d.ports.flatMap((p) => [p.subnet, ...(p.tags ?? []).map((t) => t.subnet)]);
+  const used = d.ports.flatMap((p) => [p.subnet, ...(p.tags ?? []).map((t) => t.subnet)]).filter((v) => v && SUBNET.test(v)).map((v) => [toNumber(address(v!, 0)), toNumber(address(v!, -1))]);
   let octet = 20;
-  while (octet < 254 && used.includes("10.10." + octet + ".0/24")) octet += 10;
+  const taken = () => { const first = toNumber("10.10." + octet + ".0"); return used.some(([from, to]) => from <= first + 255 && to >= first); };
+  while (octet < 250 && taken()) octet += 10;
   return "10.10." + octet + ".0/24";
 }
-export function freeVlan(d: Plan, from = 100) {
+export function freeVlan(d: Plan, from = 100, step = 10) {
   let id = from;
-  while (d.ports.some((p) => p.vlanIds.includes(id))) id += 10;
+  while (d.ports.some((p) => p.vlanIds.includes(id))) id += step;
   return id;
 }
 
-export type NewNetwork = { kind: "GUEST" | "LAN" | "TV"; name: string; on: string; vlan?: number; subnet: string };
+export type NewNetwork = { kind: "GUEST" | "LAN" | "TV" | "APPS"; name: string; on: string; vlan?: number; subnet: string };
 /** Adds a network on a VLAN, or on a whole free port when there is no VLAN. Returns its id. */
 export function addNetwork(d: Plan, n: NewNetwork): string {
+  if (n.kind === "APPS") {
+    // Containers have no switch in between, so the number means nothing to the hotel. High ones stay clear of its own.
+    const id = freeVlan(d, 4000, 1);
+    let port = d.ports.find((v) => !isSocket(v));
+    if (!port) d.ports.push(port = { ...spare(APPS_PORT), role: "VLAN_TRUNK", mode: "TRUNK", tags: [] });
+    port.vlanIds.push(id);
+    port.tags!.push({ id, name: n.name, subnet: n.subnet, service: "LAN", internet: true });
+    return "vlan" + id;
+  }
   const p = d.ports.find((v) => v.portId === n.on)!;
   const internet = n.kind !== "TV";
   if (n.vlan === undefined) {
@@ -161,7 +176,8 @@ export function removeNetwork(d: Plan, id: string) {
     p.vlanIds = p.vlanIds.filter((v) => v !== net.vlan);
     if (p.tags.length) return;
   }
-  d.ports[d.ports.indexOf(p)] = spare(p.portId);
+  if (isSocket(p)) d.ports[d.ports.indexOf(p)] = spare(p.portId);
+  else d.ports.splice(d.ports.indexOf(p), 1);
 }
 const spare = (portId: string): Port => ({ portId, interfaceName: portId, role: "SPARE", mode: "ACCESS", vlanIds: [] });
 

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "../../lib/api";
-import { addUsb, assign, address, freePorts, joinedTo, lineNow, lines, networksOf, portNumber, removeUsb, setLine, ROLES, usedBy, USB_PORT, type Port, type Role, type State } from "../../lib/gateway";
+import { addUsb, assign, address, freePorts, isSocket, joinedTo, lineNow, lines, networksOf, portNumber, removeUsb, setLine, ROLES, usedBy, USB_PORT, type Port, type Role, type State } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
@@ -40,7 +40,7 @@ function Ports() {
     {live(USB_PORT)?.present && !plan!.ports.some((v) => v.portId === USB_PORT) && <div className="notice" role="status">A phone or modem is connected over USB. It stays closed until you use it.{" "}
       <button type="button" className="btn btn-sm" disabled={locked} onClick={() => edit.add(addUsb, USB_PORT)}>Use as backup internet</button></div>}
     <section className="panel cx-face" aria-label="Front panel">
-      {plan!.ports.map((v) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`${v.portId === USB_PORT ? "" : "Port "}${portNumber(v.portId)}, ${named(v)}, ${text}`}>
+      {plan!.ports.filter(isSocket).map((v) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`${v.portId === USB_PORT ? "" : "Port "}${portNumber(v.portId)}, ${named(v)}, ${text}`}>
         <small>{portNumber(v.portId)}</small>
         <svg viewBox="0 0 88 44" width="64" aria-hidden><path fill="#0b1622" stroke="#7496a9" strokeWidth="2" d={v.portId === USB_PORT ? "M20 11h48v20H20Zm6 10h36" : "M10 5h68v27H60v7H28v-7H10Z"} />
           {v.portId !== USB_PORT && Array.from({ length: 8 }, (_, n) => <path key={n} stroke="#d5ae66" strokeWidth="3" d={"M" + (23 + n * 6) + " 7v10"} />)}
@@ -49,7 +49,7 @@ function Ports() {
     </section>
     <Panel title="Ports">
       <Table head={["Port", "Name", "Used for", "Address", "Link", "Speed", "MAC address"]} empty="No ports are mapped on this server.">
-        {plan!.ports.map((v) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <tr key={v.portId} onClick={() => edit.open(v.portId)}>
+        {plan!.ports.filter(isSocket).map((v) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <tr key={v.portId} onClick={() => edit.open(v.portId)}>
           <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{named(v)}</td><td>{joinedTo(plan!, v.portId) ? "Joined port" : ROLES[v.role] + (v.bond ? ", joined link" : "")}</td><td className="mono">{where(v, (current ?? state!).given)}</td>
           <td><span className={"status " + (part(v.portId) ? JOINED[part(v.portId)!][0] : tone)}>{part(v.portId) ? JOINED[part(v.portId)!][1] : text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>; })}
       </Table>

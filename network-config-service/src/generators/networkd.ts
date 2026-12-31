@@ -1,7 +1,7 @@
 import { DHCP_OPTIONS, dotted, listOf, numberOf, range, vendorFields } from "../plan.js";
 import { trunkDevice } from "../bonds.js";
 import { sixFiles } from "../ipv6.js";
-import { MANAGEMENT_SUBNET, ipsecName, USB_PORT, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
+import { MANAGEMENT_SUBNET, APPS_LINK, APPS_PORT, ipsecName, USB_PORT, VPN_INTERFACE, VPN_KEY, type DhcpPool, type PortsConfig, type PortConfig, type ZoneConfig } from "../types.js";
 
 export interface NetworkdFile {
   filename: string;
@@ -155,7 +155,10 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
       const name = port.portId;
       // LLDP only listens. It tells staff which switch and socket each cable goes to.
       const lines = ["[Match]", "Name=" + name, "", "[Network]", "LLDP=yes", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];
-      const files: NetworkdFile[] = [];
+      const files: NetworkdFile[] = name !== APPS_PORT ? [] : [
+        { filename: `10-${APPS_PORT}.netdev`, content: ["[NetDev]", "Name=" + APPS_PORT, "Kind=veth", "", "[Peer]", "Name=" + APPS_LINK, ""].join("\n") },
+        { filename: `10-${APPS_LINK}.network`, content: ["[Match]", "Name=" + APPS_LINK, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ""].join("\n") },
+      ];
       const lan = (cidr: string) => {
         const { start, bits } = range(cidr);
         return ["Address=" + dotted(start + 1) + "/" + bits, "IPForward=ipv4"];

@@ -165,9 +165,12 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 - A counter in an nftables `inet` table counts both families, but `ip saddr` in the same rule matches IPv4 only. Name the family with `meta nfproto`.
 - hostapd 2.12 takes a WPA3 password from RADIUS only without hash-to-element (`sae_pwe=0`). With it, sign-in fails with "No PT available". So 6 GHz doesn't work there.
 - GitHub's kernel has no simulated Wi-Fi radios. `portal-service/test/wpa3.sh` runs as the first program of a small virtual machine.
+- Docker's macvlan networks don't survive a start in which their parent interface is missing: Docker gives up on the containers and forgets the network until it is made again. `casting-workloads` does that once at each start.
+- Docker allows one macvlan network for each parent interface, so containers on a VLAN whose addresses changed have to move together.
 
 ## Change log
 
+- 2026-12-31: Containers can join a gateway network chosen in the console (`container-networks`). They use a virtual port and macvlan instead of a Docker bridge, because the firewall lets Docker's own bridges through unfiltered. The suggested addresses for a new network no longer overlap a larger one.
 - 2026-12-31: Added backup internet over USB, fixed backups at hotels with a PPPoE line, and stopped network changes from restarting every internet line (`usb-backup`).
 - 2026-12-31: SSL inspection can use a certificate signed by the company's own authority, and Apple devices get one setup file for their certificate (`own-ca`). A company signs a request instead of uploading its key, because a stolen authority key would let anyone imitate any website to its computers. The issuer's name is copied byte for byte: devices compare bytes, not text.
 - 2026-12-30: Added device certificates, routes over IPsec, the iPad's languages and room status to Oracle (`device-certificates`).

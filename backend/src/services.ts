@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { request } from "node:http";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
@@ -108,15 +108,24 @@ const workload = z.object({
   memory: z.number().int().positive(),
   cpu: z.number().positive(),
   persistent: z.boolean(),
+  /** The gateway network chosen in the console. `problem` is null when the container can run on it. */
+  vlan: z.number().int().nullable().default(null),
+  address: z.string().max(15).nullable().default(null),
+  problem: z.enum(["choose", "gone", "changed"]).nullable().default(null),
 });
-type Task = { name: string; action: z.infer<typeof operation> };
+const place = z.object({ vlan: z.number().int().min(1).max(4094), address: z.ipv4().nullable() }).strict();
+type Task = { name: string } & ({ action: z.infer<typeof operation> } | { network: z.infer<typeof place> });
+/** The appliance's own reason, in words for staff. */
+export class WorkloadRefused extends Error {}
 
 function workloads(task?: Task) {
   return new Promise<z.infer<typeof workload>[]>((resolve, reject) => {
+    const body = task && "network" in task ? JSON.stringify(task.network) : undefined;
     const req = request({
       socketPath: "/run/casting-workloads/control.sock",
-      method: task ? "POST" : "GET",
-      path: task ? "/" + task.name + "/" + task.action : "/",
+      method: body ? "PUT" : task ? "POST" : "GET",
+      path: task ? "/" + task.name + "/" + ("action" in task ? task.action : "network") : "/",
+      headers: body ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {},
       agent: false,
     }, (res) => {
       let body = "";
@@ -127,13 +136,14 @@ function workloads(task?: Task) {
       res.on("error", reject);
       res.on("end", () => {
         try {
+          if (res.statusCode === 409) throw new WorkloadRefused(z.object({ message: z.string().max(200) }).parse(JSON.parse(body)).message);
           if (res.statusCode !== 200) throw Error("Workload unavailable");
           resolve(z.array(workload).max(64).parse(JSON.parse(body)));
         } catch (e) { reject(e); }
       });
     });
     const timer = setTimeout(() => req.destroy(Error("Workload timeout")), task ? 90000 : 15000);
-    req.on("close", () => clearTimeout(timer)).on("error", reject).end();
+    req.on("close", () => clearTimeout(timer)).on("error", reject).end(body);
   });
 }
 
@@ -152,7 +162,21 @@ export function registerWorkloads(app: FastifyInstance, dispatch = workloads) {
     const { name, action } = parsed.data;
     await app.users.addAudit({ username: req.account.username, method: "CONTROL", route: path,
       target: name + "/" + action, status: 202 });
-    try { return await dispatch(parsed.data); }
-    catch { return reply.serviceUnavailable("Action unconfirmed. Refresh and check the appliance workload journal."); }
+    return run(reply, parsed.data);
+  });
+  const run = async (reply: FastifyReply, task: Task) => {
+    try { return await dispatch(task); }
+    catch (e) {
+      if (e instanceof WorkloadRefused) return reply.conflict(e.message);
+      return reply.serviceUnavailable("Action unconfirmed. Refresh and check the appliance workload journal.");
+    }
+  };
+  app.put(path + "/:name/network", guard, async (req, reply) => {
+    if (req.account?.role !== "ADMINISTRATOR") return reply.forbidden("Property administrator required.");
+    const name = z.object({ name: workloadName }).safeParse(req.params), network = place.safeParse(req.body);
+    if (!name.success || !network.success) return reply.badRequest("Choose a network, and an address such as 10.60.0.5 or none.");
+    await app.users.addAudit({ username: req.account.username, method: "CONTROL", route: path,
+      target: name.data.name + "/network VLAN " + network.data.vlan, status: 202 });
+    return run(reply, { name: name.data.name, network: network.data });
   });
 }

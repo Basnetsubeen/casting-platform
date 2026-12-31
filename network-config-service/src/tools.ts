@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { CommandRunner } from "./apply.js";
 import { host } from "./plan.js";
 
-const ours = /^(port[1-7]|pppoe[1-6]|vlan\d{1,4})$/;
+const ours = /^(port[1-8]|pppoe[1-6]|vlan\d{1,4})$/;
 const neighbour = z.array(z.object({ dst: z.string(), dev: z.string(), lladdr: z.string().optional(), state: z.array(z.string()).default([]) }));
 const route = z.array(z.object({ dst: z.string(), dev: z.string().optional(), gateway: z.string().optional(), metric: z.number().default(0) }));
 
@@ -31,7 +31,7 @@ export async function lookup(name: string, resolve: (name: string) => Promise<st
 }
 
 export const captureSchema = z.object({
-  portId: z.enum(["port1", "port2", "port3", "port4", "port5", "port6", "port7"]),
+  portId: z.enum(["port1", "port2", "port3", "port4", "port5", "port6", "port7", "port8"]),
   seconds: z.number().int().min(1).max(60),
   address: z.ipv4().optional(),
 }).strict();

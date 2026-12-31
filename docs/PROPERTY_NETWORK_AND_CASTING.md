@@ -171,6 +171,26 @@ To add it from here, the switch needs SNMPv3:
 - The switch may forget the change when it restarts. Save it on the switch too.
 - A switch that doesn't offer the standard list shows **Not known**. Some brands only have a list of their own.
 
+## Networks for containers
+
+Software of your own can run on this device, such as a link to the property system or a door lock server. Each piece runs in a container, and each container is on a network the gateway protects.
+
+1. **Network → Networks → Add network → Container network.** Give it a name. The addresses are filled in, and it needs no port, VLAN number or bridge. Tick what it may do: use the internet, share the hotel's address (NAT), open connections to other networks.
+2. **Review and apply**, like any other network change.
+3. **Network → Containers.** Open the container, choose the network, tick **Container is on** and save.
+
+A container gets the next free address, or the one you type. It keeps that address, so a policy can name it. Everything it sends passes the gateway: policies, port forwards, source addresses, speed and inspection work as they do for a private network. Until a policy allows it, other networks can't reach it. Containers can't reach each other either, even on one network. Put two that need each other on two networks and add a policy.
+
+When you change the network of a running container it stops for a few seconds, and its data goes with it. If the addresses of a network change, its containers say **Its network has other addresses now**. Open one, save it, and all of them on that network move together. If the network is removed, they say so and stay cut off until you choose another.
+
+After a power cut the containers that were on come back by themselves, and the others stay off.
+
+An engineer has to approve each image once, on the device: see [Custom containers](SERVICE_CONTAINERS.md#custom-containers-on-the-installed-appliance). Only property administrators can change a container here.
+
+Not possible: a guest network or a TV network for containers, DHCP, IPv6, or a container on a network that also has cables. Containers run on the device they were approved on. A [spare device](SITE_CONTINUITY.md#a-spare-device) needs its own approval, and that has not been tried.
+
+How it works: `port8` and `apps` are the two ends of one virtual cable. The gateway treats `port8` as a shared port. Docker puts containers on the VLANs of `apps` with macvlan in private mode, which adds no firewall rules or address translation of its own. The test with a real Docker and firewall is `network-config-service/test/containers.sh`.
+
 ## Joined ports (LAG)
 
 Several cables to one switch can work as one link, so a pulled cable or a failed socket doesn't take every network down.

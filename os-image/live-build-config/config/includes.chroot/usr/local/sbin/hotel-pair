@@ -64,7 +64,7 @@ SERVICES = ["network-config-service", "portal-service", "security-service", "hot
             "iptv-probe", "iptv-hls", "headend-service", "strongswan", "frr"]
 APPS = ["casting-platform", "casting-monitor.timer", "casting-backup.timer"]
 ALSO_STOP = ["dnsmasq", "security-engine", "security-tls.socket", "security-tls", "casting-monitor", "casting-backup", "hotel-pppoe@*"]
-NETWORK_FILE = re.compile(r"(10-port[1-7]|10-pppoe[1-6]|20-line[1-6]|15-lag[1-6]|20-vlan\d{1,4}|30-wg-hotel|35-ipsec\d{1,4})\.(network|netdev)")
+NETWORK_FILE = re.compile(r"(10-port[1-8]|10-apps|10-pppoe[1-6]|20-line[1-6]|15-lag[1-6]|20-vlan\d{1,4}|30-wg-hotel|35-ipsec\d{1,4})\.(network|netdev)")
 MEDIA_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,120}")
 
 

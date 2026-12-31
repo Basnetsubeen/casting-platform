@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { appleProfile } from "../../lib/apple-profile";
-import { networksOf } from "../../lib/gateway";
+import { isSocket, networksOf } from "../../lib/gateway";
 import { useAct } from "../../hooks/useAct";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
@@ -57,7 +57,7 @@ export default function AccessKeys() {
   if (!s || !saved) return <section className="panel"><div className="empty">{reply === null ? "The settings couldn’t be read. Trying again." : "Reading the settings…"}</div></section>;
 
   const status = reply.status, set = (patch: Partial<Settings>) => setDraft({ ...s, ...patch });
-  const vlans: [string, string][] = plan ? networksOf(plan).flatMap((n): [string, string][] => (n.vlan === undefined ? [] : [[String(n.vlan), `${n.name}, VLAN ${n.vlan}`]])) : [];
+  const vlans: [string, string][] = plan ? networksOf(plan).filter(isSocket).flatMap((n): [string, string][] => (n.vlan === undefined ? [] : [[String(n.vlan), `${n.name}, VLAN ${n.vlan}`]])) : [];
   const vlan = (label: string, of: keyof Vlans, none: string, hint?: string) => vlans.length
     ? <Pick label={label} value={s.vlans[of] === null ? "" : String(s.vlans[of])} none={none} options={vlans} hint={hint} onChange={(v) => set({ vlans: { ...s.vlans, [of]: v ? Number(v) : null } })} />
     : <Num label={label + " (VLAN)"} min={1} max={4094} value={s.vlans[of] ?? undefined} hint={hint ?? "Leave empty for: " + none.toLowerCase()} onChange={(v) => set({ vlans: { ...s.vlans, [of]: v || null } })} />;

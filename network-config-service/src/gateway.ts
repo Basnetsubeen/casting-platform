@@ -17,7 +17,7 @@ import { loadPortsConfig, savePortsConfig } from "./store.js";
 import { sixNow } from "./ipv6.js";
 import { cuts, hostLists, hostsScript, timedItems, timedScript } from "./objects.js";
 import { checkPlan, numberOf, range, upgrade } from "./plan.js";
-import { defaultPortsConfig, networks, PHYSICAL_PORTS, USB_PORT, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
+import { APPS_PORT, defaultPortsConfig, networks, PHYSICAL_PORTS, USB_PORT, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
 import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
 import { dial, trouble, type Trouble } from "./pppoe.js";
 import { ensureVpnKey } from "./vpn.js";
@@ -28,7 +28,7 @@ const revision = (config: PortsConfig) => createHash("sha256").update(JSON.strin
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
 type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string; firewallOnly?: boolean; guestsUntouched?: boolean };
 /** The ports built into the box, which a change can never add to or take from. */
-const jacks = (ports: { portId: string }[]) => ports.map((p) => p.portId).filter((id) => id !== USB_PORT).join();
+const jacks = (ports: { portId: string }[]) => ports.map((p) => p.portId).filter((id) => id !== USB_PORT && id !== APPS_PORT).join();
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
   simulation: boolean;
@@ -297,8 +297,8 @@ export class Gateway {
   async state() {
     const live = await loadPortsConfig(this.paths.portsConfigPath);
     const config = upgrade(live, this.zones);
-    // Kept while nothing is plugged in, unlike a jack this board doesn't have.
-    const usb = config.ports.filter((p) => p.portId === USB_PORT);
+    // Kept while nothing is plugged in, unlike a jack this board doesn't have. The one for containers is never plugged in.
+    const usb = config.ports.filter((p) => p.portId === USB_PORT), apps = config.ports.filter((p) => p.portId === APPS_PORT);
     const ports = (await inventory(this.options.simulation)).filter((p) => p.portId !== USB_PORT || p.present || usb.length);
     // New boards can have fewer jacks than the six-slot factory image.
     config.ports = ports
@@ -313,7 +313,7 @@ export class Gateway {
             vlanIds: [],
           },
       )
-      .concat(usb);
+      .concat(usb, apps);
     const pending = await read<Pending | null>(this.marker, null);
     const draft = await read<Draft | null>(this.draftPath, null);
     const base = revision(live);

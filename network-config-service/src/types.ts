@@ -187,6 +187,11 @@ export const PHYSICAL_PORTS: { portId: string; interfaceName: string }[] = [
  * in the plan only while the hotel wants it. The name comes from 70-hotelgw-ports.rules.
  */
 export const USB_PORT = "port7";
+/**
+ * Where containers on this device join its networks. A pair of virtual interfaces: this end is a shared port like any
+ * other, and Docker puts containers on the VLANs of the other end. In the plan only while there is a network on it.
+ */
+export const APPS_PORT = "port8", APPS_LINK = "apps";
 
 /** Fixed, so it can be printed on the box and still works when every other setting is wrong. */
 export const MANAGEMENT_SUBNET = "10.254.254.0/24";

@@ -224,7 +224,8 @@ export class Monitor {
     this.uptime = Number(uptime.split(" ")[0]) || 0;
     this.heat = heat;
     const old = new Map(this.ports.map((p) => [p.id, p.text]));
-    if (gateway) this.ports = await this.readPorts(gateway.config.ports, gateway.joined);
+    // port8 joins containers on this device to its networks. It has no socket, cable or light.
+    if (gateway) this.ports = await this.readPorts(gateway.config.ports.filter((p) => p.portId !== "port8"), gateway.joined);
     for (const p of this.ports) if (old.has(p.id) ? old.get(p.id) !== p.text : p.level) this.log("port", `Port ${p.id.replace("port", "")}: ${p.text}`);
     const now = this.o.now();
     const input = { now, uptime: this.uptime, settled: this.settled, locating: now < this.locatingUntil, report: this.report, pendingChange: !!gateway?.pending, inspection, pair, update: this.update, stopped: this.saved.stopped,

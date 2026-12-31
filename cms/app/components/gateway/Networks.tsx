@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { addNetwork, address, defaultPool, freePorts, freeSubnet, freeVlan, networksOf, portNumber, reach, removeNetwork, ROLES, setReach, setVlan, settingsOf, SUBNET, toGuest, usedBy, type Net, type NetSettings, type NewNetwork } from "../../lib/gateway";
+import { addNetwork, address, defaultPool, freePorts, isSocket, kindOf, placeOf, freeSubnet, freeVlan, networksOf, portNumber, reach, removeNetwork, ROLES, setReach, setVlan, settingsOf, SUBNET, toGuest, usedBy, type Net, type NetSettings, type NewNetwork } from "../../lib/gateway";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
@@ -36,8 +36,8 @@ function NetworkList({ guest }: { guest: boolean }) {
       action={<button type="button" className="btn btn-primary btn-sm" disabled={locked} onClick={() => setAdding(true)}><Plus size={15} /> {guest ? "New guest network" : "Add network"}</button>}>
       <Table head={["Name", "Type", "Connects through", "Network", "DHCP", "Captive portal", "NAT", "Internet", "Service area"]} empty={guest ? "No guest network yet." : "No networks yet. Add one to get started."}>
         {nets.map((v) => <tr key={v.id} onClick={() => edit.open(v.id)}>
-          <td><Open onClick={() => edit.open(v.id)}>{v.name}</Open>{v.settings.off && <span className="status status-offline">Switched off</span>}</td><td>{ROLES[v.role]}</td>
-          <td>Port {portNumber(v.portId)}{v.vlan !== undefined && ", VLAN " + v.vlan}</td><td className="mono">{v.subnet}</td>
+          <td><Open onClick={() => edit.open(v.id)}>{v.name}</Open>{v.settings.off && <span className="status status-offline">Switched off</span>}</td><td>{kindOf(v)}</td>
+          <td>{placeOf(v)}</td><td className="mono">{v.subnet}</td>
           <td className="mono">{range(v) ?? <Off />}</td><td>{v.role === "HOTSPOT" && v.settings.signIn !== false ? "On" : <Off />}</td><td>{v.role === "PMS" || v.settings.nat === false ? <Off /> : "On"}</td>
           <td>{v.role === "PMS" ? <span className="muted">Never</span> : v.internet ? "Yes" : <span className="muted">No</span>}</td>
           <td onClick={(e) => e.stopPropagation()}>{v.role !== "HOTSPOT" ? <span className="muted">—</span> : !active(v.id) ? <span className="muted">After you apply</span>
@@ -45,10 +45,10 @@ function NetworkList({ guest }: { guest: boolean }) {
         </tr>)}
       </Table>
     </Panel>
-    {adding && <AddNetwork guest={guest} onClose={() => setAdding(false)} onAdd={(v) => { edit.add((d) => { addNetwork(d, v); }, v.vlan === undefined ? v.on : "vlan" + v.vlan); setAdding(false); }} />}
+    {adding && <AddNetwork guest={guest} onClose={() => setAdding(false)} onAdd={(v) => { edit.add((d) => { addNetwork(d, v); }, addNetwork(structuredClone(plan!), v)); setAdding(false); }} />}
     {n && <Editor title={n.name} edit={edit} blocked={[...usedBy(plan!, n.id), ...(n.role === "CORPORATE" ? ["the staff network, which every hotel needs"] : [])]} onRemove={() => update((d) => removeNetwork(d, n.id))}>
-      <Text label="Name" wide={n.vlan === undefined} value={n.settings.name ?? ""} placeholder={ROLES[n.role]} onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />
-      {n.vlan !== undefined && <Num label="VLAN" min={1} max={4094} value={n.vlan} hint={"Set the same number on the switch behind port " + portNumber(n.portId) + "."} onChange={(v) => {
+      <Text label="Name" wide={n.vlan === undefined || !isSocket(n)} value={n.settings.name ?? ""} placeholder={ROLES[n.role]} onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />
+      {n.vlan !== undefined && isSocket(n) && <Num label="VLAN" min={1} max={4094} value={n.vlan} hint={"Set the same number on the switch behind port " + portNumber(n.portId) + "."} onChange={(v) => {
         // Two networks can't share a number, even for one keystroke, or both would answer to it.
         if (networksOf(plan!).some((o) => o.vlan === v)) return;
         update((d) => setVlan(d, n.id, v)); edit.move("vlan" + v);
@@ -57,8 +57,9 @@ function NetworkList({ guest }: { guest: boolean }) {
         onChange={(v) => set((x) => { x.subnet = v; })} />
       {n.role !== "PMS" && n.role !== "CORPORATE" && <Tick label="Network is on" checked={!n.settings.off} onChange={(v) => set((x) => { if (v) delete x.off; else x.off = true; })} hint={n.settings.off ? "Nothing on it can connect. Its settings are kept." : undefined} />}
       {n.role !== "PMS" && <Tick label="Devices can use the internet" checked={n.internet} onChange={(v) => set((x) => { x.internet = v; })} hint={n.role === "HOTSPOT" ? "Guests still sign in first." : undefined} />}
-      {(n.role === "LAN" || n.role === "IPTV") && <Tick label="Access points and switches here may ask who to let in" checked={!!n.settings.access} onChange={(v) => set((x) => { if (v) x.access = true; else delete x.access; })} hint={<>For <Link href="/gateway/keys">Wi-Fi keys and device access</Link>. The staff network can always ask.</>} />}
-      {n.role !== "PMS" && <Tick label="DHCP: give devices an address" checked={!!range(n)}
+      {(n.role === "LAN" || n.role === "IPTV") && isSocket(n) && <Tick label="Access points and switches here may ask who to let in" checked={!!n.settings.access} onChange={(v) => set((x) => { if (v) x.access = true; else delete x.access; })} hint={<>For <Link href="/gateway/keys">Wi-Fi keys and device access</Link>. The staff network can always ask.</>} />}
+      {!isSocket(n) && <p className="cx-hint span-2">Choose which containers use it under <Link href="/network/containers">Containers</Link>. They get their addresses from this device, and policies treat them like any other network.</p>}
+      {n.role !== "PMS" && isSocket(n) && <Tick label="DHCP: give devices an address" checked={!!range(n)}
         onChange={(on) => set((x) => { if (!on) x.dhcp = false; else { delete x.dhcp; if (n.role !== "HOTSPOT") x.pool ??= defaultPool(x.subnet!); } })}
         hint={range(n) ? <Link href="/network/dhcp">Options and reserved addresses are under DHCP</Link> : "Devices need a fixed address, or another DHCP server on this network."} />}
       {n.role === "HOTSPOT" && n.settings.dhcp !== false && <Tick label="Choose the address range" checked={!!n.settings.pool} onChange={(on) => set((x) => { if (on) x.pool = defaultPool(x.subnet!); else delete x.pool; })} />}
@@ -66,7 +67,7 @@ function NetworkList({ guest }: { guest: boolean }) {
         <Text label="Last address" mono value={n.settings.pool.end} onChange={(v) => set((x) => { x.pool!.end = v.trim(); })} /></>}
       {n.role === "HOTSPOT" && <Tick label="Captive portal: guests sign in first" checked={n.settings.signIn !== false} onChange={(on) => set((x) => { if (on) delete x.signIn; else x.signIn = false; })}
         hint={n.settings.signIn === false ? "Everyone who joins goes straight online. Blocked devices stay blocked." : <Link href="/gateway/portals">Design the page guests see</Link>} />}
-      {n.role === "LAN" && <Tick label="Captive portal: people sign in first" checked={false} hint={usedBy(plan!, n.id).length ? "First change what uses this network: " + usedBy(plan!, n.id).join(", ") + "." : "This makes it a guest network. Its devices can no longer reach other networks."}
+      {n.role === "LAN" && isSocket(n) && <Tick label="Captive portal: people sign in first" checked={false} hint={usedBy(plan!, n.id).length ? "First change what uses this network: " + usedBy(plan!, n.id).join(", ") + "." : "This makes it a guest network. Its devices can no longer reach other networks."}
         onChange={() => { if (!usedBy(plan!, n.id).length) update((d) => toGuest(d, n.id)); }} />}
       {n.role !== "PMS" && <Tick label="NAT: share the hotel’s internet address" checked={n.settings.nat !== false} onChange={(on) => set((x) => { if (on) delete x.nat; else x.nat = false; })}
         hint={n.settings.nat === false ? "Devices keep their own addresses. Your internet provider needs a route back to this network." : undefined} />}
@@ -114,25 +115,26 @@ const KINDS: [NewNetwork["kind"], string, string][] = [
   ["GUEST", "Guest network", "Guests sign in on a page before they get internet."],
   ["LAN", "Private network", "Cameras, door locks, offices or phones. Kept apart from guests."],
   ["TV", "TV network", "TVs, Chromecasts and set-top boxes. No internet unless you allow it."],
+  ["APPS", "Container network", "For software that runs on this device, such as a link to the property system. It needs no port."],
 ];
 function AddNetwork({ guest, onClose, onAdd }: { guest: boolean; onClose: () => void; onAdd: (v: NewNetwork) => void }) {
   const plan = useGateway().plan!;
-  const trunks = plan.ports.filter((p) => p.role === "VLAN_TRUNK"), spare = freePorts(plan);
+  const trunks = plan.ports.filter((p) => p.role === "VLAN_TRUNK" && isSocket(p)), spare = freePorts(plan);
   const ways: [string, string][] = [...trunks.map((p): [string, string] => ["v" + p.portId, "Port " + portNumber(p.portId) + ", on a VLAN"]),
     ...spare.flatMap((p): [string, string][] => [["v" + p.portId, "Port " + portNumber(p.portId) + " (unused), on a VLAN"], ["p" + p.portId, "Port " + portNumber(p.portId) + " (unused), the whole port"]])];
   const [kind, setKind] = useState<NewNetwork["kind"]>("GUEST"), [name, setName] = useState(""), [way, setWay] = useState(ways[0]?.[0] ?? "");
   const [vlan, setVlanId] = useState(freeVlan(plan)), [subnet, setSubnet] = useState(freeSubnet(plan));
-  const tagged = way.startsWith("v");
-  const problem = !way ? "Every port is in use. Free one under Interfaces and IPs." : !name.trim() ? "Give the network a name." : !SUBNET.test(subnet) ? "Write the network like 10.20.0.0/22."
+  const inside = kind === "APPS", tagged = !inside && way.startsWith("v");
+  const problem = !inside && !way ? "Every port is in use. Free one under Interfaces and IPs." : !name.trim() ? "Give the network a name." : !SUBNET.test(subnet) ? "Write the network like 10.20.0.0/22."
     : tagged && (vlan < 1 || vlan > 4094 || plan.ports.some((p) => p.vlanIds.includes(vlan))) ? "Choose a VLAN number nobody uses." : "";
   return <Drawer title={guest ? "New guest network" : "Add network"} onClose={onClose}>
     <form onSubmit={(e) => { e.preventDefault(); if (!problem) onAdd({ kind, name: name.trim(), on: way.slice(1), vlan: tagged ? vlan : undefined, subnet }); }}>
       {!guest && <div className="cx-choices">{KINDS.map(([id, title, text]) => <label key={id} className="cx-choice"><input type="radio" name="kind" checked={kind === id} onChange={() => setKind(id)} /><span><strong>{title}</strong>{text}</span></label>)}</div>}
       <div className="form-grid">
-        <Text label="Name" wide value={name} placeholder={kind === "GUEST" ? "Conference" : kind === "LAN" ? "Cameras" : "Tower TVs"} onChange={setName} />
-        <Pick label="Connects through" wide={!tagged} value={way} options={ways} onChange={setWay} />
+        <Text label="Name" wide value={name} placeholder={inside ? "Property system link" : kind === "GUEST" ? "Conference" : kind === "LAN" ? "Cameras" : "Tower TVs"} onChange={setName} />
+        {!inside && <Pick label="Connects through" wide={!tagged} value={way} options={ways} onChange={setWay} />}
         {tagged && <Num label="VLAN" min={1} max={4094} value={vlan} onChange={setVlanId} />}
-        <Text label="Network" wide mono value={subnet} onChange={setSubnet} hint={SUBNET.test(subnet) ? "Devices get addresses from " + address(subnet, 10) + " to " + address(subnet, -6) + "." : undefined} />
+        <Text label="Network" wide mono value={subnet} onChange={setSubnet} hint={!SUBNET.test(subnet) ? undefined : inside ? "This device answers on " + address(subnet, 1) + ", and containers get the addresses after it." : "Devices get addresses from " + address(subnet, 10) + " to " + address(subnet, -6) + "."} />
       </div>
       {kind === "GUEST" && <p className="cx-hint">It starts with the hotel’s own sign-in page. After you apply, give it a page of its own under Captive portals.</p>}
       <div className="cx-actions"><span className="cx-hint cx-grow" role="status">{problem}</span><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!!problem}>Continue</button></div>

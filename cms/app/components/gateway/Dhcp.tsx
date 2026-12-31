@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { defaultPool, DHCP_OPTIONS, networksOf, readReserved, settingsOf, SUBNET, type Pool } from "../../lib/gateway";
+import { defaultPool, DHCP_OPTIONS, isSocket, networksOf, readReserved, settingsOf, SUBNET, type Pool } from "../../lib/gateway";
 import { useGateway } from "./GatewayProvider";
 import { Editor, List, Num, Open, Panel, Pick, Table, Text, Tick, useEditing, WithPlan } from "./kit";
 
@@ -15,7 +15,7 @@ export default function Dhcp() {
 function Scopes() {
   const { plan, update } = useGateway();
   const edit = useEditing<string>();
-  const nets = networksOf(plan!).filter((n) => n.role !== "PMS");
+  const nets = networksOf(plan!).filter((n) => n.role !== "PMS" && isSocket(n));
   const n = nets.find((v) => v.id === edit.key), pool = n?.settings.pool;
   const set = (change: (p: Pool) => void) => update((d) => change(settingsOf(d, edit.key!)!.pool!));
   const fixed = nets.flatMap((v) => (v.settings.pool?.reserved ?? []).map((r) => ({ ...r, net: v })));

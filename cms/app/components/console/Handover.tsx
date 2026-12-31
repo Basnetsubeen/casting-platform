@@ -4,7 +4,7 @@ import { Printer } from "lucide-react";
 import type { Device } from "../../hooks/useDeviceManager";
 import { propertyName } from "../../lib/cms-config";
 import { KIND, type View } from "../../lib/equipment";
-import { lineName, lines, nameOf, networksOf, portNumber, ROLES } from "../../lib/gateway";
+import { kindOf, lineName, lines, nameOf, networksOf, portNumber } from "../../lib/gateway";
 import { Panel, Table } from "../gateway/kit";
 import { useGateway } from "../gateway/GatewayProvider";
 import { METHODS, type Area } from "../wifi/shared";
@@ -31,7 +31,7 @@ export default function Handover() {
       ["Rooms", rooms ? String(rooms.rooms.length) : ""], ["TV channels", tv ? String(tv.channels.length) : ""], ["Property system", pms ? PMS[pms.adapter] ?? pms.adapter : ""],
       ["Last good backup", backup?.lastSuccess ? new Date(backup.lastSuccess).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : backup ? "None recorded" : ""]], "")}</Panel>
     <Panel title="Internet lines">{table(["Line", "Port", "Address"], plan && lines(plan).map((p) => [lineName(p), portNumber(p.portId), p.staticWan ? p.staticWan.address : p.pppoe ? "PPPoE sign-in" : "Given by the provider"]), "No internet line is set up.")}</Panel>
-    <Panel title="Networks">{table(["Network", "Use", "VLAN", "Addresses", "Port", "Internet"], plan && networksOf(plan).map((n) => [n.name, ROLES[n.role], n.vlan ? String(n.vlan) : "None", n.subnet, portNumber(n.portId), n.internet ? "Yes" : "No"]), "No networks are set up.")}</Panel>
+    <Panel title="Networks">{table(["Network", "Use", "VLAN", "Addresses", "Port", "Internet"], plan && networksOf(plan).map((n) => [n.name, kindOf(n), n.vlan ? String(n.vlan) : "None", n.subnet, portNumber(n.portId), n.internet ? "Yes" : "No"]), "No networks are set up.")}</Panel>
     <Panel title="Security policies" note="In the order they are checked.">{table(["Policy", "From", "To", "Action", "State"], plan && plan.rules.map((r, i) => [r.name || `Policy ${i + 1}`, nameOf(plan, r.from), nameOf(plan, r.to), r.action === "accept" ? "Allow" : "Block", r.off ? "Off" : "On"]), "Only the built-in policies are used.")}</Panel>
     <Panel title="Guest Wi-Fi areas">{table(["Area", "Networks", "Ways to sign in"], read(areas, (v) => v.map((a) => [a.name, a.bindings.map((b) => b.network || b.subnet).join(", "), a.methods.map((m) => METHODS[m]).join(", ")])), "No service areas are set up.")}</Panel>
     <Panel title="Switches and access points">{table(["Name", "Kind", "Address"], read(equipment, (v) => v.items.map((i) => [i.name, KIND[i.kind], i.address])), "None are read by this server.")}</Panel>

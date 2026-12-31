@@ -11,6 +11,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/ops\/cast-tests$/, "Changed when casting is tested"],
   [/^\/ops\/emergency\/end$/, "Ended the emergency message"], [/^\/ops\/emergency\/messages$/, "Changed the emergency messages"], [/^\/ops\/emergency\/panel$/, "Changed the alarm panel’s connection"], [/^\/ops\/emergency$/, "Started an emergency message or a drill"],
   [/^\/network\/known-devices\/forget$/, "Removed the names of hotel devices"], [/^\/network\/known-devices$/, "Named hotel devices"],
+  [/^\/ops\/workloads\/([^/]+)\/network$/, "Changed the network of container $1"], [/^\/ops\/workloads\/([^/]+)\//, "Switched container $1 on or off"],
   [/^\/network\/gateway\/lines$/, "Tested an internet line, or changed its nightly test"],
   [/^\/fleet\/alert-rules\/[^/]+\/test$/, "Sent a test alert"], [/^\/fleet\/alert-rules\/[^/]+\/delete$/, "Deleted an alert rule"], [/^\/fleet\/alert-rules/, "Saved an alert rule"],
   [/^\/fleet\/releases$/, "Sent a system release to its first hotels"], [/^\/fleet\/releases\/([^/]+)$/, "Changed the rollout of system release $1"],

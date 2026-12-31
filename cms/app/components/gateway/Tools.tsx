@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Network, RefreshCw, Upload } from "lucide-react";
 import { api } from "../../lib/api";
-import { address, lineName, portNumber, ROLES, site, USB_PORT, type Port, type State } from "../../lib/gateway";
+import { address, APPS_PORT, lineName, portNumber, ROLES, site, USB_PORT, type Port, type State } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import GatewayTools from "../GatewayTools";
 import s from "../gateway.module.css";
@@ -13,7 +13,7 @@ import { usePoll } from "../console/bits";
 import LiveMap from "./LiveMap";
 import { Panel, Table, WithPlan } from "./kit";
 
-const label = (p: Port) => (p.portId === USB_PORT ? "" : "Port ") + portNumber(p.portId) + ", " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
+const label = (p: Port) => p.portId === APPS_PORT ? "Containers on this device" : (p.portId === USB_PORT ? "" : "Port ") + portNumber(p.portId) + ", " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
 const describe = (p: Port) =>
   p.subnet || p.staticWan?.address || (p.role === "WAN" ? (p.pppoe ? "PPPoE" : "Automatic (DHCP)") : p.role === "MGMT" ? "10.254.254.0/24" : p.role === "PAIR" ? "Encrypted link" : p.tags ? "VLAN " + p.vlanIds.join(", ") : "Unassigned");
 

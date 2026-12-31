@@ -115,6 +115,20 @@ jobs:
       - run: |
           E=$PWD/../os-image/live-build-config/config/includes.chroot/etc
           docker run --init --rm --privileged -v /tmp/vpn-routes:/x:ro -v "$E/frr/daemons:/daemons:ro" -v "$E/strongswan.d/hotel.conf:/hotel.conf:ro" -v "$PWD/test/vpn-routes.sh:/t.sh:ro" debian:12-slim timeout 400 bash /t.sh
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: network-config-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npx tsx test/print-containers.mts /tmp/apps
+      - run: sudo modprobe -a macvlan 8021q && docker build -t containers-drill - < test/containers.Dockerfile
+      - run: docker run --init --rm --privileged --tmpfs /var/lib/docker -v /tmp/apps:/x:ro -v "$PWD/../os-image/workloads/manager.py:/manager.py:ro" -v "$PWD/test/containers.sh:/t.sh:ro" containers-drill timeout 300 bash /t.sh
   ipv6:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

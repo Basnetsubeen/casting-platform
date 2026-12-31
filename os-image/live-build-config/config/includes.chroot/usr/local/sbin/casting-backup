@@ -116,10 +116,10 @@ import { pathToFileURL } from 'node:url';
 const root = process.argv[1];
 const load = name => import(pathToFileURL(join(root, 'dist', name + '.js')).href);
 const { validatePortsConfig, validateZoneCompatibility } = await load('validate');
-const { PHYSICAL_PORTS, USB_PORT, defaultPortsConfig, DEFAULT_ZONE_CONFIG } = await load('types');
+const { PHYSICAL_PORTS, USB_PORT, APPS_PORT, defaultPortsConfig, DEFAULT_ZONE_CONFIG } = await load('types');
 const config = JSON.parse(readFileSync(0, 'utf8'));
 if (!Array.isArray(config.ports) || config.ports.some(p =>
-    ![...PHYSICAL_PORTS.map(port => port.portId), USB_PORT].includes(p.portId) || p.interfaceName !== (p.pppoe ? 'pppoe' + p.portId.slice(4) : p.portId))) {
+    ![...PHYSICAL_PORTS.map(port => port.portId), USB_PORT, APPS_PORT].includes(p.portId) || p.interfaceName !== (p.pppoe ? 'pppoe' + p.portId.slice(4) : p.portId))) {
   throw Error('Gateway config does not match the appliance port map');
 }
 validatePortsConfig(config);

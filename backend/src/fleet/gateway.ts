@@ -5,7 +5,7 @@ import { z } from "zod";
  * switch name, guest detail or free text can get in, so it is also safe to hand to the assistant.
  */
 const int = (max: number) => z.number().int().min(0).max(max);
-const port = z.enum(["port1", "port2", "port3", "port4", "port5", "port6", "port7"]);
+const port = z.enum(["port1", "port2", "port3", "port4", "port5", "port6", "port7", "port8"]);
 export const services = ["casting-proxy", "portal-service", "iptv-hls", "backend", "tv-landing", "dnsmasq", "nftables", "systemd-networkd",
   "network-config-service", "device-manager", "cms", "pms-service", "iptv-probe", "security-service"] as const;
 const problem = z.strictObject({

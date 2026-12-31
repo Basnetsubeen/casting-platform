@@ -4,6 +4,7 @@ Updated 2026-12-31. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
+- [ ] `container-networks` (not merged, built on `own-ca`): [networks for containers](PROPERTY_NETWORK_AND_CASTING.md#networks-for-containers), chosen and switched on in the console. No migration. Needs a new appliance image. Update the hub first
 - [ ] `own-ca` (not merged): [your company's own certificate authority](SECURITY_GATEWAY.md#your-companys-own-certificate-authority) for SSL inspection, a reminder before that certificate ends, and [one setup file for iPhone, iPad and Mac](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x). No migration. Needs a new appliance image
 - [x] `usb-backup` (PR #51, merged; its image passed the boot test on 2026-12-31): [backup internet over USB](PROPERTY_NETWORK_AND_CASTING.md#backup-internet-over-usb) from an Android phone or a USB modem. It also fixes backups, which failed at every hotel with a PPPoE line, and network changes, which restarted every internet line and could leave one without an address. No migration. Needs a new appliance image. Update the hub first
 - [x] `device-certificates` (PR #50, merged; its image passed the boot test on 2026-12-31): [a certificate for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), [learned routes over IPsec](PROPERTY_NETWORK_AND_CASTING.md#over-an-ipsec-link), the room iPad in nine languages, and room status to Oracle Hospitality. No migration. Needs a new appliance image

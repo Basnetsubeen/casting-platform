@@ -1,13 +1,13 @@
 "use client";
 
-import { fourOnly, lineName, lines, networksOf, setSix, type Plan } from "../../lib/gateway";
+import { fourOnly, isSocket, lineName, lines, networksOf, setSix, type Plan } from "../../lib/gateway";
 import { useGateway } from "./GatewayProvider";
 import { Panel, Pick, Table, Text } from "./kit";
 
 /** IPv6 beside IPv4: which line it comes from and which networks have it. */
 export default function Ipv6({ plan }: { plan: Plan }) {
   const { update, locked, state } = useGateway(), six = plan.ipv6;
-  const nets = networksOf(plan).filter((n) => n.internet && !n.settings.off), ways = lines(plan).filter((l) => !l.pppoe);
+  const nets = networksOf(plan).filter((n) => isSocket(n) && n.internet && !n.settings.off), ways = lines(plan).filter((l) => !l.pppoe);
   if (!six) return <Panel title="IPv6"><div className="empty"><p>{!ways.length ? "IPv6 needs an internet line that doesn’t dial in with PPPoE." : !nets.length ? "IPv6 is for networks with internet, and none has it yet. Open a network above and turn it on." : "Devices use IPv4 only. With IPv6 as well, they reach services that have it directly, with the same sign-in, speed limits and blocks."}</p>
     <button type="button" className="btn" disabled={locked || !ways.length || !nets.length} onClick={() => update((d) => { for (const n of nets) setSix(d, n.id, true, ways[0].portId); })}>Turn on IPv6</button></div></Panel>;
 

@@ -77,6 +77,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Undo a change that broke something | Have. It is watched, then undone |
 | IPS, applications, websites, countries, SSL inspection | Have. SSL inspection can use [your company's own certificate authority](SECURITY_GATEWAY.md#your-companys-own-certificate-authority) |
 | Site-to-site and staff VPN, SD-WAN, backup internet over USB, spare device | Have |
+| Own software in containers on the device, each on a network the firewall controls | [Have](PROPERTY_NETWORK_AND_CASTING.md#networks-for-containers) |
 | Different protection per policy | Have, new. Look for threats, or don't inspect |
 | Host names in an address list | Have, new. Looked up every minute, for policies to the internet |
 | A VPN as a side of a policy | Have, new. Staff VPN and links to other hotels |
