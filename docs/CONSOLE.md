@@ -154,6 +154,12 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 - Time nobody could check counts as neither good nor bad. **Checked** shows how much of the time was measured.
 - Records start when you upgrade and are kept for 400 days.
 
+**Ready to open** (**System → Ready to open**) is one list to finish before the first guest arrives. It reads the hotel now: whether a network change still waits for an answer, the guest network test, internet lines, guest plans, rooms and their devices, the casting test in each room, TV channels, services, the property system, alert email, backups, threat protection, the sign-in key, administrators and the emergency message.
+
+- **To finish** stops the opening. **Can be better** does not. **Not used** is something this hotel doesn't have.
+- **Not checked** never counts as fine. The page says **Ready to open** only when every check was made and nothing is left to finish. A casting test counts for 30 days.
+- It only reads. It starts no test and changes no setting. Each check links to the page where it is done. Anyone who may view the system can open it (`GET /api/ops/opening`, `system.view`).
+
 **Handover** shows how the hotel is built, read from this server now: internet lines, networks, policies, guest Wi-Fi areas, switches, TV models and warranties. Print it or save it as a PDF. It holds no password, key or guest, but it does show the network, so give it only to people who need it.
 
 **Equipment → Warranties** keeps what the hotel bought, with its supplier and the last day of its warranty and the maker's support. Sixty days before, a reminder appears under **Review** and in alert emails. It stays until someone says it is arranged, and a new date starts it again.

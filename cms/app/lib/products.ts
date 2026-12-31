@@ -213,6 +213,7 @@ export const PRODUCTS: Product[] = [
         { id: "reports", label: "Scheduled reports", note: "Reports emailed every day, week or month to the people you choose.", perm: "config.manage", words: "email weekly daily manager summary" },
       ] },
       { pages: [
+        { id: "opening", label: "Ready to open", note: "Everything to finish before the first guest arrives, in one list.", perm: "system.view", words: "go live golive commissioning checklist acceptance sign off install launch readiness ready handover" },
         { id: "timeline", label: "What happened", note: "Security, internet, TV, casting, guests and staff on one line of time.", perm: "system.view", words: "timeline events log history incident investigate" },
         { id: "automations", label: "Automations", note: "When something happens in one product, act in another.", perm: "config.manage", words: "automation rules trigger playbook soar response webhook workflow stitch" },
       ] },

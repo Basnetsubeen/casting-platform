@@ -199,6 +199,8 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] Try the spare device on two real devices with a real switch, internet line and TVs. Pull each cable and the power
 - [ ] Try sound languages with a real headend, and on real Samsung and Android TVs
 - [x] [Subtitles in Live TV](CONSOLE.md#subtitles) (`gaps-3`)
+- [x] One "ready to open" check per hotel (`gaps-3`), [described in the console guide](CONSOLE.md)
+- [ ] Use the "ready to open" check at a real opening
 - [ ] Try subtitles with a real headend, and on real Samsung and Android TVs
 - [x] [IPv6](PROPERTY_NETWORK_AND_CASTING.md#ipv6) (`ipv6-wpa3`)
 - [x] Own signatures and learned device behaviour (`pro-platform`)
