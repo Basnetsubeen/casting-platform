@@ -198,7 +198,8 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [x] [A spare device that takes over by itself](SITE_CONTINUITY.md#a-spare-device) (`paired-devices`)
 - [ ] Try the spare device on two real devices with a real switch, internet line and TVs. Pull each cable and the power
 - [ ] Try sound languages with a real headend, and on real Samsung and Android TVs
-- [ ] Subtitles in Live TV
+- [x] [Subtitles in Live TV](CONSOLE.md#subtitles) (`gaps-3`)
+- [ ] Try subtitles with a real headend, and on real Samsung and Android TVs
 - [x] [IPv6](PROPERTY_NETWORK_AND_CASTING.md#ipv6) (`ipv6-wpa3`)
 - [x] Own signatures and learned device behaviour (`pro-platform`)
 - [ ] A sandbox for unknown files

@@ -5,6 +5,7 @@ import { mediaProgress } from "../utils/mediaProgress";
 import { API_BASE } from "../utils/apiBase";
 import { unlockHeader } from "../utils/liveUnlock";
 import { rememberSound, wantedSound } from "../utils/sound";
+import { SubtitleLayer } from "./subtitles";
 import type { Sound, SoundChoice, TimeShift, Tuner, TunerEvent } from "./types";
 
 const TUNE_TIMEOUT_MS = 10_000;
@@ -17,7 +18,7 @@ const HEALTHY_TICKS = 60; // one minute of actual playback earns another recover
 const LIVE_GAP = 14;
 const HOLD_MS = 20_000; // a paused player may stop asking for the playlist, and the appliance would end the channel
 /** POST /api/iptv/watch -> an absolute playlist URL. A 503 carries a message for the guest. */
-type Ticket = string | { url: string; kind?: "TV" | "RADIO"; traceId?: string; recovery?: boolean; converted?: boolean; hasFallback?: boolean; rewind?: number; sounds?: Sound[]; sound?: string };
+type Ticket = string | { url: string; kind?: "TV" | "RADIO"; traceId?: string; recovery?: boolean; converted?: boolean; hasFallback?: boolean; rewind?: number; sounds?: Sound[]; sound?: string; subtitles?: Sound[] };
 async function watchTicket(channelId: string, measure: boolean, roomTv:boolean): Promise<Ticket> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8500);
@@ -28,8 +29,8 @@ async function watchTicket(channelId: string, measure: boolean, roomTv:boolean):
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw Object.assign(new Error(body?.message ?? `HTTP ${res.status}`), { status: res.status });
   }
-  const { url, kind, traceId, recovery, converted, hasFallback, rewind, sounds, sound } = await res.json();
-  return { url: API_BASE + url, kind, traceId, recovery, converted, hasFallback: hasFallback === true, rewind, sounds, sound };
+  const { url, kind, traceId, recovery, converted, hasFallback, rewind, sounds, sound, subtitles } = await res.json();
+  return { url: API_BASE + url, kind, traceId, recovery, converted, hasFallback: hasFallback === true, rewind, sounds, sound, subtitles };
 }
 
 export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Promise<Ticket>; mount?: HTMLElement; controls?: boolean; roomTv?:boolean } = {}): Tuner & { lastMessage: string | null } {
@@ -49,6 +50,8 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   let hold: ReturnType<typeof setInterval> | undefined;
   let heldUrl: string | undefined;
   let heard: { list: Sound[]; now: string } | null = null;
+  let words: SubtitleLayer | undefined;
+  const subtitles: SoundChoice = { read: () => words?.read() ?? null, choose: (id) => words?.choose(id) };
   let changeSound: (() => void) | undefined; // for the channel on screen
   let changing: ReturnType<typeof setTimeout> | undefined;
   const sound: SoundChoice = {
@@ -101,12 +104,13 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
   };
   const clearReconnect = () => { clearTimeout(retry); notice?.remove(); notice = undefined; };
   const clearTimers = () => { clearReconnect(); clearTimeout(silence); clearTimeout(timer); clearInterval(watchdog); watchdog = undefined; };
-  const teardown = () => { abandon?.(); abandon = undefined; clearTimers(); clearTimeout(changing); changeSound = undefined; heard = null; clearInterval(hold); paused = false; rewind = 0; heldUrl = undefined; hls?.destroy(); hls = null; video?.remove(); video = null; };
+  const teardown = () => { abandon?.(); abandon = undefined; clearTimers(); clearTimeout(changing); changeSound = undefined; heard = null; clearInterval(hold); paused = false; rewind = 0; heldUrl = undefined; hls?.destroy(); hls = null; words?.remove(); words = undefined; video?.remove(); video = null; };
 
   const self: Tuner & { lastMessage: string | null } = {
     lastMessage: null,
     shift,
     sound,
+    subtitles,
     tune(channelId) {
       const mine = ++generation;
       teardown();
@@ -219,6 +223,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         confirm();
       });
       (opts.mount ?? document.body).appendChild(v);
+      const text = (words = new SubtitleLayer(v));
 
       let refreshed = false; // the one-shot ticket refresh; given back after HEALTHY_TICKS of playing
       let bufferedSegment: string | undefined;
@@ -254,7 +259,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         // If the original decoder starts during the speculative fetch, leave it alone.
         const refreshing = state === "tuning" && refreshed;
         const stillNeeded = () => alive() && (!refreshing || state === "tuning");
-        let url: string;
+        let url: string, offered: Sound[] = [];
         try {
           const ticket = await (opts.fetchTicket?.(channelId) ?? watchTicket(channelId,state === "tuning" && !traceId,!!opts.roomTv));
           // Picture checks also protect sites without experience telemetry.
@@ -272,6 +277,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           if (!stillNeeded()) return;
           rewind = (typeof ticket !== "string" && ticket.rewind) || 0;
           heard = typeof ticket !== "string" && ticket.sounds?.length && ticket.sound ? { list: ticket.sounds, now: ticket.sound } : null;
+          offered = (typeof ticket !== "string" && ticket.subtitles) || [];
           heldUrl = url;
           const budget = typeof ticket === "string" ? TUNE_TIMEOUT_MS
             : ticket.hasFallback ? FALLBACK_TIMEOUT_MS : ticket.converted ? CONVERTED_TIMEOUT_MS : TUNE_TIMEOUT_MS;
@@ -355,6 +361,7 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
         if (!alive()) return;
         if (!Hls?.isSupported()) {
           if (!native) return failNow();
+          text.offer([]); // a player inside the TV doesn't say which piece is on screen
           v.src = url;
           play();
         } else {
@@ -362,8 +369,11 @@ export function createHlsTuner(opts: { fetchTicket?: (channelId: string) => Prom
           hls = h;
           h.on(Hls.Events.ERROR, (_e, data) => { if (data.fatal && hls === h) void fail(); });
           h.on(Hls.Events.FRAG_BUFFERED, (_e, { frag }) => {
-            if (hls === h && !stale && frag.type === "main") bufferedSegment = frag.relurl;
+            if (hls !== h || stale || frag.type !== "main") return;
+            bufferedSegment = frag.relurl;
+            text.piece(frag.url, frag.start);
           });
+          text.offer(offered);
           h.loadSource(url);
           h.attachMedia(v);
           play();

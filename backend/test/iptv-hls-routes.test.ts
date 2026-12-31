@@ -215,6 +215,20 @@ it("a guest chooses the language, and only their own ticket changes", async () =
   } finally { plansOverride = null; }
 });
 
+it("tells the guest which subtitles there are, and gives them with each piece of the picture", async () => {
+  plansOverride = (c) => ({ playsOn: "all", order: [c.source], aac: () => true, convert: () => false, tracks: () => [{ pid: 300, language: "eng", kind: "dvb", page: 1, extra: 1, deaf: false }] });
+  try {
+    const got = (await watch(TV_IP)).json();
+    expect(got.subtitles).toEqual([{ id: "eng", name: "English" }]);
+    expect(got.sounds).toBeUndefined();
+    hls.fetchFile.mockClear();
+    expect((await live(got.url.replace("index.m3u8", "seg7.json"), TV_IP)).statusCode).toBe(200);
+    expect(hls.fetchFile).toHaveBeenCalledWith("c1", "seg7.json", undefined);
+    expect((await live(got.url.replace("index.m3u8", "seg7.json"), "10.20.0.99")).statusCode).toBe(403);
+  } finally { plansOverride = null; }
+  expect((await watch(TV_IP)).json().subtitles).toBeUndefined();
+});
+
 it("bad file names never reach the service", async () => {
   const { url } = (await watch(TV_IP)).json();
   const base = url.replace("index.m3u8", "");

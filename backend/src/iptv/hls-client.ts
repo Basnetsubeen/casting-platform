@@ -1,11 +1,15 @@
 import { Readable } from "node:stream";
 import { Agent, fetch } from "undici";
 import type { IptvSettings } from "./settings.js";
-import type { Track } from "./sound.js";
+import { subtitlesOf, type Line } from "./sound.js";
 
 const TIMEOUT_MS = 2000;
-export const pids = (tracks: Track[]) => (tracks.length > 1 ? { sounds: tracks.map((t) => t.pid) } : {});
-type Station = { id: string; kind: "TV" | "RADIO"; interfaceName: string | null; sources: { url: string; audioIsAac: boolean; sounds?: number[]; video: "copy" | "convert" }[] };
+/** What iptv-hls has to keep of a stream besides the picture and the first sound. */
+export const pids = (lines: Line[]) => {
+  const sounds = lines.flatMap((l) => ("described" in l ? [l.pid] : [])), subtitles = subtitlesOf(lines).map(({ id, pid, kind, page, extra }) => ({ id, pid, kind, page, extra }));
+  return { ...(sounds.length > 1 && { sounds }), ...(subtitles.length && { subtitles }) };
+};
+type Station = { id: string; kind: "TV" | "RADIO"; interfaceName: string | null; sources: { url: string; audioIsAac: boolean; sounds?: number[]; subtitles?: unknown[]; video: "copy" | "convert" }[] };
 export type Recordings = { hours: number; bytes: number; maxBytes: number; free: number; channels: { id: string; from: number; to: number; bytes: number }[]; results: { id: string; result: string }[] };
 export type StartResult = "started" | "running" | "busy" | "no-interface" | "down" | "rejected";
 
@@ -38,7 +42,7 @@ export class HlsClient {
     return (url: string) => { const from = of?.(url) ?? []; return from.length ? { from } : {}; };
   }
 
-  async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings, convert: (src: string) => boolean, tracks: (src: string) => Track[] = () => []): Promise<StartResult> {
+  async start(channel: { id: string; kind: "TV" | "RADIO" }, order: string[], aac: (src: string) => boolean, settings: IptvSettings, convert: (src: string) => boolean, tracks: (src: string) => Line[] = () => []): Promise<StartResult> {
     try {
       const from = await this.from();
       const res = await this.req(`/channels/${encodeURIComponent(channel.id)}`, {

@@ -25,7 +25,7 @@ export function encoderTestArgs(): string[] {
     "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-f", "null", "-"];
 }
 
-export function ffmpegArgs(o: { source: string; from?: string[]; ifaceAddress: string; kind: "TV" | "RADIO"; audioIsAac: boolean; /** Every sound track to keep, first one first. Empty means only the first. */ sounds?: number[]; outDir: string; testInput?: boolean; standby?: boolean; startNumber?: number; video?: "copy" | "convert"; encoder?: "hardware" | "software" }): string[] {
+export function ffmpegArgs(o: { source: string; from?: string[]; ifaceAddress: string; kind: "TV" | "RADIO"; audioIsAac: boolean; /** Every sound track to keep, first one first. Empty means only the first. */ sounds?: number[]; /** Subtitle streams to hand over beside the picture. */ subtitles?: number[]; outDir: string; testInput?: boolean; standby?: boolean; startNumber?: number; video?: "copy" | "convert"; encoder?: "hardware" | "software" }): string[] {
   const p = parseSource(o.source);
   if (!p) throw new Error(`invalid source: ${o.source}`);
   const sounds = o.kind === "TV" && !o.testInput && (o.sounds?.length ?? 0) > 1 ? o.sounds! : [];
@@ -35,6 +35,10 @@ export function ffmpegArgs(o: { source: string; from?: string[]; ifaceAddress: s
     ? ["-re", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25", "-re", "-f", "lavfi", "-i", "sine=frequency=440", "-map", "0:v:0?", "-map", "1:a:0?"]
     // fifo_size counts 188-byte packets and the ring is touched end to end within minutes: 50000 = ~9 MB per channel.
     : ["-i", `${p.rtp ? "rtp" : "udp"}://@${p.group}:${p.port}?localaddr=${o.ifaceAddress}&fifo_size=50000&overrun_nonfatal=1&timeout=10000000${o.from?.length ? "&sources=" + o.from.join(",") : ""}`, "-map", "0:v:0?", ...(sounds.length ? sounds.flatMap((pid) => ["-map", `0:i:0x${pid.toString(16)}?`]) : ["-map", "0:a:0?"])];
+  // On the clock of the picture. A stream the broadcaster dropped is left out, and the sound keeps this output from being
+  // empty then, because FFmpeg would stop the picture over it. Subtitles don't wait for each other.
+  const words = o.kind === "TV" && !o.testInput && o.subtitles?.length
+    ? ["-map", "0:a:0?", ...o.subtitles.flatMap((pid) => ["-map", `0:i:${pid}?`]), "-c", "copy", "-max_interleave_delta", "100000", "-flush_packets", "1", "-f", "mpegts", "pipe:1"] : [];
   const convert = o.kind === "TV" && o.video === "convert";
   const hw = convert && o.encoder === "hardware";
   // h264_vaapi takes the level as the integer 41; libx264 takes 4.1.
@@ -55,5 +59,5 @@ export function ffmpegArgs(o: { source: string; from?: string[]; ifaceAddress: s
     // A mid-stream source switch continues the numbering and marks the join for players.
     ...(o.startNumber === undefined ? ["-hls_flags", "delete_segments+omit_endlist"]
       : ["-start_number", String(o.startNumber), "-hls_flags", "delete_segments+omit_endlist+discont_start"]),
-    "-hls_segment_filename", `${o.outDir}/seg%d.ts`, `${o.outDir}/index.m3u8`];
+    "-hls_segment_filename", `${o.outDir}/seg%d.ts`, `${o.outDir}/index.m3u8`, ...words];
 }

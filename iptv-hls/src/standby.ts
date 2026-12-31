@@ -2,8 +2,9 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writ
 import path from "node:path";
 import type { Arrival } from "./arrival.js";
 import type { Proc, SpawnFn } from "./runner.js";
+import { saveWords, type Subtitles } from "./subtitle.js";
 
-type Segment = { number: number; duration: number; at: number };
+type Segment = { number: number; duration: number; at: number; words?: string };
 type Published = { number: number; duration: number; join: boolean };
 const WINDOW = 6;
 const START_MS = 15_000;
@@ -18,10 +19,13 @@ class Feed {
   retired = false;
   restartAfter?: number;
 
-  constructor(readonly dir: string, readonly started: number, spawn: SpawnFn, args: string[]) {
+  private readonly subtitles?: Subtitles;
+
+  constructor(readonly dir: string, readonly started: number, spawn: SpawnFn, args: string[], listen?: (proc: Proc) => Subtitles | undefined) {
     mkdirSync(dir, { recursive: true });
     this.proc = spawn(args);
     this.proc.stderr?.resume();
+    this.subtitles = listen?.(this.proc);
     this.proc.once("exit", () => { this.ended = true; });
     this.proc.once("error", () => { this.ended = true; });
   }
@@ -36,7 +40,7 @@ class Feed {
       const number = Number(match[2]);
       const duration = Number(match[1]);
       if (duration > 0 && number > (this.latest?.number ?? -1) && existsSync(this.file(number))) {
-        this.segments.push({ number, duration, at: now });
+        this.segments.push({ number, duration, at: now, words: this.subtitles?.take(this.file(number)) });
         if (this.segments.length > WINDOW) this.segments.shift();
       }
     }
@@ -102,12 +106,12 @@ export class Standby {
 
   constructor(private dir: string, now: number, private spawn: SpawnFn,
               private args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>,
-              private arrival?: Arrival) {
+              private arrival?: Arrival, private listen?: (i: number, proc: Proc) => Subtitles | undefined) {
     this.lastProgress = now;
     try {
       for (let i = 0; i < 2; i++) {
         const folder = path.join(dir, String(i));
-        this.feeds.push(new Feed(folder, now, spawn, args(i, folder)));
+        this.feeds.push(new Feed(folder, now, spawn, args(i, folder), (proc) => this.listen?.(i, proc)));
       }
     } catch (err) {
       void this.stop();
@@ -134,7 +138,7 @@ export class Standby {
     if (!other.retired || now < other.restartAfter) return;
     this.restartDelay[index] = Math.min(120000, this.restartDelay[index] * 2);
     try {
-      this.feeds[index] = new Feed(other.dir, now, this.spawn, this.args(index, other.dir));
+      this.feeds[index] = new Feed(other.dir, now, this.spawn, this.args(index, other.dir), (proc) => this.listen?.(index, proc));
       this.restarts++;
     } catch {
       // A failed standby launch must never kill healthy playback.
@@ -222,6 +226,7 @@ export class Standby {
         const gap = this.cursor !== -1 && segment.number !== this.cursor + 1;
         const number = this.sequence++;
         linkSync(current.file(segment.number), path.join(this.dir, `seg${number}.ts`));
+        if (segment.words) saveWords(this.dir, number, segment.words);
         this.target = Math.max(this.target, Math.round(segment.duration));
         this.window.push({ number, duration: segment.duration, join: join || gap });
         join = false;

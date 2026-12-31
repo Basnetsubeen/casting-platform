@@ -10,7 +10,7 @@ export function soundIds(languages: string[]): string[] {
   });
 }
 
-function crc32(data: Buffer): number {
+export function crc32(data: Buffer): number {
   let crc = 0xffffffff;
   for (const byte of data) {
     crc ^= byte << 24;

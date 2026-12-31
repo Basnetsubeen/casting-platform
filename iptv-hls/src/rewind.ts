@@ -1,4 +1,4 @@
-import { linkSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
 type Segment = { number: number; duration: number; join: boolean; bytes: number };
@@ -30,12 +30,13 @@ export class Rewind {
       const number = Number(m[3]), last = this.segments.at(-1);
       first ??= number;
       if (last && number <= last.number) continue;
-      const name = `seg${number}.ts`, gap = !!last && number !== last.number + 1;
+      const name = `seg${number}.ts`, words = `seg${number}.json`, gap = !!last && number !== last.number + 1;
       let bytes: number;
       try {
         linkSync(path.join(this.dir, name), path.join(this.keep, name));
         bytes = statSync(path.join(this.keep, name)).size;
       } catch { continue; } // already gone: the next one starts again after a gap
+      try { linkSync(path.join(this.dir, words), path.join(this.keep, words)); bytes += statSync(path.join(this.keep, words)).size; } catch { /* no subtitles */ }
       if (gap) { this.live = number; while (this.segments.length) this.shift(); }
       this.segments.push({ number, duration: Number(m[2]), join: gap || !!m[1], bytes });
     }
@@ -62,8 +63,8 @@ export class Rewind {
   }
 
   file(name: string): string | null {
-    const n = /^seg(\d{1,9})\.ts$/.exec(name)?.[1];
-    return n !== undefined && this.segments.some((s) => s.number === Number(n)) ? path.join(this.keep, name) : null;
+    const n = /^seg(\d{1,9})\.(?:ts|json)$/.exec(name)?.[1];
+    return n !== undefined && this.segments.some((s) => s.number === Number(n)) && existsSync(path.join(this.keep, name)) ? path.join(this.keep, name) : null;
   }
 
   playlist(): Buffer | undefined {
@@ -81,6 +82,6 @@ export class Rewind {
   private shift(): void {
     const s = this.segments.shift()!;
     if (s.join) this.joins++;
-    rmSync(path.join(this.keep, `seg${s.number}.ts`), { force: true });
+    for (const kind of ["ts", "json"]) rmSync(path.join(this.keep, `seg${s.number}.${kind}`), { force: true });
   }
 }

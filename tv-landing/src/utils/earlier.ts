@@ -1,4 +1,5 @@
 import { tag } from "../i18n";
+import type { Sound } from "../tuner/types";
 import type { IptvProgramme } from "../types/tvHome";
 import { API_BASE } from "./apiBase";
 import { fetchWithTimeout } from "./fetchWithTimeout";
@@ -15,11 +16,11 @@ export async function earlierOn(channelId: string, scope = ""): Promise<IptvProg
 }
 
 /** A playlist for one programme. The error carries words for the guest. */
-export async function openEarlier(channelId: string, starts: string): Promise<string> {
+export async function openEarlier(channelId: string, starts: string): Promise<{ url: string; subtitles?: Sound[] }> {
   const res = await fetchWithTimeout(`${API_BASE}/api/iptv/watch`, { method: "POST", headers: { "Content-Type": "application/json", ...unlockHeader() }, body: JSON.stringify({ channelId, starts, sound: wantedSound() }) }, 8500);
-  const body = (await res.json().catch(() => null)) as { url?: string; message?: string } | null;
+  const body = (await res.json().catch(() => null)) as { url?: string; message?: string; subtitles?: Sound[] } | null;
   if (!res.ok || !body?.url) throw new Error((res.status < 500 && body?.message) || "This programme can’t be played right now.");
-  return API_BASE + body.url;
+  return { url: API_BASE + body.url, subtitles: body.subtitles };
 }
 
 const clock = (d: Date) => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");

@@ -259,7 +259,17 @@ A channel often carries several languages. The guest presses **Down** on the TV 
 - Nothing to set up. The channel check finds the languages, and **Channels** lists them under **Plays on**. The first four are offered.
 - One conversion serves everyone. Each TV receives only the language it chose.
 - LG TVs that tune the network stream themselves use their own sound menu.
-- Subtitles are not included.
+
+### Subtitles
+
+When a channel sends subtitles, the guest presses **Up** on the TV remote to turn them on and to step through the languages. On a phone they choose under **Subtitles**. They start switched off, and the choice stays for every channel until the guest checks out.
+
+- Nothing to set up. The channel check finds them, and **Channels** lists them under **Plays on**.
+- Both kinds that broadcasters send work: teletext and pictures (DVB). Subtitles for the hard of hearing are listed separately.
+- They stay on time after a pause or going back, and with earlier programmes. A remote without a subtitle key can't switch them during an earlier programme, so it uses what the guest chose in Live TV.
+- The TV draws the words, so they cost the appliance almost nothing.
+- Teletext in Greek, Cyrillic, Arabic and Hebrew letters isn't offered. Pictures work in every language.
+- LG TVs that tune the network stream themselves use their own subtitle menu. An iPhone that can only play through Apple's own player doesn't show them.
 
 ### Films
 

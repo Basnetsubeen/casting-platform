@@ -11,13 +11,14 @@ import { Rewind } from "./rewind.js";
 import type { Recorder } from "./recorder.js";
 import { Standby } from "./standby.js";
 import { HW_FAULT, ffmpegArgs } from "./ffmpeg.js";
+import { saveWords, Subtitles, type SubtitleTrack } from "./subtitle.js";
 
-export type Proc = EventEmitter & { kill(signal?: NodeJS.Signals): boolean; stderr?: Readable | null };
+export type Proc = EventEmitter & { kill(signal?: NodeJS.Signals): boolean; stderr?: Readable | null; stdout?: Readable | null };
 export type SpawnFn = (args: string[]) => Proc;
-export type StartRequest = { sources: { url: string; from?: string[]; audioIsAac: boolean; sounds?: number[]; video: "copy" | "convert" }[]; kind: "TV" | "RADIO"; interfaceName: string | null };
+export type StartRequest = { sources: { url: string; from?: string[]; audioIsAac: boolean; sounds?: number[]; subtitles?: SubtitleTrack[]; video: "copy" | "convert" }[]; kind: "TV" | "RADIO"; interfaceName: string | null };
 export type State = "starting" | "ready" | "failed" | "stopped";
 
-const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
+const FILE = /^(index\.m3u8|seg\d{1,9}\.(ts|json))$/;
 const POLL_MS = 250;
 const MIB = 1024 * 1024;
 const standbyBytes = (req: StartRequest) => (req.kind === "TV" ? 24 : 4) * MIB;
@@ -32,7 +33,7 @@ const CONVERT_FIRST_SEGMENT_MS = 12_000;
 const BACKUP_FIRST_SEGMENT_MS = 15_000;
 const HW_FAULT_REASON = "The hardware encoder failed on a channel; using software until the service restarts.";
 
-const realSpawn: SpawnFn = (args) => cpSpawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
+const realSpawn: SpawnFn = (args) => cpSpawn("ffmpeg", args, { stdio: ["ignore", args.at(-1) === "pipe:1" ? "pipe" : "ignore", "pipe"] });
 
 type Channel = {
   id: string;
@@ -310,7 +311,8 @@ export class Runner {
     ch.rewind = ch.seen = undefined;
     const pair = ch.pair = new Standby(dir, this.now(), this.spawn, (i, outDir) =>
       ffmpegArgs({ source: ch.req.sources[i].url, from: ch.req.sources[i].from, ifaceAddress: ch.addr, kind: ch.req.kind,
-        audioIsAac: ch.req.sources[i].audioIsAac, sounds: ch.req.sources[i].sounds, testInput: this.testInput, standby: true, outDir }), kill, this.arrival?.(ch.req.sources[0].url, ch.addr));
+        audioIsAac: ch.req.sources[i].audioIsAac, sounds: ch.req.sources[i].sounds, subtitles: pidsOf(ch.req, i), testInput: this.testInput, standby: true, outDir }), kill, this.arrival?.(ch.req.sources[0].url, ch.addr),
+      (i, proc) => listen(ch.req, i, proc));
     ch.poll = setInterval(() => {
       let result: ReturnType<Standby["sample"]>;
       try {
@@ -366,9 +368,10 @@ export class Runner {
     // Once this process has written its first segment the hardware works; routine "[h264_vaapi @ ...]" warnings
     // and a later exit are a source problem, not a hardware fault.
     let produced = false;
-    const proc = this.spawn(ffmpegArgs({ source: src.url, from: src.from, ifaceAddress: ch.addr, kind: ch.req.kind, audioIsAac: src.audioIsAac, sounds: src.sounds, outDir: dir,
+    const proc = this.spawn(ffmpegArgs({ source: src.url, from: src.from, ifaceAddress: ch.addr, kind: ch.req.kind, audioIsAac: src.audioIsAac, sounds: src.sounds, subtitles: pidsOf(ch.req, ch.index), outDir: dir,
       testInput: this.testInput, startNumber, video: src.video, encoder: this.encoder.encoder }));
     ch.proc = proc;
+    const subtitles = listen(ch.req, ch.index, proc);
     proc.once("exit", () => exited.add(proc));
     // Only the current process of a live channel may move it on; killed or replaced ones are ignored.
     const current = () => this.channels.get(ch.id) === ch && ch.proc === proc;
@@ -428,10 +431,10 @@ export class Runner {
         // The file may be between writes. The deadline still applies.
         return;
       }
-      const segments = text.matchAll(/^seg(\d{1,9})\.ts\r?$/gm);
-      let newest = last;
-      for (const [, number] of segments) newest = Math.max(newest, Number(number));
+      const numbers = [...text.matchAll(/^seg(\d{1,9})\.ts\r?$/gm)].map((m) => Number(m[1]));
+      const newest = Math.max(last, ...numbers);
       if (newest <= last || !existsSync(path.join(dir, `seg${newest}.ts`))) return;
+      if (subtitles) for (const n of numbers) if (n > last) saveWords(dir, n, subtitles.take(path.join(dir, `seg${n}.ts`)));
       last = newest;
       this.remember(ch, text);
       if (!produced) {
@@ -467,6 +470,17 @@ const exited = new WeakSet<Proc>();
 
 function converts(req: StartRequest, index: number): boolean {
   return req.kind === "TV" && req.sources[index]?.video === "convert";
+}
+
+const pidsOf = (req: StartRequest, index: number) => [...new Set(req.sources[index]?.subtitles?.map((t) => t.pid))];
+
+/** Reads the subtitles FFmpeg hands over. Always, because FFmpeg would wait for a full pipe and the picture with it. */
+function listen(req: StartRequest, index: number, proc: Proc): Subtitles | undefined {
+  const tracks = req.sources[index]?.subtitles;
+  if (!proc.stdout || !tracks?.length) return;
+  const subtitles = new Subtitles(tracks);
+  proc.stdout.on("data", (chunk: Buffer) => subtitles.push(chunk));
+  return subtitles;
 }
 
 function nextSegment(dir: string): number {

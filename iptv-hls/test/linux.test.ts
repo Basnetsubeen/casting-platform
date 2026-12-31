@@ -7,12 +7,13 @@ import { describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { watchArrival } from "../src/arrival.js";
 import { Runner } from "../src/runner.js";
+import { broadcast, teletextDescriptor, teletextPage, type Added } from "./broadcast.js";
 
 const hasFfmpeg = (process.platform === "linux" || process.env.IPTV_LOOPBACK_TEST === "1") && spawnSync("ffmpeg", ["-version"]).status === 0;
 
 // ffmpeg writes MPEG-TS to stdout; node sends it as multicast on lo so the group never leaves the host.
 const H264 = { size: "320x240", codec: ["-c:v", "libx264", "-preset", "veryfast", "-g", "25"] };
-async function sender(group: string, { size, codec } = H264) {
+async function sender(group: string, { size, codec } = H264, subtitles: Added[] = []) {
   const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", `testsrc2=size=${size}:rate=25`,
     "-f", "lavfi", "-i", "sine=frequency=440", ...codec, "-c:a", "aac", "-f", "mpegts", "pipe:1"],
   { stdio: ["ignore", "pipe", "inherit"] });
@@ -23,7 +24,7 @@ async function sender(group: string, { size, codec } = H264) {
   sock.setMulticastTTL(0);
   let pending = Buffer.alloc(0);
   let stopped = false;
-  ff.stdout.on("data", (b: Buffer) => {
+  (subtitles.length ? ff.stdout.pipe(broadcast(subtitles)) : ff.stdout).on("data", (b: Buffer) => {
     if (stopped) return;
     pending = Buffer.concat([pending, b]);
     while (pending.length >= 1316) { sock.send(pending.subarray(0, 1316), 5004, group); pending = pending.subarray(1316); }
@@ -157,6 +158,73 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
     }
   }, 40_000);
 
+  /** Says the clock of the picture once a second, so a test can tell whether the words are on time. */
+  const clock = (pid: number, language: string): Added => {
+    let last = -1;
+    return { pid, descriptor: teletextDescriptor(language, 0x888), at(pts) {
+      const s = Math.floor(pts / 90_000);
+      if (s <= last) return []; // the pictures don’t arrive in the order they are shown
+      last = s;
+      return [teletextPage(0x888, [{ row: 22, text: `${language} ${pts}` }])];
+    } };
+  };
+  type Words = { start: number; units: [number, number, string][] };
+  const spoken = (w: Words) => w.units.map(([pid, pts, data]) => {
+    const row = Buffer.from(data, "base64").subarray(46 + 6), text = Array.from(row, (b) => String.fromCharCode(Number.parseInt(b.toString(2).padStart(8, "0").split("").reverse().join(""), 2) & 0x7f)).join("");
+    return { pid, pts, says: /([a-z]{3}) (\d+)/.exec(text)!.slice(1) };
+  });
+  const subtitle = (id: string, pid: number) => ({ id, pid, kind: "teletext" as const, page: 0x888, extra: 0 });
+
+  it.each(["copy", "convert"] as const)("gives a guest the subtitles of each piece on time (%s), also after going back", async (video) => {
+    const group = video === "copy" ? "239.255.42.13" : "239.255.42.14", tx = await sender(group, H264, [clock(0x140, "eng"), clock(0x141, "fra")]);
+    const runner = new Runner({ root: mkdtempSync(path.join(os.tmpdir(), "iptv-words-")), maxChannels: 1, ifaceAddress: () => "127.0.0.1" }), app = buildApp(runner);
+    runner.setRewind(5);
+    const segments = () => { const t = runner.playlist("live")?.toString() ?? ""; return t.split("\n").filter((l) => /^seg\d+\.ts$/.test(l)); };
+    try {
+      expect(runner.start("live", { kind: "TV", interfaceName: "lo", sources: [{ url: `udp://${group}:5004`, audioIsAac: true, video, subtitles: [subtitle("eng", 0x140), subtitle("fra", 0x141)] }] })).toBe("started");
+      expect(await waitFor(() => segments().length >= 4, 35_000)).toBe(true);
+      const pieces = segments(), first = Number(probe(runner.file("live", pieces[1])!, "v:0", "packet=pts").match(/pts=(\d+)/)![1]);
+      const got = await Promise.all(pieces.slice(0, 4).map(async (p) => (await app.inject(`/channels/live/${p.replace("ts", "json")}`)).json() as Words));
+      expect(Math.abs(got[1].start - first)).toBeLessThan(45_000);
+      const all = got.flatMap(spoken);
+      expect(new Set(all.map((u) => `${u.pid} ${u.says[0]}`))).toEqual(new Set(["320 eng", "321 fra"]));
+      // FFmpeg moves the whole programme to another clock. The words have to move with the picture.
+      const moved = all.map((u) => u.pts - Number(u.says[1]));
+      expect(Math.max(...moved) - Math.min(...moved)).toBeLessThan(9000);
+      expect(all.filter((u) => u.pid === 320).length).toBeGreaterThan(8);
+      expect((await app.inject("/channels/live/seg999.json")).statusCode).toBe(404);
+    } finally {
+      await runner.stopAll();
+      tx.stop();
+    }
+  }, 60_000);
+
+  it("keeps the words through a change of source, and the picture when the subtitles are gone", async () => {
+    const a = await sender("239.255.42.15", H264, [clock(0x140, "eng")]), b = await sender("239.255.42.16", H264, [clock(0x150, "eng")]);
+    const runner = new Runner({ root: mkdtempSync(path.join(os.tmpdir(), "iptv-words2-")), maxChannels: 2, ifaceAddress: () => "127.0.0.1" }), app = buildApp(runner);
+    try {
+      expect(runner.start("live", { kind: "TV", interfaceName: "lo", sources: [
+        { url: "udp://239.255.42.15:5004", audioIsAac: true, video: "copy", subtitles: [subtitle("eng", 0x140)] }, { url: "udp://239.255.42.16:5004", audioIsAac: true, video: "copy", subtitles: [subtitle("eng", 0x150)] }] })).toBe("started");
+      expect(runner.start("gone", { kind: "TV", interfaceName: "lo", sources: [{ url: "udp://239.255.42.16:5004", audioIsAac: true, video: "copy", subtitles: [subtitle("eng", 0x177)] }] })).toBe("started");
+      const pids = async (id: string) => {
+        const text = readFileSync(runner.file(id, "index.m3u8")!, "utf8"), found: number[] = [];
+        for (const [seg] of text.matchAll(/^seg\d+/gm)) found.push(...((await app.inject(`/channels/${id}/${seg}.json`)).json() as Words).units.map((u) => u[0]));
+        return new Set(found);
+      };
+      expect(await waitFor(() => runner.state("live") === "ready" && runner.state("gone") === "ready", 20_000)).toBe(true);
+      expect(await pids("live")).toEqual(new Set([0x140]));
+      expect(await pids("gone")).toEqual(new Set());
+      a.stop();
+      expect(await waitFor(() => runner.status().channels.find((c) => c.id === "live")?.source === "udp://239.255.42.16:5004", 20_000)).toBe(true);
+      await new Promise((r) => setTimeout(r, 4000));
+      expect(await pids("live")).toContain(0x150);
+    } finally {
+      await runner.stopAll();
+      a.stop();
+      b.stop();
+    }
+  }, 60_000);
+
   it("starts radio from backup when the primary has been silent since tuning", async () => {
     const tx = await sender("239.255.42.9");
     const runner = new Runner({ root: mkdtempSync(path.join(os.tmpdir(), "iptv-radio-")), maxChannels: 1, ifaceAddress: () => "127.0.0.1" });
@@ -202,7 +270,7 @@ describe.skipIf(!hasFfmpeg)("real ffmpeg over loopback multicast", () => {
       tx.stop();
     }
   }
-  const probe = (file: string, stream = "v:0") => spawnSync("ffprobe", ["-v", "error", "-select_streams", stream, "-show_entries", "stream=codec_name,height", "-of", "default=nw=1", file]).stdout.toString();
+  const probe = (file: string, stream = "v:0", entries = "stream=codec_name,height") => spawnSync("ffprobe", ["-v", "error", "-select_streams", stream, "-show_entries", entries, "-of", "default=nw=1", file]).stdout.toString();
 
   it("converts an interlaced MPEG-2 multicast to H.264 HLS", async () => {
     await convert("239.255.42.3", { size: "720x576", codec: ["-c:v", "mpeg2video", "-flags", "+ilme+ildct", "-vf", "setfield=tff", "-g", "25"] },

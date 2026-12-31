@@ -4,9 +4,9 @@ let stay: string | null = null;
 export function bindPlayback(next: string | null) {
   if (stay !== next || !next) setUnlock("");
   stay = next;
-  // Navigation between TV pages reloads the app. Keep audio only within this stay.
+  // Navigation between TV pages reloads the app. Keep audio and subtitles only within this stay.
   try {
-    if (!next || sessionStorage.getItem("live.stay") !== next) sessionStorage.removeItem("live.sound");
+    if (!next || sessionStorage.getItem("live.stay") !== next) for (const key of ["live.sound", "live.subtitles"]) sessionStorage.removeItem(key);
     if (next) sessionStorage.setItem("live.stay", next);
     else sessionStorage.removeItem("live.stay");
   } catch { /* storage disabled */ }

@@ -11,13 +11,13 @@ import { parseM3u, type ImportRow } from "./m3u.js";
 import { getIptvSettings } from "./settings.js";
 import { tvRules } from "./packages.js";
 import type { PlaysOn } from "./plays.js";
-import { soundsOf, type Track } from "./sound.js";
+import { soundsOf, subtitlesOf, type Line } from "./sound.js";
 import { parseSource } from "./source.js";
 
 export type Health = { status: "healthy" | "unhealthy" | "unchecked"; checkedAt: string | null; quality?: StreamQuality };
 export type ChannelHealth = {
   view(c: { kind?:string; id: string; source: string; backupSource: string | null }): { primary: Health; backup: Health | null; preferred: "primary" | "backup"; qualitySwitch?: "primary" | "backup" };
-  outsideLg?(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null; convert: boolean }): { playsOn: PlaysOn; order: string[]; aac: (src: string) => boolean; convert: (src: string) => boolean; tracks?: (src: string) => Track[] };
+  outsideLg?(c: { kind: "TV" | "RADIO"; source: string; backupSource: string | null; convert: boolean }): { playsOn: PlaysOn; order: string[]; aac: (src: string) => boolean; convert: (src: string) => boolean; tracks?: (src: string) => Line[] };
   focus?(c:{source:string;backupSource:string|null}, notify?:()=>void): void;
   probeStale(): boolean;
   refreshTargets?(): Promise<void>;
@@ -156,7 +156,7 @@ export function registerIptvRoutes(app: FastifyInstance, db: PrismaClient, healt
     const st = await hls?.status().catch(() => null);
     const protection = liveProtection(st?.channels);
     const streaming = st ? { running: st.running, max: settings?.maxChannels ?? st.max, viewers: hls?.viewers?.(), converting: st.converting, maxConversions: st.maxConversions, autoMaxConversions: st.autoMaxConversions, encoder: st.encoder, encoderReason: st.encoderReason } : null;
-    return { channels: rows.map((row) => ({ ...row, protection: protection(row), health: health.view(row), ...(() => { const c = { ...row, convert: row.convert && settings?.maxConversions !== 0 }, plan = health.outsideLg?.(c) ?? noHealth.outsideLg!(c), sounds = soundsOf(plan.tracks?.(plan.order[0])).map((s) => s.name); return { playsOn: plan.playsOn, ...(sounds.length && { sounds }) }; })() })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
+    return { channels: rows.map((row) => ({ ...row, protection: protection(row), health: health.view(row), ...(() => { const c = { ...row, convert: row.convert && settings?.maxConversions !== 0 }, plan = health.outsideLg?.(c) ?? noHealth.outsideLg!(c), [sounds, subtitles] = [soundsOf, subtitlesOf].map((of) => of(plan.tracks?.(plan.order[0])).map((s) => s.name)); return { playsOn: plan.playsOn, ...(sounds.length && { sounds }), ...(subtitles.length && { subtitles }) }; })() })), streaming, probeStale: health.probeStale(), interfaceName, interfaceFound: health.interfaceFound?.() ?? null };
   });
 
   app.post("/api/admin/iptv/channels", write, async (req, reply) => {
