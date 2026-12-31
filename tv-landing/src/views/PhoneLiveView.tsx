@@ -4,7 +4,7 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useLiveData } from "../utils/useLiveData";
 import { report, WATCHING_MS } from "../utils/playbackReport";
 import { createHlsTuner } from "../tuner/hls";
-import { useSound } from "../utils/sound";
+import { useChoice } from "../utils/sound";
 import { behindText, useShift } from "../utils/useShift";
 import type { IptvGuide, IptvProgramme } from "../types/tvHome";
 import "@fontsource/dm-sans/latin-400.css";
@@ -51,7 +51,8 @@ export function PhoneLiveView() {
   const mount = useRef<HTMLDivElement>(null);
   const tuner = useRef<ReturnType<typeof createHlsTuner>>();
   const [shift, readShift] = useShift(tuner.current, !!onAir && onAir === current);
-  const [sound, chooseSound] = useSound(tuner.current, !!onAir && onAir === current);
+  const [sound, chooseSound] = useChoice(tuner.current?.sound, !!onAir && onAir === current);
+  const [subtitles, chooseSubtitles] = useChoice(tuner.current?.subtitles, !!onAir && onAir === current);
   const [earlier, setEarlier] = useState<IptvProgramme[]>([]), [watching, setWatching] = useState<{ channel: Channel; item: IptvProgramme } | null>(null);
   useEffect(() => {
     setEarlier([]);
@@ -139,10 +140,14 @@ export function PhoneLiveView() {
         <button onClick={() => move("toggle")}>{shift.paused ? "Play" : "Pause"}</button>
         <button onClick={() => move("live")} disabled={!shift.behind && !shift.paused}>Go live</button>
       </div>}
-      {sound && <div className="phone-controls">
-        <label>Sound <select value={sound.now} onChange={(e) => chooseSound(e.target.value)}>
+      {(sound || subtitles) && <div className="phone-controls phone-words">
+        {sound && <label>Sound <select value={sound.now} onChange={(e) => chooseSound(e.target.value)}>
           {sound.list.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select></label>
+        </select></label>}
+        {subtitles && <label>Subtitles <select value={subtitles.now} onChange={(e) => chooseSubtitles(e.target.value)}>
+          {subtitles.list.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select></label>}
+        {subtitles && document.fullscreenEnabled && <button onClick={() => void mount.current?.requestFullscreen().catch(() => {})}>Full screen</button>}
       </div>}
       {problem && <p role="alert" className="phone-live-note">{problem}</p>}
       {!!earlier.length && <details className="phone-earlier"><summary>Watch from the start</summary><ul>

@@ -102,6 +102,26 @@ describe("IptvView", () => {
     expect(sound.choose.mock.calls).toEqual([["fra"], ["eng"]]);
   });
 
+  it("Up turns subtitles on, except where Up goes back to live", async () => {
+    const f = fakeTuner(), shift = { read: () => ({ paused: false, behind, back: 60 }), toggle: vi.fn(), skip: vi.fn(), live: vi.fn(() => { behind = 0; }) };
+    let behind = 0, at = { list: [{ id: "off", name: "Off" }, { id: "eng-h", name: "English, hard of hearing" }], now: "off" };
+    const subtitles = { read: () => at, choose: vi.fn((id: string) => { at = { ...at, now: id }; }) };
+    render(<IptvView tile={tile} theme={theme} roomNumber="101" tv={null} tuner={{ ...f.tuner, shift, subtitles }} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    key("Enter");
+    await f.emit({ type: "playing" });
+    expect(screen.getByRole("status").textContent).toContain("Subtitles: OffUp for subtitles.");
+    key("ArrowUp");
+    expect(screen.getByRole("status").textContent).toContain("Subtitles: English, hard of hearingUp to change subtitles.");
+    behind = 90;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getByRole("status").textContent).not.toContain("Up to change");
+    key("ArrowUp");
+    expect(shift.live).toHaveBeenCalledOnce();
+    key("Subtitle");
+    expect(subtitles.choose.mock.calls).toEqual([["eng-h"], ["off"]]);
+  });
+
   it("tunes the backup first when preferred is backup", async () => {
     lineup = [ch(1, { preferred: "backup" })];
     const f = await open();

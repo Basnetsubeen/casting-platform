@@ -34,6 +34,9 @@ const AUDIO: Record<number, Audio> = { 0x03: "mp2", 0x04: "mp2", 0x0f: "aac", 0x
 /** A sound track that sent data. `described` is a commentary for guests who can't see the picture. */
 export type Track = { pid: number; language: string; described: boolean };
 
+/** Subtitles as announced. They can be silent for hours, so nobody waits to see them. `deaf` also describes sounds. */
+export type Subtitle = { pid: number; language: string; kind: "teletext" | "dvb"; /** 0x888, or the page of a picture. */ page: number; /** The page that languages share. */ extra: number; deaf: boolean };
+
 // Learns the first program's video/audio codecs from its PAT and PMT. No CRC check: a bad section just yields a wrong guess.
 export class FormatReader {
   private pmtPid = -1;
@@ -41,6 +44,7 @@ export class FormatReader {
   private fmt: { video: Video; audio: Audio | null } | null = null;
 
   private listed: Track[] = [];
+  readonly subtitles: Subtitle[] = [];
   private heard = new Set<number>();
 
   get() { return this.fmt; }
@@ -81,6 +85,18 @@ export class FormatReader {
     }
   }
 
+  /** One description of a stream: teletext (0x56) or subtitles as pictures (0x59). Each can name several languages. */
+  private words(pid: number, tag: number, d: Buffer): void {
+    const size = tag === 0x56 ? 5 : tag === 0x59 ? 8 : 0;
+    for (let i = 0; size && i + size <= d.length && this.subtitles.length < 16; i += size) {
+      const language = d.toString("latin1", i, i + 3).toLowerCase(), type = tag === 0x56 ? d[i + 3] >> 3 : d[i + 3];
+      if (!/^[a-z]{3}$/.test(language)) continue;
+      if (tag === 0x56 && (type === 2 || type === 5)) this.subtitles.push({ pid, language, kind: "teletext", page: ((d[i + 3] & 7 || 8) << 8) | d[i + 4], extra: 0, deaf: type === 5 });
+      else if (tag === 0x59 && ((type >= 0x10 && type <= 0x14) || (type >= 0x20 && type <= 0x24)))
+        this.subtitles.push({ pid, language, kind: "dvb", page: d.readUInt16BE(i + 4), extra: d.readUInt16BE(i + 6), deaf: type >= 0x20 });
+    }
+  }
+
   private pmt(sec: Buffer): void {
     if (sec.length < 16) return;
     let video: Video = "none";
@@ -101,6 +117,7 @@ export class FormatReader {
           described = sec[d + 5] === 3;
         }
       }
+      for (let d = o + 5; type === 0x06 && d + 2 <= end; d += 2 + sec[d + 1]) this.words(sec.readUInt16BE(o + 1) & 0x1fff, sec[d], sec.subarray(d + 2, Math.min(end, d + 2 + sec[d + 1])));
       if (sound) this.listed.push({ pid: sec.readUInt16BE(o + 1) & 0x1fff, language, described });
       if (type in VIDEO && !seenVideo) { video = VIDEO[type]; seenVideo = true; }
       else if (type in AUDIO && !audio) audio = AUDIO[type];

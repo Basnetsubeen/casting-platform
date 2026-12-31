@@ -12,14 +12,14 @@ import { channelRules, tvRules } from "./packages.js";
 import { playsOutsideLg } from "./plays.js";
 import { noHealth, type ChannelHealth } from "./routes.js";
 import { getIptvSettings, type IptvSettings } from "./settings.js";
-import { soundsOf } from "./sound.js";
+import { soundsOf, subtitlesOf } from "./sound.js";
 import { Tickets } from "./tickets.js";
 
 const UNAVAILABLE = "This channel isn't available right now.";
 const SIGN_IN = "Sign in to the hotel Wi-Fi to watch TV.";
 const BUSY = "This channel is busy right now. Try another channel.";
-const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
-const PIECE = /^(\d{13})-(\d{1,6})-[cj]\.ts$/;
+const FILE = /^(index\.m3u8|seg\d{1,9}\.(ts|json))$/;
+const PIECE = /^(\d{13})-(\d{1,6})-[cj]\.(?:ts|json)$/;
 const watchBody = z.object({ channelId: z.string().regex(/^[\w-]{1,64}$/), /** An earlier programme, by the start time in the guide. */ starts: z.iso.datetime().optional(), sound: z.string().regex(/^[a-z]{3}(-[2-4])?$/).optional() }).strict();
 const listFields = { id: true, number: true, name: true, category: true, kind: true, source: true, backupSource: true, guideId: true, convert: true } as const;
 
@@ -107,7 +107,8 @@ export function registerIptvHls(app: FastifyInstance, db: PrismaClient, health: 
     if (rules.locked(channel)) return reply.code(403).send({ message: "This channel needs a PIN." });
     // A language this channel doesn't have gives its first one.
     const sounds = soundsOf(plan.tracks?.(plan.order[0])), sound = sounds.find((s) => s.id === parsed.data.sound)?.id;
-    const heard = sounds.length ? { sounds, sound: sound ?? sounds[0].id } : {};
+    const subtitles = subtitlesOf(plan.tracks?.(plan.order[0])).map(({ id, name }) => ({ id, name }));
+    const heard = { ...(sounds.length && { sounds, sound: sound ?? sounds[0].id }), ...(subtitles.length && { subtitles }) };
     if (parsed.data.starts) {
       const past = await catchUp.find(channel, new Date(parsed.data.starts));
       if (!past) return reply.notFound("This programme is no longer available.");

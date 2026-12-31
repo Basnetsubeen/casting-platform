@@ -49,7 +49,7 @@ Open **Network** for ports, networks, DHCP, DNS and routes, and **Security** for
 
 - **Also answers on.** Up to eight more addresses of this device in the same range, for equipment that still points at an old router. Private networks only. They move to the spare device with the rest.
 
-Not possible yet: a network that takes this device's address from another DHCP server.
+This device never takes its own address on an inside network from another DHCP server. Whoever runs that server could then give it an address in your guest network and draw the guests' traffic to themselves. To join a network that already has a DHCP server, leave DHCP off, choose a **default gateway** address outside that server's range, and reserve it there.
 
 ### DHCP servers
 

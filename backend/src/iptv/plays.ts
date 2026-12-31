@@ -1,9 +1,9 @@
-import type { Track } from "./sound.js";
+import type { Line } from "./sound.js";
 
 export type Formats = {
   video: "h264" | "h265" | "mpeg2" | "other" | "none" | null;
   audio: "aac" | "mp2" | "ac3" | "eac3" | "other" | null;
-  /** More than one language or commentary. */ tracks?: Track[];
+  /** Sound, where there is more than one, and subtitles. */ tracks?: Line[];
 };
 export type PlaysOn = "all" | "all-converted" | "lg-only-mpeg2" | "lg-only-h265" | "lg-only-mpeg2-off" | "lg-only-h265-off" | "lg-only-unknown" | "unchecked";
 

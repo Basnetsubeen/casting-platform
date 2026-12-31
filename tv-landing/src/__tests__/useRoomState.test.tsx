@@ -47,6 +47,7 @@ it("resets the guest screen on checkout and a new stay, never on a transient pol
   expect(screen.getByText("v0")).toBeTruthy();
   window.history.replaceState(null, "", "?view=iptv&room=204&channel=late&tv=panel");
   sessionStorage.setItem("live.sound", "fra");
+  sessionStorage.setItem("live.subtitles", "eng");
   setUnlock("prior");
   expect(unlockHeader()["X-Room-Stay"]).toBe("s1");
   vi.mocked(fetch).mockRejectedValueOnce(Error()).mockResolvedValueOnce(new Response(JSON.stringify({
@@ -58,6 +59,7 @@ it("resets the guest screen on checkout and a new stay, never on a transient pol
   expect(screen.getByText("v1")).toBeTruthy();
   expect(window.location.search).toBe("?view=tv&room=204&tv=panel");
   expect(sessionStorage.getItem("live.sound")).toBeNull();
+  expect(sessionStorage.getItem("live.subtitles")).toBeNull();
   expect(unlockHeader()).toEqual({"X-Room-TV":"tok"});
   await poll(20000);
   expect(screen.getByText("v2")).toBeTruthy();

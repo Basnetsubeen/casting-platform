@@ -76,6 +76,17 @@ describe("FormatReader", () => {
     // German is announced but silent, and subtitles are not sound.
     expect(r.tracks()).toEqual([{ pid: 0x102, language: "eng", described: false }, { pid: 0x103, language: "fra", described: false }, { pid: 0x105, language: "eng", described: true }]);
   });
+  it("lists the subtitles, both kinds, and leaves out other teletext pages", () => {
+    const text = (...entries: [string, number, number][]) => [0x56, entries.length * 5, ...entries.flatMap(([code, type, page]) => [...Buffer.from(code), (type << 3) | ((page >> 8) & 7), page & 0xff])];
+    const picture = (...entries: [string, number, number, number][]) => [0x59, entries.length * 8, ...entries.flatMap(([code, type, page, extra]) => [...Buffer.from(code), type, page >> 8, page & 0xff, extra >> 8, extra & 0xff])];
+    const r = new FormatReader();
+    r.push(Buffer.concat([pat(), pmt(es(0x1b, 0x101), es(0x06, 0x110, text(["eng", 1, 0x100], ["eng", 2, 0x888], ["ENG", 5, 0x801], ["x1!", 2, 0x777])),
+      es(0x06, 0x111, picture(["fra", 0x10, 1, 2], ["fra", 0x24, 3, 2], ["fra", 1, 9, 9])), es(0x06, 0x112, [0x59, 200, 1]))]), false);
+    expect(r.subtitles).toEqual([
+      { pid: 0x110, language: "eng", kind: "teletext", page: 0x888, extra: 0, deaf: false }, { pid: 0x110, language: "eng", kind: "teletext", page: 0x801, extra: 0, deaf: true },
+      { pid: 0x111, language: "fra", kind: "dvb", page: 1, extra: 2, deaf: false }, { pid: 0x111, language: "fra", kind: "dvb", page: 3, extra: 2, deaf: true },
+    ]);
+  });
   it("survives a sound track with a broken description", () => {
     const r = new FormatReader();
     r.push(Buffer.concat([pat(), pmt(es(0x1b, 0x101), es(0x03, 0x102, [0x0a, 200, 1]), es(0x03, 0x103, [0x0a, 4, 1, 2, 3, 0]))]), false);

@@ -124,6 +124,13 @@ it("keeps the sound tracks of a channel with several", async () => {
   expect([o.tracks(P), o.tracks(B), o.tracks("udp://239.9.9.9:1")]).toEqual([[eng, fra], [], []]);
 });
 
+it("keeps the subtitles, also with a single sound track", async () => {
+  const eng = { pid: 257, language: "eng", described: false }, words = { pid: 300, language: "eng", kind: "dvb", page: 1, extra: 1, deaf: false };
+  const h = await health({ [P]: { ...reading("healthy"), video: "h264", audio: "mp2", tracks: [eng], subtitles: [words] }, [B]: { ...reading("healthy"), video: "h264", audio: "mp2" } });
+  const o = h.outsideLg({ kind: "TV", source: P, backupSource: B, convert: false });
+  expect([o.tracks(P), o.tracks(B)]).toEqual([[words], []]);
+});
+
 it("start order puts qualifying healthy sources first", async () => {
   const h = await health({ [P]: { ...reading("unhealthy"), video: "h264", audio: "aac" }, [B]: { ...reading("healthy"), video: "h264", audio: "aac" } });
   const o = h.outsideLg({ kind: "TV", source: P, backupSource: B, convert: false });

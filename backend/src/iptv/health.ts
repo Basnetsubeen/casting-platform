@@ -6,10 +6,10 @@ import { Agent, fetch } from "undici";
 import type { ChannelHealth, Health } from "./routes.js";
 import { convertible, playsOn, sourceQualifies, type Formats } from "./plays.js";
 import { getIptvSettings } from "./settings.js";
-import { readTracks } from "./sound.js";
+import { readSubtitles, readTracks, type Line } from "./sound.js";
 
 export type ProbeResults = {
-  results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string; quality?:unknown; senders?: unknown } & Partial<Formats>>;
+  results: Record<string, { status: "healthy" | "unhealthy"; checkedAt: string; quality?:unknown; senders?: unknown; subtitles?: unknown } & Partial<Formats>>;
   interfaceFound?: boolean;
   targetCount?: number; // sources the probe holds; 0 after it restarts
 };
@@ -170,8 +170,8 @@ export class ProbeHealth implements ChannelHealth {
         // Merged, not replaced: a window without a PMT reads null/null and a restarted probe reads nothing; keep what we knew.
         // An answer older than the last push may still list a source that was pruned since: skip it.
         if ((r?.video || r?.audio) && (!this.watched || this.watched.has(source))) {
-          const tracks = readTracks(r.tracks);
-          this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null, ...(tracks.length > 1 && { tracks }) });
+          const sounds = readTracks(r.tracks), tracks: Line[] = [...(sounds.length > 1 ? sounds : []), ...readSubtitles(r.subtitles)];
+          this.formats.set(source, { video: r.video ?? null, audio: r.audio ?? null, ...(tracks.length && { tracks }) });
         }
       }
       this.readings = next;

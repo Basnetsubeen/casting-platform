@@ -179,6 +179,17 @@ describe("more addresses of this device on one network", () => {
     expect(checkPlan(also(["10.10.100.254"], (c) => { cameras(c).pool!.reserved = [{ name: "NVR", mac: "00:11:22:33:44:55", address: "10.10.100.254" }]; })).join()).toMatch(/fixed address/);
     expect(checkPlan(also(["10.10.100.254"], (c) => { c.routes = [{ portId: "vlan100", destination: "172.16.0.0/16", gateway: "10.10.100.254", metric: 1 }]; })).join()).toMatch(/another host/);
   });
+  it("is never where a port forward, a one-to-one address or a DHCP relay leads", () => {
+    const to = (ip: string, change: (c: PortsConfig) => void = () => {}) => checkPlan(also(["10.10.100.254"], (c) => { change(c); c.forwards = [{ name: "NVR", protocol: "tcp", port: 8443, to: ip, toPort: 443 }] as never; })).join();
+    expect(to("10.10.100.20")).toBe("");
+    for (const ip of ["10.10.100.1", "10.10.100.254", "10.10.100.0", "10.10.100.255"]) expect(to(ip)).toMatch(/another device/);
+    // With the gateway somewhere else, the first address is an ordinary device.
+    const moved = (c: PortsConfig) => { cameras(c).gateway = "10.10.100.9"; };
+    expect(to("10.10.100.1", moved)).toBe("");
+    expect(to("10.10.100.9", moved)).toMatch(/another device/);
+    const relay = (ip: string) => checkPlan(plan((c) => { c.ports[4].also = ["10.10.40.254"]; Object.assign(c.ports[1], { dhcp: false, relay: [ip], pool: undefined }); })).join();
+    expect(relay("10.10.40.254")).toMatch(/relay targets/);
+  });
   it("isn't for guests, whose sign-in knows one gateway, or for containers", () => {
     expect(checkPlan(plan((c) => { c.ports[1].also = ["10.10.20.254"]; })).join()).toMatch(/guests/i);
     expect(checkPlan(plan((v) => v.ports.push({ portId: "port8", interfaceName: "port8", role: "VLAN_TRUNK", mode: "TRUNK", vlanIds: [200], tags: [{ id: 200, subnet: "10.10.200.0/24", service: "LAN", also: ["10.10.200.254"] }] }))).join()).toMatch(/Containers/);

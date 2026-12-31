@@ -218,6 +218,11 @@ OK to pause. Left and right skip 30 seconds. | OK: Pause. Links und rechts: 30 S
 Up for live. | Oben: Live. | Haut : direct. | Arriba: directo. | Su: diretta. | Cima: direto. | 上键返回直播。 | 上で生放送に戻ります。 | 위 버튼으로 실시간 보기.
 Sound: {name} | Ton: {name} | Son : {name} | Sonido: {name} | Audio: {name} | Som: {name} | 音轨：{name} | 音声：{name} | 음성: {name}
 Down for another language. | Unten: andere Sprache. | Bas : autre langue. | Abajo: otro idioma. | Giù: altra lingua. | Baixo: outro idioma. | 下键切换语言。 | 下で言語を切り替えます。 | 아래 버튼으로 언어 변경.
+Subtitles | Untertitel | Sous-titres | Subtítulos | Sottotitoli | Legendas | 字幕 | 字幕 | 자막
+Subtitles: {name} | Untertitel: {name} | Sous-titres : {name} | Subtítulos: {name} | Sottotitoli: {name} | Legendas: {name} | 字幕：{name} | 字幕：{name} | 자막: {name}
+Up for subtitles. | Oben: Untertitel. | Haut : sous-titres. | Arriba: subtítulos. | Su: sottotitoli. | Cima: legendas. | 上键打开字幕。 | 上で字幕を表示します。 | 위 버튼으로 자막 보기.
+Up to change subtitles. | Oben: Untertitel ändern. | Haut : changer les sous-titres. | Arriba: cambiar subtítulos. | Su: cambia sottotitoli. | Cima: mudar legendas. | 上键切换字幕。 | 上で字幕を切り替えます。 | 위 버튼으로 자막 변경.
+hard of hearing | für Hörgeschädigte | pour malentendants | para personas sordas | per non udenti | para surdos | 听障字幕 | 聴覚障害者向け | 청각 장애인용
 Tuning… | Sender wird eingestellt… | Réglage… | Sintonizando… | Sintonizzazione… | A sintonizar… | 正在调台… | 選局中… | 채널 맞추는 중…
 Backup feed | Ersatzsignal | Signal de secours | Señal de reserva | Segnale di riserva | Sinal de reserva | 备用信号 | 予備の信号 | 예비 신호
 Sleep in {n} min | Aus in {n} Min. | Arrêt dans {n} min | Apagado en {n} min | Spegnimento tra {n} min | Desliga em {n} min | {n} 分钟后停止 | {n}分後に停止 | {n}분 후 꺼짐

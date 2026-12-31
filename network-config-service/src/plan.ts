@@ -319,6 +319,9 @@ const schema = z
   })
   .strict();
 
+/** Every address this device has on one of its networks. */
+const ownOn = (net: { start: number }, n?: { gateway?: string; also?: string[] }) => [n?.gateway ? numberOf(n.gateway) : net.start + 1, ...(n?.also ?? []).map(numberOf)];
+
 import { numberOf, dotted, range } from "./ipv4.js";
 export { numberOf, dotted, range };
 export function upgrade(c: PortsConfig, zones: ZoneConfig): PortsConfig {
@@ -389,7 +392,7 @@ export function checkPlan(c: PortsConfig): string[] {
         reject("DHCP relay requires a guest interface with its local DHCP server off");
       const staff = ports.find(v => v.role === "CORPORATE");
       const subnet = staff?.subnet && range(staff.subnet);
-      if (!subnet || scope.relay.some(ip => numberOf(ip) <= subnet.start + 1 || numberOf(ip) >= subnet.end ||
+      if (!subnet || scope.relay.some(ip => numberOf(ip) <= subnet.start || numberOf(ip) >= subnet.end || ownOn(subnet, staff).includes(numberOf(ip)) ||
           (staff.pool && staff.dhcp !== false && numberOf(ip) >= numberOf(staff.pool.start) && numberOf(ip) <= numberOf(staff.pool.end))))
         reject("Choose fixed DHCP relay targets on the staff network outside its address pool");
       if (new Set(scope.relay).size !== scope.relay.length) reject("Duplicate DHCP relay target");
@@ -558,7 +561,7 @@ export function checkPlan(c: PortsConfig): string[] {
       for (const addr of [route.gateway, route.alternate]) {
         if (!addr) continue;
         const hop = numberOf(addr);
-        if (hop <= r.start || hop >= r.end || (p?.staticWan ? [r.value] : [n?.gateway ? numberOf(n.gateway) : r.start + 1, ...(n?.also ?? []).map(numberOf)]).includes(hop))
+        if (hop <= r.start || hop >= r.end || (p?.staticWan ? [r.value] : ownOn(r, n)).includes(hop))
           fail("Next hop must be another host on the selected link");
         if (pool && hop >= numberOf(pool.start) && hop <= numberOf(pool.end))
           fail("Next hop overlaps the DHCP pool");
@@ -633,7 +636,7 @@ export function checkPlan(c: PortsConfig): string[] {
     const home = inside.find((p) => FORWARD_TO.includes(p.role) && n >= range(p.subnet).start && n <= range(p.subnet).end);
     if (!home) fail("Choose a device on the staff, IPTV, PMS or private network");
     else if (r.targetNetwork && r.targetNetwork !== home.id) fail("Device is outside the selected network");
-    else if (n <= range(home.subnet).start + 1 || n >= range(home.subnet).end) fail("Enter the address of another device, not this one");
+    else if (n <= range(home.subnet).start || n >= range(home.subnet).end || ownOn(range(home.subnet), home).includes(n)) fail("Enter the address of another device, not this one");
     if (r.sourceList && !lists.has(r.sourceList)) fail("Unknown source address list " + r.sourceList);
     if (r.sourceList && r.sources) fail("Choose either an address list or individual sources");
     const blocks = (r.sources ?? []).map((s) => range(s.includes("/") ? s : s + "/32")).sort((a, b) => a.start - b.start);

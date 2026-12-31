@@ -22,6 +22,8 @@ export interface SoundChoice {
 }
 
 export interface Tuner {
+  /** Subtitles of the channel, with "off" as the first choice. */
+  readonly subtitles?: SoundChoice;
   readonly sound?: SoundChoice;
   readonly shift?: TimeShift;
   readonly preview?: boolean;

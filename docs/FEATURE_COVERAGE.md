@@ -11,6 +11,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Different TV screens for different rooms | Have. Classes and themes, with a draft, a preview and a way back |
 | Live TV, radio and guide, packages, PIN | Have |
 | Pause, go back, and watch earlier programmes | Have |
+| Sound languages and subtitles (teletext and pictures) | Have. Not tried with a real headend yet |
 | Films to rent, on the room bill | Have. Nobody can look up what a room watched |
 | Hotel information, menus and events | Have. Guests can also order to the room |
 | Offers and campaigns with dates, days and hours | Have, new. [For chosen rooms, groups, languages, VIPs or guests about to leave](CONSOLE.md#announcements-and-offers) |
@@ -57,6 +58,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Device list with serial numbers | Have |
 | Warranty and end-of-support dates | Have, new. With a reminder 60 days before |
 | Command line in the browser: status, processes, logs, tests, settings, restarts | [Have](CONSOLE.md#command-line), new. Administrators also have a full Linux shell with the usual tools |
+| One check of a whole hotel before it opens | Have, new. [Ready to open](CONSOLE.md). Not tried in a real hotel |
 | Handover document of how a hotel was built | Have, new. Read from the live system |
 | Speed test from the TV itself | Have, new. From the hotel's server to the TV, started by staff on the TV |
 

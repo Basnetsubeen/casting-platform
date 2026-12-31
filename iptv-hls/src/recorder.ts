@@ -1,9 +1,11 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 type Piece = { start: number; ms: number; join: boolean; bytes: number };
-type Station = { pieces: Piece[]; bytes: number; last: number; open: (Piece & { file: string }) | null; join: boolean };
+type Words = { start: number; tracks: unknown[]; units: unknown[] };
+type Station = { pieces: Piece[]; bytes: number; last: number; open: (Piece & { file: string; words: Words | null }) | null; join: boolean };
 const PIECE = /^(\d{13})-(\d{1,6})-([cj])\.ts$/;
+const wordsOf = (name: string) => name.replace(/ts$/, "json");
 const PIECE_MS = 10_000, SLIP_MS = 3000, GIB = 1024 ** 3;
 const nameOf = (p: Piece) => `${p.start}-${p.ms}-${p.join ? "j" : "c"}.ts`;
 
@@ -28,8 +30,9 @@ export class Recorder {
       if (!statSync(dir).isDirectory()) continue;
       for (const file of readdirSync(dir)) {
         const m = PIECE.exec(file);
-        if (m) pieces.push({ start: Number(m[1]), ms: Number(m[2]), join: m[3] === "j", bytes: statSync(path.join(dir, file)).size });
-        else rmSync(path.join(dir, file), { force: true });
+        if (m) pieces.push({ start: Number(m[1]), ms: Number(m[2]), join: m[3] === "j", bytes: [file, wordsOf(file)].reduce((n, f) => n + (statSync(path.join(dir, f), { throwIfNoEntry: false })?.size ?? 0), 0) });
+        // The subtitles of a piece have its name. Without the piece they are of no use.
+        else if (!PIECE.test(file.replace(/json$/, "ts")) || !existsSync(path.join(dir, file.replace(/json$/, "ts")))) rmSync(path.join(dir, file), { force: true });
       }
       pieces.sort((a, b) => a.start - b.start);
       this.stations.set(id, { pieces, bytes: pieces.reduce((n, p) => n + p.bytes, 0), last: -1, open: null, join: true });
@@ -66,10 +69,14 @@ export class Recorder {
         // One clock for a run of pieces, so their times don't drift apart. Never earlier than what is already there.
         const start = !join && Math.abs(end - at) < SLIP_MS ? end : Math.max(at, end);
         mkdirSync(path.join(this.root, id), { recursive: true });
-        s.open = { start, ms: 0, join, bytes: 0, file: path.join(this.root, id, "open") };
+        s.open = { start, ms: 0, join, bytes: 0, file: path.join(this.root, id, "open"), words: null };
         rmSync(s.open.file, { force: true });
       }
       appendFileSync(s.open.file, data);
+      try {
+        const words = JSON.parse(readFileSync(path.join(dir, `seg${v.number}.json`), "utf8")) as Words;
+        if (s.open.words) s.open.words.units.push(...words.units); else s.open.words = words;
+      } catch { /* no subtitles */ }
       s.open.ms += v.ms;
       s.open.bytes += data.length;
       s.last = v.number;
@@ -82,8 +89,10 @@ export class Recorder {
 
   private close(id: string, s: Station): void {
     if (!s.open) return;
-    const { file, ...piece } = s.open;
+    const { file, words, ...piece } = s.open;
     s.open = null;
+    // Written first: a piece never stands there without its subtitles.
+    if (words?.units.length) { const text = JSON.stringify(words); piece.bytes += Buffer.byteLength(text); writeFileSync(path.join(this.root, id, wordsOf(nameOf(piece))), text); }
     renameSync(file, path.join(this.root, id, nameOf(piece)));
     s.pieces.push(piece);
     s.bytes += piece.bytes;
@@ -92,7 +101,7 @@ export class Recorder {
   private shift(id: string, s: Station): void {
     const p = s.pieces.shift()!;
     s.bytes -= p.bytes;
-    rmSync(path.join(this.root, id, nameOf(p)), { force: true });
+    for (const name of [nameOf(p), wordsOf(nameOf(p))]) rmSync(path.join(this.root, id, name), { force: true });
   }
 
   /** Old pieces go first. The hotel's own data shares this disk, so a tenth of it, and 10 GB, always stays free. */
@@ -126,7 +135,7 @@ export class Recorder {
   }
 
   file(id: string, name: string): string | null {
-    const p = PIECE.test(name) ? path.join(this.root, id, name) : null;
+    const p = PIECE.test(name.replace(/json$/, "ts")) ? path.join(this.root, id, name) : null;
     return p && existsSync(p) ? p : null;
   }
 

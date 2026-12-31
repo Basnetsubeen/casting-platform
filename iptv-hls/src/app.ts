@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import sensible from "@fastify/sensible";
-import Fastify from "fastify";
+import Fastify, { type FastifyReply } from "fastify";
 import { z } from "zod";
 import { parseSource } from "./ffmpeg.js";
 import type { Recorder } from "./recorder.js";
@@ -15,11 +15,16 @@ const piece = (file: string, query: unknown) => {
   return from.pipe(to);
 };
 const ID = /^[\w-]{1,64}$/;
-const FILE = /^(index\.m3u8|seg\d{1,9}\.ts)$/;
+const FILE = /^(index\.m3u8|seg\d{1,9}\.(ts|json))$/;
+const page = z.number().int().min(0).max(0xffff);
+const subtitle = z.object({ id: z.string().regex(/^[a-z]{3}(-h)?$/), pid: z.number().int().min(1).max(0x1ffe), kind: z.enum(["teletext", "dvb"]), page, extra: page });
+/** The subtitles of a piece of the picture. A piece without any says so, because asking for it was right. */
+const words = (reply: FastifyReply, file: string | null, picture: string | null) =>
+  file ? reply.type("application/json").send(createReadStream(file)) : picture ? { start: 0, tracks: [], units: [] } : reply.notFound();
 
 const station = z.object({
   kind: z.enum(["TV", "RADIO"]),
-  sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), /** Only play what these addresses send. */ from: z.array(z.ipv4()).max(8).optional(), audioIsAac: z.boolean(), sounds: z.array(z.number().int().min(1).max(0x1ffe)).max(4).optional(), video: z.enum(["copy", "convert"]).default("copy") })).min(1).max(16),
+  sources: z.array(z.object({ url: z.string().refine((s) => parseSource(s) !== null), /** Only play what these addresses send. */ from: z.array(z.ipv4()).max(8).optional(), audioIsAac: z.boolean(), sounds: z.array(z.number().int().min(1).max(0x1ffe)).max(4).optional(), subtitles: z.array(subtitle).max(8).optional(), video: z.enum(["copy", "convert"]).default("copy") })).min(1).max(16),
   interfaceName: z.string().min(1).max(64).nullable(),
 });
 const body = station.extend({
@@ -66,6 +71,7 @@ export function buildApp(runner: Runner, recorder?: Recorder) {
       const snapshot = runner.playlist(id);
       if (snapshot) return reply.type("application/vnd.apple.mpegurl").header("Cache-Control", "no-cache").send(snapshot);
     }
+    if (file.endsWith(".json")) return words(reply, runner.file(id, file), runner.file(id, file.replace(/json$/, "ts")));
     const p = runner.file(id, file);
     if (!p) return reply.notFound();
     return file.endsWith(".m3u8") ? reply.type("application/vnd.apple.mpegurl").send(createReadStream(p)) : reply.type("video/mp2t").send(piece(p, req.query));
@@ -94,7 +100,9 @@ export function buildApp(runner: Runner, recorder?: Recorder) {
       return text ? reply.type("application/vnd.apple.mpegurl").header("Cache-Control", "no-cache").send(text) : reply.notFound();
     });
     app.get<{ Params: { id: string; file: string } }>("/channels/:id/past/:file", async (req, reply) => {
-      const p = recorder.file(req.params.id, req.params.file);
+      const { id, file } = req.params;
+      if (file.endsWith(".json")) return words(reply, recorder.file(id, file), recorder.file(id, file.replace(/json$/, "ts")));
+      const p = recorder.file(id, file);
       return p ? reply.type("video/mp2t").send(piece(p, req.query)) : reply.notFound();
     });
   }

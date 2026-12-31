@@ -154,6 +154,12 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 - Time nobody could check counts as neither good nor bad. **Checked** shows how much of the time was measured.
 - Records start when you upgrade and are kept for 400 days.
 
+**Ready to open** (**System → Ready to open**) is one list to finish before the first guest arrives. It reads the hotel now: whether a network change still waits for an answer, the guest network test, internet lines, guest plans, rooms and their devices, the casting test in each room, TV channels, services, the property system, alert email, backups, threat protection, the sign-in key, administrators and the emergency message.
+
+- **To finish** stops the opening. **Can be better** does not. **Not used** is something this hotel doesn't have.
+- **Not checked** never counts as fine. The page says **Ready to open** only when every check was made and nothing is left to finish. A casting test counts for 30 days.
+- It only reads. It starts no test and changes no setting. Each check links to the page where it is done. Anyone who may view the system can open it (`GET /api/ops/opening`, `system.view`).
+
 **Handover** shows how the hotel is built, read from this server now: internet lines, networks, policies, guest Wi-Fi areas, switches, TV models and warranties. Print it or save it as a PDF. It holds no password, key or guest, but it does show the network, so give it only to people who need it.
 
 **Equipment → Warranties** keeps what the hotel bought, with its supplier and the last day of its warranty and the maker's support. Sixty days before, a reminder appears under **Review** and in alert emails. It stays until someone says it is arranged, and a new date starts it again.
@@ -259,7 +265,17 @@ A channel often carries several languages. The guest presses **Down** on the TV 
 - Nothing to set up. The channel check finds the languages, and **Channels** lists them under **Plays on**. The first four are offered.
 - One conversion serves everyone. Each TV receives only the language it chose.
 - LG TVs that tune the network stream themselves use their own sound menu.
-- Subtitles are not included.
+
+### Subtitles
+
+When a channel sends subtitles, the guest presses **Up** on the TV remote to turn them on and to step through the languages. On a phone they choose under **Subtitles**. They start switched off, and the choice stays for every channel until the guest checks out.
+
+- Nothing to set up. The channel check finds them, and **Channels** lists them under **Plays on**.
+- Both kinds that broadcasters send work: teletext and pictures (DVB). Subtitles for the hard of hearing are listed separately.
+- They stay on time after a pause or going back, and with earlier programmes. A remote without a subtitle key can't switch them during an earlier programme, so it uses what the guest chose in Live TV.
+- The TV draws the words, so they cost the appliance almost nothing.
+- Teletext in Greek, Cyrillic, Arabic and Hebrew letters isn't offered. Pictures work in every language.
+- LG TVs that tune the network stream themselves use their own subtitle menu. An iPhone that can only play through Apple's own player doesn't show them.
 
 ### Films
 

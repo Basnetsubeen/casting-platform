@@ -67,6 +67,7 @@ import { registerHotelTime, useHotelTime } from "./hotel-time.js";
 import { registerBrief } from "./operations-brief.js";
 import { registerAutoShare, type LineDay } from "./auto-share.js";
 import { registerTrends, STEP } from "./trends.js";
+import { registerOpening } from "./opening.js";
 import { registerRating } from "./rating.js";
 import { registerEvents } from "./events.js";
 import { registerInvestigate, type Sources } from "./investigate-routes.js";
@@ -649,14 +650,15 @@ async function answered(work: Promise<{ status: number; body: unknown }>) {
   return body;
 }
 const askGateway = (path?: string) => answered(gatewayRequest(networkConfigSocketPath, undefined, path)), askSecurity = (path: string) => answered(hostSecurity.call(path)), askDevices = <T,>(path: string) => answered(callDevices("GET", path)) as Promise<T>;
+const backupState = async () => {
+  const path = process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now = Date.now(), s = await readStatus(path, now);
+  if (!s.available) return null;
+  const checked = (await readHistory(path).catch(() => [])).some((b) => b.verification?.status === "succeeded" && now - Date.parse(b.verification.finishedAt ?? b.verification.requestedAt) < 30 * 86_400_000);
+  return { lastSuccessAt: s.configured ? s.lastSuccessAt : null, failing: s.lastAttempt?.outcome === "failed" || s.alerts.length > 0, verified: checked };
+};
 const rating = registerRating(app, prisma, {
   gateway: askGateway, security: () => askSecurity("/status"), devices: () => askDevices("devices"), weakKey: () => weakKey, firewall: async () => (await securitySample(prisma, Date.now())).firewall,
-  backup: async () => {
-    const path = process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now = Date.now(), s = await readStatus(path, now);
-    if (!s.available) return null;
-    const checked = (await readHistory(path).catch(() => [])).some((b) => b.verification?.status === "succeeded" && now - Date.parse(b.verification.finishedAt ?? b.verification.requestedAt) < 30 * 86_400_000);
-    return { lastSuccessAt: s.configured ? s.lastSuccessAt : null, failing: s.lastAttempt?.outcome === "failed" || s.alerts.length > 0, verified: checked };
-  },
+  backup: backupState,
 });
 const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000"), equipment: () => askDevices("equipment/events") });
 const hotelCauses = registerInvestigate(app, prisma, {
@@ -705,6 +707,7 @@ const roomReady = registerRoomReady(app, prisma, {
   off: tvsToSleep,
   ask: async (roomNumber, title) => { const room = await prisma.room.findUnique({ where: { roomNumber } }); if (room) await prisma.roomRequest.create({ data: { roomId: room.id, title, source: "automation" } }); },
 });
+registerOpening(app, prisma, { services: monitor.readings, gateway: askGateway, rooms: roomReady.facts, health: iptvHealth, weakKey: () => weakKey, backup: backupState });
 const automation = registerAutomation(app, prisma, hotelEvents, {
   isolate: async (mac, minutes, name) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes, automation: name })); },
   restart: (id) => restartDevice(id),
