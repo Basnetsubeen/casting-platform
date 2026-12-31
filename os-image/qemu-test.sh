@@ -106,7 +106,7 @@ check_backend_to_daemon() {
     out=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' 2>&1 <<'REMOTE' || true
 BE=$(docker ps -q --filter name=backend | head -1)
 [ -n "$BE" ] || { echo "RESULT error=no-backend-container"; exit 0; }
-docker exec "$BE" npx tsx -e 'import("./src/network-config-client.ts").then(async (m) => { const r = await m.fetchPorts("/run/network-config-service/network-config.sock"); console.log("RESULT status=" + r.status + " ports=" + (Array.isArray(r.body.ports) ? r.body.ports.length : "none")); await m.closeNetworkConfigAgents(); }).catch((e) => { console.log("RESULT error=" + ((e.cause && e.cause.code) || e.message)); })' 2>&1 | tail -3
+docker exec "$BE" node -e 'import("./dist/network-config-client.js").then(async (m) => { const r = await m.fetchPorts("/run/network-config-service/network-config.sock"); console.log("RESULT status=" + r.status + " ports=" + (Array.isArray(r.body.ports) ? r.body.ports.length : "none")); await m.closeNetworkConfigAgents(); }).catch((e) => { console.log("RESULT error=" + ((e.cause && e.cause.code) || e.message)); })' 2>&1 | tail -3
 REMOTE
 )
     if echo "$out" | grep -q "^RESULT status=200 ports=$BACKEND_PORTS_EXPECTED$"; then
