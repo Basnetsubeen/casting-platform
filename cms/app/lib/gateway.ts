@@ -543,7 +543,7 @@ export function portableProfile(d: Plan, person: number, keys: { privateKey: str
   return `[Interface]\nPrivateKey = ${keys.privateKey}\nAddress = ${p.address}/32\n\n[Peer]\nPublicKey = ${keys.gatewayKey}\nEndpoint = ${host}:${vpn.port}\nAllowedIPs = ${reach.join(", ")}\nPersistentKeepalive = 25\n`;
 }
 export type Peer = { name: string; network: string; address: string; as: number; key?: string };
-export type Routing = { share: string[]; accept: string[]; ospf?: { networks: string[]; area: number; key: string }; bgp?: { as: number; peers: Peer[] } };
+export type Routing = { share: string[]; accept: string[]; ospf?: { networks: string[]; area: number; kind?: "stub" | "nssa"; key: string }; bgp?: { as: number; peers: Peer[] } };
 export type RoutingState = { neighbours: { kind: "ospf" | "bgp"; address: string; up: boolean; seconds: number | null; routes: number | null }[]; routes: { to: string; via: string; kind: "ospf" | "bgp"; used: boolean }[]; total: number };
 export type TunnelState = { id: number; up: boolean; seconds: number | null; rx: number; tx: number; reason: "key" | "settings" | "networks" | "silent" | null };
 /** What staff can do about a link that is down, from what the two firewalls told each other. */

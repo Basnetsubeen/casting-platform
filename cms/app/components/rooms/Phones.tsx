@@ -47,7 +47,7 @@ export default function Phones() {
 
     {draft && <Drawer title="Phone call settings" onClose={() => edit(undefined)}><Said said={said} />
       <form onSubmit={(e) => { e.preventDefault(); void act("PUT", "/api/phones", { ...draft, link: draft.link?.trim() || null }, "Saved. The TVs follow within a minute.").then((ok) => ok && edit(undefined)); }}>
-        <Tick label="Show phone calls on the TVs" checked={draft.on} onChange={(on) => set({ on })} />
+        <Tick label="Show phone calls on the TVs and iPads" checked={draft.on} onChange={(on) => set({ on })} />
         <div className="form-grid" style={{ marginTop: 16 }}>
           <Pick label="Phone system" value={draft.system} options={SYSTEMS} onChange={(v) => set({ system: v as Settings["system"] })} />
           {draft.system === "other" && <Text label="Name of its app" value={draft.name} onChange={(name) => set({ name: name.slice(0, 40) })} />}

@@ -49,7 +49,8 @@ export default function DynamicRouting({ plan }: { plan: Plan }) {
     {r.ospf && <Panel title="OSPF" note="The other router needs the same area and key.">
       <fieldset className="cx-plain cx-pad" disabled={locked}><div className="form-grid">
         <Ticks legend="Other routers are on" hint="Only these are listened to. An IPsec link is listed once it has an address of its own." nets={[...nets, ...links]} value={r.ospf.networks} onChange={(v) => set((x) => { x.ospf!.networks = v; })} />
-        <Num label="Area" min={0} max={4294967295} value={r.ospf.area} hint="0 unless the company uses several. It can’t be a stub area." onChange={(v) => set((x) => { x.ospf!.area = v; })} />
+        <Num label="Area" min={0} max={4294967295} value={r.ospf.area} hint="0 unless the company uses several." onChange={(v) => set((x) => { x.ospf!.area = v; if (!v) delete x.ospf!.kind; })} />
+        {r.ospf.area > 0 && <Pick label="Kind of area" value={r.ospf.kind ?? ""} options={[["", "Ordinary"], ["stub", "Stub"], ["nssa", "Not so stubby (NSSA)"]]} hint="It has to be the same on every router in the area." onChange={(v) => set((x) => { if (v) x.ospf!.kind = v as "stub"; else delete x.ospf!.kind; })} />}
         <SharedKey path="/routing-key" min={8} max={16} set={!!r.ospf.key} onKey={(key) => set((x) => { x.ospf!.key = key; })} />
       </div></fieldset>
       <Table head={["Router", "Status", "For"]} empty={now ? "No other router has answered yet. Check its area, its key and that it is on the same network." : "Not known yet. Apply the change first."}>

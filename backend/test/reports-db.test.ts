@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Message } from "../src/alerts/email.js";
 import type { Reading } from "../src/alerts/checks.js";
 import { readAvailability, recordServices, registerAvailability } from "../src/availability.js";
-import { lastPeriod, registerReports } from "../src/reports.js";
+import { lastPeriod, registerReports, slotsOf } from "../src/reports.js";
 import { saveSample } from "../src/trends.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -16,6 +16,23 @@ describe("the period a report covers", () => {
     expect(show("week", new Date(2027, 0, 11, 6))).toEqual(["Mon Dec 28 2026", "Mon Jan 04 2027"]);
     expect(show("month", new Date(2027, 0, 1, 8))).toEqual(["Tue Dec 01 2026", "Fri Jan 01 2027"]);
     expect(show("month", new Date(2027, 0, 1, 3))).toEqual(["Sun Nov 01 2026", "Tue Dec 01 2026"]);
+  });
+});
+
+describe("the bars in a report", () => {
+  const labels = (from: Date, to: Date) => slotsOf(from, to).map((s) => s.label);
+  it("stand for three hours, a day or a week, whatever the period needs", () => {
+    expect(labels(new Date(2027, 0, 13), new Date(2027, 0, 14))).toEqual(["00:00", "03:00", "06:00", "09:00", "12:00", "15:00", "18:00", "21:00"]);
+    expect(labels(new Date(2027, 0, 4), new Date(2027, 0, 11))).toEqual(["Mon 4", "Tue 5", "Wed 6", "Thu 7", "Fri 8", "Sat 9", "Sun 10"]);
+    expect(labels(new Date(2027, 0, 1), new Date(2027, 1, 1))).toEqual(["1 to 7", "8 to 14", "15 to 21", "22 to 28", "29 to 31"]);
+    expect(labels(new Date(2027, 1, 1), new Date(2027, 2, 1))).toEqual(["1 to 7", "8 to 14", "15 to 21", "22 to 28"]);
+  });
+  it("follow each other without a gap, also when the clocks change", () => {
+    for (const [from, to] of [[new Date(2027, 2, 28), new Date(2027, 2, 29)], [new Date(2027, 9, 1), new Date(2027, 10, 1)], [new Date(2027, 3, 1), new Date(2027, 3, 8)]]) {
+      const s = slotsOf(from, to);
+      expect([+s[0].from, +s.at(-1)!.to]).toEqual([+from, +to]);
+      s.slice(1).forEach((x, i) => expect(+x.from).toBe(+s[i].to));
+    }
   });
 });
 
@@ -111,11 +128,18 @@ describe.skipIf(!url)("availability and scheduled reports on PostgreSQL", () => 
     expect(of("Guests and casting").rows).toContainEqual({ label: "TVs online", value: "No reading" });
     expect(of("Internet").rows).toContainEqual({ label: "Fibre, last speed test", value: "900 down, 400 up Mbps" });
     expect(of("Meetings and events").rows).toEqual([]);
+    expect(of("Guests and casting").chart).toMatchObject({ title: "Signed-in devices, on average", bars: expect.arrayContaining([{ label: "12:00", value: 40 }, { label: "09:00", value: null }]) });
+    expect(of("Availability").chart).toEqual({ title: "Time down", unit: " min", bars: [{ label: "Core <switch>", value: 10, bad: true }, { label: "Name of cms", value: 0.5, bad: true }] });
+    expect(of("Incidents").chart.bars.filter((b: { value: number }) => b.value)).toEqual([{ label: "12:00", value: 1 }]);
+    expect(of("Security").chart).toMatchObject({ title: "Threats blocked" });
+    expect(of("Meetings and events").chart).toBeUndefined();
     now = day(25); // Nothing was recorded on the 24th or the day before.
     const blank = (await req("GET", `/api/reports/${id}/preview`)).json().sections.find((s: { title: string }) => s.title === "Security");
     expect(blank).toEqual({ title: "Security", note: "Nothing was recorded in this time.", rows: [] });
     now = day(14);
     expect((await req("POST", `/api/reports/${id}/send`)).statusCode).toBe(200);
+    expect(sent[0].m.html).toMatch(/Time down[^]*width="100%"[^]*bgcolor="#a3211a"/); expect(sent[0].m.html).not.toMatch(/<(svg|img|script|style)/);
+    expect(sent[0].m.text).toContain("Time down: Core <switch> 10 min, Name of cms 0.5 min");
     expect(sent[0].m.html).toContain("Core &#60;switch&#62;"); expect(sent[0].m.text).toContain("Channel 5 has no signal: 45 min");
     expect((await req("POST", `/api/reports/${id}/send`)).statusCode).toBe(429);
   });

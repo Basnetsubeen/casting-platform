@@ -207,6 +207,20 @@ It needs a watched switch with SNMPv3:
 - A router on the hotel's Wi-Fi has no socket of its own, so it is only reported.
 - Removing the switch from the list switches its sockets on again.
 
+## Sockets with a timetable
+
+Sockets in meeting rooms, offices and at desks can be off when nobody should use them. Under **Network → Network assets → Sockets with a timetable**, press **Add timetable**, choose the switch, its sockets, the days and the times. A night counts as the day it starts on. Times follow the hotel's time zone.
+
+The switch has to be read with SNMPv3, and that user needs write access to `ifAdminStatus`, as above.
+
+- A socket stays on when it leads to this device, another switch, an access point, or one of the hotel's TVs or Chromecasts, or when more than five devices use it. The page says which one it is.
+- Leave out the sockets of the spare device, the headend, cameras and door locks. This device can't know what those are.
+- A socket that someone switches on at the switch stays on until the next time. One that was already off is never switched on.
+- Deleting or stopping a timetable switches its sockets on at once. If the console stops, they come on by themselves within about 15 minutes. A switch that doesn't answer is asked again every minute.
+- Most switches also stop giving power to a socket that is off. Some don't, so try it before you count on it to save energy.
+
+Not tried with a real switch, only with a pretend one.
+
 ## A network missing on a switch
 
 A network needs its VLAN on every socket between this device and the access point. One forgotten socket gives a floor Wi-Fi without internet, and the switch reports no fault.
@@ -293,7 +307,15 @@ The page shows whether each router is connected and which routes were heard, use
 - Policies still decide what may pass. A learned route opens nothing by itself.
 - Changing these settings restarts FRR, so learned routes are gone for a few seconds.
 
-Limits: IPv4 only. OSPF keys are at most 16 characters and use MD5, which is what the standard and Debian 12's FRR offer. No OSPF stub areas, no routes over WireGuard links, and a BGP router has to be on the same network or link. Tested with other FRR routers in `network-config-service/test/routing.sh` and, over two IPsec links, `test/vpn-routes.sh`. Not tested with another maker's router or a real cloud.
+**Kind of area** appears when the area isn't 0. It has to be the same on every router in the area:
+
+- **Ordinary**: the area hears every route.
+- **Stub**: the area takes no routes from outside OSPF. This gateway then names the networks you share as part of the area itself.
+- **Not so stubby (NSSA)**: like a stub area, but its own routers may pass networks on. This gateway does that for the networks you share.
+
+A stub area's edge router also offers a way to the internet. It is refused like any network you didn't list, so guests' traffic stays on the hotel's own lines.
+
+Limits: IPv4 only. OSPF keys are at most 16 characters and use MD5, which is what the standard and Debian 12's FRR offer. Routes over WireGuard links are a [setup of their own](LIVE_ROUTING.md), and a BGP router has to be on the same network or link. Tested with other FRR routers in `network-config-service/test/routing.sh`, in an ordinary, a stub and an NSSA area, and, over two IPsec links, `test/vpn-routes.sh`. Not tested with another maker's router or a real cloud.
 
 ### Over an IPsec link
 

@@ -5,6 +5,8 @@ import { useState } from "react";
 import { useAct } from "../../hooks/useAct";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import Drawer from "../Drawer";
+import { Bars } from "../charts";
+import Report from "../Report";
 import { Num, Open, Panel, Pick, Table } from "../gateway/kit";
 import Said from "../Said";
 import { usePoll } from "./bits";
@@ -35,7 +37,13 @@ export default function Availability() {
     {!data.equipment && <p className="notice notice-error" role="alert">Switches and access points can’t be read right now, so they are missing here.</p>}
     <Panel title={known.length ? (missed ? `${missed} of ${known.length} missed their target` : `All ${known.length} met their target`) : "Nothing checked in this time yet"}
       note="Slow still counts as working. Time nobody could check counts as neither, and is shown on its own."
-      action={<div className="cx-buttons" style={{ alignItems: "flex-end" }}><Pick label="Time" value={days} options={RANGE} onChange={setDays} />{edit && <button type="button" className="btn btn-sm" onClick={() => start("*", data.target)}>Usual target, {data.target}%</button>}</div>}>
+      action={<div className="cx-buttons" style={{ alignItems: "flex-end" }}><Pick label="Time" value={days} options={RANGE} onChange={setDays} /><Report title="Availability" sub={RANGE.find(([v]) => v === days)![1]} disabled={!known.length}>{() => <>
+          <div className="mr-charts">
+            <Bars title="Time down, minutes" rows={[...known].sort((a, b) => b.downMinutes - a.downMinutes).slice(0, 12).map((i) => ({ label: i.name, value: i.downMinutes, bad: !i.met }))} />
+            <Bars title="Days below the target" rows={known.map((i) => ({ label: i.name, value: i.days.filter(([, v]) => v !== null && v < i.target).length, bad: !i.met })).sort((a, b) => b.value - a.value).slice(0, 12)} />
+          </div>
+          <Table head={["Part", "Working", "Target", "Time down", "Checked", "Last 30 days"]} empty="">{data.items.map((i) => <tr key={i.id} style={{ cursor: "default" }}><td>{i.name}</td><td>{i.percent === null ? "Not checked" : `${i.percent}%${i.met ? "" : ", missed"}`}</td><td>{i.target}%</td><td>{i.percent === null ? "—" : spell(i.downMinutes)}</td><td>{i.checked}%</td><td><Strip item={i} /></td></tr>)}</Table></>}</Report>
+        {edit && <button type="button" className="btn btn-sm" onClick={() => start("*", data.target)}>Usual target, {data.target}%</button>}</div>}>
       <Table head={["Part", "Working", "Target", "Time down", "Checked", "Last 30 days"]} empty="Records start with the next check.">{data.items.map((i) => { const used = i.allowedMinutes ? Math.min(100, (i.downMinutes / i.allowedMinutes) * 100) : i.downMinutes ? 100 : 0; return <tr key={i.id} onClick={edit ? () => start(i.id, i.target) : undefined} style={edit ? undefined : { cursor: "default" }}>
         <td>{edit ? <Open onClick={() => start(i.id, i.target)}>{i.name}</Open> : i.name}{i.kind === "equipment" && <small className="cx-hint">Switch or access point</small>}</td>
         <td><span className={"status " + (i.met === null ? "" : i.met ? "status-online" : "status-offline")}>{i.percent === null ? "Not checked" : `${i.percent}%${i.met ? "" : ", missed"}`}</span></td><td>{i.target}%</td>

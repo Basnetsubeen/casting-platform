@@ -149,6 +149,7 @@ Every report you can download or print has charts. **Report with charts** opens 
 - **Network → Line use and speed**: speed, delay, lost checks, speed tests and each month's amount.
 - **Network → Network assets**: equipment by type, state, model, software and place.
 - **Guest gateway → Sign-in activity**: sign-ins and casting attempts by day.
+- **System → Reports → Availability**: time down and days below the target for each part.
 - **Audit log**: records by day, person, action and result, for what the filters show.
 - **Ask Aurora**: each figure over the day or week you asked about.
 - **Show as a table** under any line chart: that chart, with its average, highest and lowest.
@@ -177,7 +178,7 @@ The monthly report, the handover and **Ready to open** have their charts on the 
 
 **Equipment → Warranties** keeps what the hotel bought, with its supplier and the last day of its warranty and the maker's support. Sixty days before, a reminder appears under **Review** and in alert emails. It stays until someone says it is arranged, and a new date starts it again.
 
-**Scheduled reports** emails a report every day, week or month to up to 20 people each. Choose what it holds: availability, incidents, guests and casting, internet, security, and meetings and events. Figures sit next to the same length of time before. **Look** shows the report without sending it. Reports hold counts and names of equipment, never a guest, room or device address.
+**Scheduled reports** emails a report every day, week or month to up to 20 people each. Choose what it holds: availability, incidents, guests and casting, internet, security, and meetings and events. Figures sit next to the same length of time before, and each part has a chart: by three hours, day or week. The charts are plain table cells, so mail programs that hide pictures still show them. **Look** shows the report without sending it. Reports hold counts and names of equipment, never a guest, room or device address.
 
 They use the mail server under **Alert email**. A failed email is tried every 15 minutes, up to eight times, then waits for the next report. The page shows the reason.
 

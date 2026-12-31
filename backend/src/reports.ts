@@ -18,7 +18,9 @@ const body = z.strictObject({
   sections: z.array(z.enum(SECTIONS)).min(1, "Choose at least one part").max(SECTIONS.length), recipients: z.array(z.email("Enter email addresses, one on each line")).min(1, "Enter at least one email address").max(20, "At most 20 people"), on: z.boolean(),
 });
 type When = Pick<z.infer<typeof body>, "every" | "weekday" | "hour">;
-export type Section = { title: string; note?: string; rows: { label: string; value: string; before?: string; bad?: true }[] };
+/** Null is a time nobody could read. */
+type Bar = { label: string; value: number | null; bad?: true };
+export type Section = { title: string; note?: string; rows: { label: string; value: string; before?: string; bad?: true }[]; chart?: { title: string; unit: string; bars: Bar[] } };
 type Sources = {
   equipment: () => Promise<EquipmentDays>; lines: () => Promise<{ name: string; down: number; up: number }[]>;
   mail: (to: string[], build: (s: Pick<EmailSettings, "hotelName" | "consoleUrl">) => Message) => Promise<{ sent: boolean; error: string | null }>;
@@ -31,6 +33,15 @@ export function lastPeriod({ every, weekday, hour }: When, now: Date) {
   const back = now >= start(0, hour) ? 0 : 1;
   return { from: start(back + 1), to: start(back) };
 }
+/** The bars for a period: three hours each for a day, a day each for a week, a week each for a month. */
+export function slotsOf(from: Date, to: Date) {
+  const [y, m, d] = [from.getFullYear(), from.getMonth(), from.getDate()], days = Math.round((+to - +from) / 86_400_000), step = days > 8 ? 7 : 1;
+  const starts = days <= 1 ? Array.from({ length: 8 }, (_, i) => new Date(y, m, d, i * 3)) : Array.from({ length: Math.ceil(days / step) }, (_, i) => new Date(y, m, d + i * step));
+  return starts.map((s, i) => {
+    const end = starts[i + 1] ?? to, last = new Date(+end - 1);
+    return { from: s, to: end, label: days <= 1 ? String(i * 3).padStart(2, "0") + ":00" : step === 1 ? s.toLocaleDateString("en-GB", { weekday: "short" }) + " " + s.getDate() : `${s.getDate()} to ${last.getDate()}` };
+  });
+}
 const named = (every: string, from: Date, to: Date) => {
   const say = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("en-GB", o), last = new Date(+to - 1), full = { day: "numeric", month: "long", year: "numeric" } as const;
   return every === "month" ? say(from, { month: "long", year: "numeric" }) : every === "day" ? say(from, full) : `${say(from, { day: "numeric", month: "long" })} to ${say(last, full)}`;
@@ -39,48 +50,62 @@ const num = (v: number | null | undefined, unit = "") => (v == null ? "No readin
 
 async function build(db: PrismaClient, src: Sources, sections: readonly string[], from: Date, to: Date, now: number): Promise<Section[]> {
   const length = +to - +from, before = new Date(+from - length), wants = (s: (typeof SECTIONS)[number]) => sections.includes(s);
-  let mine: Figures = {}, was: Figures = {};
+  const slots = slotsOf(from, to), chart = (title: string, unit: string, bars: Bar[]) => (bars.some((b) => b.value) ? { chart: { title, unit, bars } } : {});
+  let mine: Figures = {}, was: Figures = {}, parts: Figures[] = [];
   if (wants("usage") || wants("internet") || wants("security")) {
     const rows = await readHours(db, HOTEL_READINGS, Intl.DateTimeFormat().resolvedOptions().timeZone, before, to), of = (part: typeof rows) => figures(part, HOTEL_READINGS.perHour, 1);
-    mine = of(rows.filter((r) => r.at >= from)); was = of(rows.filter((r) => r.at < from));
+    mine = of(rows.filter((r) => r.at >= from)); was = of(rows.filter((r) => r.at < from)); parts = slots.map((s) => of(rows.filter((r) => r.at >= s.from && r.at < s.to)));
   }
   const row = (key: string, label: string, unit = "") => ({ label, value: num(mine[key], unit), ...(was[key] != null && { before: num(was[key], unit) }) });
   /** One figure nobody could read is said on its line. When none could be read, one sentence says it. */
   const figured = (title: string, rows: Section["rows"]): Section => (rows.some((r) => r.value !== "No reading" || r.before) ? { title, rows } : { title, note: "Nothing was recorded in this time.", rows: [] });
+  const over = (key: string, title: string, unit = "") => chart(title, unit, slots.map((s, i) => ({ label: s.label, value: parts[i][key] ?? null })));
   const make: Record<(typeof SECTIONS)[number], () => Promise<Section>> = {
     availability: async () => {
       const { items, equipment } = await readAvailability(db, src.equipment, from, to, now), known = items.filter((i) => i.percent !== null), missed = known.filter((i) => !i.met).length, blind = items.length - known.length;
       return { title: "Availability", note: [known.length ? (missed ? `${missed} of ${known.length} missed their target.` : `All ${known.length} met their target.`) : "Nothing was checked in this time.", blind && `${blind} could not be checked.`, !equipment && "Switches and access points could not be read."].filter(Boolean).join(" "),
-        rows: known.map((i) => ({ label: i.name, value: `${i.percent}%, target ${i.target}%` + (i.downMinutes ? `, down ${lasted(i.downMinutes * 60_000)}` : "") + (i.checked < 95 ? `, checked ${i.checked}% of the time` : ""), ...(!i.met && { bad: true as const }) })) };
+        rows: known.map((i) => ({ label: i.name, value: `${i.percent}%, target ${i.target}%` + (i.downMinutes ? `, down ${lasted(i.downMinutes * 60_000)}` : "") + (i.checked < 95 ? `, checked ${i.checked}% of the time` : ""), ...(!i.met && { bad: true as const }) })),
+        ...chart("Time down", " min", known.filter((i) => i.downMinutes).sort((a, b) => b.downMinutes - a.downMinutes).slice(0, 10).map((i) => ({ label: i.name, value: i.downMinutes, ...(!i.met && { bad: true as const }) }))) };
     },
     incidents: async () => {
       const all = await db.alert.findMany({ where: { openedAt: { lt: to }, OR: [{ clearedAt: null }, { clearedAt: { gt: from } }] }, orderBy: [{ severity: "asc" }, { openedAt: "asc" }] }), urgent = all.filter((a) => a.severity === "critical").length;
       return { title: "Incidents", note: all.length ? `${all.length} in all, ${urgent} critical.` + (all.length > 15 ? " The first 15 are listed." : "") : "None.",
-        rows: all.slice(0, 15).map((a) => ({ label: a.title, value: a.clearedAt && a.clearedAt <= to ? lasted(+a.clearedAt - +a.openedAt) : "Still open at the end", ...(a.severity === "critical" && { bad: true as const }) })) };
+        rows: all.slice(0, 15).map((a) => ({ label: a.title, value: a.clearedAt && a.clearedAt <= to ? lasted(+a.clearedAt - +a.openedAt) : "Still open at the end", ...(a.severity === "critical" && { bad: true as const }) })),
+        ...chart("New incidents", "", slots.map((s) => ({ label: s.label, value: all.filter((a) => a.openedAt >= s.from && a.openedAt < s.to).length }))) };
     },
-    usage: async () => figured("Guests and casting", [row("guests", "Signed-in devices, on average"), row("casting", "TVs casting at once, on average"), row("phones", "Paired phones, on average"), row("tvs", "TVs online", "%"), row("casts", "Chromecasts online", "%"), row("channels", "Channels with a signal", "%"), row("occupied", "Occupied rooms, on average")]),
+    usage: async () => ({ ...figured("Guests and casting", [row("guests", "Signed-in devices, on average"), row("casting", "TVs casting at once, on average"), row("phones", "Paired phones, on average"), row("tvs", "TVs online", "%"), row("casts", "Chromecasts online", "%"), row("channels", "Channels with a signal", "%"), row("occupied", "Occupied rooms, on average")]), ...over("guests", "Signed-in devices, on average") }),
     internet: async () => {
       const lines = await src.lines().catch(() => null);
       const s = figured("Internet", [row("downGb", "Downloaded", " GB"), row("upGb", "Uploaded", " GB"), ...(lines ?? []).map((l) => ({ label: `${l.name}, last speed test`, value: `${num(l.down)} down, ${num(l.up)} up Mbps` }))]);
+      Object.assign(s, over("downGb", "Downloaded", " GB"));
       return lines ? s : { ...s, note: [s.note, "The internet lines could not be read."].filter(Boolean).join(" ") };
     },
-    security: async () => figured("Security", [row("rating", "Security rating out of 100, on average"), row("threats", "Threats found"), row("blocked", "Threats blocked")]),
+    security: async () => ({ ...figured("Security", [row("rating", "Security rating out of 100, on average"), row("threats", "Threats found"), row("blocked", "Threats blocked")]), ...over("blocked", "Threats blocked") }),
     events: async () => {
       const events = await db.meeting.findMany({ where: { startsAt: { lt: to }, endsAt: { gt: from } }, orderBy: { startsAt: "asc" }, take: 50 }), used = await db.wifiSession.findMany({ where: { codeId: { in: events.map((e) => e.codeId) } }, select: { codeId: true, mac: true }, distinct: ["codeId", "mac"] });
-      return { title: "Meetings and events", ...(!events.length && { note: "None." }), rows: events.map((e) => ({ label: e.title + (e.place && ", " + e.place), value: `${used.filter((u) => u.codeId === e.codeId).length} devices used its Wi-Fi` })) };
+      return { title: "Meetings and events", ...(!events.length && { note: "None." }), rows: events.map((e) => ({ label: e.title + (e.place && ", " + e.place), value: `${used.filter((u) => u.codeId === e.codeId).length} devices used its Wi-Fi` })),
+        ...chart("Devices at each event", "", events.slice(0, 10).map((e) => ({ label: e.title, value: used.filter((u) => u.codeId === e.codeId).length }))) };
     },
   };
   return Promise.all(SECTIONS.filter(wants).map((s) => make[s]()));
+}
+
+const said = (v: number | null, unit: string) => (v === null ? "No reading" : num(v, unit));
+/** Mail programs drop drawings, so each bar is a table cell with a colour. */
+function bars({ title, unit, bars: all }: NonNullable<Section["chart"]>) {
+  const top = Math.max(...all.map((b) => b.value ?? 0)), cell = "padding:3px 12px 3px 0;font-size:13px;white-space:nowrap";
+  return `<p style="margin:14px 0 4px;font-size:13px;font-weight:bold">${escape(title)}</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${all.map((b) => { const wide = Math.round(((b.value ?? 0) / top) * 100);
+    return `<tr><td style="${cell}">${escape(b.label)}</td><td width="100%">${wide ? `<table role="presentation" width="${wide}%" cellpadding="0" cellspacing="0"><tr><td height="12" bgcolor="${b.bad ? "#a3211a" : "#2f5fd0"}" style="font-size:1px;line-height:12px">&nbsp;</td></tr></table>` : ""}</td><td align="right" style="${cell};padding:3px 0 3px 12px">${escape(said(b.value, unit))}</td></tr>`; }).join("")}</table>`;
 }
 
 function compose(name: string, period: string, sections: Section[], { hotelName, consoleUrl }: Pick<EmailSettings, "hotelName" | "consoleUrl">): Message {
   const link = consoleUrl && consoleUrl.replace(/\/+$/, "") + "/system/reports", cell = "padding:7px 12px 7px 0;border-top:1px solid #dfe3ec;vertical-align:top";
   return {
     subject: `[${hotelName}] ${name}, ${period}`,
-    text: [`${name}, ${period}`, ...sections.map((s) => [s.title, s.note, ...s.rows.map((r) => `${r.bad ? "! " : ""}${r.label}: ${r.value}${r.before ? ` (before: ${r.before})` : ""}`)].filter(Boolean).join("\n")), link && "Open the console: " + link, hotelName].filter(Boolean).join("\n\n"),
+    text: [`${name}, ${period}`, ...sections.map((s) => [s.title, s.note, ...s.rows.map((r) => `${r.bad ? "! " : ""}${r.label}: ${r.value}${r.before ? ` (before: ${r.before})` : ""}`)].filter(Boolean).concat(s.chart ? `${s.chart.title}: ${s.chart.bars.map((b) => `${b.label} ${said(b.value, s.chart!.unit)}`).join(", ")}` : []).join("\n")), link && "Open the console: " + link, hotelName].filter(Boolean).join("\n\n"),
     html: `<div style="font-family:sans-serif;font-size:15px;line-height:1.5;color:#1c2333;max-width:680px"><h1 style="font-size:22px;margin:0 0 4px">${escape(name)}</h1><p style="margin:0;color:#59617a">${escape(hotelName)}, ${escape(period)}</p>`
       + sections.map((s) => `<h2 style="font-size:17px;margin:28px 0 6px">${escape(s.title)}</h2>${s.note ? `<p style="margin:0 0 8px">${escape(s.note)}</p>` : ""}` + (s.rows.length ? `<table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px">${s.rows.map((r) =>
-        `<tr><td style="${cell}">${escape(r.label)}</td><td style="${cell};${r.bad ? "color:#a3211a;font-weight:bold" : ""}">${r.bad ? "Needs attention: " : ""}${escape(r.value)}</td><td style="${cell};color:#59617a">${r.before ? "before " + escape(r.before) : ""}</td></tr>`).join("")}</table>` : "")).join("")
+        `<tr><td style="${cell}">${escape(r.label)}</td><td style="${cell};${r.bad ? "color:#a3211a;font-weight:bold" : ""}">${r.bad ? "Needs attention: " : ""}${escape(r.value)}</td><td style="${cell};color:#59617a">${r.before ? "before " + escape(r.before) : ""}</td></tr>`).join("")}</table>` : "") + (s.chart ? bars(s.chart) : "")).join("")
       + (link ? `<p style="margin-top:28px"><a href="${escape(link)}">Open the console</a></p>` : "") + "</div>",
   };
 }

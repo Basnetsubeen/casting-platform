@@ -1,7 +1,7 @@
 #!/bin/bash
 # Real routers: ours swaps routes with one over OSPF and one over BGP. Both also offer pieces of the hotel's own networks and a default route.
 # Run from network-config-service/ (needs Docker, about a minute):
-#   npx tsx test/print-routing.mts /tmp/routing
+#   npx tsx test/print-routing.mts /tmp/routing            (add stub or nssa for that kind of area, and -e KIND=… below)
 #   docker run --init --rm --privileged -v /tmp/routing:/x:ro -v "$PWD/../os-image/live-build-config/config/includes.chroot/etc/frr/daemons:/daemons:ro" -v "$PWD/test/routing.sh:/t.sh:ro" debian:12-slim timeout 170 bash /t.sh
 command -v vtysh >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends frr nftables iproute2 iputils-ping python3 procps; } >/dev/null 2>&1
 for n in gw hq isp rogue; do ip netns add $n; ip -n $n link set lo up; ip netns exec $n sysctl -qw net.ipv4.ip_forward=1; done
@@ -11,13 +11,17 @@ port port5 gw 10.10.40.1/24; port q0 hq 10.10.40.254/24; port r0 rogue 10.10.40.
 ip link add port1 type veth peer name i0; ip link set port1 netns gw; ip link set i0 netns isp
 ip -n gw addr add 198.51.100.2/28 dev port1; ip -n gw link set port1 up; ip -n isp addr add 198.51.100.1/28 dev i0; ip -n isp addr add 198.51.100.5/28 dev i0; ip -n isp link set i0 up
 ip -n gw link add port2 type dummy; ip -n gw addr add 10.10.20.1/24 dev port2; ip -n gw link set port2 up
+ip -n gw link add vlan30 type dummy; ip -n gw addr add 10.10.30.1/24 dev vlan30; ip -n gw link set vlan30 up
 ip -n gw route add default via 198.51.100.1
 ip netns exec gw nft -f /x/rules.nft || exit 1
 offer() { for n in $2; do ip -n $1 link add d$((++D)) type dummy; ip -n $1 addr add $n dev d$D; ip -n $1 link set d$D up; done; }
 offer hq "172.20.0.1/16 10.10.20.1/25 192.168.77.1/24 172.17.9.1/24"; offer isp "172.21.0.1/16 10.10.40.129/25 192.168.78.1/24"
 ospf() { printf 'interface %s\n ip ospf area 0\n%s\nexit\nrouter ospf\n redistribute connected\n default-information originate always\nexit\n' $1 "$2"; }
 KEYED=$' ip ospf authentication message-digest\n ip ospf message-digest-key 1 md5 Ospf.Key-1234567'
-ospf q0 "$KEYED" > /hq.conf; ospf r0 "" > /rogue.conf
+ospf q0 "$KEYED" > /hq.conf
+# In a stub area the far router stands at the edge: its own networks are in area 0. A stub area also gets a default route from it.
+[ -n "$KIND" ] && { printf 'interface q0\n ip ospf area 5\n%s\nexit\n' "$KEYED"; for i in 1 2 3 4; do printf 'interface d%s\n ip ospf area 0\nexit\n' $i; done; printf 'router ospf\n area 5 %s\nexit\n' $KIND; } > /hq.conf
+ ospf r0 "" > /rogue.conf
 cat > /isp.conf <<'C'
 router bgp 65001
  no bgp ebgp-requires-policy
@@ -47,8 +51,11 @@ ok "a network behind the OSPF router is reached" "$(ip -n gw route show 172.20.0
 ok "a network behind the BGP router is reached" "$(ip -n gw route show 172.21.0.0/16 | grep -o 'via [0-9.]* dev [a-z0-9]*')" "via 198.51.100.1 dev port1"
 ok "and answers" "$(ip netns exec gw ping -qc1 -W2 172.20.0.1 >/dev/null && ip netns exec gw ping -qc1 -W2 172.21.0.1 >/dev/null && echo yes)" yes
 ok "BGP hears about the network that is shared" "$(has isp 10.10.40.0/24 bgp)" 1
-ok "and about no other, the guests' least of all" "$(ip -n isp route show proto bgp | grep -vc '^10.10.40.0/24')" 0
+ok "and about no other, the guests' least of all" "$(ip -n isp route show proto bgp | grep -vcE "^10.10.40.0/24${KIND:+|^10.10.30.0/24}")" 0
 ok "OSPF hears nothing about the guests either" "$(has hq 10.10.20.0/24 ospf)" 0
+[ -n "$KIND" ] && { ok "a shared network is heard in the $KIND area" "$(for _ in $(seq 40); do [ "$(has hq 10.10.30.0/24 ospf)" = 1 ] && break; sleep .5; done; has hq 10.10.30.0/24 ospf)" 1
+  ok "and the area is one" "$(ask gw "vtysh -c 'show ip ospf' | grep -ciE '$([ $KIND = nssa ] && echo 'NSSA' || echo 'Shortcutting mode.*StubArea|Area ID: 0.0.0.5 \(Stub\)')'" | sed 's/^[1-9][0-9]*$/yes/')" yes
+  [ $KIND = nssa ] || ok "the far router offers a default route here" "$(ask gw "vtysh -c 'show ip ospf route' | grep -c '0.0.0.0/0'" | sed 's/^[1-9][0-9]*$/yes/')" yes; }
 ok "a piece of a hotel network is refused" "$(ip -n gw route show | grep -cE '^10\.10\.(20|40)\.[0-9]+/25')" 0
 ok "so are the containers' addresses" "$(ip -n gw route show | grep -c '^172.17')" 0
 ok "so is a network nobody listed" "$(ip -n gw route show | grep -c '^192.168.7')" 0

@@ -17,9 +17,10 @@ async function setup() {
     room: { findMany: async () => [room], findUnique: async ({ where }: any) => (where.roomNumber === room.roomNumber ? room : null) },
     roomTv: { findUnique: async () => tv, updateMany: async () => ({}) },
   };
-  const { app, tokenFor } = await buildTestApp((a) => registerPhones(a, db as unknown as PrismaClient));
+  let phones!: ReturnType<typeof registerPhones>;
+  const { app, tokenFor } = await buildTestApp((a) => { phones = registerPhones(a, db as unknown as PrismaClient); });
   const as = async (role: Parameters<typeof tokenFor>[0]) => bearer((await tokenFor(role)).token);
-  return { app, room, tv, kept, as };
+  return { app, room, tv, kept, as, ipad: () => phones.forRoom(room as never) };
 }
 const SETTINGS = { on: true, system: "3cx", name: "", link: "https://pbx.example.com/reception", calls: "international", note: "Calls abroad go on the bill.", numbers: [{ label: "Reception", number: "9" }] };
 
@@ -58,4 +59,17 @@ it("takes only links a phone can call with, and only from people who may set the
   expect((await app.inject({ method: "PUT", url: "/api/phones/rooms/999", headers: desk, payload: { number: null, link: null } })).statusCode).toBe(404);
   expect((await app.inject({ method: "PUT", url: "/api/phones/rooms/201", headers: desk, payload: { number: "<b>", link: null } })).statusCode).toBe(400);
   expect((await app.inject({ url: "/api/tv/phone" })).statusCode).toBe(401);
+});
+
+it("shows the room's iPad what the TV shows, and nothing when there is no way to call", async () => {
+  const { app, room, as, ipad } = await setup(), admin = await as("ADMINISTRATOR"), put = (payload: object) => app.inject({ method: "PUT", url: "/api/phones", headers: admin, payload });
+  expect(await ipad()).toBeNull();
+  await put(SETTINGS);
+  const own = "https://pbx.example.com/provisioning/abc";
+  await app.inject({ method: "PUT", url: "/api/phones/rooms/201", headers: admin, payload: { number: "1201", link: own } });
+  const { on, stay, ...tv } = (await app.inject({ url: "/api/tv/phone", headers })).json();
+  expect(await ipad()).toEqual(tv); expect(tv).toMatchObject({ link: own, own: true, number: "1201" });
+  room.stayId = "stay-2"; expect(await ipad()).toMatchObject({ link: SETTINGS.link, own: false });
+  await put({ ...SETTINGS, link: null, numbers: [] }); expect(await ipad()).toBeNull();
+  await put(SETTINGS); room.guestDisplayName = null; expect(await ipad()).toBeNull();
 });

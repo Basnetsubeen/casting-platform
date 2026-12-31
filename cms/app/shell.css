@@ -641,3 +641,10 @@ html:has(dialog.rp[open]) { overflow: hidden; }
 .op-parts .rt-bar { grid-column: auto; margin: 0; }
 .op-parts small { color: var(--muted); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
 @media print { .rp-sheet .panel-head, .mr .ch-ranked li { break-inside: avoid; } }
+.cx-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 2px 12px; margin-top: 6px; }
+.eq-face button:disabled { opacity: .55; cursor: not-allowed; }
+.ch-ranked.ch-bars { display: grid; grid-template-columns: minmax(70px, 1fr) minmax(40px, 1.4fr) auto; column-gap: 10px; padding: 0; }
+.ch-ranked.ch-bars li { grid-column: 1 / -1; grid-template-columns: subgrid; min-height: 28px; font-size: 13px; }
+.ch-ranked.ch-bars i { display: block; }
+.ch-bars b[data-bad] { background: #a3211a; }
+.cx-days > * { grid-column: auto; }

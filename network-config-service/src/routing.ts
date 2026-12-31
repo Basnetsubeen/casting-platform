@@ -46,7 +46,10 @@ export function frr(c: PortsConfig, keys: Record<string, string>): string | null
     for (const n of r.ospf.networks) out.push(`interface ${n}`, ` ip ospf area ${r.ospf.area}`, " ip ospf authentication message-digest", ` ip ospf message-digest-key 1 md5 ${keys[r.ospf.key]}`, " no ip ospf passive",
       // A link has two ends, and the other firewall may count its packet size differently.
       ...(n.startsWith("ipsec") ? [" ip ospf network point-to-point", " ip ospf mtu-ignore"] : []), "exit");
-    out.push("router ospf", ` ospf router-id ${id}`, " passive-interface default", " redistribute connected metric-type 1 route-map TOLD", "exit", "!");
+    // Nothing may be passed on into a stub area, so there the shared networks are the area's own. Nobody on them is listened to.
+    const { area, kind } = r.ospf, stub = kind === "stub";
+    if (stub) for (const n of r.share) if (!r.ospf.networks.includes(n)) out.push(`interface ${n}`, ` ip ospf area ${area}`, "exit");
+    out.push("router ospf", ` ospf router-id ${id}`, " passive-interface default", ...(kind ? [` area ${area} ${kind}`] : []), ...(stub ? [] : [" redistribute connected metric-type 1 route-map TOLD"]), "exit", "!");
   }
   if (r.bgp) {
     out.push(`router bgp ${r.bgp.as}`, ` bgp router-id ${id}`, " no bgp default ipv4-unicast");

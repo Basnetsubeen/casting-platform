@@ -42,7 +42,7 @@ async function main(): Promise<void> {
   const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"), { quality, clip });
   await casting.load();
   const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH), macs: () => store.devices().flatMap((d) => (d.mac ? [d.mac] : [])),
-    own: (vlan) => networkInterfaces()["vlan" + vlan]?.[0]?.mac ?? null });
+    self: () => Object.values(networkInterfaces()).flatMap((all) => (all ?? []).filter((a) => !a.internal).map((a) => a.mac)), own: (vlan) => networkInterfaces()["vlan" + vlan]?.[0]?.mac ?? null });
   await equipment.load();
   const places = new Places(path.join(path.dirname(statePath), "places.json"), store, monitor, equipment);
   await places.load();
