@@ -84,8 +84,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci && npx tsx test/print-routing.mts /tmp/routing
-      - run: docker run --init --rm --privileged -v /tmp/routing:/x:ro -v "$PWD/../os-image/live-build-config/config/includes.chroot/etc/frr/daemons:/daemons:ro" -v "$PWD/test/routing.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh
+      - run: npm ci && for kind in "" stub nssa; do npx tsx test/print-routing.mts "/tmp/routing$kind" $kind; done
+      - name: Swap routes in an ordinary, a stub and an NSSA area
+        run: |
+          for kind in "" stub nssa; do
+            docker run --init --rm --privileged -e "KIND=$kind" -v "/tmp/routing$kind:/x:ro" -v "$PWD/../os-image/live-build-config/config/includes.chroot/etc/frr/daemons:/daemons:ro" -v "$PWD/test/routing.sh:/t.sh:ro" debian:12-slim timeout 300 bash /t.sh
+          done
   sockets:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

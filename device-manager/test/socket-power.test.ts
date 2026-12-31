@@ -35,7 +35,7 @@ function hotel() {
       }, close: () => undefined };
   };
   const clock = { now: Date.parse("2026-12-26T10:00:00Z") }, file = path.join(mkdtempSync(path.join(tmpdir(), "sp-")), "equipment.json");
-  const make = () => new Equipment(file, { open, guestNetworks: async () => [], macs: () => [TV], now: () => clock.now, wait: async () => undefined });
+  const make = () => new Equipment(file, { open, guestNetworks: async () => [], macs: () => [TV], self: () => ["02:00:00:00:00:01"], now: () => clock.now, wait: async () => undefined });
   const later = async (e: Equipment, minutes = 6) => { clock.now += minutes * 60_000; await e.poll(); };
   return { s, clock, file, make, later };
 }
@@ -209,5 +209,69 @@ describe("switching off the socket of a stranger's router", () => {
     // Taking the switch off the list must not leave a dead socket behind.
     await h.e.remove(h.core);
     expect(h.s.off.size).toBe(0);
+  });
+});
+
+describe("sockets that follow a timetable", () => {
+  const DESK = { name: "gi1/0/4" };
+  const desk = async () => { const h = await ready(false, false); return { ...h, off: [{ equipment: h.core, ...DESK }] }; };
+  it("switches a socket off once, says so, and on again when it is no longer listed", async () => {
+    const h = await desk();
+    expect(await h.e.rest(h.off)).toEqual({ sockets: [{ equipment: h.core, name: "gi1/0/4", off: true }] });
+    await h.e.rest(h.off); await h.later(h.e); await h.e.rest(h.off);
+    expect(h.s.sets).toEqual(["socket 4=2"]);
+    expect(h.e.detail(h.core)!.list.filter((p) => p.resting).map((p) => p.name)).toEqual(["gi1/0/4"]);
+    expect(h.e.detail(h.core)!.issues).toEqual([]);
+    expect(await h.e.rest([])).toEqual({ sockets: [] });
+    expect(h.s.sets).toEqual(["socket 4=2", "socket 4=1"]);
+  });
+  it("never cuts off a switch, an access point, the hotel's TVs, a crowd or this device", async () => {
+    const h = await desk(), why = async (name: string) => (await h.e.rest([{ equipment: h.core, name }])).sockets[0];
+    expect(await why("gi1/0/1")).toMatchObject({ off: false, why: expect.stringContaining("ap-1") });
+    expect(await why("gi1/0/2")).toMatchObject({ off: false, why: expect.stringContaining("hotel’s own TVs") });
+    expect(await why("gi1/0/3")).toMatchObject({ off: false, why: expect.stringContaining("floor-2") });
+    for (let i = 0; i < 6; i++) h.s.macs["AA:BB:CC:00:01:0" + i] = 4;
+    await h.later(h.e);
+    expect(await why("gi1/0/4")).toMatchObject({ off: false, why: expect.stringContaining("7 devices") });
+    h.s.macs = { "02:00:00:00:00:01": 4 }; await h.later(h.e);
+    expect(await why("gi1/0/4")).toMatchObject({ off: false, why: expect.stringContaining("this device") });
+    expect(await why("gi9/0/9")).toMatchObject({ off: false, why: expect.stringContaining("no socket") });
+    expect((await h.e.rest([{ equipment: "gone", name: "x" }])).sockets[0]).toMatchObject({ off: false, why: expect.stringContaining("no longer on the list") });
+    expect(h.s.sets).toEqual([]);
+  });
+  it("leaves what a person did at the switch as it is", async () => {
+    const h = await desk();
+    h.s.off.add(4); await h.later(h.e);
+    expect((await h.e.rest(h.off)).sockets[0]).toMatchObject({ off: true, why: expect.stringContaining("already off") });
+    await h.e.rest([]); expect(h.s.sets).toEqual([]);
+    h.s.off.delete(4); await h.later(h.e); await h.e.rest(h.off);
+    h.s.off.delete(4); await h.later(h.e); // Someone needed it tonight.
+    expect((await h.e.rest(h.off)).sockets[0]).toMatchObject({ off: false, why: expect.stringContaining("at the switch") });
+    expect(h.s.sets).toEqual(["socket 4=2"]);
+  });
+  it("switches everything on again when nobody has confirmed the timetable for a while, also after a restart", async () => {
+    const h = await desk(); await h.e.rest(h.off);
+    const again = h.make(); await again.load();
+    await h.later(again, 10); expect(h.s.off.has(4)).toBe(true);
+    await h.later(again, 10); expect(h.s.off.has(4)).toBe(false);
+    expect(again.detail(h.core)!.list.some((p) => p.resting)).toBe(false);
+  });
+  it("tries again until a switch that was away takes the order", async () => {
+    const h = await desk(); await h.e.rest(h.off);
+    h.s.answers = false; for (let i = 0; i < 3; i++) await h.later(h.e, 1);
+    expect((await h.e.rest([])).sockets).toEqual([{ equipment: h.core, name: "gi1/0/4", off: true, why: expect.stringContaining("doesn’t answer") }]);
+    h.s.answers = true; await h.later(h.e, 1);
+    expect(await h.e.rest([])).toEqual({ sockets: [] }); expect(h.s.off.has(4)).toBe(false);
+  });
+  it("does not open a socket that was closed because of a stranger's router", async () => {
+    const h = await ready(false, true), off = [{ equipment: h.core, ...DESK }];
+    await h.e.rest(off); h.s.off.delete(4); await h.later(h.e); await h.e.close({ mac: ROUTER, careful: false });
+    await h.e.rest([]); expect(h.s.off.has(4)).toBe(true);
+  });
+  it("needs encryption, and gives the socket back when the switch comes off the list", async () => {
+    const h = await desk(); await h.e.rest(h.off); await h.e.remove(h.core);
+    expect(h.s.off.has(4)).toBe(false);
+    const k = await desk(); await k.e.change(k.core, { version: "2c", community: "public" });
+    expect((await k.e.rest(k.off)).sockets[0]).toMatchObject({ off: false, why: expect.stringContaining("SNMP version 3") });
   });
 });

@@ -308,7 +308,7 @@ const schema = z
       .object({
         share: z.array(network).max(32),
         accept: z.array(net).max(100),
-        ospf: z.object({ networks: z.array(routed).min(1, "Choose the network the other router is on").max(8), area: z.number().int().min(0).max(4294967295), key: sharedKey }).strict().optional(),
+        ospf: z.object({ networks: z.array(routed).min(1, "Choose the network the other router is on").max(8), area: z.number().int().min(0).max(4294967295), kind: z.enum(["stub", "nssa"]).optional(), key: sharedKey }).strict().optional(),
         bgp: z
           .object({ as: asNumber, peers: z.array(z.object({ name: label, network: routed, address: ip, as: asNumber, key: sharedKey.optional() }).strict()).min(1, "Add the other router").max(16) })
           .strict()
@@ -851,6 +851,7 @@ export function checkPlan(c: PortsConfig): string[] {
     const fail = (msg: string) => errors.push("Dynamic routing · " + msg);
     if (c.dynamic) fail("Learned transit routes are on as well. Use one of the two");
     if (!shared.ospf && !shared.bgp) fail("Choose OSPF or BGP");
+    if (shared.ospf?.kind && !shared.ospf.area) fail("Area 0 joins the others, so it can’t be a stub area");
     const linked = (id: string) => id.startsWith("ipsec") && !!sideOf(c, id);
     for (const id of [...shared.share, ...(shared.ospf?.networks ?? []).filter((v) => !linked(v))]) {
       if (id.startsWith("ipsec")) fail("Give the IPsec link an address of its own first");

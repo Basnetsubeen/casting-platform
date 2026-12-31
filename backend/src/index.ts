@@ -57,6 +57,7 @@ import { registerCastTests } from "./cast-tests.js";
 import { registerRoomReady } from "./room-ready.js";
 import { registerRouterCare, type Servers } from "./router-care.js";
 import { busyLevels, dayOf, lineSpeed, pastLine, registerCapacity, type Reading as Fill } from "./capacity.js";
+import { registerSocketHours } from "./socket-hours.js";
 import { gatewayVlans, registerPathCare, type Paths } from "./path-care.js";
 import { registerReview, securityReview } from "./review.js";
 import { SignIns } from "./sign-ins.js";
@@ -548,6 +549,7 @@ const routerCare = registerRouterCare(app, prisma, {
   closed: async () => (await askDevices<{ closed: { mac: string }[] }>("equipment")).closed,
 });
 const vlans = async () => gatewayVlans(((await askGateway()) as { config: { ports: Parameters<typeof gatewayVlans>[0] } }).config.ports);
+const socketHours = registerSocketHours(app, prisma, (off) => socketOrder("rest", { off }));
 const pathCare = registerPathCare(app, prisma, {
   read: async () => socketOrder<Paths>("carries", { networks: await vlans() }),
   add: async (id, careful) => socketOrder("carry", { networks: await vlans(), id, careful }),
@@ -1368,6 +1370,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       rating.start();
       routerCare.start();
       pathCare.start();
+      socketHours.start();
       capacity.start();
   autoShare.start();
   changeWatch.start();

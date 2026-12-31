@@ -8,12 +8,13 @@ import Drawer from "../Drawer";
 import { Open, Panel, Pick, Table, Text, Tick } from "../gateway/kit";
 import Said from "../Said";
 import { when } from "../wifi/shared";
+import { Bars } from "../charts";
 import { usePoll } from "./bits";
 
 /** Mirrors backend/src/reports.ts. */
 type Plan = { id: string; revision?: string; name: string; every: "day" | "week" | "month"; weekday: number; hour: number; sections: string[]; recipients: string[]; on: boolean; sentAt: string | null; error: string | null };
 type Draft = Omit<Plan, "id" | "sentAt" | "error" | "recipients"> & { id?: string; recipients: string };
-type Preview = { period: string; sections: { title: string; note?: string; rows: { label: string; value: string; before?: string; bad?: true }[] }[] };
+type Preview = { period: string; sections: { title: string; note?: string; rows: { label: string; value: string; before?: string; bad?: true }[]; chart?: { title: string; unit: string; bars: { label: string; value: number | null; bad?: true }[] } }[] };
 const PARTS: [string, string, string][] = [["availability", "Availability", "Each service, switch and access point against its target."], ["incidents", "Incidents", "What failed, and for how long."], ["usage", "Guests and casting", "Signed-in devices, casting, TVs and channels, next to the time before."],
   ["internet", "Internet", "Data used and the last speed tests."], ["security", "Security", "The rating, and threats found and blocked."], ["events", "Meetings and events", "Each event and how many devices used its Wi-Fi."]];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], at = (h: number) => String(h).padStart(2, "0") + ":00";
@@ -38,7 +39,7 @@ export default function Reports() {
       <Table head={["Report", "When", "To", "Last sent", ""]} empty="No reports yet. A weekly one for the hotel manager is a good first.">{plans.map((p) => <tr key={p.id} style={{ cursor: "default" }}>
         <td className="eq-text"><Open onClick={() => edit(p)}>{p.name}</Open><small className="cx-hint">{p.sections.map((s) => PARTS.find(([id]) => id === s)?.[1] ?? s).join(", ")}</small></td><td>{p.on ? says(p) : "Off"}</td><td className="eq-text">{p.recipients.join(", ")}</td>
         <td className="eq-text">{p.error && <span className="status status-offline">Problem</span>}{p.sentAt ? when(p.sentAt) : "Not yet"}{p.error && <small className="cx-hint">{p.error}</small>}</td>
-        <td><div className="cx-buttons" style={{ flexWrap: "nowrap" }}><button type="button" className="btn btn-sm" onClick={() => setSeen(p)}>Look</button><button type="button" className="btn btn-sm" disabled={busy} onClick={() => act("POST", `/api/reports/${p.id}/send` + revisionQuery(p), {}, `Sent to ${p.recipients.join(", ")}.`)}>Send now</button></div></td></tr>)}</Table>
+        <td><div className="cx-buttons"><button type="button" className="btn btn-sm" onClick={() => setSeen(p)}>Look</button><button type="button" className="btn btn-sm" disabled={busy} onClick={() => act("POST", `/api/reports/${p.id}/send` + revisionQuery(p), {}, `Sent to ${p.recipients.join(", ")}.`)}>Send now</button></div></td></tr>)}</Table>
     </Panel>
     {seen && <Look plan={seen} onClose={() => setSeen(null)} />}
     {draft && <Drawer title={draft.id ? "Change report" : "New report"} onClose={() => setDraft(null)}><Said said={said} />
@@ -58,5 +59,5 @@ function Look({ plan, onClose }: { plan: Plan; onClose: () => void }) {
   const r = usePoll<Preview>(`/api/reports/${plan.id}/preview`, 600_000);
   return <Drawer title={plan.name} onClose={onClose}>{!r ? <p className="cx-hint" role={r === null ? "alert" : undefined}>{r === null ? "This report can’t be made right now." : "Making it…"}</p> : <>
     <p className="cx-hint">{r.period}. This is what the next email would say if it went out now.</p>
-    {r.sections.map((s) => <section key={s.title}><h3 className="eq-h">{s.title}</h3>{s.note && <p style={{ margin: "0 0 8px" }}>{s.note}</p>}{s.rows.length > 0 && <table className="rp-table"><tbody>{s.rows.map((x, i) => <tr key={i}><th scope="row">{x.label}</th><td>{x.bad && <strong>Needs attention. </strong>}{x.value}{x.before && <small className="cx-hint">before {x.before}</small>}</td></tr>)}</tbody></table>}</section>)}</>}</Drawer>;
+    {r.sections.map((s) => <section key={s.title}><h3 className="eq-h">{s.title}</h3>{s.note && <p style={{ margin: "0 0 8px" }}>{s.note}</p>}{s.rows.length > 0 && <table className="rp-table"><tbody>{s.rows.map((x, i) => <tr key={i}><th scope="row">{x.label}</th><td>{x.bad && <strong>Needs attention. </strong>}{x.value}{x.before && <small className="cx-hint">before {x.before}</small>}</td></tr>)}</tbody></table>}{s.chart && <Bars title={s.chart.title} unit={s.chart.unit} rows={s.chart.bars} />}</section>)}</>}</Drawer>;
 }

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Cable, Cloud, Download, Network, RadioTower, Router, Server, Wifi } from "lucide-react";
 import { networkReport } from "../../lib/network-report";
 import { api } from "../../lib/api";
-import { KIND, knots, pieces, routeTo, span, tree, worked, type Days, type Item, type Kind, type Node, type Paths, type Port, type View, type Where } from "../../lib/equipment";
+import { KIND, knots, pieces, routeTo, short, span, tree, worked, type Days, type Item, type Kind, type Node, type Paths, type Port, type View, type Where } from "../../lib/equipment";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { Net3d, useSolid } from "../scene/View";
 import { tally } from "../../lib/report";
@@ -15,6 +15,7 @@ import Report, { Chart } from "../Report";
 import { Tile, usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import { mbps } from "../wifi/shared";
+import SocketHours from "./SocketHours";
 import { Num, Open, Panel, Pick, Table, Text, Tick } from "./kit";
 
 const icons = { switch: Network, ap: Wifi, controller: RadioTower, router: Router, gateway: Server, isp: Cloud, other: Cable };
@@ -100,6 +101,7 @@ export default function Equipment() {
           <td><span className={"status " + (i.issues.length ? "status-degraded" : STATUS[i.status][1])}>{i.issues.length ? (i.issues.length === 1 ? "1 fault" : i.issues.length + " faults") : STATUS[i.status][0]}</span></td>
           <td>{i.system?.model || "—"}{i.system?.software && <small className="cx-hint">{i.system.software}</small>}</td><td className="cx-num">{i.ports ? `${i.ports.up} of ${i.ports.total}` : "—"}</td>
           <td><Strip days={days?.[i.id]} /></td><td className="cx-num">{i.system ? span(i.system.uptime) : "—"}</td></tr>)}</Table></Panel>
+    <SocketHours items={items} />
     {items.length > 0 && <Carried data={paths} />}
     {items.length > 0 && <Wiring items={items} links={view.links} paths={paths} onOpen={setOpen} />}
     {chosen && !form && <Details key={chosen.id + turn} item={chosen} days={days?.[chosen.id]} onClose={close} onEdit={() => setForm(chosen)} onGone={(text) => { setOpen(null); say({ text }); again((n) => n + 1); }} />}
@@ -173,9 +175,9 @@ function Details({ item, days, onClose, onEdit, onGone }: { item: Item; days?: D
     </section>}
     <dl className="facts">{facts.map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
     {d && d.list.length > 0 && <><h3 className="eq-h">Sockets</h3>
-      <div className="eq-face" role="group" aria-label="Sockets">{d.list.map((p) => { const bad = now.issues.some((i) => i.id.endsWith(":" + p.index) && !i.id.startsWith("power")); return <button key={p.index} type="button" aria-pressed={picked === p.index} data-state={bad ? "bad" : p.up ? "up" : p.enabled ? "empty" : "off"} aria-label={`${p.name}, ${bad ? "fault" : p.up ? speed(p) : p.enabled ? "nothing plugged in" : "switched off"}`} onClick={() => pick(picked === p.index ? null : p.index)}>{p.name.replace(/^.*?(\d+(?:\/\d+)*)$/, "$1").split("/").pop()!.slice(0, 5)}</button>; })}</div>
+      <div className="eq-face" role="group" aria-label="Sockets">{d.list.map((p) => { const bad = now.issues.some((i) => i.id.endsWith(":" + p.index) && !i.id.startsWith("power")); return <button key={p.index} type="button" aria-pressed={picked === p.index} data-state={bad ? "bad" : p.up ? "up" : p.enabled ? "empty" : "off"} aria-label={`${p.name}, ${bad ? "fault" : p.up ? speed(p) : p.enabled ? "nothing plugged in" : "switched off"}`} onClick={() => pick(picked === p.index ? null : p.index)}>{short(p.name)}</button>; })}</div>
       <ul className="eq-key"><li data-state="up">In use</li><li data-state="empty">Empty</li><li data-state="off">Switched off</li><li data-state="bad">Fault</li></ul>
-      {port ? <dl className="facts">{([["Socket", port.name + (port.label ? `, ${port.label}` : "")], ["Speed", speed(port)], ["Connected to", port.neighbour], ["Devices heard", String(port.devices)], ["Networks (VLAN)", port.networks ? port.networks.join(", ") || "None" : null], ["Into the switch", kbit(port.inMbps)], ["Out of the switch", kbit(port.outMbps)], ["Faulty packets a minute", port.errors === null ? "—" : port.errors.toLocaleString()]] as [string, string | null][]).filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}
+      {port ? <dl className="facts">{([["Socket", port.name + (port.label ? `, ${port.label}` : "")], ["Timetable", port.resting ? "Off until its timetable switches it on" : null], ["Speed", speed(port)], ["Connected to", port.neighbour], ["Devices heard", String(port.devices)], ["Networks (VLAN)", port.networks ? port.networks.join(", ") || "None" : null], ["Into the switch", kbit(port.inMbps)], ["Out of the switch", kbit(port.outMbps)], ["Faulty packets a minute", port.errors === null ? "—" : port.errors.toLocaleString()]] as [string, string | null][]).filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}
         {port.history.length > 1 && <div style={{ display: "contents" }}><dt>Last hour</dt><dd className="eq-spark"><Spark values={port.history.map((h) => h[1] + h[2])} /></dd></div>}</dl> : <p className="cx-hint">Choose a socket to see what it carries.</p>}</>}
     <div className="cx-actions"><button type="button" className="btn btn-danger" disabled={busy} onClick={() => confirm(`Stop watching ${item.name}? Its history is deleted. The equipment itself is not changed.`) && void run(async () => { await api(token!, at, { method: "DELETE" }); onGone(item.name + " removed."); })}>Remove</button><span className="cx-grow" />
       {now.kind === "ap" && <button type="button" className="btn" disabled={busy} onClick={() => confirm(`Restart ${item.name}? Its socket loses power for 5 seconds. Guests on it are offline for a few minutes.`) && void run(restart)}>Restart</button>}

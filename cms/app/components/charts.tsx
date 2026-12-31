@@ -51,6 +51,13 @@ export function Ranked({ rows, unit, empty, limit = 8 }: { rows: { name: string;
     <strong>{r.value.toLocaleString()} {r.value === 1 ? unit[0] : unit[1]}</strong><small>{r.note ?? Math.round((r.value / all) * 100) + "%"}</small></li>)}</ol>;
 }
 
+/** One bar for each line, in the order given. Null is a time nobody could read. */
+export function Bars({ title, unit = "", rows }: { title: string; unit?: string; rows: { label: string; value: number | null; bad?: boolean }[] }) {
+  const top = Math.max(...rows.map((r) => r.value ?? 0)) || 1;
+  return <figure className="lc"><figcaption><strong>{title}</strong></figcaption><ol className="ch-ranked ch-bars">{rows.map((r, i) => <li key={i}><span>{r.label}</span><i aria-hidden>{!!r.value && <b style={{ width: (r.value / top) * 100 + "%" }} data-bad={r.bad || undefined} />}</i>
+    <strong>{r.value === null ? "No reading" : (Math.round(r.value * 10) / 10).toLocaleString() + unit}{r.bad && ", missed"}</strong></li>)}</ol></figure>;
+}
+
 /** "2026-12" and "2026-12-24" as people write them. */
 const dated = (s: string) => (/^\d{4}-\d\d(-\d\d)?$/.test(s) ? new Date(s.padEnd(10, "-15") + "T12:00").toLocaleDateString([], s.length > 7 ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" }) : s);
 /** One column for each day or month. */

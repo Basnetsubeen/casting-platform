@@ -136,7 +136,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
     const r = now.routing, w = was.routing;
     if (!r) out.push("Stop swapping routes with other routers");
     else {
-      if (!same(r.ospf, w?.ospf)) out.push(r.ospf ? "OSPF: area " + r.ospf.area + " on " + list(r.ospf.networks.map(named)) + (w?.ospf && w.ospf.key !== r.ospf.key ? ", new key" : "") : "OSPF off");
+      if (!same(r.ospf, w?.ospf)) out.push(r.ospf ? "OSPF: " + (r.ospf.kind === "stub" ? "stub " : r.ospf.kind === "nssa" ? "NSSA " : "") + "area " + r.ospf.area + " on " + list(r.ospf.networks.map(named)) + (w?.ospf && w.ospf.key !== r.ospf.key ? ", new key" : "") : "OSPF off");
       if (r.bgp?.as !== w?.bgp?.as) out.push(r.bgp ? "BGP: this hotel is AS " + r.bgp.as : "BGP off");
       out.push(...listed("BGP router", "BGP routers", w?.bgp?.peers, r.bgp?.peers, (p) => quoted(p.name), (p) => ": " + p.address + ", AS " + p.as + " on " + named(p.network) + (p.key ? "" : ", without a key"), (p, o) => ": " + p.address + ", AS " + p.as + " on " + named(p.network) + (p.key === o.key ? "" : p.key ? ", new key" : ", without a key")));
       if (!same(r.share, w?.share ?? [])) out.push("Networks other routers hear about: " + list(r.share.map(named)));

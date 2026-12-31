@@ -12,7 +12,8 @@ import { FORBIDDEN, holds, readVlans, SET, UNTAGGED, withPort, type GatewayNetwo
  * Switches, access points and other network equipment, read over SNMP.
  * It reads. It can change three things, each only on a switch where staff allowed that: a socket's power, off and on
  * again, one socket itself, when a stranger's router behind it hands out addresses, and a hotel network that a socket
- * should carry and doesn't. It adds that network, and never takes away one it didn't add.
+ * should carry and doesn't. It adds that network, and never takes away one it didn't add. The sockets staff put on a
+ * timetable are switched off and on as well.
  */
 export const EQUIPMENT_KINDS = ["switch", "ap", "controller", "router", "gateway", "isp", "other"] as const;
 export type EquipmentKind = (typeof EQUIPMENT_KINDS)[number];
@@ -41,6 +42,7 @@ export const reopenBody = restartBody.omit({ careful: true });
 const networksList = z.array(z.strictObject({ vlan: z.number().int().min(1).max(4094), name: z.string().max(80), guest: z.boolean() })).max(200);
 export const carriesBody = z.strictObject({ networks: networksList });
 export const carryBody = z.strictObject({ networks: networksList, id: z.string().max(80), careful: z.boolean() });
+export const restBody = z.strictObject({ off: z.array(z.strictObject({ equipment: z.string().max(80), name: z.string().min(1).max(200) })).max(500) });
 export const uncarryBody = carryBody.pick({ id: true });
 export const whereQuery = z.object({ mac: z.string().transform((v) => v.split(",")).pipe(z.array(z.string().regex(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i, "Send MAC addresses like AA:BB:CC:DD:EE:FF")).min(1).max(500)) });
 
@@ -57,6 +59,7 @@ type Happened = { id: string; at: number; kind: "down" | "up" | "restarted"; equ
 type Day = [checks: number, answered: number];
 type Socket = { on: string; port: number; at: number };
 type Closed = { mac: string; on: string; port: number; name: string; label: string; at: number };
+type Resting = { on: string; name: string; port: number; at: number };
 type Added = { id: string; on: string; port: number; name: string; vlan: number; at: number };
 export type Missing = { id: string; /** Towards this device, at the far end of that cable, at an access point, or on no switch at all. */ kind: "uplink" | "link" | "point" | "nowhere"; equipment: string; name: string; port: string; label: string; vlan: number; network: string; guest: boolean; /** Sockets behind it that use the network, or access points that have it. */ others: number; point?: string; /** The switch knows the network, so it can be added from here. */ able: boolean; allowed: boolean };
 type Saved = { items: Item[]; days: Record<string, Record<string, Day>>; events: Happened[];
@@ -64,14 +67,15 @@ type Saved = { items: Item[]; days: Record<string, Record<string, Day>>; events:
   /** When each was last restarted, and on which switch. */ restarted: Record<string, { at: number; on: string }>;
   /** Power this service took away and has not put back yet. */ cut: { on: string; power: string; name: string }[];
   /** Sockets this service switched off, until someone switches them on again. */ closed: Closed[];
+  /** Sockets that are off because the timetable says so. */ resting: Resting[];
   /** Networks this service added to a socket, so only those can be taken away again. */ added: Added[] };
 
 export class EquipmentError extends Error { constructor(message: string, readonly taken = false) { super(message); } }
 /** The order may have arrived. */
 class Unsure extends EquipmentError {}
-export interface EquipmentDeps { open?: (to: SnmpTarget) => Snmp; guestNetworks(): Promise<string[] | null>; /** The hotel's own TVs and Chromecasts. */ macs?: () => string[]; /** This device's own hardware address on a network. */ own?: (vlan: number) => string | null; now?: () => number; wait?: (ms: number) => Promise<unknown> }
+export interface EquipmentDeps { open?: (to: SnmpTarget) => Snmp; guestNetworks(): Promise<string[] | null>; /** The hotel's own TVs and Chromecasts. */ macs?: () => string[]; /** This device's own hardware addresses. */ self?: () => string[]; /** The one it has on a network. */ own?: (vlan: number) => string | null; now?: () => number; wait?: (ms: number) => Promise<unknown> }
 
-const EVERY = 60_000, SLOW = 5 * 60_000, MISSES = 3, LEAST = 10_000, MAX_ITEMS = 500, MAX_EVENTS = 1000, KEEP_DAYS = 400, HISTORY = 60, DAY = 86_400_000, RESTART = 6 * 3_600_000, BUSY = 0.05;
+const EVERY = 60_000, SLOW = 5 * 60_000, MISSES = 3, LEAST = 10_000, MAX_ITEMS = 500, MAX_EVENTS = 1000, KEEP_DAYS = 400, HISTORY = 60, DAY = 86_400_000, RESTART = 6 * 3_600_000, BUSY = 0.05, /** Without word from the timetable for this long, its sockets are switched on again. */ SILENCE = 15 * 60_000;
 const num = (v: unknown): number => typeof v === "number" ? v : Buffer.isBuffer(v) && v.length ? Number(BigInt("0x" + v.toString("hex"))) : typeof v === "bigint" ? Number(v) : 0;
 /** Text from a device is not trusted: control characters go, and it is cut short. */
 const text = (v: unknown) => (v == null ? "" : String(v)).replace(/[\p{Cc}\p{Cf}\uFFFD]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200);
@@ -140,8 +144,9 @@ function issuesOf(live: Live): Issue[] {
 }
 
 export class Equipment {
-  private data: Saved = { items: [], days: {}, events: [], sockets: {}, restarted: {}, cut: [], closed: [], added: [] };
+  private data: Saved = { items: [], days: {}, events: [], sockets: {}, restarted: {}, cut: [], closed: [], resting: [], added: [] };
   private restarting = false;
+  private told = 0;
   private live = new Map<string, Live>();
   private timer?: NodeJS.Timeout;
   private busy?: Promise<void>;
@@ -152,8 +157,9 @@ export class Equipment {
   constructor(private readonly file: string, private readonly deps: EquipmentDeps) { this.open = deps.open ?? ((to) => openSnmp(to)); this.now = deps.now ?? Date.now; this.wait = deps.wait ?? ((ms) => new Promise((done) => setTimeout(done, ms))); }
 
   async load() {
-    const { items = [], days = {}, events = [], sockets = {}, restarted = {}, cut = [], closed = [], added = [] } = (await kept(this.file, (t) => JSON.parse(t) as Partial<Saved>)) ?? {};
-    this.data = { items, days, events, sockets, restarted, cut, closed, added };
+    const { items = [], days = {}, events = [], sockets = {}, restarted = {}, cut = [], closed = [], resting = [], added = [] } = (await kept(this.file, (t) => JSON.parse(t) as Partial<Saved>)) ?? {};
+    this.data = { items, days, events, sockets, restarted, cut, closed, resting, added };
+    this.told = this.now();
   }
   /** It holds passwords, so only the service itself may read it. */
   save(): Promise<unknown> {
@@ -203,6 +209,7 @@ export class Equipment {
   async poll() {
     if (!this.restarting) await this.powerBack();
     await mapLimit(this.data.items, 8, (item) => this.check(item));
+    if (this.data.resting.length && this.now() - this.told > SILENCE) await this.wake([]);
     const now = this.now(), { sockets, restarted } = this.data, on = (i: string) => this.of(i).status === "online";
     for (const { from, n, to } of this.heard()) if (to?.kind === "ap" && on(from.id) && on(to.id)) sockets[to.id] = { on: from.id, port: n.port, at: now };
     for (const mac of this.deps.macs?.() ?? []) { const at = this.closest(mac); if (at && on(at.item.id) && !at.p.neighbour) sockets[mac.toUpperCase()] = { on: at.item.id, port: at.p.index, at: now }; }
@@ -285,6 +292,50 @@ export class Equipment {
     if (!all.length) throw new EquipmentError("That socket is not switched off.");
     for (const c of all) { await this.socket(this.find(c.on)!, c.port, true); this.data.closed = this.data.closed.filter((x) => x !== c); await this.save(); }
     return { ok: true, message: all.map((c) => `Socket ${c.name} on ${this.find(c.on)!.name} is on again.`).join(" ") };
+  }
+  /** The sockets the timetable wants off now. All others it switched off come on again. */
+  async rest(off: z.infer<typeof restBody>["off"]) {
+    this.told = this.now();
+    const late = await this.wake(off), sockets: { equipment: string; name: string; off: boolean; why?: string }[] = [];
+    for (const s of off) sockets.push({ ...s, ...(await this.sleep(s.equipment, s.name)) });
+    return { sockets: [...sockets, ...late] };
+  }
+  private async sleep(on: string, name: string): Promise<{ off: boolean; why?: string }> {
+    const no = (why: string) => ({ off: false, why }), item = this.find(on), known = this.data.resting.find((r) => r.on === on && r.name === name);
+    if (!item) return no("That switch is no longer on the list.");
+    const l = this.of(on), p = [...(l.reading?.ports.values() ?? [])].find((x) => x.name === name);
+    if (l.status !== "online" || l.misses) return { off: !!known, why: `${item.name} doesn’t answer.` };
+    if (!p) return no(`${item.name} has no socket with that name any more.`);
+    if (known) return p.enabled ? no("Someone switched it on at the switch, so it stays on this time.") : { off: true };
+    if (item.version !== "3") return no(`${item.name} needs SNMP version 3 for this, because an order must be encrypted.`);
+    if (!p.enabled) return { off: true, why: "It was already off, so it stays off afterwards." };
+    if (!l.slow) return no("What is plugged in there isn’t known yet.");
+    const macs = [...l.slow.macs].filter(([, i]) => i === p.index).map(([m]) => m), near = l.slow.neighbours.find((n) => n.port === p.index), has = (list?: string[]) => macs.some((m) => list?.some((o) => o.toUpperCase() === m));
+    if (has(this.deps.self?.())) return no("It leads to this device.");
+    if (near || l.uplinks.has(p.index)) return no(`It leads to ${near?.name || l.uplinks.get(p.index)?.name || "other equipment"}.`);
+    if (has(this.deps.macs?.()) || Object.values(this.data.sockets).some((s) => s.on === on && s.port === p.index)) return no("One of the hotel’s own TVs, Chromecasts or access points uses it.");
+    if (macs.length > 5) return no(`${macs.length} devices use it, so it probably leads to another switch.`);
+    // Written down first, so a stop in between can't leave it off for good.
+    const r: Resting = { on, name, port: p.index, at: this.now() };
+    this.data.resting.push(r); await this.save();
+    try { await this.socket(item, p.index, false); p.enabled = false; return { off: true }; }
+    catch (error) { if (!(error instanceof Unsure)) this.data.resting = this.data.resting.filter((x) => x !== r); await this.save(); return no((error as Error).message); }
+  }
+  /** Switches on what is no longer listed, and names what it could not. */
+  private async wake(keep: { equipment: string; name: string }[]) {
+    const late: { equipment: string; name: string; off: boolean; why?: string }[] = [];
+    for (const r of [...this.data.resting]) {
+      if (keep.some((k) => k.equipment === r.on && k.name === r.name)) continue;
+      const item = this.find(r.on), l = this.of(r.on), p = [...(l.reading?.ports.values() ?? [])].find((x) => x.name === r.name);
+      if (item && !this.data.closed.some((c) => c.on === r.on && c.name === r.name)) {
+        try {
+          if (l.status === "offline") throw new EquipmentError(`${item.name} doesn’t answer. It is tried again every minute.`);
+          await this.socket(item, p?.index ?? r.port, true); if (p) p.enabled = true;
+        } catch (error) { late.push({ equipment: r.on, name: r.name, off: true, why: (error as Error).message }); continue; }
+      }
+      this.data.resting = this.data.resting.filter((x) => x !== r); await this.save();
+    }
+    return late;
   }
   private async socket(item: Item, port: number, on: boolean) {
     let s: Snmp | undefined, sent = false;
@@ -391,7 +442,7 @@ export class Equipment {
   }
   detail(id: string) {
     const item = this.find(id), vlans = this.of(id).slow?.vlans;
-    return item && { ...this.summary(item), list: [...(this.of(id).reading?.ports.values() ?? [])].sort((a, b) => a.index - b.index).map(({ count: _count, ...p }) => ({ ...p, networks: vlans ? [...vlans].filter(([, on]) => on.has(p.index)).map(([v]) => v).sort((a, b) => a - b) : null })) };
+    return item && { ...this.summary(item), list: [...(this.of(id).reading?.ports.values() ?? [])].sort((a, b) => a.index - b.index).map(({ count: _count, ...p }) => ({ ...p, ...(this.data.resting.some((r) => r.on === id && r.name === p.name) && { resting: true }), networks: vlans ? [...vlans].filter(([, on]) => on.has(p.index)).map(([v]) => v).sort((a, b) => a - b) : null })) };
   }
   events() { return this.data.events; }
   /** Per piece of equipment: each day, how many checks there were and how many it answered. */
@@ -457,7 +508,8 @@ export class Equipment {
     if (this.data.cut.some((c) => c.on === id)) await this.powerBack();
     // A switch that is gone can't be told any more, and must still come off the list.
     for (const c of this.data.closed.filter((x) => x.on === id)) await this.reopen(c.mac).catch(() => undefined);
-    this.data.closed = this.data.closed.filter((c) => c.on !== id); this.data.added = this.data.added.filter((a) => a.on !== id);
+    await this.wake(this.data.resting.filter((r) => r.on !== id).map((r) => ({ equipment: r.on, name: r.name })));
+    this.data.resting = this.data.resting.filter((r) => r.on !== id); this.data.closed = this.data.closed.filter((c) => c.on !== id); this.data.added = this.data.added.filter((a) => a.on !== id);
     this.data.items = this.data.items.filter((i) => i.id !== id); delete this.data.days[id]; this.live.delete(id);
     await this.save();
     return true;

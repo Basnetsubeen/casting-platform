@@ -191,7 +191,8 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] Try LACP with a real switch, and multicast with real TVs and a switch that uses IGMP snooping
 - [x] [Passpoint for guests](PROPERTY_NETWORK_AND_CASTING.md#joining-by-itself-passpoint), and [charts in every report](CONSOLE.md#reports-with-charts) (`gaps-4`)
 - [ ] Install the Passpoint file on a real iPhone and Android phone, with a real Hotspot 2.0 access point
-- [ ] OSPF stub areas
+- [x] [OSPF stub and NSSA areas](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp), [switch sockets on a timetable](PROPERTY_NETWORK_AND_CASTING.md#sockets-with-a-timetable), and charts in emailed reports (`gaps-5`)
+- [ ] Try a socket timetable on a real switch, and look at an emailed report in Outlook, Gmail and Apple Mail
 - [x] WPA3 for room passwords (`ipv6-wpa3`)
 - [x] A certificate for each device (EAP-TLS), and routes learned over IPsec links (`device-certificates`)
 - [ ] Install a device certificate on a real iPhone, Android phone and Windows computer, and swap routes with a real cloud over IPsec

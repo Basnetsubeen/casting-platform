@@ -48,6 +48,31 @@ describe("swapping routes with other routers", () => {
     expect(lines).toContain("ip protocol ospf route-map HEARD");
     expect(lines.filter((l) => l.startsWith("ip prefix-list TOLD"))).toEqual(["ip prefix-list TOLD seq 1 permit 10.10.40.0/24", "ip prefix-list TOLD seq 9999 deny any"]);
   });
+  describe("in an area that takes no outside routes", () => {
+    const area = (kind?: "stub" | "nssa", area = 5) => plan({ share: ["port5", "vlan30"], ospf: { networks: ["port5"], area, key: A, ...(kind && { kind }) } });
+    it("can't be area 0, which joins the others", () => {
+      expect(checkPlan(area("stub"))).toEqual([]);
+      expect(checkPlan(area("nssa"))).toEqual([]);
+      for (const kind of ["stub", "nssa"] as const) expect(checkPlan(area(kind, 0)).join()).toContain("Area 0");
+      expect(checkPlan(area("total" as "stub"))).not.toEqual([]);
+    });
+    it("names the shared networks as its own in a stub area, because nothing else is passed on there", () => {
+      const conf = frr(area("stub"), keys)!, block = (n: string) => conf.match(new RegExp(`^interface ${n}\\n[^]*?^exit$`, "m"))?.[0] ?? "";
+      expect(conf).toContain(" area 5 stub\n");
+      expect(conf).not.toContain("redistribute");
+      expect(block("vlan30")).toBe("interface vlan30\n ip ospf area 5\nexit");
+      expect(block("port5")).toContain("no ip ospf passive");
+      expect(conf.match(/^interface port5$/gm)).toHaveLength(1);
+      expect(conf).toContain(" passive-interface default");
+    });
+    it("may pass on its own networks in a not-so-stubby one, and changes nothing elsewhere", () => {
+      expect(frr(area("nssa"), keys)).toMatch(/ area 5 nssa\n redistribute connected metric-type 1 route-map TOLD/);
+      expect(frr(area(), keys)).not.toMatch(/ area 5 /);
+    });
+    it("is named in the list of changes", () => {
+      expect(describeChanges(area(), area("stub")).join()).toContain("OSPF: stub area 5");
+    });
+  });
   describe("over an IPsec link", () => {
     const far = { name: "Cloud", network: "ipsec1", address: "169.254.10.1", as: 64512, key: B };
     const over = (link: object = {}, more: Partial<Routing> = {}) => ({ ...plan({ ospf: undefined, bgp: { as: 65010, peers: [far] }, ...more }), tunnels: [{ id: 1, name: "Cloud", remote: "203.0.113.9", key: A, inside: "169.254.10.2/30", networks: [], access: ["port5"], ...link }] }) as PortsConfig;
