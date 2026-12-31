@@ -6,6 +6,8 @@ import { visibility } from "./access.js";
 import { diagnose, patterns, type Row as Gate } from "./diagnose.js";
 import { gateway } from "./gateway.js";
 import { reportLifetime } from "./guest-policy.js";
+import { place } from "./place.js";
+import { wmoText } from "../local-info/providers.js";
 
 const count = z.number().int().min(0).max(100_000), text = (max: number) => z.string().min(1).max(max).regex(/^[^\p{Cc}]*$/u);
 const LEVELS = ["critical", "high", "medium", "low"] as const;
@@ -29,7 +31,7 @@ export function causesSample(found: Findings, now: number): Causes {
     rows: found.cases.slice(0, 20).map((c) => ({ ...(SHARED.has(c.kind) ? { key: tidy(c.id, 120) } : {}), product: c.product, level: c.level, sure: c.sure, title: tidy(c.title, 200), ...(c.steps[0] ? { first: tidy(c.steps[0].text, 300) } : {}), since: c.since === null ? null : Math.round(c.since), explains: c.explains })) });
 }
 
-export type Hotel = Gate & { score: number | null; issues: boolean; enrolled: boolean; causes: unknown };
+export type Hotel = Gate & { score: number | null; issues: boolean; enrolled: boolean; causes: unknown; place?: unknown };
 type State = "silent" | "waiting" | "revoked" | "bad" | "warn" | "ok";
 export type FleetCause = Omit<Cause, "key" | "explains"> & { id: string; hotels: { id: string; name: string }[]; count: number; explains: number };
 const RANK: State[] = ["silent", "bad", "warn", "waiting", "ok", "revoked"], WALL = 1000, LIST = 60, NAMED = 12;
@@ -67,9 +69,11 @@ export function summarize(hotels: Hotel[], now: number) {
   out.sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level) || b.count - a.count || b.explains - a.explains || a.title.localeCompare(b.title));
 
   const wall = hotels.map((h) => {
-    const own = known.get(h.id), worst = own?.rows[0];
+    const own = known.get(h.id), worst = own?.rows[0], at = place.safeParse(h.place), { weather, ...where } = at.success ? at.data : {} as Partial<z.infer<typeof place>>;
     const state: State = !h.enrolled ? "revoked" : !h.received ? "waiting" : silent.has(h.id) ? "silent" : worst && LEVELS.indexOf(worst.level) < 2 ? "bad" : (worst && worst.level === "medium") || h.issues || (!own && (h.score ?? 100) < 80) ? "warn" : "ok";
-    return { id: h.id, name: h.name, region: h.region, state, score: state === "silent" || state === "waiting" || state === "revoked" ? null : h.score, problems: own?.problems ?? null, worst: state === "silent" ? "Stopped reporting" : worst?.title ?? null };
+    return { id: h.id, name: h.name, region: h.region, state, score: state === "silent" || state === "waiting" || state === "revoked" ? null : h.score, problems: own?.problems ?? null, worst: state === "silent" ? "Stopped reporting" : worst?.title ?? null,
+      // Old weather is worse than none.
+      place: at.success ? { ...where, ...(weather && h.enrolled && h.received && !silent.has(h.id) ? { weather: { ...weather, text: wmoText(weather.code) } } : {}) } : null };
   }).sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state) || (b.problems ?? 0) - (a.problems ?? 0) || a.name.localeCompare(b.name));
   return { now, total: hotels.length, reporting: enrolled.length - silent.size - enrolled.filter((h) => !h.received).length, silent: silent.size, old, problems: out.reduce((n, c) => n + c.explains, 0),
     causes: out.slice(0, LIST), causesTotal: out.length, hotels: wall.slice(0, WALL) };
@@ -83,7 +87,7 @@ export function registerCauses(app: FastifyInstance, db: PrismaClient, read: { p
     // A viewer may not see the gateways, so for them only the silence counts.
     const { brand, ...at } = q.data, own = req.account!.role !== "VIEWER";
     const rows = await db.$queryRaw<(Omit<Hotel, "gateway"> & { gateway: unknown })[]>`
-      SELECT id, name, region, received, "healthScore" AS score, issues, "healthSimulated" AS simulated, "keyHash" IS NOT NULL AS enrolled, "healthReport"->'gateway' AS gateway, "healthReport"->'causes' AS causes
+      SELECT id, name, region, received, "healthScore" AS score, issues, "healthSimulated" AS simulated, "keyHash" IS NOT NULL AS enrolled, "healthReport"->'gateway' AS gateway, "healthReport"->'causes' AS causes, inventory->'place' AS place
       FROM "FleetHotel" ${visibility(req.account!, at).sql(brand)}`;
     return reply.header("Cache-Control", "no-store").send(summarize(rows.map((r) => { const g = own ? gateway.safeParse(r.gateway) : null; return { ...r, gateway: g?.success ? g.data : null }; }), Date.now()));
   });

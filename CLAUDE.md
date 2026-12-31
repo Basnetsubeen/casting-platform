@@ -5,6 +5,12 @@ Always loaded:
 @docs/RULES.md
 @docs/MEMORY.md
 
+Loaded by themselves when files in their area are opened. Read them before planning work there too:
+
+- `.claude/rules/casting-iptv.md`: casting, IPTV, devices, property system
+- `.claude/rules/gateway-networking.md`: gateway, firewall, routes, guest sign-in, appliance image
+- `.claude/rules/security-platform.md`: security service, sign-in, access rules, every backend route
+
 Read when relevant:
 
 - `docs/TASKS.md`: before choosing or finishing work

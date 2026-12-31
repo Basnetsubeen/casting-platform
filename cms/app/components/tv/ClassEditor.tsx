@@ -10,7 +10,7 @@ import { STALE, UNSAVED, TILE_TYPES, TV_LANGUAGES, TYPE_LABEL, move, type ClassJ
 type Row = { id: string; isActive?: boolean; name?: string; title?: string };
 const pick = (rows: Row[]): PickItem[] => rows.map((r) => ({ id: r.id, name: r.name ?? r.title ?? r.id, hidden: r.isActive === false }));
 const EMPTY: ContentLists = { menus: [], services: [], events: [], page: [], gallery: [], videos: [], music: [], documents: [] };
-const DEFAULT_ICON: Partial<Record<TileType, string>> = { iptv: "tv", "guest-services": "concierge", films: "videos" };
+const DEFAULT_ICON: Partial<Record<TileType, string>> = { iptv: "tv", "guest-services": "concierge", films: "videos", phone: "phone" };
 const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 const languages = new Intl.DisplayNames(["en"], { type: "language" });

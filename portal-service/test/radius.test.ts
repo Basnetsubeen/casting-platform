@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, X509Certificate } from "node:crypt
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Access, NOTHING, pmkOf, readAttributes, type AccessSetup } from "../src/radius.js";
 import { account, certify, conceal, files, identity, reveal, type SignIn } from "../src/sign-in.js";
 
@@ -76,7 +76,8 @@ describe("a guest's own Wi-Fi password", () => {
     expect(ask(phone)!.ok).toBe(false);
     ask([...phone, evs(1, ANONCE), evs(2, FRAME)]);
     expect(ask(phone)).toMatchObject({ ok: true, key: "ROOM1207KEYX" });
-    await new Promise((r) => setTimeout(r, 30));
+    // Saved before the restart. A slow disk needs more than a moment, and two services never share the folder.
+    await vi.waitFor(async () => expect(JSON.parse(await readFile(join(dir, "access.json"), "utf8")).known).toHaveLength(1), 4000);
     access = new Access(dir, []);
     await access.start();
     expect(ask(phone)).toMatchObject({ ok: true, key: "ROOM1207KEYX" });

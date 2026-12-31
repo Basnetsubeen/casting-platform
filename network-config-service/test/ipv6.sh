@@ -26,7 +26,7 @@ cat > /kea.conf <<'K'
 {"Dhcp6":{"interfaces-config":{"interfaces":["i0"]},"lease-database":{"type":"memfile","persist":false},"option-data":[{"name":"dns-servers","data":"2001:db8:f::77"}],
 "subnet6":[{"subnet":"2001:db8:ffff::/64","interface":"i0","pools":[{"pool":"2001:db8:ffff::100-2001:db8:ffff::1ff"}],"pd-pools":[{"prefix":"2001:db8:40::","prefix-len":48,"delegated-len":56}]}]}}
 K
-ip netns exec isp radvd -n -C /radvd.conf -p /radvd.pid >/radvd.log 2>&1 & ip netns exec isp kea-dhcp6 -c /kea.conf >/kea.log 2>&1 &
+ip netns exec isp radvd -n -C /radvd.conf -p /radvd.pid >/radvd.log 2>&1 & ip netns exec isp kea-dhcp6 -c /kea.conf >/kea.log 2>&1 & KEA=$!
 cat > /serve.py <<'P'
 import socket, sys, threading
 def one(c):
@@ -137,7 +137,26 @@ till '[ "$(ip -6 route show default | grep -c 2001:db8:ffff::1)" = 1 ] && [ -n "
 ok "a fixed block works the same" "$(six vlan130)" 2001:db8:40:7::1/64
 till '[ "$(call desk 2001:db8:f::1 443)" = open ]' 40; ok "and the office is online with it" "$(call desk 2001:db8:f::1 443)" open
 ok "what nobody uses isn't sent back and forth" "$(ip netns exec isp ping -6 -c1 -W2 2001:db8:40:99::1 2>&1 | grep -ciE 'unreachable|no route')" 1
+# The same provider over PPPoE: the block arrives on the dialled link, which has no Ethernet address of its own.
+if [ -c /dev/ppp ] || mknod /dev/ppp c 108 0 2>/dev/null && : 2>/dev/null < /dev/ppp; then
+  kill $(cat /radvd.pid) $KEA; mkdir -p /run/ppp /etc/ppp/peers; echo '"hotel" * "secret" *' > /etc/ppp/chap-secrets
+  printf 'auth\nrequire-chap\n+ipv6\nmtu 1492\n' > /etc/ppp/pppoe-server-options; ip netns exec isp pppoe-server -I i0 -L 100.64.0.1 -R 100.64.0.2 -N 2
+  ip -n isp addr del 2001:db8:ffff::1/64 dev i0; ip -n isp route del 2001:db8:40::/48
+  # On the appliance a reload takes the old block away. Here networkd starts afresh, so nothing of it may stay and look like the new one.
+  kill $NETD; wait $NETD 2>/dev/null; NETD=; for l in port1 port2 vlan130 port3; do ip -6 addr flush dev $l scope global; done; while ip -6 route del default 2>/dev/null; do :; done; ip -6 route flush root 2000::/3
+  ip -n desk -6 addr flush dev v130 scope global; ok "nothing is left of the old block" "$(ip -6 route show | grep -c 2001:)$(six vlan130)" 0
+  net dialled; nft -f /x/dialled.nft; install -m 600 /x/peer /etc/ppp/peers/hotel-1; pppd call hotel-1 nodetach >/pppd.log 2>&1 &
+  till 'ip -n isp -6 addr show dev ppp0 | grep fe80'
+  # Kea takes the far end of a PPP link for its own address, so this end gets a plain one.
+  ip -n isp -6 addr flush dev ppp0; ip -n isp addr add fe80::1/64 dev ppp0 nodad; ip -n isp addr add 2001:db8:ffff::1/64 dev ppp0 nodad; ip -n isp route add 2001:db8:40::/48 dev ppp0
+  sed -i s/i0/ppp0/ /radvd.conf /kea.conf; ip netns exec isp radvd -n -C /radvd.conf -p /radvd.pid >/radvd.log 2>&1 & ip netns exec isp kea-dhcp6 -c /kea.conf >/kea.log 2>&1 &
+  till '[ -n "$(six vlan130)" ] && [ "$(call desk 2001:db8:f::1 443)" = open ]' 100
+  ok "a line that dials in gets a block too" "$(six vlan130)" 2001:db8:40:7::1/64
+  ok "and the office is online with it" "$(call desk 2001:db8:f::1 443)" open
+  ok "connections leave room for the PPPoE header" "$(ip netns exec desk python3 -c 'import socket; print(socket.create_connection(("2001:db8:f::1", 443)).getsockopt(6, 2))')" 1420
+  D=$(six v130 desk); ok "nobody on the internet reaches the office there either" "$(call isp ${D%/*} 8000)" silent
+elif [ -n "$CI" ]; then echo "FAIL no PPPoE here"; FAILED=1; else echo "NOT TESTED here: PPPoE, this kernel has no /dev/ppp"; fi
 kill -0 $NETD && echo "PASS networkd is still running" || { echo "FAIL networkd stopped"; FAILED=1; }
 grep -iE "unknown|failed to parse|ignoring" /netd.log && FAILED=1
-[ $FAILED = 0 ] && echo ALL-PASS || { tail -25 /netd.log; tail -5 /kea.log; ip -6 addr; ip -6 route; nft list chain inet hotelgw six; }
+[ $FAILED = 0 ] && echo ALL-PASS || { tail -25 /netd.log; tail -5 /kea.log; tail -15 /pppd.log; ip -6 addr; ip -6 route; nft list chain inet hotelgw six; }
 kill $(jobs -p) 2>/dev/null; exit $FAILED

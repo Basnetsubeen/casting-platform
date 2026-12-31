@@ -9,6 +9,9 @@ import { Gateways } from "./Gateways";
 import { Directory, type Branch } from "./Directory";
 import { FleetShell, HASH } from "./FleetShell";
 import { Find } from "./Find";
+import RoomWall from "../components/console/RoomWall";
+import type { Place } from "../components/scene/View";
+import { roomsNow } from "../lib/rooms";
 import { HotelCauses, Now } from "./Now";
 import MonthlyReport from "../components/MonthlyReport";
 import { FLEET, Spark, TrendPanel, type View } from "../components/charts";
@@ -19,7 +22,7 @@ import { AlertRules } from "./AlertRules";
 import { AdminCentre } from "./AdminCentre";
 import { Standards } from "./Standards";
 import { Updates } from "./Updates";
-import { indexTree, placeOf, useTree, type Tree } from "./tree";
+import { indexTree, placeOf, type Tree } from "./tree";
 import { GuestHistory } from "./GuestHistory";
 import { FleetCasting } from "./Casting";
 import { FleetUptime } from "./Uptime";
@@ -118,6 +121,22 @@ export type Client = (
   body?: object,
   signal?: AbortSignal,
 ) => Promise<List | Detail | Key | Task[] | BatchResponse>;
+
+/** Undefined while loading, null when it could not be read. */
+function useTree(call: Client, revision: number, skip?: boolean) {
+  const [tree, set] = useState<Tree | null>();
+  useEffect(() => {
+    if (skip) return;
+    const ac = new AbortController();
+    call("/portfolio/tree", undefined, ac.signal).then(
+      (r) => !ac.signal.aborted && set(r as unknown as Tree),
+      () => !ac.signal.aborted && set(null),
+    );
+    return () => ac.abort();
+  }, [call, revision, skip]);
+  return tree;
+}
+
 type Props = {
   call: Client;
   admin?: boolean;
@@ -703,7 +722,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 </button>
               </p>
             )}
-            {!error && engineer && !demo && hotel && hotel.status!=="revoked" && <GatewayAccess key={hotel.id} id={hotel.id} admin={!!admin} waiting={hotel.status==="waiting"} call={call}/>}
+            {!error && engineer && !demo && hotel && hotel.status!=="revoked" && <GatewayAccess key={"access " + hotel.id} id={hotel.id} admin={!!admin} waiting={hotel.status==="waiting"} call={call}/>}
             {!error && hotel && <HotelCauses value={hotel.healthReport?.causes} live={live(hotel)} />}
             {!error && hotel && <HotelHealth score={hotel.healthScore} report={hotel.healthReport}/>}
             {!error && current && (
@@ -770,6 +789,10 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 </button>
               </div>
             )}
+            {!error && hotel?.inventory && [hotel.inventory.rooms, hotel.inventory.devices, hotel.inventory.controls].every(Array.isArray) && hotel.inventory.rooms.some((r) => r.active) && <section className="fl-panel">
+              <div className="fl-tools"><h2>Rooms now</h2><p className="fl-note">The worst thing in each room. Choose a room for its devices.</p></div>
+              <RoomWall names={{ ok: "Works", warn: "Needs a look", bad: "Not answering", none: "Not known" }} rooms={roomsNow(hotel.inventory, live(hotel))} place={(hotel.inventory as { place?: Place } | null)?.place ?? null} empty=""
+                open={(room) => { drillDown({ section: "Devices", filter: "", room }); requestAnimationFrame(() => document.querySelector(".fl-tabs")?.scrollIntoView({ block: "center" })); }} /></section>}
             {!error && summary && !demo && <Now key={scope} scope={scope} show={show} />}
             {!error && current && !demo && <TrendPanel key={"trend " + id} title={hotel ? "This hotel over time" : "The fleet over time"} path={FLEET} views={hotel ? VIEWS : VIEWS.slice(0, 5)} ranges={["24h", "7d", "30d", "60d"]}
               query={scope} />}

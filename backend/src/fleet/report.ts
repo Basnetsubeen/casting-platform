@@ -10,6 +10,7 @@ import { directory } from "./directory.js";
 import { quality } from "../alerts/quality.js";
 import { causes } from "./causes.js";
 import { gateway } from "./gateway.js";
+import { place } from "./place.js";
 import { signals } from "../alerts/signals.js";
 import { classifyRecovery, recovery } from "./recovery.js";
 import { configuration } from "./commands.js";
@@ -75,6 +76,7 @@ export const report = z
     usage: usage.optional(),
     uptime: uptime.optional(),
     causes: causes.optional(),
+    place: place.optional(),
     images: images.nullable().optional(),
     journeys: journeyReport.optional(),
     history: hourly.optional(),
@@ -165,6 +167,7 @@ export function inventory(input: Report, previous: Report["devices"] = []) {
       ...(input.configuration ? { configuration: input.configuration } : {}),
       ...(input.alerts ? { alerts: input.alerts } : {}),
       ...(input.setup ? { setup: input.setup } : {}),
+      ...(input.place ? { place: input.place } : {}),
     },
     rooms: rooms.length,
     inactive: rooms.filter((r) => !r.active).length,

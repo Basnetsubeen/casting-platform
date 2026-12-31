@@ -17,7 +17,8 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | How many people saw a campaign | Have, new. Stays that saw and opened it, the best hour, and advice. No room or guest is recorded |
 | Messages to a room, a group or everyone, with templates | Have |
 | Emergency message on every screen | Have, with sound, on room TVs, lobby screens and iPads. A Chromecast keeps playing on its own input |
-| Wake-up calls, requests, survey, weather, flights | Have |
+| Wake-up calls, requests, survey, weather, flights | Have. An alarm [switches the TV on first](GUEST_SERVICES.md#alarms-that-switch-the-tv-on). Not tried on real TVs |
+| Calls from the guest's own phone, with a code on the TV | Have, new. [Through the hotel's 3CX, 8x8 or other phone system](GUEST_SERVICES.md#phone-calls). Not tried with a real one |
 | Lobby screens | Have |
 | Messages in the guest's language | Have, new. [Nine languages on the TV and the room iPad](GUEST_SERVICES.md#the-tv-in-the-guests-language). The hotel's own texts are not translated |
 | Bill on the TV and express check-out | Have, new. [FIAS and Oracle Hospitality](GUEST_SERVICES.md#the-bill-and-check-out-on-the-tv). Not tried with a real hotel's property system |
@@ -55,7 +56,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Picture of what a TV shows now | Partly. Android TVs only |
 | Device list with serial numbers | Have |
 | Warranty and end-of-support dates | Have, new. With a reminder 60 days before |
-| Command line in the browser: status, processes, logs, tests, settings, restarts | [Have](CONSOLE.md#command-line), new. Administrators also have a full Linux shell |
+| Command line in the browser: status, processes, logs, tests, settings, restarts | [Have](CONSOLE.md#command-line), new. Administrators also have a full Linux shell with the usual tools |
 | Handover document of how a hotel was built | Have, new. Read from the live system |
 | Speed test from the TV itself | Have, new. From the hotel's server to the TV, started by staff on the TV |
 

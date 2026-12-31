@@ -44,10 +44,13 @@ Each person sees only what their role may read. What could not be read is named,
 
 Many pages show live readings in 3D. Drag to turn, use the buttons to turn or move closer, and use **3D view** to go back to the plain view. The choice is kept in that browser.
 
-- **The hotel**, on the overview, the Casting, TV and Rooms overviews, **Casting > Live**, **Quality and tests**, **Room board**, **Ready for guests** and **Housekeeping**. The colours above the picture say what they mean on that page. A bright window is casting, and dots run to it from the roof. A sign marks each room that fails a check or gives no answer. Click a window to open the room. The sky follows the clock, and the time chosen on the day chart.
+- **The hotel**, on the overview, the Casting, TV and Rooms overviews, **Casting > Live**, **Quality and tests**, **Room board**, **Ready for guests** and **Housekeeping**. The colours above the picture say what they mean on that page. A bright window is casting, and dots run to it from the roof. A sign marks each room that fails a check or gives no answer. Click a window to open the room. With the hotel's place set under **System → Location, time and weather**, the sun stands where it really does and the rain, snow or cloud is what was measured there. Without it the sky follows the clock. It also follows the time chosen on the day chart.
 - **The device**, under **System > Ports, light and console**. It has the real ports, cables only where there is a link, and the status light with its real colour and blinking. Dots on a cable are measured traffic: no reading, no dots. Click a port for its details, then **Port settings** to change it.
 - **What flows through the device**, on **Network** (also for the time chosen under **Look back**), **Security**, **Guest gateway** and **Headend > Signals**. Lines or signals come in on the left, networks, service areas or channels go out on the right. Blue dots are measured traffic. On **Security**, red dots are threats blocked in the last 7 days, and they end at the device. Click a stand to open its page.
-- **Every hotel**, on the hub's overview: a tower for each hotel in a block for each region. A taller tower is a healthier hotel, and a low one has no reading. The roof has the colour of its state, and the worst 90 also have a sign. Click a tower to open the hotel.
+- **The network**, under **Network > Network assets**: each switch and access point with the cables between them. Dots are measured traffic. Choose one network to see where it is carried, or type a device's MAC address to light the way to its socket. Click a piece to open it.
+- **Every hotel on a globe**, on the hub's overview, at its real place, with day and night as they are now. Click a hotel for its local time and weather. The button above switches to the towers.
+- **The organisation**, on the hub under **Hotels > Organisation**, and one hotel's rooms on its own page.
+- **Every hotel by health**, on the hub's overview, and in the same way under **Security** and **Casting**: a tower for each hotel in a block for each region. A taller tower is a healthier hotel, and a low one has no reading. The roof has the colour of its state, and the worst 90 also have a sign. Click a tower to open the hotel.
 
 The pictures are drawn by the viewer's own computer, so they add no work to the hotel's device. The 3D code loads only when a view opens, and drawing stops when the view is out of sight. A slow computer gets a simpler picture by itself. Without 3D support the plain view is shown. With reduced motion switched on, nothing moves. A keyboard and a screen reader reach everything that can be opened.
 
@@ -324,6 +327,7 @@ The terminal icon in the top bar, or **Ctrl+`**, opens a command line under any 
 
 It can do anything on the device: run, stop and restart programs, edit files, install software and run scripts. `nano`, `top` and `less` work as in any terminal.
 
+- **The usual tools are there**: `systemctl`, `journalctl`, `lsof`, `htop`, `tcpdump`, `strace`, `nmap`, `dig`, `git`, `vim`, `man` and more, and this platform’s own `hotelctl`, `docker`, `nft`, `vtysh` and `swanctl`. Install anything else with `apt update && apt install NAME`.
 - **It keeps going.** A job goes on while you minimise the window, change page, reload or lose the connection. What it printed is there when you come back. A shell that nobody looks at ends after four hours. Start a longer job with `nohup`.
 - **Nothing protects you here.** There is no undo, no check and no restart limit. A wrong command can stop the hotel's network or erase its data. Use the settings commands or the pages for settings: they check and undo changes, and don't lose yours when the device writes its files again.
 - **An update replaces the system.** Programs you installed may have to be installed again.
@@ -333,7 +337,7 @@ It can do anything on the device: run, stop and restart programs, edit files, in
 
 An administrator's sign-in is now worth as much as the root key of the device. Give the role to few people, and keep **Known browsers** on so a stolen password needs approval. To remove the shell from a device, run `systemctl mask --now os-shell` in it.
 
-On a developer's computer the shell opens in a practice container, not on the computer itself.
+On a developer's computer the shell opens in a practice container, not on the computer itself. It runs its own `systemd`, so services and logs work as on a device, but the platform’s own commands exist only on a device. It needs Docker 29 or newer.
 
 #### Settings commands
 

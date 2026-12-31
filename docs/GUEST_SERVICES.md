@@ -11,7 +11,8 @@
 | **TV and IPTV → Lobby screens** | Pictures, videos and urgent messages outside the rooms |
 | **TV and IPTV → Waiting actions** | TV actions that run when the TV is next on, or at a quiet hour |
 | **TV and IPTV → Channels** | Channel groups, and a note when two channels share a name or address |
-| **System → Location, time and weather** | The hotel's time zone, used for schedules and clocks, and a world clock for the TV's weather screen |
+| **Rooms and devices → Calls → Phone calls** | Calls from the guest's own phone, through your phone system |
+| **System → Location, time and weather** | The hotel's place and time zone, used for the weather, schedules, clocks and [3D views](CONSOLE.md#3d-views), and a world clock for the TV's weather screen |
 
 ## Room orders
 
@@ -96,6 +97,31 @@ Open the guest pages address with `?view=screen` on the screen's browser. Add th
 ## Waiting TV actions
 
 An action runs when the TV is next on, or at a quiet hour. It only works on TVs the platform can control. LG and Samsung sets can be checked but not controlled.
+
+## Alarms that switch the TV on
+
+A guest sets an alarm with the **Wake-up call** tile on the TV, or asks reception, who sets it under **Rooms and devices → Calls → Wake-up calls**. Half a minute before it rings, the hotel switches the room's TVs on. The alarm then shows and sounds on the TV until the guest stops it or snoozes. If a TV gives no answer it is tried three times.
+
+- LG and Samsung TVs need **wake on LAN** allowed in their own menu. A TV that is unplugged or switched off at the wall can't be woken.
+- The volume is not changed. If the guest left the hotel's screens for another app or input, the alarm isn't seen there, so keep the front desk's own list for guests who must not oversleep.
+- Not tried on real TVs yet.
+
+## Phone calls
+
+A **Phone calls** tile shows a QR code on the TV. The guest scans it and calls from their own phone, through the hotel's phone system. The TV also shows the room's extension, numbers such as reception, and your note about prices.
+
+1. Under **Rooms and devices → Calls → Phone calls → Settings**, choose 3CX, 8x8 or another system, and tick **Show phone calls on the TVs**.
+2. Give it a **link for every room**, a **code for one room**, or both:
+   - *Link for every room*: a page anyone may open, such as a 3CX call link of reception or a ring group. No app is needed `[VERIFY with your 3CX version]`.
+   - *Code for one room*: the link inside the set-up code your phone system makes for that room's extension. It signs the guest's phone in as that room, for calls to other rooms and outside.
+3. Add the **Phone calls** tile to a TV class and publish it.
+
+- **Calls, prices and call limits belong to the phone system** and its contract. "Guests can call" only changes the words on the TV. Set limits for calls abroad in the phone system, or a guest can run up a bill.
+- A room's code belongs to one stay. The TV stops showing it at check-out, and the page asks you to renew it. The departed guest's phone may still be signed in: **sign it out in the phone system**.
+- 3CX set-up codes work once and only for a limited time, so make a new one for each guest `[VERIFY]`. For 8x8 no set-up by code was found: use a link, or its app with an account you give.
+- A code can sign a phone in, so it is never shown in the console again, only on that room's paired TV.
+- The TV tells guests to use the room phone or their mobile network in an emergency.
+- Not tried with a real 3CX or 8x8 account. The room iPad doesn't show it yet.
 
 ## Not included
 

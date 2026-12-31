@@ -14,6 +14,7 @@ import { registerTvPairing } from "./guest-services/pairing.js";
 import { registerHospitality } from "./guest-services/hospitality.js";
 import { registerExpress } from "./guest-services/express.js";
 import { registerTvRoom } from "./guest-services/room-state.js";
+import { registerPhones } from "./guest-services/phones.js";
 import { registerGuestStaffRoutes } from "./guest-services/staff-routes.js";
 import Fastify, { type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
@@ -71,7 +72,8 @@ import { registerEvents } from "./events.js";
 import { registerInvestigate, type Sources } from "./investigate-routes.js";
 import { registerTrafficHistory } from "./traffic-history.js";
 import { registerAutomation } from "./automation.js";
-import { tvsOff, type RoomDevice } from "./tvs-off.js";
+import { tvsOff, tvsOn, type RoomDevice } from "./tvs-off.js";
+import { alarmTvs } from "./guest-services/alarm-tvs.js";
 import { securitySample } from "./alerts/security.js";
 import { hotelReadings } from "./hotel-readings.js";
 import { readAvailability, registerAvailability, type EquipmentDays } from "./availability.js";
@@ -503,6 +505,7 @@ registerHospitality(app, prisma);
 const expressBills = registerExpress(app, prisma, currency);
 registerTvRoom(app, prisma, money, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null), expressBills.forTv);
 registerGuestStaffRoutes(app, prisma);
+registerPhones(app, prisma);
 registerGuestMessages(app, prisma);
 const till = registerTill(app, prisma);
 till.start();
@@ -670,10 +673,13 @@ const reports = registerReports(app, prisma, { equipment: equipmentDays, mail: a
   return lines.flatMap((l) => { const t = l.tests.filter((v) => v.down !== null && v.up !== null).at(-1); return t ? [{ name: config.ports.find((p) => p.portId === l.id)?.name || "Internet (port " + l.id.replace("port", "") + ")", down: t.down!, up: t.up! }] : []; });
 } });
 const trafficHistory = registerTrafficHistory(app, prisma, askSecurity, () => askGateway("/tables"));
-const tvsToSleep = async (room: string) => tvsOff(room, await askDevices<RoomDevice[]>("devices"), async (id) => {
-  const { status, body } = await callDevices("POST", `devices/${encodeURIComponent(id)}/actions/standby`, {}, "automation");
+const tellTv = (action: string) => async (id: string) => {
+  const { status, body } = await callDevices("POST", `devices/${encodeURIComponent(id)}/actions/${action}`, {}, "automation");
   return status === 200 ? null : (body as { message?: string } | null)?.message ?? "The TV did not answer.";
-});
+};
+const tvsToSleep = async (room: string) => tvsOff(room, await askDevices<RoomDevice[]>("devices"), tellTv("standby"));
+const ringAlarms = alarmTvs(prisma, async (room) => tvsOn(room, await askDevices<RoomDevice[]>("devices"), tellTv("wake")), (m) => app.log.warn(m));
+setInterval(() => { ringAlarms().catch((err) => app.log.error(err, "Could not look for alarms that ring soon")); }, 10_000).unref();
 type Box = { id: string; name: string; platform: string; castBuiltIn?: boolean; roomNumber?: string; state: { status: string; lastSeen?: string; nowPlaying?: unknown; power?: string | null } };
 const roomReady = registerRoomReady(app, prisma, {
   async facts() {

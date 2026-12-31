@@ -9,6 +9,7 @@ import { generateNetworkdFiles } from "../src/generators/networkd.js";
 import { generateNftablesRuleset } from "../src/generators/nftables.js";
 import { hostLists } from "../src/objects.js";
 import { checkPlan } from "../src/plan.js";
+import { peerFile } from "../src/pppoe.js";
 import { DEFAULT_ZONE_CONFIG as zones, type PortsConfig } from "../src/types.js";
 
 const out = process.argv[2], networks = [{ network: "port2", id: 1 }, { network: "vlan130", id: 7 }];
@@ -30,13 +31,17 @@ const plans = { asked: hotel({ wan: "port1", networks }), fixed: hotel({ wan: "p
 const two = structuredClone(plans.asked), check = { port: 443, weight: 1 };
 two.ports[0].uplink = { ...check, target: "198.51.100.1", tier: 1 };
 two.ports[3] = { portId: "port4", interfaceName: "port4", role: "WAN", mode: "ACCESS", vlanIds: [], uplink: { ...check, target: "9.9.9.9", tier: 2 } };
-for (const [name, c] of Object.entries({ ...plans, dual: two })) {
+const dialled = structuredClone(plans.asked);
+delete dialled.ports[0].staticWan;
+Object.assign(dialled.ports[0], { interfaceName: "pppoe1", pppoe: { user: "hotel", key: "a".repeat(32), dns: ["9.9.9.9"] } });
+for (const [name, c] of Object.entries({ ...plans, dual: two, dialled })) {
   const problems = checkPlan(c);
   if (problems.length) throw Error(problems.join("\n"));
   mkdirSync(join(out, name), { recursive: true });
   for (const f of generateNetworkdFiles(c, zones)) writeFileSync(join(out, name, f.filename), f.content);
   writeFileSync(join(out, name + ".nft"), generateNftablesRuleset(c, zones));
 }
+writeFileSync(join(out, "peer"), peerFile(dialled.ports[0], "secret", true));
 writeFileSync(join(out, "named"), hostLists(plans.asked)[0].set + "_six");
 const net = guestNetworks(guestEntries(plans.asked.ports as never, undefined, [], ["port2"]))[0], phone = { mac: "02:00:00:00:00:21", ip: "10.10.20.21", downKbps: 8000, upKbps: 8000 };
 const script = (cmds: string[][]) => cmds.map((c) => c.join(" ") + (isBestEffort(c) ? " 2>/dev/null || true" : "")).join("\n") + "\n";

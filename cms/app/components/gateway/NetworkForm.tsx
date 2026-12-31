@@ -68,6 +68,7 @@ export default function NetworkForm({ edit, fresh, guest, areas, onSaved }: { ed
       {inside ? <p className="cx-hint">This device answers on {good ? address(n.subnet, 1) : "the first address"}, which containers use as their gateway.</p>
         : <div style={{ display: "contents" }} onBlur={() => { if (s.gateway === "") set((x) => { delete x.gateway; }); }}>
           <Text label="Default gateway" mono value={s.gateway ?? (good ? address(n.subnet, 1) : "")} hint="This device’s own address on the network." onChange={(v) => set((x) => { x.gateway = v.trim(); if (good && x.gateway === address(n.subnet, 1)) delete x.gateway; })} /></div>}
+      {!inside && n.role !== "HOTSPOT" && <List label="Also answers on" mono value={s.also} placeholder="10.20.0.254" hint="Optional. More addresses of this device in the same range, for equipment that still points at an old router." onChange={(v) => set((x) => { if (v.length) x.also = v; else delete x.also; })} />}
     </Part>
 
     {!inside && n.role !== "PMS" && <Part title="DHCP">

@@ -9,13 +9,13 @@ export const PEERS = "/etc/ppp/peers";
 const unit = (n: string) => `hotel-pppoe@${n}.service`;
 const quoted = (v: string) => '"' + v.replace(/[\\"]/g, "\\$&") + '"';
 
-export function peerFile(p: PortConfig, password: string) {
+export function peerFile(p: PortConfig, password: string, six = false) {
   const { user, vlan, service } = p.pppoe!, n = p.portId.slice(4);
   return [
     "plugin pppoe.so", "nic-" + (vlan ? "line" + n : p.portId), ...(service ? ["pppoe-service " + quoted(service)] : []),
     "ifname " + p.interfaceName, "user " + quoted(user), "password " + quoted(password), "hide-password",
     // networkd adds the route, so the line check alone decides which line is used.
-    "noauth", "noipdefault", "nodefaultroute", "noipv6", "noaccomp", "nopcomp", "noccp", "mtu 1492", "mru 1492",
+    "noauth", "noipdefault", "nodefaultroute", six ? "+ipv6" : "noipv6", "noaccomp", "nopcomp", "noccp", "mtu 1492", "mru 1492",
     // A line that went quiet is dialled again after 30 seconds, for ever.
     "lcp-echo-interval 10", "lcp-echo-failure 3", "persist", "maxfail 0", "holdoff 5", "",
   ].join("\n");
@@ -32,7 +32,7 @@ export async function dial(config: PortsConfig, passwords: Record<string, string
   }
   if (lines.length) await mkdir(dir, { recursive: true });
   for (const p of lines) {
-    const n = p.portId.slice(4), path = join(dir, "hotel-" + n), want = peerFile(p, passwords[p.pppoe!.key]);
+    const n = p.portId.slice(4), path = join(dir, "hotel-" + n), want = peerFile(p, passwords[p.pppoe!.key], config.ipv6?.wan === p.portId);
     const same = (await kept(path, (text) => text)) === want;
     if (!same) { await keep(path, want); await chmod(path, 0o600); }
     await runner.run("systemctl", [same ? "start" : "restart", unit(n)]);

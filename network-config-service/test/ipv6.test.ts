@@ -6,8 +6,10 @@ import { describeChanges } from "../src/describe.js";
 import { firstBootPlan, Gateway } from "../src/gateway.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
 import { generateNftablesRuleset } from "../src/generators/nftables.js";
+import { sixNow } from "../src/ipv6.js";
 import { hostLists } from "../src/objects.js";
 import { checkPlan } from "../src/plan.js";
+import { peerFile } from "../src/pppoe.js";
 import { Uplinks } from "../src/uplinks.js";
 import { DEFAULT_ZONE_CONFIG as zones, type PortsConfig } from "../src/types.js";
 
@@ -23,6 +25,11 @@ const dual = (change: Partial<PortsConfig> = {}) => {
   const c = base(change);
   c.ports[0].uplink = { target: "1.1.1.1", port: 443, weight: 1, tier: 1 };
   c.ports[3] = { portId: "port4", interfaceName: "port4", role: "WAN", mode: "ACCESS", vlanIds: [], uplink: { target: "9.9.9.9", port: 443, weight: 1, tier: 2 } };
+  return c;
+};
+const dialled = (change: Partial<PortsConfig> = {}) => {
+  const c = base(change);
+  c.ports[0] = { ...c.ports[0], interfaceName: "pppoe1", pppoe: { user: "hotel", key: "a".repeat(32), dns: ["9.9.9.9"] } };
   return c;
 };
 const file = (c: PortsConfig, name: string) => generateNetworkdFiles(c, zones).find((f) => f.filename === name)!.content;
@@ -71,6 +78,31 @@ describe("addresses", () => {
   });
 });
 
+describe("a line that dials in with PPPoE", () => {
+  it("asks on the dialled link, which is also where the firewall looks", () => {
+    const c = dialled();
+    expect(checkPlan(c)).toEqual([]);
+    const line = file(c, "10-pppoe1.network");
+    for (const wanted of ["DHCP=ipv6", "IPv6AcceptRA=yes", "LinkLocalAddressing=ipv6", "IPForward=yes", "KeepConfiguration=static", "PrefixDelegationHint=::/56", "DHCPv6Client=always"]) expect(line).toContain("\n" + wanted + "\n");
+    expect(file(c, "10-port1.network")).toContain("LinkLocalAddressing=no");
+    expect(file(c, "10-port2.network")).toContain("\nUplinkInterface=pppoe1\n");
+    expect(chain(c, "six").join("\n")).toContain('oifname "pppoe1" accept;');
+    expect([...chain(c, "six_in"), ...chain(c, "six")].join("\n")).not.toContain('"port1"');
+    // 20 bytes more header than IPv4, inside the same 1492.
+    expect(chain(c, "six")).toContain('oifname "pppoe1" tcp flags syn / syn,rst tcp option maxseg size > 1432 tcp option maxseg size set 1432;');
+    expect(chain(base(), "six").join("\n")).not.toContain("maxseg");
+  });
+  it("agrees on IPv6 while dialling, only on the line that carries it", () => {
+    const c = dialled(), four = dialled({ ipv6: undefined });
+    expect(peerFile(c.ports[0], "x", true)).toContain("\n+ipv6\n");
+    expect(peerFile(four.ports[0], "x", false)).toContain("\nnoipv6\n");
+  });
+  it("reads what the provider gave from the dialled link", async () => {
+    const run = vi.fn(async (_: string, args: string[]) => ({ stderr: "", stdout: JSON.stringify(args.includes("addr") ? [{ ifname: "pppoe1", addr_info: [{ local: "2001:db8:ffff::9" }] }] : [{ dev: "pppoe1", gateway: "fe80::1" }]) }));
+    expect(await sixNow(dialled(), { run })).toMatchObject({ line: "2001:db8:ffff::9", router: "fe80::1" });
+  });
+});
+
 describe("what is refused", () => {
   const bad = (ipv6: PortsConfig["ipv6"], change: Partial<PortsConfig> = {}) => checkPlan(base({ ...change, ipv6 })).join(" ");
   it("needs a line, and networks that go online", () => {
@@ -100,10 +132,9 @@ describe("what is refused", () => {
     expect(other({ protocol: "tcp", port: 25 })).toBe("");
     expect(other({ wan: "port1", only: true })).toBe("");
   });
-  it("says so for lines that dial in", () => {
-    const c = base();
-    c.ports[0] = { ...c.ports[0], interfaceName: "pppoe1", pppoe: { user: "hotel", key: "a".repeat(32), dns: ["9.9.9.9"] } };
-    expect(checkPlan(c).join(" ")).toMatch(/PPPoE/);
+  it("takes no fixed block on a line that dials in", () => {
+    const c = dialled({ ipv6: { ...six, static: fixed } });
+    expect(checkPlan(c).join(" ")).toMatch(/PPPoE.*provider/);
   });
 });
 

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
-import { sunAt } from "./places";
+import { sunAt, type Sun } from "./places";
 import { skyAt } from "./textures";
 
 /** 2: everything. 1: no shaded corners, smaller reflections. 0: no reflection or blur. */
@@ -102,6 +102,19 @@ export function particles(count: number, colour: THREE.ColorRepresentation, plac
   return { points, step(time: number) { for (let i = 0; i < count; i++) { size[i] = place(i, time, v); v.toArray(where, i * 3); } shape.attributes.position.needsUpdate = shape.attributes.size.needsUpdate = true; } };
 }
 
+/** Rain as short lines or snow as soft dots, over a square `wide` across. `much` is 0 to 1. */
+export function falling(kind: "rain" | "snow", much: number, wide: number, high: number) {
+  const rain = kind === "rain", n = Math.round((rain ? 1400 : 900) * much), shape = new THREE.BufferGeometry(), seed = new Float32Array(n * (rain ? 2 : 1) * 3), end = new Float32Array(n * (rain ? 2 : 1)), one = (i: number, k: number) => { const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
+  for (let i = 0; i < n; i++) for (let e = 0; e < (rain ? 2 : 1); e++) { const j = rain ? i * 2 + e : i; seed.set([one(i, 1), one(i, 2), one(i, 3)], j * 3); end[j] = e; }
+  shape.setAttribute("position", new THREE.BufferAttribute(seed, 3)); shape.setAttribute("end", new THREE.BufferAttribute(end, 1));
+  const time = { value: 0 }, material = new THREE.ShaderMaterial({ uniforms: { time, wide: { value: wide }, high: { value: high }, size: { value: 1 } }, transparent: true, depthWrite: false,
+    vertexShader: `attribute float end; uniform float time, wide, high, size; varying float show; void main() { float t = fract(position.y + time * ${rain ? "(0.9 + position.x * 0.3)" : "(0.05 + position.x * 0.03)"}); vec3 p = vec3((position.x - 0.5) * wide, (1.0 - t) * high + end * ${rain ? "0.42" : "0.0"}, (position.z - 0.5) * wide);
+      ${rain ? "p.x += end * 0.05;" : "p.x += sin(time * 0.7 + position.z * 40.0) * 0.25; p.z += cos(time * 0.6 + position.x * 40.0) * 0.25;"} vec4 q = modelViewMatrix * vec4(p, 1.0); show = smoothstep(1.0, 3.0, -q.z); gl_PointSize = size * 60.0 / -q.z; gl_Position = projectionMatrix * q; }`,
+    fragmentShader: rain ? "varying float show; void main() { gl_FragColor = vec4(0.72, 0.8, 0.9, 0.3 * show); }" : "varying float show; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(vec3(1.05), (1.0 - d * d) * 0.85 * show); }" });
+  const mesh = rain ? new THREE.LineSegments(shape, material) : new THREE.Points(shape, material); mesh.frustumCulled = false; mesh.renderOrder = 5;
+  return { mesh, step(at: number, ratio: number) { time.value = at % 1000; material.uniforms.size.value = ratio; }, end() { shape.dispose(); material.dispose(); } };
+}
+
 /** A scene with a camera, a sky, a sun and the finishing passes. It draws only while something moves and it can be seen. */
 export function createStage(host: HTMLElement, options: { still: boolean; fov: number; /** Width against height that shows everything. A narrower screen gets a wider lens. */ wide: number; ground: number; shadow: number; corner: number }) {
   // Without a real graphics chip this throws, and the page keeps its plain version.
@@ -128,7 +141,7 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
   /** Wet stone or a polished bench: sharp under the thing it reflects, softer and fainter further away. */
   function reflect() {
     if (mirror) { scene.remove(mirror); mirror.dispose(); mirror.geometry.dispose(); mirror = null; }
-    if (level === 0) return;
+    if (level === 0 || !options.ground) return;
     const side = level === 2 ? 1024 : 512;
     mirror = new Reflector(new THREE.PlaneGeometry(options.ground, options.ground), { textureWidth: side, textureHeight: side, clipBias: 0.002, multisample: level === 2 ? 4 : 0, shader: {
       name: "wet", uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null } },
@@ -182,10 +195,10 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
     /** Called for every picture. Return true to keep going. */
     tick(work: (time: number, delta: number) => boolean | void) { ticks.add(work); draw(); return () => { ticks.delete(work); }; },
     grade(g: Partial<Grade>) { grade = { ...grade, ...g }; draw(); },
-    /** Sky, sun and reflections for an hour of the day. */
-    hour(hour: number, backdrop = true) {
-      sky?.dispose(); around?.dispose(); sky = skyAt(hour); around = wrap.fromEquirectangular(sky); scene.environment = around.texture; if (backdrop) scene.background = sky;
-      const s = sunAt(hour), night = s.y < 0.02, low = Math.max(0, 1 - s.y * 3); sun.color.set(night ? 0x9db8ff : new THREE.Color(1, 0.93 - low * 0.3, 0.82 - low * 0.5)); sun.intensity = night ? 0.55 : 1.4 + Math.min(1, s.y * 2.2) * 2.4;
+    /** Sky, sun and reflections for an hour of the day, or for where the sun really is. `cloud` is 0 to 1, or null when it isn't known. */
+    hour(when: number | Sun, backdrop = true, cloud: number | null = null) {
+      const s = typeof when === "number" ? sunAt(when) : when; sky?.dispose(); around?.dispose(); sky = skyAt(s, cloud); around = wrap.fromEquirectangular(sky); scene.environment = around.texture; if (backdrop) scene.background = sky;
+      const night = s.y < 0.02, low = Math.max(0, 1 - s.y * 3); sun.color.set(night ? 0x9db8ff : new THREE.Color(1, 0.93 - low * 0.3, 0.82 - low * 0.5)); sun.intensity = (night ? 0.55 : 1.4 + Math.min(1, s.y * 2.2) * 2.4) * (1 - (cloud ?? 0) * 0.82);
       sun.position.set(night ? -s.x : s.x, night ? Math.max(0.35, -s.y) : Math.max(0.1, s.y), night ? 0.8 : s.z).multiplyScalar(40).add(sun.target.position); renderer.shadowMap.needsUpdate = true; draw(); return { night, low };
     },
     /** Moves the camera there, or jumps when motion is switched off. */

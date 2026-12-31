@@ -33,7 +33,7 @@ const WMO: Record<number, string> = {
   85: "Slight snow showers", 86: "Heavy snow showers",
   95: "Thunderstorm", 96: "Thunderstorm with slight hail", 99: "Thunderstorm with heavy hail",
 };
-const wmoText = (code: number) => WMO[code] ?? "";
+export const wmoText = (code: number) => WMO[code] ?? "";
 
 export function weatherUrl(s: { latitude: number | null; longitude: number | null; units: Units; weatherKey?: string }): string {
   const u = new URL(s.weatherKey ? "https://customer-api.open-meteo.com/v1/forecast" : "https://api.open-meteo.com/v1/forecast");

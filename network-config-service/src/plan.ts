@@ -82,7 +82,7 @@ const qos = z
   .strict()
   .optional();
 const preAuth = { qos, preAuthHttps: z.array(ip).max(32).optional(), preAuthSites: z.array(host).max(64).optional() };
-const switches = { relay: z.array(ip).min(1).max(2).optional(), gateway: ip.optional(), known: z.boolean().optional(), limit: qos.unwrap().omit({ priorityKbps: true }).strict().optional(), off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
+const switches = { relay: z.array(ip).min(1).max(2).optional(), gateway: ip.optional(), also: z.array(ip).min(1).max(8).optional(), known: z.boolean().optional(), limit: qos.unwrap().omit({ priorityKbps: true }).strict().optional(), off: z.boolean().optional(), signIn: z.boolean().optional(), nat: z.boolean().optional(), dhcp: z.boolean().optional() };
 const portNumber = z.number().int().min(1).max(65535);
 const service = { port: portNumber.optional(), portEnd: portNumber.optional() };
 const publicKey = z.string().regex(/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/, "Paste the whole public key");
@@ -186,10 +186,11 @@ const schema = z
           .object({
             name: label.optional(),
             off: z.boolean().optional(),
-            portId: z.union([id, z.string().regex(/^vlan[1-9]\d{0,3}$/)], "Choose a network"),
+            block: z.literal(true).optional(),
+            portId: z.union([id, z.string().regex(/^vlan[1-9]\d{0,3}$/)], "Choose a network").optional(),
             destination: net,
             alternate: ip.optional(),
-            gateway: ip,
+            gateway: ip.optional(),
             metric: z.number().int().min(1).max(65535),
           })
           .strict(),
@@ -467,6 +468,11 @@ export function checkPlan(c: PortsConfig): string[] {
         const from = n.pool ? numberOf(n.pool.start) : guests ? r.start + 10 : 0, to = n.pool ? numberOf(n.pool.end) : guests ? r.end - 5 : -1;
         if (!host(ours) || (ours >= from && ours <= to)) reject("Choose a gateway address inside " + cidr + ", outside the range given to devices");
       }
+      const also = (n?.also ?? []).map(numberOf);
+      if (also.length && name === APPS_PORT) reject(cidr + " · Containers always use the first address as their gateway");
+      else if (also.length && guests) reject(cidr + " · Devices of guests know one gateway. More addresses are for private networks");
+      else if (new Set([ours, ...also]).size <= also.length || also.some((v) => !host(v) || (n!.pool && v >= numberOf(n!.pool.start) && v <= numberOf(n!.pool.end))))
+        reject("Choose other addresses for this device inside " + cidr + ", each once and outside the range given to devices");
       if (n?.limit && guests) reject(cidr + " · Guests share a speed budget instead of a speed limit");
       if (n?.known && guests) reject(cidr + " · For guests, use Allowed devices");
       else if (n?.known && name === APPS_PORT) reject(cidr + " · Containers are chosen under Containers");
@@ -482,7 +488,7 @@ export function checkPlan(c: PortsConfig): string[] {
         for (const d of scope.reserved ?? []) {
           once(cidr + " device " + d.mac);
           once("fixed address " + d.address);
-          if (!host(numberOf(d.address)) || numberOf(d.address) === ours)
+          if (!host(numberOf(d.address)) || [ours, ...also].includes(numberOf(d.address)))
             reject(d.name + " · Choose a fixed address inside " + cidr);
         }
       }
@@ -539,14 +545,20 @@ export function checkPlan(c: PortsConfig): string[] {
     const link = n?.subnet ?? p?.subnet ?? p?.staticWan?.address, pool = (n ?? p)?.pool;
     const dest = range(route.destination);
     const fail = (msg: string) => errors.push("Route " + (i + 1) + " · " + msg);
-    if (!link || (n ?? p)?.role === "HOTSPOT") fail("Choose a network that isn’t for guests, or a line with a fixed address");
+    if (route.block) {
+      if (route.portId || route.gateway || route.alternate) fail("A route that blocks has no router");
+      // The closest route wins, so a wider block leaves connected networks alone. One inside them would not.
+      if (segments.some((r) => dest.start >= r.start && dest.end <= r.end)) fail("This network is connected here. Block it with a policy");
+      if (dest.start >> 24 === 127 || dest.end >= numberOf("224.0.0.0")) fail("Choose a network that devices can send to");
+    } else if (!link || (n ?? p)?.role === "HOTSPOT") fail("Choose a network that isn’t for guests, or a line with a fixed address");
     else {
       const r = range(link);
-      if (route.alternate === route.gateway) fail("Choose two distinct next hops");
+      if (!route.gateway) fail("Enter the next router");
+      if (route.alternate && route.alternate === route.gateway) fail("Choose two distinct next hops");
       for (const addr of [route.gateway, route.alternate]) {
         if (!addr) continue;
         const hop = numberOf(addr);
-        if (hop <= r.start || hop >= r.end || hop === (p?.staticWan ? r.value : n?.gateway ? numberOf(n.gateway) : r.start + 1))
+        if (hop <= r.start || hop >= r.end || (p?.staticWan ? [r.value] : [n?.gateway ? numberOf(n.gateway) : r.start + 1, ...(n?.also ?? []).map(numberOf)]).includes(hop))
           fail("Next hop must be another host on the selected link");
         if (pool && hop >= numberOf(pool.start) && hop <= numberOf(pool.end))
           fail("Next hop overlaps the DHCP pool");
@@ -554,7 +566,7 @@ export function checkPlan(c: PortsConfig): string[] {
     }
     if (!dest.valid || dest.start !== dest.value || dest.bits < 8)
       fail("Enter a destination network /8 to /32");
-    if (segments.some((r) => dest.start <= r.end && dest.end >= r.start))
+    if (!route.block && segments.some((r) => dest.start <= r.end && dest.end >= r.start))
       fail("Destination overlaps a connected network");
     once("route " + route.destination + " metric " + route.metric);
   }

@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { CELL, hotelPlan, type Spot } from "./places";
-import { createStage, particles, translucent } from "./stage";
+import type { Sun } from "./places";
+import { createStage, falling, particles, translucent } from "./stage";
 import { drawn, slabs } from "./textures";
 
 export type Room = { room: string; state: "cast" | "ok" | "warn" | "bad" | "none"; text: string; dim?: boolean };
@@ -66,7 +67,8 @@ export function hotelScene(host: HTMLElement, floors: { rooms: string[] }[], on:
     return i < casting.length * 9 ? 0.13 * Math.min(1, t * 8, (1 - t) * 8) : 0;
   }); scene.add(stream.points); stream.points.renderOrder = 4;
 
-  const stop = stage.tick((time) => { if (!casting.length) return false; stream.step(still ? 1 : time); (stream.points.material as THREE.ShaderMaterial).uniforms.scale.value = host.clientHeight * stage.renderer.getPixelRatio() * 1.6; return true; });
+  let wet: ReturnType<typeof falling> | null = null;
+  const stop = stage.tick((time) => { wet?.step(still ? 1 : time, stage.renderer.getPixelRatio()); if (!casting.length) return !!wet; stream.step(still ? 1 : time); (stream.points.material as THREE.ShaderMaterial).uniforms.scale.value = host.clientHeight * stage.renderer.getPixelRatio() * 1.6; return true; });
   const point = (i: number, at = { x: 0, y: 0 }) => {
     if (i !== over) { over = i; ring.visible = i >= 0; if (i >= 0) { const s = plan.spots[i]; ring.position.set(s.x + (s.side ? 0.1 : 0), s.y, s.z + (s.side ? 0 : 0.1)); ring.rotation.y = s.side ? Math.PI / 2 : 0; } stage.draw(); }
     on.over(i < 0 ? null : plan.spots[i].room, at);
@@ -78,10 +80,12 @@ export function hotelScene(host: HTMLElement, floors: { rooms: string[] }[], on:
   c.minPolarAngle = 0.75; c.maxPolarAngle = 1.53; c.minAzimuthAngle = -0.5; c.maxAzimuthAngle = 1.35; const steer = stage.steer(home.clone().multiplyScalar(1.35).setY(H * 1.3 + 3), home, aim); scene.fog = new THREE.Fog(0x8aa0b4, far * 1.6, far * 7);
 
   return {
-    hour(hour: number) {
-      const { night, low } = stage.hour(hour), dusk = night ? 0 : low; (scene.fog as THREE.Fog).color.set(night ? 0x0c1220 : new THREE.Color(0.36 + dusk * 0.4, 0.46 - dusk * 0.02, 0.62 - dusk * 0.26));
+    /** The weather is what was measured there, or left out. */
+    hour(when: number | Sun, weather: { cloud: number | null; fall: "rain" | "snow" | null; much: number } = { cloud: null, fall: null, much: 0 }) {
+      const { night, low } = stage.hour(when, true, weather.cloud), grey = weather.cloud ?? 0, dusk = night ? 0 : low * (1 - grey); (scene.fog as THREE.Fog).color.set(night ? 0x0c1220 : new THREE.Color(0.36 + dusk * 0.4, 0.46 - dusk * 0.02, 0.62 - dusk * 0.26).lerp(new THREE.Color(0.42, 0.45, 0.49), grey));
+      if (wet) { scene.remove(wet.mesh); wet.end(); wet = null; } if (weather.fall) { wet = falling(weather.fall, weather.much, reach * 5, H * 2.2 + 4); scene.add(wet.mesh); }
       lamp.intensity = night ? 16 : 3 + dusk * 9; (lobby.material as THREE.MeshStandardMaterial).emissiveIntensity = night ? 1.5 : 0.25 + dusk;
-      stage.grade({ exposure: night ? 1.25 : 0.78 + dusk * 0.12, lift: night ? [0.004, 0.008, 0.024] : [0.006, 0.006, 0.014], gain: night ? [0.95, 1, 1.09] : [1.04 + dusk * 0.03, 1, 0.95], saturation: 1.08, shafts: night ? 0.04 : 0.2 + dusk * 0.22 });
+      stage.grade({ exposure: night ? 1.25 : 0.78 + dusk * 0.12, lift: night ? [0.004, 0.008, 0.024] : [0.006, 0.006, 0.014], gain: night ? [0.95, 1, 1.09] : [1.04 + dusk * 0.03, 1, 0.95], saturation: 1.08, shafts: (night ? 0.04 : 0.2 + dusk * 0.22) * (1 - grey) });
     },
     rooms(list: Room[]) {
       rooms = new Map(list.map((r) => [r.room, r])); casting = plan.spots.filter((s) => { const r = rooms.get(s.room); return r?.state === "cast" && !r.dim; }); for (const p of [...pins.children]) pins.remove(p);

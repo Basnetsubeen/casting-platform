@@ -147,18 +147,24 @@ const tunnelFiles = ({ tunnels = [] }: PortsConfig): NetworkdFile[] =>
     { filename: `35-${ipsecName(t.id)}.network`, content: ["[Match]", "Name=" + ipsecName(t.id), "", "[Network]", "LinkLocalAddressing=no", "IPForward=ipv4", ...(t.inside ? ["Address=" + t.inside] : []), ...t.networks.flatMap((v) => ["", "[Route]", "Destination=" + v, "Scope=link"]), ""].join("\n") },
   ]);
 
+/** Routes that lead nowhere. */
+export const BLOCKS = "10-lo.network";
+
 export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): NetworkdFile[] {
   const joinedTo = (id: string) => config.ports.find((p) => p.bond && (p.portId === id || p.bond.with.includes(id)));
   const routesOn = (name: string) => (config.routes ?? []).filter((r) => r.portId === name && !r.off).flatMap((route) => ["", "[Route]", "Destination=" + route.destination,
-    ...(route.alternate ? [route.gateway, route.alternate].map((hop) => "MultiPathRoute=" + hop + "@" + name + " 1") : ["Gateway=" + route.gateway]), "Metric=" + route.metric]);
+    ...(route.alternate ? [route.gateway!, route.alternate].map((hop) => "MultiPathRoute=" + hop + "@" + name + " 1") : ["Gateway=" + route.gateway]), "Metric=" + route.metric]);
   /** The network that uses this port as one more socket. */
   const lentTo = (id: string) => config.ports.flatMap((port) => (port.tags ?? []).filter((t) => t.ports?.includes(id)).map((t) => ({ port, tag: t.id })))[0];
   /** Joins a cable to the switch inside this device. `plain` is where devices without a VLAN number go. */
   const inSwitch = (port: PortConfig, ids: number[], plain?: number) =>
     ["Bridge=" + trunkDevice(port), ...ids.flatMap((id) => ["", "[BridgeVLAN]", "VLAN=" + id, ...(id === plain ? ["PVID=" + id, "EgressUntagged=" + id] : [])])];
+  // Not on a port, so a cable that comes out doesn't open the way again.
+  const blocked = (config.routes ?? []).filter((r) => r.block && !r.off), blocks: NetworkdFile[] = !blocked.length ? [] : [{ filename: BLOCKS, content: ["[Match]", "Name=lo", "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no",
+    ...blocked.flatMap((r) => ["", "[Route]", "Destination=" + r.destination, "Type=blackhole", "Metric=" + r.metric]), ""].join("\n") }];
   if (config.version === 2)
     // An adapter nobody chose is held closed, which also drops the address it had while it was a line.
-    return sixFiles(config, [...(config.ports.some((p) => p.portId === USB_PORT) ? [] : [{ filename: `10-${USB_PORT}.network`, content: ["[Match]", "Name=" + USB_PORT, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ""].join("\n") }]), ...config.ports.flatMap((port) => {
+    return sixFiles(config, [...blocks, ...(config.ports.some((p) => p.portId === USB_PORT) ? [] : [{ filename: `10-${USB_PORT}.network`, content: ["[Match]", "Name=" + USB_PORT, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ""].join("\n") }]), ...config.ports.flatMap((port) => {
       const name = port.portId;
       // LLDP only listens. It tells staff which switch and socket each cable goes to.
       const lines = ["[Match]", "Name=" + name, "", "[Network]", "LLDP=yes", "LinkLocalAddressing=no", "IPv6AcceptRA=no"];
@@ -166,9 +172,9 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
         { filename: `10-${APPS_PORT}.netdev`, content: ["[NetDev]", "Name=" + APPS_PORT, "Kind=veth", "", "[Peer]", "Name=" + APPS_LINK, ""].join("\n") },
         { filename: `10-${APPS_LINK}.network`, content: ["[Match]", "Name=" + APPS_LINK, "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no", ""].join("\n") },
       ];
-      const lan = (cidr: string, gateway?: string) => {
+      const lan = (cidr: string, { gateway, also = [] }: { gateway?: string; also?: string[] }) => {
         const { start, bits } = range(cidr);
-        return ["Address=" + (gateway ?? dotted(start + 1)) + "/" + bits, "IPForward=ipv4"];
+        return ["Address=" + (gateway ?? dotted(start + 1)) + "/" + bits, ...also.map((v) => "Address=" + v + "/32"), "IPForward=ipv4"];
       };
       if (port.role === "WAN") {
         if (port.staticWan)
@@ -216,7 +222,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
           );
         }
       }
-      if (port.subnet) lines.push(...lan(port.subnet, port.gateway));
+      if (port.subnet) lines.push(...lan(port.subnet, port));
       // A joined port only lends its cable. The VLANs sit on the link made of all of them.
       const vlans: string[] = [], joined = joinedTo(port.portId);
       if (joined) lines.push("Bond=" + cable(joined));
@@ -251,7 +257,7 @@ export function generateNetworkdFiles(config: PortsConfig, zones: ZoneConfig): N
             "[Network]",
             "LinkLocalAddressing=no",
             "IPv6AcceptRA=no",
-            ...lan(tag.subnet, tag.gateway),
+            ...lan(tag.subnet, tag),
             ...(tag.service === "GUEST" ? [] : dhcpServer(tag.subnet, tag)),
             ...routesOn(vlan),
             "",

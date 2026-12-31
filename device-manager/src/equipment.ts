@@ -379,12 +379,14 @@ export class Equipment {
   }
   private ports(id: string) { const l = this.live.get(id); return (l?.reading ?? l?.last)?.ports; }
   private match(n: Neighbour) { return this.data.items.find((i) => i.address === n.address) ?? (n.name ? this.data.items.find((i) => [i.name, this.live.get(i.id)?.reading?.name].some((v) => v?.toLowerCase() === n.name.toLowerCase())) : undefined); }
-  private heard() { return this.data.items.flatMap((from) => (this.live.get(from.id)?.slow?.neighbours ?? []).map((n) => ({ from, n, to: this.match(n), port: this.ports(from.id)?.get(n.port)?.name ?? "" }))); }
+  private heard() { return this.data.items.flatMap((from) => (this.live.get(from.id)?.slow?.neighbours ?? []).map((n) => ({ from, n, to: this.match(n), port: this.ports(from.id)?.get(n.port)?.name ?? "", now: this.live.get(from.id)?.reading?.ports.get(n.port) }))); }
 
   view() {
     const heard = this.heard(), seen = new Set<string>();
     return { items: this.data.items.map((i) => this.summary(i)), closed: this.data.closed.map(({ on, port: _port, name, ...c }) => ({ ...c, equipment: on, name: this.find(on)?.name ?? "", port: name })),
-      links: heard.filter(({ to, n }) => to || n.kind).map(({ from, n, to, port }) => ({ from: from.id, port, to: to?.id ?? null, name: to?.name ?? (n.name || n.address || "Unnamed"), kind: to?.kind ?? n.kind })),
+      // Traffic both ways. Left out until it was measured, and when the switch stopped answering.
+      links: heard.filter(({ to, n }) => to || n.kind).map(({ from, n, to, port, now }) => ({ from: from.id, port, to: to?.id ?? null, name: to?.name ?? (n.name || n.address || "Unnamed"), kind: to?.kind ?? n.kind,
+        ...(now?.up && now.inMbps !== null && now.outMbps !== null && { mbps: Math.round((now.inMbps + now.outMbps) * 10) / 10 }) })),
       suggested: heard.flatMap(({ from, n, to, port }) => { if (to || !n.kind || !n.address || !isPrivate(n.address + "/32") || seen.has(n.address)) return []; seen.add(n.address); return [{ address: n.address, name: n.name || n.address, kind: n.kind, from: from.id, on: from.name, port }]; }) };
   }
   detail(id: string) {

@@ -109,6 +109,7 @@ jobs:
 
   appliance-scripts:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Run every test file, then fail if any failed

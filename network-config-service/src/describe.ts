@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { APPS_PORT, networks, USB_PORT, type PortConfig, type PortsConfig, type VlanNetwork } from "./types.js";
 
-type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "gateway" | "limit" | "known" | "ports" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp" | "relay">;
+type Settings = Pick<VlanNetwork, "name" | "subnet" | "internet" | "access" | "gateway" | "also" | "limit" | "known" | "ports" | "pool" | "qos" | "preAuthHttps" | "preAuthSites" | "off" | "signIn" | "nat" | "dhcp" | "relay">;
 type Net = { id: string; name: string; kind: string; vlan?: number; port: string; settings: Settings };
 const ROLE: Record<string, string> = { HOTSPOT: "Guest Wi-Fi", CORPORATE: "Staff network", IPTV: "TV network", PMS: "Property system", LAN: "Private network" };
 const KIND: Record<string, string> = { HOTSPOT: "guest network", CORPORATE: "staff network", IPTV: "TV network", PMS: "property system network", LAN: "private network" };
@@ -39,6 +39,7 @@ function changed(now: Net, was: Net) {
     ...(now.name === was.name ? [] : ["name was " + was.name]), ...(now.kind === was.kind ? [] : ["now a " + now.kind]),
     ...(a.subnet === b.subnet ? [] : ["network " + b.subnet + " → " + a.subnet]), ...(now.port === was.port ? [] : ["moves to port " + now.port.slice(4)]),
     ...(a.gateway === b.gateway ? [] : ["gateway address " + (a.gateway ?? "back to the first one")]),
+    ...(same(a.also, b.also) ? [] : [a.also ? "also answers on " + list(a.also) : "answers on its gateway address only"]),
     ...(same(a.ports ?? [], b.ports ?? []) ? [] : [a.ports?.length ? "also on " + sockets(a.ports) : "no other sockets"]),
     ...(same(a.limit, b.limit) ? [] : [a.limit ? "speed limit " + a.limit.downKbps / 1000 + " / " + a.limit.upKbps / 1000 + " Mbps" : "no speed limit"]),
     ...(!!a.known === !!b.known ? [] : [a.known ? "only known devices may connect" : "any device may connect"]),
@@ -106,7 +107,7 @@ export function describeChanges(was: PortsConfig, now: PortsConfig): string[] {
   if (!now.ports.some((p) => p.portId === APPS_PORT)) for (const n of before.filter((v) => v.port === APPS_PORT)) out.push("Remove " + n.name + place(n));
   if (was.ports.some((p) => p.portId === USB_PORT) && !now.ports.some((p) => p.portId === USB_PORT)) out.push("Remove backup internet over USB");
   out.push(
-    ...listed("route", "routes", was.routes, now.routes, (r) => (r.name ? quoted(r.name) + " to " : "") + r.destination, (r) => " through " + r.gateway + (r.off ? ", switched off" : "")),
+    ...listed("route", "routes", was.routes, now.routes, (r) => (r.name ? quoted(r.name) + " to " : "") + r.destination, (r) => (r.block ? ": blocked" : " through " + r.gateway) + (r.off ? ", switched off" : "")),
     ...listed("zone", "zones", was.zones, now.zones, (z) => quoted(z.name), (z) => ": " + list(z.networks.map(named))),
     ...listed("service group", "service groups", was.services, now.services, (s) => quoted(s.name), (s) => ": " + list(ports(s))),
     ...listed("hours", "hours", was.schedules, now.schedules, (s) => quoted(s.name), (s) => ": " + (s.days.length === 7 ? "every day" : [...s.days].sort().map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ")) + (s.from === s.to ? ", all day" : " " + s.from + "–" + s.to)),

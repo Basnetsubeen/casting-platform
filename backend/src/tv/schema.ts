@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films"] as const;
+export const TILE_TYPES = ["cast", "menus", "services", "events", "page", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films", "phone"] as const;
 export const TV_LANGUAGES = ["en", "de", "fr", "es", "it", "pt", "zh", "ja", "ko"] as const;
 export const FONTS = ["classic", "modern", "rounded"] as const;
 export const TILE_STYLES = ["rounded", "square", "pill"] as const;

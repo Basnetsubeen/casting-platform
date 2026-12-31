@@ -101,6 +101,15 @@ describe("switches and access points", () => {
     expect(e.detail(id)!.list[0]).toMatchObject({ inMbps: 100 });
   });
 
+  it("measures what each cable between equipment carries now, and claims nothing before that", async () => {
+    const n = network(), e = n.make();
+    const at = (uptime: number, bytes: number) => n.trees.set("10.10.10.2", { ...sys("core", uptime), ...port(1, "gi1", { in: bytes, out: bytes / 2 }), ...hears(1, "floor-1", "10.10.10.3") });
+    at(1000, 0); await add(e, "10.10.10.2", "Core");
+    expect(e.view().links[0].mbps).toBeUndefined();
+    n.clock.now += 60_000; at(1060, 750_000_000); await e.poll();
+    expect(e.view().links[0].mbps).toBe(150);
+  });
+
   it("calls it offline after three misses, and counts the day", async () => {
     const n = network(), e = n.make();
     n.trees.set("10.10.10.2", { ...sys("core"), ...port(1, "gi1") });

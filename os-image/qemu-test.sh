@@ -228,7 +228,7 @@ def ask(method, path, body=None):
     c.request(method, path, body and json.dumps(body)); return c.getresponse()
 key = json.loads(ask("POST", "/shells?owner=t", {"cols": 80, "rows": 24}).read())["id"]
 out, text = ask("GET", f"/shells/{key}/output?owner=t"), ""
-ask("POST", f"/shells/{key}/input?owner=t", {"text": 'touch /etc/shell-check && rm /etc/shell-check && systemctl is-active portal-service && docker ps -q >/dev/null && echo "uid=$(id -u) all=works"\r'}).read()
+ask("POST", f"/shells/{key}/input?owner=t", {"text": 'touch /etc/shell-check && rm /etc/shell-check && systemctl is-active portal-service && docker ps -q >/dev/null && command -v journalctl lsof htop strace tcpdump nmap dig netstat git vim man sudo crontab smartctl hotelctl >/dev/null && lsof -p 1 >/dev/null && echo "uid=$(id -u) all=works"\r'}).read()
 while "uid=0 all=works" not in text: text += base64.b64decode(json.loads(out.readline()).get("data", "")).decode(errors="replace")
 ask("DELETE", f"/shells/{key}?owner=t").read()
 print("root", oct(stat.S_IMODE(os.stat(P).st_mode)), oct(stat.S_IMODE(os.stat("/run/os-shell").st_mode)))

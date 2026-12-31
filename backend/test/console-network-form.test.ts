@@ -88,7 +88,21 @@ it("shows every route: the hotel's networks, the internet, static ones, links an
     ["10.99.0.0/24", "vpn", "Staff VPN", "idle"], ["10.80.0.0/16", "vpn", "Sister hotel", "idle"], ["10.90.0.0/16", "vpn", "Head office", "used"],
     ["172.20.0.0/16", "learned", "BGP", "used"], ["10.254.254.0/24", "device", "Port 6", "used"]]);
   expect(rows.find((r) => r.name === "Headend")).toMatchObject({ via: "10.10.30.2", at: 2, metric: 10 });
+  // A route that blocks has no router and no port. It counts as in use once the gateway drops what goes there.
+  live.routes = [{ block: true, destination: "10.0.0.0/8", metric: 200, name: "Private addresses" }, { block: true, destination: "172.16.0.0/12", metric: 200 }];
+  expect(routeRows(live, live, [has("10.0.0.0/8", "", "static")]).filter((r) => r.kind === "static")).toEqual([
+    { to: "10.0.0.0/8", port: "", kind: "static", name: "Private addresses", via: null, metric: 200, at: 0, block: true, state: "used" },
+    { to: "172.16.0.0/12", port: "", kind: "static", name: "Route 2", via: null, metric: 200, at: 1, block: true, state: "idle" }]);
+  live.routes = [];
   // Without an answer from the gateway nothing is said to be working.
   expect(routeRows(live, live, null).filter((r) => r.state !== "off").every((r) => r.state === "unknown")).toBe(true);
   expect(usedBy(d, "vlan30")).toEqual(["Route 172.30.0.0/16"]);
+});
+it("keeps more addresses of this device while they fit, and not for guests", () => {
+  const d = plan(), id = addNetwork(d, { kind: "LAN", name: "Office", on: "port4", subnet: "10.20.0.0/24" });
+  settingsOf(d, id)!.also = ["10.20.0.254", "10.20.0.3"]; ok(d);
+  setSubnet(d, id, "10.20.0.0/25"); expect(settingsOf(d, id)!.also).toEqual(["10.20.0.3"]);
+  setSubnet(d, id, "10.30.0.0/24"); expect(settingsOf(d, id)!.also).toBeUndefined();
+  settingsOf(d, id)!.also = ["10.30.0.3"]; expect(settingsOf(d, moveNetwork(d, id, { kind: "TV" }))!.also).toEqual(["10.30.0.3"]);
+  expect(settingsOf(d, moveNetwork(d, id, { kind: "GUEST" }))!.also).toBeUndefined();
 });

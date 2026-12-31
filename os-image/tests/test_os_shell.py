@@ -63,14 +63,21 @@ class OsShell(unittest.TestCase):
     def type(self, key, text, owner="a"):
         return self.ask("POST", f"/shells/{key}/input?owner={owner}", {"text": text})
 
+    def lines(self, r, seen):
+        """What the shell sends. It says something every ten seconds, so a time limit has to be here or a lost word waits for ever."""
+        until = time.monotonic() + 30
+        while True:
+            yield json.loads(r.readline())
+            if time.monotonic() > until:
+                self.fail(f"Not seen in 30 seconds. Last printed: {bytes(seen())[-600:]!r}\n" + subprocess.run(["ps", "-eo", "pid,ppid,pgid,tpgid,stat,wchan:20,args", "--forest"], capture_output=True, text=True).stdout[-3000:])
+
     def read(self, key, want, start=0, owner="a"):
         """Everything printed from `start` until `want` shows up, or the shell ends."""
         c = Local(self.path)
         c.request("GET", f"/shells/{key}/output?owner={owner}&from={start}")
         r, text, at = c.getresponse(), b"", start
         try:
-            while True:
-                line = json.loads(r.readline())
+            for line in self.lines(r, lambda: text):
                 if "ended" in line:
                     return text.decode(errors="replace"), at, line["ended"]
                 at = line["at"]
@@ -132,8 +139,10 @@ class OsShell(unittest.TestCase):
         self.type(key, "echo; seq 1 600000; echo do''ne\r")
         time.sleep(2)
         text = b""
-        while b"done" not in text[-200:]:
-            text += base64.b64decode(json.loads(r.readline()).get("data", ""))
+        for line in self.lines(r, lambda: text):
+            text += base64.b64decode(line.get("data", ""))
+            if b"done" in text:  # Not only at the end: some prompts add hundreds of hidden bytes.
+                break
         r.close()
         c.close()
         numbers = [int(n) for n in text.replace(b"\r", b"").split(b"\n") if n.isdigit()]

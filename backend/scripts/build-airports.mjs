@@ -1,4 +1,4 @@
-// Builds data/airports.json from OurAirports' airports.csv (public domain, https://ourairports.com/data/).
+// Builds data/airports.json, and the town lights of the hub's globe, from OurAirports' airports.csv (public domain, https://ourairports.com/data/).
 // Keeps large and medium airports with scheduled service and an IATA code.
 // Usage: node scripts/build-airports.mjs <path/to/airports.csv>
 import { readFileSync, writeFileSync } from "node:fs";
@@ -44,5 +44,6 @@ export function toAirports(rows) {
 if (process.argv[2]) {
   const list = toAirports(parseCsv(readFileSync(process.argv[2], "utf8")));
   writeFileSync(new URL("../data/airports.json", import.meta.url), JSON.stringify(list) + "\n");
+  writeFileSync(new URL("../../cms/app/components/scene/towns.json", import.meta.url), JSON.stringify(list.flatMap((a) => [Math.round(a.lat * 10), Math.round(a.lon * 10)])) + "\n");
   console.log(`wrote ${list.length} airports`);
 }

@@ -14,7 +14,7 @@ export function resolveClass(input: { classes: ClassRow[]; themes: Pick<ThemeRow
 }
 
 // Tiles that open a fixed screen rather than a list of items; never hidden.
-const NO_ITEMS = new Set<TileType>(["cast", "wifi", "weather", "iptv", "guest-services", "films"]);
+const NO_ITEMS = new Set<TileType>(["cast", "wifi", "weather", "iptv", "guest-services", "films", "phone"]);
 export type HomeTile = { id: string; type: TileType; label: string; icon: string; highlight: boolean; items: unknown[]; wifi?: { networkName: string; note?: string } };
 export type TvHome = { className: string; theme: ThemeJson; showWelcome: boolean; showClock: boolean; showWeather: boolean; liveTv: ClassJson["liveTv"]; language?: ClassJson["language"]; announcements: PublicAnnouncement[]; tiles: HomeTile[] };
 

@@ -6,6 +6,7 @@ For people and AI assistants working in this repo.
 
 - Read [MEMORY.md](MEMORY.md), [TASKS.md](TASKS.md) and the spec for the area in [superpowers/specs](superpowers/specs).
 - Follow [ARCHITECTURE.md](ARCHITECTURE.md) and [DESIGN.md](DESIGN.md).
+- Follow the rules for your area: [casting and IPTV](../.claude/rules/casting-iptv.md), [gateway and networking](../.claude/rules/gateway-networking.md), [security](../.claude/rules/security-platform.md).
 - Reuse existing helpers and components. Keep changes small and leave unrelated files alone.
 
 ## Code

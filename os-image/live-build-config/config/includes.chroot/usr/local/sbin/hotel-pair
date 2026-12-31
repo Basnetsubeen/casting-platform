@@ -710,6 +710,9 @@ def gateway_addresses():
     """Where another gateway would answer. A fixed internet address counts too."""
     plan = the_plan()
     found = list(hotel_networks(plan).items())
+    for port in plan["ports"]:
+        for name, net in [(port["interfaceName"], port), *((f"vlan{t['id']}", t) for t in port.get("tags") or [])]:
+            found += [(name, ip) for ip in net.get("also") or []]
     found += [(p["interfaceName"], p["staticWan"]["address"].split("/")[0]) for p in plan["ports"] if p["role"] == "WAN" and p.get("staticWan")]
     return [(name, ip) for name, ip in found if carrier(name)]
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requirePermission } from "../auth.js";
 import { publicFeed } from "../iptv/guide-source.js";
 import { zodMessage } from "../zod-message.js";
+import { wmoText } from "./providers.js";
 import type { LocalInfo, LocalInfoSettings } from "./service.js";
 
 declare module "fastify" {
@@ -84,6 +85,13 @@ export function registerLocalInfoRoutes(app: FastifyInstance) {
     await svc().saveSettings(next);
     svc().refreshCleared(req.log);
     return view(next);
+  });
+
+  app.get("/api/local-info/place", { preHandler: requirePermission("system.view") }, async () => { const at = await svc().place(); return { place: at && { ...at, ...(at.weather && { weather: { ...at.weather, text: wmoText(at.weather.code) } }) } }; });
+
+  app.get("/api/local-info/towns", { preHandler: requirePermission("config.manage") }, async (req, reply) => {
+    const q = z.object({ q: z.string().trim().min(2, "Type at least two letters").max(60) }).safeParse(req.query);
+    return q.success ? svc().towns(q.data.q) : reply.badRequest(zodMessage(q.error));
   });
 
   app.get("/api/local-info/airports", { preHandler: requirePermission("config.manage") }, async (req, reply) => {

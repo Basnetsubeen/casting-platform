@@ -433,6 +433,10 @@ Upgrade the fleet API and console before upgrading property reporters. Use the e
 4. Select **Preview changes** and check the exact differences for each property. **Compare guest screens** shows scaled samples. Try each sign-in option and the connected screen. Only the creator can confirm the preview, once, within ten minutes. Recreate the preview after a conflict. An applied result confirms the database change at that hotel. Check real sign-in, network access and rate limits separately.
 5. **Guest Wi-Fi → Publication history** shows the operator, settings and individual hotel results. **Audit log** records authenticated write requests and HTTP status. A partial deployment may be rolled back for selected successful hotels. Choose the original publication, **Preview rollback**, then **Confirm rollback**. The appliance checks the stored receipt and current Wi-Fi settings before restoring its prior state. If a newly created plan has a linked access code or session, rollback leaves the configuration intact. Publish a replacement instead of deleting guest records.
 
+## Hotels on the globe
+
+The hub's first page shows each hotel at its real place, with real day and night, its local time and its weather. The place comes with the hotel's report, rounded to about a kilometre. Set it at the hotel under **System → Location, time and weather**: find a town by name, type the numbers, or use the computer's own location (secure pages only). A hotel without a place is counted under the globe and stays in every list. **By health** shows the same hotels as towers. [3D views](CONSOLE.md#3d-views) can be switched off.
+
 ## What is wrong across hotels
 
 The hub's first page lists causes, not alerts. Each hotel [traces its own faults to their causes](CONSOLE.md#overview) and sends the result with its report. The hub joins them:

@@ -23,6 +23,17 @@ export function byFloor<T>(items: T[], room: (item: T) => string): { floor: numb
 /** Floors from the ground up. Rooms without a floor come on top. */
 export const storeys = (rooms: string[]) => byFloor(rooms, (r) => r).map((f) => ({ rooms: f.rooms }));
 
+type Known = { rooms: { number: string; active: boolean; /** Of its iPad. */ status: string; requests: number }[]; devices: { room: string | null; status: string }[]; controls: { room: string | null; status: string }[] };
+/** Each room in use from a hotel's last report, with the worst thing in it. A hotel that stopped reporting is not known. */
+export function roomsNow({ rooms, devices, controls }: Known, live: boolean) {
+  const own = new Map<string, string[]>(); for (const d of [...devices, ...controls]) if (d.room) own.set(d.room, [...(own.get(d.room) ?? []), d.status]);
+  return rooms.filter((r) => r.active).map((r) => {
+    const all = own.get(r.number) ?? [], off = all.filter((s) => s === "offline" || s === "unavailable").length, faults = off + all.filter((s) => s === "degraded").length, silent = r.status === "overdue", pad = silent ? "iPad silent" : r.status === "online" ? "iPad works" : "";
+    const known = r.status === "online" || all.some((s) => s !== "unknown"), text = [faults ? `${faults} of ${all.length} ${all.length === 1 ? "device" : "devices"} ${faults === 1 ? "has" : "have"} a fault` : all.length && !silent ? `${all.length} ${all.length === 1 ? "device" : "devices"}` : "", faults && !silent ? "" : pad, r.requests ? `${r.requests} ${r.requests === 1 ? "request" : "requests"} open` : ""].filter(Boolean).join(", ");
+    return { id: r.number, room: r.number, state: !live ? "none" as const : off ? "bad" as const : faults || silent ? "warn" as const : known ? "ok" as const : "none" as const, text: (text || "Nothing reported") + (live ? "" : ", from its last report") };
+  });
+}
+
 export type NewDevice = { roomNumber: string; kind: "tv" | "cast-dongle" | "stb" | "ipad"; mac?: string; serial?: string };
 const KINDS: [RegExp, NewDevice["kind"]][] = [
   [/^i-?pad$|^tablet$/i, "ipad"],

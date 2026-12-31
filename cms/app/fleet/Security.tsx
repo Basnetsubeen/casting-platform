@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { FLEET, TrendPanel, type View } from "../components/charts";
+import { City } from "./City";
 import type { Client } from "./Dashboard";
 import "./security.css";
 import "./gateways.css";
@@ -112,6 +113,9 @@ export function Security({call,showHotel}:{call:Client;showHotel:(id:string)=>vo
         </button>)}
     </div>
     <TrendPanel title="Security at all hotels" path={FLEET} views={VIEWS} ranges={["24h", "7d", "30d", "60d"]} />
+    {data && <City title="Security of these hotels" note="A taller tower has a better rating. A low one has none." measure="Rating" show={showHotel} hotels={data.rows.map((h) => ({ id: h.id, name: h.name, region: h.region, score: h.rating,
+      tone: h.heldAt || h.critical ? "bad" as const : h.partial || !h.sample ? "none" as const : h.steps.length || h.findings.length ? "warn" as const : "ok" as const,
+      text: h.heldAt ? "Remote support is on hold" : h.day?.threats ? `${h.day.threats.toLocaleString("en")} threats in 24 hours, ${h.day.blocked.toLocaleString("en")} blocked` : !h.sample ? "No report" : h.day ? "No threats in 24 hours" : "Threats not known" }))} />}
     <section className="fl-panel">
       <div className="fl-tools">
         <h2>Hotel security reports</h2>

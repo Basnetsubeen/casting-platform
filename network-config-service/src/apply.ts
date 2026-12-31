@@ -3,7 +3,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { validatePortsConfig, validateZoneCompatibility } from "./validate.js";
-import { generateNetworkdFiles } from "./generators/networkd.js";
+import { BLOCKS, generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { savePortsConfig } from "./store.js";
 import type { PortsConfig, ZoneConfig } from "./types.js";
@@ -17,7 +17,7 @@ const execFileAsync = promisify(execFile);
 // below must only remove files this service actually owns, so it doesn't
 // clobber unrelated units (e.g. a WiFi AP's .network file) that happen to
 // live in the same directory.
-const OWNED_NETWORKD_FILE_PATTERNS = [/^10-(port[1-8]|pppoe[1-6]|apps)\.network$/, /^10-port8\.netdev$/, /^20-line[1-6]\.(network|netdev)$/, /^15-lag[1-6]\.(network|netdev)$/, /^20-vlan\d+\.(network|netdev)$/, /^30-wg-hotel\.(network|netdev)$/, /^35-ipsec\d+\.(network|netdev)$/];
+const OWNED_NETWORKD_FILE_PATTERNS = [/^10-(port[1-8]|pppoe[1-6]|apps|lo)\.network$/, /^10-port8\.netdev$/, /^20-line[1-6]\.(network|netdev)$/, /^15-lag[1-6]\.(network|netdev)$/, /^20-vlan\d+\.(network|netdev)$/, /^30-wg-hotel\.(network|netdev)$/, /^35-ipsec\d+\.(network|netdev)$/];
 
 function isOwnedNetworkdFile(filename: string): boolean {
   return OWNED_NETWORKD_FILE_PATTERNS.some((pattern) => pattern.test(filename));
@@ -63,7 +63,10 @@ export async function applyPortsConfig(
     throw new Error(`nftables ruleset failed validation: ${(error as Error).message}`);
   }
 
+  let unblock = false;
   if (scope === "full") {
+    const was = await fs.readFile(path.join(paths.networkdDir, BLOCKS), "utf8").catch(() => null);
+    unblock = was !== null && was !== networkdFiles.find((f) => f.filename === BLOCKS)?.content;
     await fs.mkdir(paths.networkdDir, { recursive: true });
     const existing = await fs.readdir(paths.networkdDir).catch(() => [] as string[]);
     for (const file of existing) {
@@ -80,6 +83,8 @@ export async function applyPortsConfig(
 
   await savePortsConfig(config, paths.portsConfigPath);
 
+  // networkd 252 keeps a blocked route after it is taken out of its file. The reload puts back the ones that stay.
+  if (unblock) await runner.run("ip", ["-4", "route", "flush", "type", "blackhole", "proto", "static"]);
   if (scope === "full") await runner.run("networkctl", ["reload"]);
   await runner.run("nft", ["-f", paths.nftablesConfPath]);
 }
