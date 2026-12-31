@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { fromGuestWifi } from "../guest-network.js";
 import { roomTvFor } from "./token.js";
+import { greetingFor } from "./greetings.js";
 import { occupied } from "./occupied.js";
 import { requirePermission } from "../auth.js";
 import { escape, loadEmail, smtp, type Message, type Send } from "../alerts/email.js";
@@ -14,14 +15,15 @@ const schema = z.object({
   hotel: label(80), address: label(180), contact: label(100),
   thanks: label(280), welcome: label(90), farewell: label(90),
   desk: z.string().trim().email().max(254).or(z.literal("")),
+  localize: z.boolean().default(true), useMarket: z.boolean().default(false),
   delivery: z.boolean(), films: z.boolean(),
   arrival: label(80), departure: label(80),
 }).strict();
 type Hotel = z.infer<typeof schema>;
 const initial: Hotel = {
-  hotel: "", address: "", contact: "", desk: "", delivery: false, films: true,
+  hotel: "", address: "", contact: "", desk: "", localize: true, useMarket: false, delivery: false, films: true,
   thanks: "Thank you for choosing us. We hope to welcome you back soon.",
-  welcome: "Namaste 🙏  Welcome", farewell: "Namaste 🙏  Safe travels",
+  welcome: "Welcome", farewell: "Thank you. Safe travels",
   arrival: "", departure: "",
 };
 
@@ -69,7 +71,10 @@ export function registerHospitality(app: FastifyInstance, db: PrismaClient) {
     const h = await settings(db);
     const clip = departure ? h.departure : h.arrival;
     const selected = clip && h.films && await db.mediaGallery.findFirst({ where: video(clip), select: { id: true } });
-    return { departure, hotel: h.hotel, message: departure ? h.farewell : h.welcome,
+    const pair = !departure && h.localize ? greetingFor(screen.room.guestLanguage, h.useMarket) : undefined;
+    return { departure, hotel: h.hotel, message: departure ? h.farewell : pair?.[0] ?? h.welcome,
+      ...(pair && { goodbye: pair[1] }),
+      ...(departure && h.localize && { useGoodbye: true }),
       video: !h.films ? null : selected ? "/media/files/" + encodeURIComponent(selected.id) : departure ? "/farewell.mp4" : "/welcome.mp4" };
   });
 }

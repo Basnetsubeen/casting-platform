@@ -7,7 +7,7 @@ import { usePoll } from "../console/bits";
 import styles from "./Express.module.css";
 
 type Hotel = {
-  hotel: string; address: string; contact: string; thanks: string; desk: string; delivery: boolean;
+  hotel: string; address: string; contact: string; thanks: string; desk: string; localize: boolean; useMarket: boolean; delivery: boolean;
   welcome: string; farewell: string; films: boolean; arrival: string; departure: string;
 };
 type Media = { id: string; uploaded: boolean; isActive: boolean; mime: string; title: string };
@@ -54,6 +54,11 @@ export function Hospitality() {
       </fieldset>
       <fieldset disabled={saving}>
         <legend>Arrival & departure</legend>
+        <label><input type="checkbox" checked={h.localize} onChange={e=>change({localize:e.target.checked})} />
+          Match greetings to the guest’s language or booking locale</label>
+        {h.localize && <label><input type="checkbox" checked={h.useMarket} onChange={e=>change({useMarket:e.target.checked})} />
+          Use the booking country as a hint when no language is provided</label>}
+        <p>{h.localize ? "For example, Spanish bookings see ¡Hola! and Japanese bookings see ようこそ. Unmatched stays use your messages below." : "These messages play for every stay."}</p>
         {input("welcome","Welcome message",90)}{input("farewell","Goodbye message",90)}
         {clip("arrival","Welcome film")}{clip("departure","Goodbye film")}
         <label><input type="checkbox" checked={h.films} onChange={e=>change({films:e.target.checked})} /> Play films on paired TVs</label>

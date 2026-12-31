@@ -175,7 +175,7 @@
   border:2px solid #417372; border-radius:36px; padding:44px 58px;
   display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:50px;
 }
-.gs-folio-kicker { font:600 24px/1.4 system-ui; letter-spacing:.14em; color:#f4cf93; }
+.gs-folio-kicker { font:600 24px/1.4 system-ui; letter-spacing:.14em; text-transform:uppercase; color:#f4cf93; }
 .gs-folio h2 { margin:14px 0 10px; font:normal 72px/1.12 Georgia,serif; }
 .gs-folio strong { font-size:44px; color:#a3efdb; }
 .gs-folio p { max-width:39ch; margin:20px 0; line-height:1.35; font-size:31px; }
