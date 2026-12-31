@@ -42,7 +42,7 @@ if [[ $fresh == 1 ]]; then
   unlink blank.raw
   touch ../.lab-disk boot/new-disk
 fi
-cp "$here"/{local,manager,transport,image_review,image_security,image_monitor}.py boot/
+cp "$here"/{local,manager,transport,catalog_network,image_review,image_security,image_monitor}.py boot/
 cp "$here/lab-start.sh" boot/start.sh
 if [[ ${SERVICE_VLAN_TEST:-0} == 1 ]]; then
   node --experimental-strip-types "$here/../tests/service-policy.mjs" >boot/service-rules.nft

@@ -209,7 +209,7 @@ def profiles():
 
 
 def identity(p):
-    p = {k: v for k, v in p.items() if k != "on"}
+    p = {k: v for k, v in p.items() if k != "on"} if isinstance(p, dict) else p
     return hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()
 
 
@@ -467,6 +467,11 @@ def start_checked(cid, profile):
 def manage(action="list", name=None, profile=None):
     with locked():
         if action == "review":
+            if profile.get("action") in ("connection", "attach", "detach"):
+                import catalog_network
+                require(profile["actor"]["id"] and profile["actor"]["id"] != "fleet-relay",
+                        "Use a named property administrator")
+                return catalog_network.handle(sys.modules[__name__], profile)
             if profile == {"action": "monitor"}:
                 return [{k: v for k, v in row.items() if k != "error"}
                         for row in image_monitor.overview(sys.modules[__name__])]

@@ -112,6 +112,11 @@ def authorize(zone, rules):
 
 
 
+def timed(rule):
+    """Counts only at certain hours or until a date. `window` is how hours were saved before zones and hours had names."""
+    return any(rule.get(k) for k in ("when", "until", "window"))
+
+
 def check_policy(spec, path=Path("/etc/network-config-service/ports.json")):
     """Require the reviewed VLAN and ordered entries before explicit activation."""
     pending = path.with_suffix(".json.pending")
@@ -133,12 +138,12 @@ def check_policy(spec, path=Path("/etc/network-config-service/ports.json")):
             check(any(f.get("wan") == r["via"] and f["protocol"] == r["protocol"] and
                       f["port"] == r["host"] and f["to"] == str(iface.ip) and f["toPort"] == r["target"] and
                       f.get("targetNetwork") == target and f.get("sources") == [r["source"]] and
-                      not any(f.get(k) for k in ("off", "sourceList", "address"))
+                      not any(f.get(k) for k in ("off", "sourceList", "address", "until"))
                       for f in plan.get("forwards", [])), "Confirm the reviewed port forwards before starting")
         else:
             check(any(rule["from"] == r["via"] and rule["to"] == target and
                       rule["action"] == r["action"] and rule.get("protocol") == r["protocol"] and
-                      rule.get("port") == r["target"] and not rule.get("off") and not rule.get("window") and
+                      rule.get("port") == r["target"] and not rule.get("off") and not timed(rule) and
                       lists.get(rule.get("sourceList")) == [r["source"]] and
                       lists.get(rule.get("destinationList")) == [str(iface.ip)] for rule in rules),
                   "Confirm the reviewed firewall rules in order before starting")

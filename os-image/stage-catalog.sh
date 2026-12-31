@@ -44,6 +44,10 @@ mv "$dest/catalog-base.tmp" "$dest/docker-compose.yml"
 test "$(grep -c '^    cpu_shares: 8192$' "$dest/docker-compose.override.yml")" = 3
 test "$(grep -c 'image: casting-platform/catalog-' "$dest/docker-compose.override.yml")" = 3
 if grep -q 'build:' "$dest/docker-compose.override.yml"; then exit 1; fi
+if [[ ${OS_SERVICE_NETWORKS:-0} == 1 ]]; then
+  python3 "$root/deployment/services/network-ready.py" < "$dest/docker-compose.override.yml" > "$dest/catalog-ready.tmp"
+  mv "$dest/catalog-ready.tmp" "$dest/docker-compose.override.yml"
+fi
 if [[ ${OS_CONSOLE_TLS:-0} == 1 ]]; then
   bash "$root/os-image/stage-console.sh" "$dest"
 fi

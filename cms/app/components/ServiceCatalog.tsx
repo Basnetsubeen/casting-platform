@@ -5,6 +5,7 @@ import { useState, useEffect } from "react";
 import { Boxes, Building2, RadioTower, KeyRound, RefreshCw } from "lucide-react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { api } from "../lib/api";
+import {ServiceNetwork} from "./ServiceNetwork";
 import s from "./serviceCatalog.module.css";
 
 const entries = {
@@ -128,6 +129,7 @@ export default function ServiceCatalog() {
                 {row.starts ?? "—"}
               </div>
             </div>
+            {admin&&<ServiceNetwork service={id} name={id}/>}
             {state === "unavailable" ? (
               <p>Check installation and the private control volume.</p>
             ) : (

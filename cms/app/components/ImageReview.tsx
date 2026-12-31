@@ -118,7 +118,7 @@ function read(blob:Blob){
   });
 }
 
-function ServiceNetworks({queue,busy,onSubmit}:{queue:Queue;busy:boolean;onSubmit:(body:object)=>void}){
+export function ServiceNetworks({queue,busy,onSubmit}:{queue:Pick<Queue,"zones"|"uplinks">;busy:boolean;onSubmit:(body:object)=>void}){
   const [index,choose]=useState(0);
   const [review,preview]=useState<{address:string;vlan:number;parent:string}>();
   const link=queue.uplinks[index];

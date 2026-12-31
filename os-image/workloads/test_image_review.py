@@ -117,6 +117,9 @@ class ReviewTest(unittest.TestCase):
         review.check_policy(spec, path)
         for invalid in (dict(plan, rules=list(reversed(plan["rules"]))),
                         dict(plan, forwards=[dict(plan["forwards"][0], sources=[])]),
+                        dict(plan, rules=[dict(r, when="Office hours") for r in plan["rules"]]),
+                        dict(plan, rules=[dict(r, until=1) for r in plan["rules"]]),
+                        dict(plan, forwards=[dict(plan["forwards"][0], until=1)]),
                         dict(plan, ports=[])):
             path.write_text(json.dumps(invalid))
             with self.assertRaises(ValueError):

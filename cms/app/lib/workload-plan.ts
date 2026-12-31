@@ -4,10 +4,11 @@ export type Zone = { vlan:number; device:string; trunk:string; address:string; n
 export type ServiceRule = {
   via:string; action:"accept"|"drop"|"forward"; protocol:"tcp"|"udp"; host:number; target:number; source:string;
 };
+export type AccessRule = Omit<ServiceRule,"action"> & {action:ServiceRule["action"]|"outbound"};
 export type ServiceZone = {zone:Zone;rules:ServiceRule[]};
 
 /** Only construct a proposal. The gateway owns validation, conflict checks, trial and rollback. */
-export function serviceDraft(current:Plan, name:string, {zone,rules}:ServiceZone): Plan {
+export function serviceDraft(current:Plan, name:string, {zone,rules}:{zone:Zone;rules:AccessRule[]}): Plan {
   const plan = structuredClone(current);
   const trunk = plan.ports.find(p=>p.portId===zone.trunk && p.role==="VLAN_TRUNK");
   if (!trunk) throw Error("Assign the approved trunk in Network → Interfaces first.");
@@ -41,8 +42,14 @@ export function serviceDraft(current:Plan, name:string, {zone,rules}:ServiceZone
         targetNetwork,sources:[r.source]});
     } else {
       dest ??= list(stem,to);
-      plan.rules.push({name:id,from:r.via,to:targetNetwork,sourceList:list(id,r.source),
-        destinationList:dest,action:r.action,protocol:r.protocol,port:r.target});
+      const remote=list(id,r.source);
+      if(r.action==="outbound"){
+        plan.rules.push({name:id,from:targetNetwork,to:r.via,sourceList:dest,
+          destinationList:remote,action:"accept",protocol:r.protocol,port:r.target});
+      }else{
+        plan.rules.push({name:id,from:r.via,to:targetNetwork,sourceList:remote,
+          destinationList:dest,action:r.action,protocol:r.protocol,port:r.target});
+      }
     }
   }
   return plan;

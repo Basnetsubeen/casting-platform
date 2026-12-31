@@ -10,6 +10,7 @@ import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import { useGateway } from "./GatewayProvider";
 import { ImageReview, NetworkProposal } from "../ImageReview";
+import { ServiceNetwork } from "../ServiceNetwork";
 import NewContainer, { type Template } from "./NewContainer";
 import s from "../serviceCatalog.module.css";
 import { Open, Panel, Pick, Table, Text, Tick, WithPlan } from "./kit";
@@ -92,6 +93,6 @@ function Edit({ w, nets, onClose, onSaved }: { w: Workload; nets: Net[]; onClose
         <button className="btn btn-primary" disabled={busy || blocked || !todo.length || (on && chosenHere(w) && !vlan)}>{busy ? "Saving…" : "Save"}</button>
       </div> : <p className="cx-hint">Only administrators can change containers.</p>}
     </form>
-    {admin && w.serviceZone && <div className={s.root}><NetworkProposal name={w.name} spec={w.serviceZone} /></div>}
+    {admin && w.serviceZone && <div className={s.root}><ServiceNetwork name={w.name} fixed={w.serviceZone.zone} network={w.network} /><NetworkProposal name={w.name} spec={w.serviceZone} /></div>}
   </Drawer>;
 }
