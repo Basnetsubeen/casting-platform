@@ -311,8 +311,8 @@ EOF
 [ "$(echo $SEC)" = "health idle running opened stopped" ] && echo "PASS: security-service is off by default, inspects when an app is blocked, opens HTTPS for a staff network, and stops cleanly" \
   || { echo "FAIL: security-service only reached '$(echo $SEC)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -u security-service -u security-engine -u security-tls --no-pager -l | tail -40; journalctl -t security-check --no-pager -o cat" >&2 || true; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "journalctl -t security-check --no-pager -o cat" 2>/dev/null || true
-# The backend can start during the check above, after the first freeze, and has then emptied the list.
-ssh "${SSH_OPTS[@]}" root@localhost 'B=$(docker ps -q --filter name=backend --filter status=running); [ -z "$B" ] || docker pause $B' >/dev/null 2>&1 || true
+# The backend can start during or just after the check above and then empties the list, so wait for it before freezing it.
+ssh "${SSH_OPTS[@]}" root@localhost 'for i in $(seq 90); do B=$(docker ps -q --filter name=backend); [ -z "$B" ] || break; sleep 2; done; docker pause $B; docker inspect -f "backend frozen: {{.State.Paused}}" $B' 2>/dev/null || true
 ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $PS_SOCK -H 'content-type: application/json' -d '{\"entries\":[{\"mac\":\"02:00:0a:0a:14:25\",\"ip\":\"10.10.20.37\",\"downKbps\":10000,\"upKbps\":5000}]}' http://localhost/allowlist" \
   || { echo "FAIL: PUT /allowlist was refused before re-applying ports" >&2; exit 1; }
 ssh "${SSH_OPTS[@]}" root@localhost "curl -sf -X PUT --unix-socket $NCS_SOCK -H 'content-type: application/json' -d '{\"role\":\"HOTSPOT\",\"mode\":\"ACCESS\",\"vlanIds\":[20]}' http://localhost/ports/port2" >/dev/null \
