@@ -4,10 +4,32 @@ import { checkPlan, upgrade } from "../src/plan.js";
 import { defaultPortsConfig, DEFAULT_ZONE_CONFIG as z } from "../src/types.js";
 import { generateNetworkdFiles } from "../src/generators/networkd.js";
 import { generateNftablesRuleset } from "../src/generators/nftables.js";
-import { Gateway } from "../src/gateway.js";
+import { Gateway, parseRelay } from "../src/gateway.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+it("requires fresh authenticated relay status and four distinct paths", () => {
+  const paths = [1,1,2,2].map((relay,i) => ({ relay, line: i%2 ? "port6" : "port1", healthy: true, latencyMs: 15 }));
+  const read = (extra: object, now = 10000) => parseRelay(JSON.stringify({
+    paths, active: 0, ready: true, at: 10000, events: [], secret: "private", ...extra
+  }), now);
+  expect(read({})?.ready).toBe(true);
+  expect(read({})).not.toHaveProperty("secret");
+  expect(read({}, 13001)).toMatchObject({ready:false, stale:true});
+  expect(read({}, 9999)?.ready).toBe(false);
+  expect(read({active:null})?.ready).toBe(false);
+  expect(read({ready:false})?.ready).toBe(false);
+  expect(read({paths: [...paths.slice(0,3), paths[2]]})).toBeNull();
+  const six = [1,2].flatMap(relay => ["port1","port6","pppoe5"].map(line=>({...paths[0], relay,line})));
+  expect(read({paths:six, active:5})?.ready).toBe(true);
+  expect(read({active:5})).toBeNull();
+  expect(read({paths:six.slice(1)})).toBeNull();
+  expect(read({paths:six.map(p=>p.line==="pppoe5"?{...p,line:"pppoe1"}:p)})).toBeNull();
+  paths[0].healthy = false;
+  expect(read({})?.ready).toBe(false);
+  expect(parseRelay("bad data")).toBeNull();
+});
 
 function dual() {
   const c = upgrade(defaultPortsConfig(), z);
@@ -63,7 +85,7 @@ it("refuses incomplete, overlapping and invalid uplinks and guest budgets", () =
   c.ports[5].qos!.upKbps = 0;
   expect(checkPlan(c).length).toBeGreaterThan(0);
 });
-function fixture() {
+function fixture(clock?:()=>number) {
   let table = "";
   let policy: string[] = [];
   const writes: string[] = [];
@@ -71,9 +93,12 @@ function fixture() {
   const runner = {
     run: async (cmd: string, args: string[]) => {
       const command = [cmd, ...args].join(" ");
-      if (args[1] === "rule") {
-        if (args[2] === "flush") policy = [];
-        if (args[2] === "add") policy.push(command.replace("ip -4 rule add ", ""));
+      if (args.includes("rule")) {
+        if (args[2] === "del") policy.splice(policy.findIndex(r => r.startsWith("priority " + args[4] + " ")), 1);
+        if (args[2] === "add") {
+          policy.push(command.replace("ip -4 rule add ", ""));
+          policy.sort();
+        }
         return { stdout: policy.join("\n"), stderr: "" };
       }
       if (args.includes("replace") || args.includes("flush")) {
@@ -86,7 +111,7 @@ function fixture() {
   const manager = new Uplinks(
     runner,
     async (ports) => ports.map((p) => (failures.has(p.portId) ? null : 15)),
-    0,
+    0, clock,
   );
   const c = dual();
   const tick = async () => {
@@ -104,11 +129,40 @@ function fixture() {
     failures,
     c,
     manager,
+    drift: (from: string, to: string) => { table = table.replace(from, to); },
     loseRoute: () => {
       table = "";
     },
   };
 }
+it("repairs steering drift even when the rule count and default route are unchanged", async () => {
+  const { tick, policy, manager, writes } = fixture();
+  await tick();
+  const original = [...policy()];
+  policy().reverse();
+  await tick();
+  expect(manager.snapshot().repairs).toBe(0);
+  for (const index of [1, 3]) {
+    const before = writes.length;
+    policy()[index] = policy()[index].replace(/lookup \d+/, "lookup 12406");
+    await tick();
+    expect(policy()).toEqual(original);
+    expect(writes.length).toBe(before);
+    await tick();
+  }
+  expect(manager.snapshot().repairs).toBe(2);
+});
+
+it("repairs wrong WAN gateways and weights without rewriting a healthy path", async () => {
+  const {tick, drift, writes} = fixture();
+  await tick();
+  drift("192.0.2.1", "192.0.2.19");
+  await tick();
+  drift("weight 3", "weight 2");
+  await tick();
+  await tick();
+  expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+});
 it("weights paths, repairs route loss, damps flapping and removes its default on rollback", async () => {
   const { writes, tick, failures, manager, loseRoute } = fixture();
   const both = ["port1", "port4"];
@@ -285,7 +339,7 @@ it("keeps a line in use while our own speed test slows it, but not when its cabl
   manager.held = "port1"; answer = null;
   for (let i = 0; i < 5; i++) await manager.refresh(c);
   expect(healthy()).toBe(true);
-  expect(manager.take().get("port1")).toEqual({ checks: 1, lost: 0, total: 10 });
+  expect(manager.take().get("port1")).toEqual({ checks: 2, lost: 1, total: 10 });
   answer = "down"; await manager.refresh(c);
   expect(healthy()).toBe(false);
   manager.held = null; answer = 10;
@@ -301,6 +355,28 @@ const answers = (c: ReturnType<typeof dual>, read: () => Record<string, number |
   const link = (id: string) => manager.snapshot().links.find((l) => l.id === id)!;
   return { manager, ran, link, times: async (n: number) => { for (let i = 0; i < n; i++) await manager.refresh(c); } };
 };
+it("withdraws silent upstreams during a speed test and recovers without waiting for the test to finish", async () => {
+  const c = dual();
+  c.ports[3].uplink!.tier = 2;
+  let primary: number | null = 10;
+  const { manager, times, link } = answers(c, () => ({port1: primary, port4: 20}));
+  await times(1);
+  manager.held = "port1";
+  primary = null;
+  await times(5);
+  expect(link("port1").active).toBe(true);
+  primary = 650;
+  await times(1);
+  primary = null;
+  await times(6);
+  expect(link("port1").active).toBe(false);
+  expect(link("port4").active).toBe(true);
+  primary = 10;
+  await times(3);
+  expect(link("port1").active).toBe(true);
+  expect(link("port4").active).toBe(false);
+});
+
 it("uses slow lines when no line is within its limit, instead of leaving the hotel offline", async () => {
   const c = dual();
   c.ports[0].uplink!.maxMs = c.ports[3].uplink!.maxMs = 100;
@@ -352,6 +428,34 @@ it("sends calls over the line that is best now, without jumping between two that
   await times(130);
   expect(moves()).toEqual(["1", "4"]);
 });
+it("commits steering changes together and retries the whole transaction after an error", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxMs = 100;
+  c.steering = [
+    { name:"Calls", from:"port6", protocol:"udp", port:3478, wan:"best" },
+    { name:"Downloads", from:"port6", wan:"port1" },
+  ];
+  const batches: string[] = [];
+  let up = true;
+  const manager = new Uplinks({run:async (cmd,args) => {
+    if (cmd === "nft" && args[0].includes("flush")) {
+      batches.push(args[0]);
+      if (batches.length === 2) throw Error("busy");
+    }
+    return { stdout:"", stderr:"" };
+  }}, async () => [up ? 5 : "down", 10]);
+  await manager.refresh(c);
+  up = false;
+  await expect(manager.refresh(c)).rejects.toThrow("busy");
+  expect(manager.snapshot().error).toBeTruthy();
+  await manager.refresh(c);
+  expect(manager.snapshot().error).toBeNull();
+  expect(batches).toHaveLength(3);
+  expect(batches[2]).toEqual(batches[1]);
+  expect(batches[2]).toContain("flush chain inet hotelgw best_line");
+  expect(batches[2]).toContain("flush chain inet hotelgw line_port1");
+});
+
 it("sends calls elsewhere at once when their line fails, and again after the rules were replaced", async () => {
   const c = dual();
   c.steering = [{ name: "Calls", from: "port6", wan: "best" }];
@@ -364,4 +468,129 @@ it("sends calls elsewhere at once when their line fails, and again after the rul
   c.rules = [];
   await times(1);
   expect(moves()).toEqual(["1", "4", "4"]);
+});
+
+it("anticipates a sustained delay rise before the limit without changing default routes", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxMs = 100;
+  c.steering = [{ name: "Calls", from: "port6", wan: "best" }];
+  let delay = 20;
+  const { times, link, ran } = answers(c, () => ({port1: delay, port4: 30}));
+  await times(32);
+  delay = 95; await times(1);
+  delay = 20; await times(24);
+  expect(link("port1").forecast).toBeNull();
+  expect(link("port1").preferred).toBe(true);
+  delay = 50; await times(8);
+  delay = 80; await times(8);
+  expect(link("port1")).toMatchObject({ healthy: true, active: true, forecast: { delay: 110, risk: true } });
+  expect(link("port4").preferred).toBe(true);
+  expect(ran.filter(s => s.includes("best_line"))).toHaveLength(2);
+  expect(ran.filter(s => s.includes("route replace"))).toHaveLength(1);
+  delay = 20; await times(40);
+  expect(link("port4").preferred).toBe(true);
+});
+
+it("keeps the last usable WAN when its delay is rising", async () => {
+  const c = dual();
+  c.ports[0].uplink!.maxMs = 100;
+  c.steering = [{ name: "Calls", from: "port6", wan: "best" }];
+  let delay = 20;
+  const { times, link } = answers(c, () => ({port1: delay, port4: "down"}));
+  for (delay of [20,50,80]) await times(8);
+  expect(link("port1")).toMatchObject({preferred:true, healthy:true, forecast:{risk:true}});
+});
+
+it("damps repeated WAN drops, protects fresh traffic and immediately uses the last usable line", async () => {
+  let now=0;
+  const { tick, failures, manager, c } = fixture(()=>now);
+  c.ports[3].uplink!.tier = 2;
+  expect(await tick()).toEqual(["port1"]);
+  const bounce = async () => {
+    failures.add("port1");
+    await tick();
+    expect(await tick()).toEqual(["port4"]);
+    failures.clear();
+    await tick(); await tick();
+    return tick();
+  };
+  for(let n=0;n<2;n++) expect(await bounce()).toEqual(["port1"]);
+  expect(await bounce()).toEqual(["port4"]);
+  expect(manager.snapshot().links[0]).toMatchObject({healthy:true,active:false,stabilizing:15});
+  now=14900;
+  expect(await tick()).toEqual(["port4"]);
+  failures.add("port4"); await tick();
+  expect(await tick()).toEqual(["port1"]);
+  expect(manager.snapshot().links[0].stabilizing).toBeUndefined();
+  failures.clear();await tick();await tick();
+  expect(await tick()).toEqual(["port4"]);
+  now=15001;
+  expect(await tick()).toEqual(["port1"]);
+  now=80000;
+  expect(await bounce()).toEqual(["port1"]);
+});
+
+it("keeps outbound firewall policy on the relay and blocks unprotected fallback before established traffic", () => {
+  const c = dual();
+  c.nat = [{ name: "Guests", wan: "relay", from: "port6", address: "10.254.246.2" }];
+  expect(checkPlan(c)).toEqual([]);
+  const rules = generateNftablesRuleset(c,z);
+  const forward = rules.slice(rules.indexOf("chain forward {"));
+  expect(forward).toContain('iifname "port6" oifname "au-relay" ip saddr 172.20.0.0/24 tcp dport 445 counter drop');
+  expect(forward).toContain('iifname "port6" oifname { "port1", "port4" } counter drop');
+  expect(forward.indexOf("Relay required")).toBeLessThan(forward.indexOf("ct state established,related accept"));
+  expect(rules).not.toContain('oifname "relay"');
+  expect(checkPlan({...c,steering:[{name:"Calls",from:"port6",wan:"port1"}]})).not.toEqual([]);
+  expect(checkPlan({...c,vpn:{port:51830,subnet:"10.254.246.0/24",staff:[],sites:[]}})).not.toEqual([]);
+  c.nat[0].address = "203.0.113.77";
+  expect(checkPlan(c)).not.toEqual([]);
+});
+
+it("uses one provider-routed SNAT address on both lines without assigning it to a NIC", () => {
+  const c = dual();
+  c.nat = [{ name: "Guests", from: "port6", wan: "routed", address: "203.0.113.77" }];
+  expect(checkPlan(c)).toEqual([]);
+  expect(generateNetworkdFiles(c,z)).toEqual(generateNetworkdFiles(dual(),z));
+  const rules = generateNftablesRuleset(c,z);
+  expect(rules).toContain('oifname { "port1", "port4" } ip saddr 172.20.0.0/24 snat to 203.0.113.77');
+  expect(rules.indexOf("snat to 203.0.113.77")).toBeLessThan(rules.indexOf("masquerade"));
+});
+it("refuses ambiguous or unroutable shared addresses and preserves local SNAT checks", () => {
+  const c = dual();
+  const shared = { name: "Guests", from: "port6", wan: "routed", address: "203.0.113.77" };
+  for (const address of ["127.0.0.1","224.1.1.1","10.10.20.3","172.20.0.9","192.0.2.5","203.0.113.9"]) {
+    expect(checkPlan({ ...c, nat:[{...shared,address}] })).not.toEqual([]);
+  }
+  expect(checkPlan({ ...c, nat:[{...shared,wan:"port4"}] })).not.toEqual([]);
+  expect(checkPlan({ ...c, nat:[shared,{...shared,wan:"port4",address:"198.51.100.3"}] })).not.toEqual([]);
+  expect(checkPlan({ ...c, nat:[shared], vpn:{port:51831,subnet:"203.0.113.0/24",staff:[],sites:[]} })).not.toEqual([]);
+});
+
+it("refreshes only known site VPN paths after a change and retries on failure", async () => {
+  const c = dual();
+  const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  c.vpn = { subnet:"10.88.0.0/24",port:51830,staff:[],sites:[
+    { name:"Remote",publicKey:key,endpoint:"203.0.113.10:51831",networks:["172.19.0.0/24"],access:["port5"] }
+  ] };
+  const commands: string[][] = [];
+  let drop = false, fail = false;
+  const monitor = new Uplinks({run:async(cmd,args)=>{
+    if(cmd==="wg") {
+      commands.push(args);
+      if(fail) throw Error("not ready");
+      return {stdout:"staff\t192.0.2.1:3333\n"+key+"\t203.0.113.10:51831\n",stderr:""};
+    }
+    return {stdout:"",stderr:""};
+  }},async()=>[drop?"down":1,1]);
+  const refresh = ["set","wg-hotel","peer",key,"endpoint","203.0.113.10:51831"];
+  await monitor.refresh(c);
+  await monitor.refresh(c);
+  expect(commands).toEqual([["show","wg-hotel","endpoints"],refresh]);
+  drop=fail=true;
+  await expect(monitor.refresh(c)).rejects.toThrow("not ready");
+  fail=false;
+  await monitor.refresh(c);
+  expect(commands.at(-1)).toEqual(refresh);
+  expect(commands.length).toBe(5);
+  monitor.close();
 });

@@ -31,12 +31,48 @@ describe("gateway report", () => {
   const security = { state: "running", policy: { threats: "block" }, infected: 1, isolated: [{ mac: "aa:bb:cc:00:00:01", ip: "10.10.20.9" }] };
   const read = async (s: string) => ({ device, network, security })[s];
 
+  it("reports relay outages separately from healthy ISP probes without sharing path data", async () => {
+    const sample = (relay?: unknown) => gatewaySample(async s => s === "network"
+      ? {...network, relayExpected: true, relay} : read(s), () => now);
+    const pair = {at:now, active:0, ready:true, paths:[true,true,false,false].map(healthy => ({healthy, address:"secret"}))};
+    const partial = await sample(pair);
+    expect(partial?.relayCheck).toBe("degraded");
+    expect(partial?.wanCheck).toBeUndefined();
+    expect(JSON.stringify(partial)).not.toContain("secret");
+    expect(keys(site("a",partial))).toContain("relay-risk");
+    expect(keys(site("a",await sample({...pair,ready:false})))).toContain("relay-down");
+    expect((await sample())?.relayCheck).toBe("stale");
+    expect((await sample({...pair,at:now-3001}))?.relayCheck).toBe("stale");
+    expect((await sample({...pair,active:5,paths:Array(6).fill({healthy:true})}))?.relayCheck).toBeUndefined();
+    expect((await sample({...pair,paths:Array(5).fill({healthy:true})}))?.relayCheck).toBe("stale");
+    expect((await sample({...pair,paths:Array(4).fill({healthy:true})}))?.relayCheck).toBeUndefined();
+  });
+
   it("carries numbers and fixed words only, never addresses, switch names or staff names", async () => {
-    const made = await gatewaySample(read);
+    const made = await gatewaySample(read, () => now);
     expect(made).toMatchObject({ light: "fault", problems: [{ id: "port:port3", level: "fault" }], hours: [{ checks: 30, failed: 1, ms: 20 }],
       uplinks: [{ id: "port1", latencyMs: 10 }], changedAt: 4, inspection: { infected: 1, isolated: 1 } });
     expect(JSON.stringify(made)).not.toMatch(/10\.|aa:bb|Lobby|sam/);
     expect(gateway.safeParse({ ...made, note: "hello" }).success).toBe(false);
+  });
+  it("rejects stale WAN evidence and accounts for centrally enforced threat rules", async () => {
+    const made = await gatewaySample(async s => s === "security" ?
+      {...security, policy:{threats:"off"}, standard:{threats:"block"}, rules:{count:1000,updated:now-49*HOUR}} :
+      read(s), () => now+16000);
+    expect(made).toMatchObject({uplinks:[],wanCheck:"stale",ruleCheck:"stale",inspection:{threats:"block"}});
+    expect(keys(site("a",made))).toEqual(expect.arrayContaining(["wan-check","rule-check"]));
+  });
+  it.each([
+    ["partial", { traffic: { loaded: 150, failed: 0 }, ruleShortfall: 152, reloadUnconfirmed: true }],
+    ["empty", { traffic: { loaded: 0, failed: 0 } }],
+    ["reload", { reloadUnconfirmed: true }],
+    ["rejected", { traffic: { loaded: 150, failed: 2 }, reloadUnconfirmed: true }],
+  ] as const)("diagnoses %s even with a fresh rules download", async (problem, engine) => {
+    const made = await gatewaySample(async s => s === "security" ?
+      { ...security, rules: { count: 152, updated: now }, ...engine } : read(s), () => now);
+    const report = gateway.parse(made);
+    expect(report.ruleCheck).toBe(problem);
+    expect(keys(site("a", report))).toContain("rule-check");
   });
   it("still reports when one service is down, and says nothing when the device can't tell", async () => {
     const without = (name: string) => gatewaySample(async (s) => { if (s === name) throw Error("down"); return read(s); });
@@ -120,7 +156,7 @@ it.skipIf(!url)("stores a gateway report and shows it only on the engineer’s l
   const { app, tokenFor, store } = await buildTestApp((a) => registerFleet(a, db));
   try {
     const admin = await tokenFor("ADMINISTRATOR"), tech = await tokenFor("IT_TECHNICIAN");
-    const made = await app.inject({ method: "POST", url: "/api/fleet/hotels", headers: bearer(admin.token), payload: { id, name: "Gateway QA", region: "APAC", brand: "Sofitel" } });
+    const made = await app.inject({ method: "POST", url: "/api/fleet/hotels", headers: bearer(admin.token), payload: { id, name: "Gateway QA", region: "APAC", brand: "Harbour Grand" } });
     const send = (gw: object) => app.inject({ method: "POST", url: "/api/fleet/report/" + id, headers: bearer(made.json().key),
       payload: { version: 1, captured: new Date().toISOString(), gateway: gw, rooms: [], controls: [], devices: [] } });
     const report = { ...good, at: Date.now(), hours: [], light: "offline", internet: "down", problems: [{ id: "internet", level: "offline" }] };
@@ -131,6 +167,12 @@ it.skipIf(!url)("stores a gateway report and shows it only on the engineer’s l
     expect((await send({ ...report, note: "hi" })).statusCode).toBe(400);
     expect((await list(tech.token)).rows[0]).toMatchObject({ id, state: "offline", findings: [{ key: "internet-down" }] });
     expect((await app.inject({ url: "/api/fleet/hotels/" + id, headers: bearer(admin.token) })).json().healthReport).not.toHaveProperty("gateway");
+    expect(res.headers["x-fleet-relay"]).toBe("1");
+    const paired = { ...good, at:Date.now(), hours:[], relayCheck:"offline" };
+    expect((await send(paired)).statusCode).toBe(204);
+    expect((await list(tech.token)).rows[0].findings).toContainEqual(
+      expect.objectContaining({ key:"relay-down", level:"urgent" }));
+    expect((await send({...paired,relayCheck:"arbitrary"})).statusCode).toBe(400);
     await store.update(tech.user.id, { fleetBrands: ["Mantra"] });
     expect(await list(tech.token)).toMatchObject({ total: 0, rows: [] });
   } finally {

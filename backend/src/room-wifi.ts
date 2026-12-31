@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { areaFor } from "./areas.js";
+import { acceptsCode, areaFor } from "./areas.js";
 import { requirePermission } from "./auth.js";
 import { Refused, type ReviewItem, type ReviewSource } from "./review.js";
 import { checkCode, usedUp, codeStatus, generateCode, resolveRate, type WifiCode } from "./wifi.js";
@@ -88,7 +88,22 @@ export class RoomWifi {
     },
   };
   /** Sends the gateway what changed. Repeated now and then, in case it lost its copy. */
-  async sync() {
+  private syncing?: Promise<void>;
+  private changed = false;
+  // Never let a slow pre-checkout upload overwrite a newer key list.
+  sync() {
+    this.changed = true;
+    return this.syncing ??= this.flush();
+  }
+  private async flush() {
+    try {
+      while (this.changed) {
+        this.changed = false;
+        await this.sendKeys();
+      }
+    } finally { this.syncing = undefined; }
+  }
+  private async sendKeys() {
     const s = await this.settings();
     // Never set up here. A gateway from before this feature has nothing to be told.
     if (!s.on && !s.ssid && !s.clients.length) return;
@@ -98,21 +113,24 @@ export class RoomWifi {
     this.last = { hash, at: Date.now() };
   }
   /** The Wi-Fi name and password of an occupied room. Made the first time it is asked for. */
-  forRoom(room: string) {
-    const job = this.rooms.get(room) ?? this.make(room).finally(() => this.rooms.delete(room));
-    this.rooms.set(room, job);
+  async forRoom(room: string) {
+    const guest = await this.app.wifi.roomGuest(room);
+    if (!guest?.isActive || !(guest.guestName?.trim() || guest.reservationId)) return null;
+    const key = JSON.stringify([room, guest.stayId]);
+    const job = this.rooms.get(key) ?? this.make(room, guest.stayId).finally(() => this.rooms.delete(key));
+    this.rooms.set(key, job);
     return job;
   }
-  private async make(room: string) {
+  private async make(room: string, stayId?: string) {
     const s = await this.settings();
-    if (!s.on || !s.planId || !(await this.app.wifi.roomGuest(room))?.isActive) return null;
+    if (!s.on || !s.planId) return null;
     const plan = await this.app.wifi.getPlan(s.planId), now = new Date();
     if (!plan?.active) return null;
     const live = (await this.app.wifi.roomCodes(room)).find((c) => c.code.length >= 8 && codeStatus(c, plan, now) !== "expired");
     if (live) return { name: s.ssid, key: live.code };
     for (let i = 0; ; i++) {
       try {
-        const [code] = await this.app.wifi.createCodes([generateCode(undefined, KEY_LENGTH)], { kind: "GUEST", planId: plan.id, createdBy: "room-wifi", note: `Room ${room}`, roomNumber: room });
+        const [code] = await this.app.wifi.createCodes([generateCode(undefined, KEY_LENGTH)], { kind: "GUEST", planId: plan.id, createdBy: "room-wifi", note: `Room ${room}`, roomNumber: room }, stayId);
         await this.sync();
         return { name: s.ssid, key: code.code };
       } catch (error) { if (!(error instanceof DuplicateCodeError) || i >= 4) throw error; }
@@ -138,7 +156,7 @@ export class RoomWifi {
     for (const end = Date.now() + LEASE_WAIT; !(ip = (await portal.ipOf?.(mac)) ?? null) && Date.now() < end && !this.closed; ) await new Promise((r) => setTimeout(r, 300));
     if (!ip) return;
     const now = new Date(), online = await wifi.activeByCode(code.id), area = areaFor(await wifi.areas(), ip), check = checkCode(code, plan, online, mac, now, area?.id);
-    if (!check.ok || (await usedUp(wifi, code, mac)) || online.some((s) => s.mac === mac && s.ip === ip)) return;
+    if (!acceptsCode(area,code.areaIds) || !check.ok || (await usedUp(wifi, code, mac)) || online.some((s) => s.mac === mac && s.ip === ip)) return;
     if (code.kind === "GUEST" && !code.firstUsedAt) await wifi.updateCode(code.id, { firstUsedAt: now });
     await wifi.startSession({ mac, ip, method: "CODE", planId: plan.id, codeId: code.id, areaId: area?.id ?? null, ...resolveRate(plan, code), startedAt: now, expiresAt: check.expiresAt });
     this.app.reconciler.kick();

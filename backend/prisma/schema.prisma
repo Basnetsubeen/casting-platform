@@ -10,6 +10,7 @@ datasource db {
 }
 
 model Room {
+  @@index([chromecastIp])
   publication      RoomPublication?
   id               String        @id @default(cuid())
   roomNumber       String        @unique
@@ -89,6 +90,9 @@ model TvOverride {
 }
 
 model CastSession {
+  wifiSessionId  String?
+  receiver       String?
+  @@index([status, expiresAt])
   id             String        @id @default(cuid())
   guestDeviceId  String
   guestSessionId String        @unique
@@ -204,7 +208,20 @@ model MenuItemEntry {
   tillCode    String?
 }
 
+model AnnouncementReceipt {
+  announcementId String
+  tvId           String
+  version        DateTime
+  displayedAt    DateTime @default(now())
+  announcement   Announcement @relation(fields:[announcementId], references:[id], onDelete:Cascade)
+  tv             RoomTv @relation(fields:[tvId], references:[id], onDelete:Cascade)
+
+  @@id([announcementId,version,tvId])
+  @@index([tvId])
+}
+
 model Announcement {
+  receipts        AnnouncementReceipt[]
   id              String    @id @default(cuid())
   title           String
   message         String
@@ -383,7 +400,26 @@ enum Role {
 }
 
 /// Console account on this gateway. Usernames are stored trimmed and lowercased.
+model FleetSession {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields:[userId], references:[id], onDelete:Cascade)
+  binding     String
+  refreshHash String
+  created     DateTime @default(now())
+  lastSeen    DateTime
+  expires     DateTime
+  revoked     DateTime?
+  address     String?
+  agent       String
+
+  @@index([userId, revoked, expires])
+  @@index([expires])
+}
+
 model User {
+  sessions FleetSession[]
+  privilegeRevision Int @default(0)
   fleetGroups String[] @default([])
   fleetUnits  String[] @default([])
   fleetSites String[] @default([])
@@ -443,6 +479,7 @@ model KnownBrowser {
 
 /// Who changed what through the console API.
 model AuditEvent {
+  exportedAt DateTime?
   id       String   @id @default(cuid())
   at       DateTime @default(now())
   username String
@@ -452,6 +489,7 @@ model AuditEvent {
   status   Int
 
   @@index([at])
+  @@index([at, id])
 }
 
 /// Guest Wi-Fi plan: speed per device, device limit and duration.
@@ -537,6 +575,8 @@ model Meeting {
 
 /// Access code. GUEST: clock starts at first use. SHARED: valid between two dates.
 model WifiCode {
+  stayId      String?
+  @@index([revokedAt, roomNumber])
   id          String       @id @default(cuid())
   code        String       @unique
   kind        WifiCodeKind
@@ -832,6 +872,14 @@ model RoomRequest {
 }
 
 model RoomTv {
+  landingRoomId   String?
+  landingRevision Int?
+  landingSeenAt   DateTime?
+  receipts AnnouncementReceipt[]
+  /// A single outstanding reset per screen. The nonce is never shown to staff.
+  resetId          String?
+  resetRequestedAt DateTime?
+  resetConfirmedAt DateTime?
   id        String    @id @default(cuid())
   roomId    String
   room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
@@ -947,6 +995,40 @@ model FleetRelease {
   changedAt DateTime
 }
 
+/// Central defaults for hotel iPads. A retired rule keeps its revision.
+model FleetDevicePolicy {
+  scope String @id
+  revision Int
+  enabled Boolean
+  tv Boolean
+  radio Boolean
+  cast Boolean
+  maxOverdue Int
+  updatedAt DateTime
+  updatedBy String
+}
+
+model FleetReview {
+  id String @id
+  kind String
+  target String
+  openKey String? @unique
+  plan Json
+  reason String
+  requesterId String
+  requester String
+  requesterStamp String
+  reviewer String?
+  note String?
+  state String
+  created DateTime @default(now())
+  expires DateTime
+  decided DateTime?
+  taskId String? @unique
+  @@index([state, created])
+  @@index([created])
+}
+
 model FleetFirmware {
   model     String   @id
   version   String
@@ -955,7 +1037,59 @@ model FleetFirmware {
 }
 
 // Used only by the separately deployed central monitoring service.
+model GatewayEnrollment {
+  hotelId   String @id
+  hotel     FleetHotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  mac       String @unique
+  codeHash  String?
+  revision  Int
+  issuedBy  String
+  expires   DateTime
+  claimed   DateTime?
+}
+
+model FleetImageSnapshot {
+  hotelId String @id
+  hotel FleetHotel @relation(fields:[hotelId], references:[id], onDelete:Cascade)
+  access Int
+  reported DateTime
+  total Int
+  clear Int
+  critical Int
+  high Int
+  unknown Int
+  blocked Int
+  validUntil DateTime
+  evidence Json
+}
+
+model FleetPatch {
+  id String @id
+  hotelId String
+  hotel FleetHotel @relation(fields:[hotelId], references:[id], onDelete:Cascade)
+  access Int
+  source String
+  replacement String
+  profiles String[]
+  starts DateTime
+  ends DateTime
+  slot String? @unique
+  state String
+  finished DateTime?
+  @@index([hotelId, state])
+  @@index([state, starts])
+}
+
 model FleetHotel {
+  imageSnapshot FleetImageSnapshot?
+  patches FleetPatch[]
+  improvements FleetImprovement[]
+  enrollment GatewayEnrollment?
+  supportHeldAt DateTime?
+  supportHoldReason String?
+  supportEvidenceAt DateTime?
+  /// Advances on placement and reporting identity changes, even when later reversed.
+  accessRevision Int @default(0)
   /// Fingerprint of the standards it applies, then "!" and what failed. Null: it can't take them yet.
   standard String?
   /// What its update service last said. Null: it can't be updated from here yet.
@@ -1208,6 +1342,7 @@ model JourneyHour {
   slow Int
   recovered Int
   unconfirmed Int
+  timedOut    Int?
 
   @@id([hotelId, simulated, hour, service, run])
   @@index([hour])
@@ -1463,4 +1598,25 @@ model StayMessageSent {
   sentAt    DateTime    @default(now())
 
   @@id([messageId, stayId, day])
+}
+
+/// Human approval records acceptance for engineering only. No deployment path.
+model FleetImprovement {
+  id String @id
+  hotelId String?
+  hotel FleetHotel? @relation(fields:[hotelId],references:[id],onDelete:Cascade)
+  revision Int
+  fingerprint String @unique
+  profile String
+  evidence Json
+  state String
+  created DateTime @default(now())
+  lease String?
+  until DateTime?
+  results Json?
+  reviewedBy String?
+  reason String?
+  updated DateTime @default(now())
+  @@index([state,created])
+  @@index([hotelId,created])
 }

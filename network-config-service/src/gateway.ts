@@ -1,3 +1,9 @@
+import { connectionCapacity } from "./capacity.js";
+import { LoopGuard } from "./loop-guard.js";
+import { AdaptiveBfd } from "./adaptive-bfd.js";
+import { execFile } from "node:child_process";
+import { RouteWatch } from "./route-watch.js";
+import { startRouting, stopRouting, inspectRouting, routingReady } from "./live-routing.js";
 import { describeChanges } from "./describe.js";
 import { leases, Uplinks } from "./uplinks.js";
 import { existsSync, promises as fs } from "node:fs";
@@ -15,7 +21,7 @@ import { generateNetworkdFiles } from "./generators/networkd.js";
 import { generateNftablesRuleset } from "./generators/nftables.js";
 import { loadPortsConfig, savePortsConfig } from "./store.js";
 import { sixNow } from "./ipv6.js";
-import { cuts, hostLists, hostsScript, timedItems, timedScript } from "./objects.js";
+import { cuts, modern, hostLists, hostsScript, timedItems, timedScript } from "./objects.js";
 import { checkPlan, numberOf, range, upgrade } from "./plan.js";
 import { APPS_PORT, defaultPortsConfig, networks, PHYSICAL_PORTS, USB_PORT, VPN_INTERFACE, type PortsConfig, type ZoneConfig } from "./types.js";
 import { TunnelKeys, tunnelLinks, writeTunnels } from "./ipsec.js";
@@ -24,14 +30,40 @@ import { ensureVpnKey } from "./vpn.js";
 import { routingKeys, writeRouting } from "./routing.js";
 import { forget, keep, kept } from "./kept.js";
 
+const pathIndex = z.number().int().min(0).max(5).nullable();
+const relayReading = z.object({
+  at: z.number().int().positive(), active: pathIndex, ready: z.boolean(),
+  paths: z.array(z.object({
+    relay: z.union([z.literal(1), z.literal(2)]), line: z.string().regex(/^(?:port|pppoe)[1-6]$/),
+    healthy: z.boolean(), upstreamDown: z.boolean().optional(), latencyMs: z.number().nonnegative().nullable(),
+  })).min(4).max(6),
+  events: z.array(z.object({ at: z.number().int().positive(), previous: pathIndex, current: pathIndex })).max(12),
+});
+export function parseRelay(text: string, now = Date.now()) {
+  try {
+    const data = relayReading.parse(JSON.parse(text));
+    const paths = data.paths;
+    const width = paths.length / 2;
+    const invalid = (i:number|null) => i !== null && i >= paths.length;
+    if (!Number.isInteger(width) || invalid(data.active) || data.events.some(e=>invalid(e.previous)||invalid(e.current))
+      || new Set(paths.slice(0,width).map(p=>p.line.slice(-1))).size !== width || paths.some((p,i) =>
+      p.relay !== 1 + Math.floor(i/width) || p.line !== paths[i%width].line)) return null;
+    const stale = data.at > now || now - data.at > 3000;
+    const ready = !stale && data.ready && data.active !== null && paths[data.active].healthy;
+    return { ...data, stale, ready };
+  } catch { return null; }
+}
+const relayStatus = () => fs.readFile("/run/aurora-continuity/status.json", "utf8").then(text => parseRelay(text), () => null);
+
 const revision = (config: PortsConfig) => createHash("sha256").update(JSON.stringify(config)).digest("hex");
 type Draft = { id: string; actor: string; time: number; base: string; plan: PortsConfig };
-type Pending = { id: string; deadline: number; previous: PortsConfig; actor: string; firewallOnly?: boolean; guestsUntouched?: boolean };
+type Pending = { id: string; deadline: number; previous: PortsConfig; attempted?: PortsConfig; restarting?: boolean; actor: string; firewallOnly?: boolean; guestsUntouched?: boolean };
 /** The ports built into the box, which a change can never add to or take from. */
 const jacks = (ports: { portId: string }[]) => ports.map((p) => p.portId).filter((id) => id !== USB_PORT && id !== APPS_PORT).join();
 type Entry = { actor: string; event: string; time: number; changes: string[] };
 export interface GatewayOptions {
   simulation: boolean;
+  loopGuard?: boolean;
   guestPath: string;
   vpnKeyPath?: string;
   tunnelKeysPath?: string;
@@ -87,7 +119,7 @@ const command = z
   })
   .strict();
 async function read<T>(path: string, fallback: T): Promise<T> {
-  return (await kept(path, (text) => JSON.parse(text) as T)) ?? fallback;
+  return (await kept(path, (text) => JSON.parse(text, modern) as T)) ?? fallback;
 }
 async function write(path: string, data: unknown) {
   await keep(path, JSON.stringify(data));
@@ -179,9 +211,27 @@ export class Gateway {
     private options: GatewayOptions,
   ) {
     this.uplinks = new Uplinks(runner);
+    if (options.loopGuard && !options.simulation) this.guard = new LoopGuard(runner);
   }
+  private guard?: LoopGuard;
   private uplinks: Uplinks;
+  private syncStatus: "yes" | "no" | "unknown" = "unknown";
+  private lastSyncCheck = -Infinity;
+  private checkClock() {
+    const now = performance.now();
+    if (now - this.lastSyncCheck < 30000) return;
+    this.lastSyncCheck = now;
+    execFile("timedatectl", ["show", "--property=NTPSynchronized", "--value"],
+      {timeout: 1500, maxBuffer: 1024}, (err, output) => {
+        const value = output.trim();
+        this.syncStatus = !err && (value === "yes" || value === "no") ? value : "unknown";
+      });
+  }
+  private adaptive = new AdaptiveBfd();
+  private routeWatch = new RouteWatch();
   close() {
+    this.adaptive.reset();
+    this.routeWatch.close();
     this.uplinks.close();
   }
   multicast = () => fs.readFile(this.options.multicastPath ?? "/run/hotel-multicast/status.json", "utf8").then((text) => readMulticast(text), () => null);
@@ -205,14 +255,23 @@ export class Gateway {
   }
   async monitor() {
     if (this.options.simulation) return;
-    const previous = this.uplinks.snapshot().lastChange;
-    const config = await loadPortsConfig(this.paths.portsConfigPath);
-    await this.uplinks.refresh(config);
-    await this.times(config).catch((error) => console.error("Policies with hours were not updated", (error as Error).message));
+    this.checkClock();
+    await this.routeWatch.tick((event, changes) => this.record("system",event,changes));
+    const previous = this.uplinks.snapshot();
+    const live = await loadPortsConfig(this.paths.portsConfigPath);
+    await this.uplinks.refresh(live);
+    const pending = (this.guard || live.dynamic?.bfdAdaptive) && !!(await read<Pending | null>(this.marker, null));
+    await this.guard?.tick(live, !!pending, (event, changes) => this.record("system", event, changes));
+    if (live.dynamic?.bfdAdaptive && !pending) {
+      await this.adaptive.tick(live.dynamic, this.runner, (event, changes) => this.record("system",event,changes));
+    } else this.adaptive.reset();
+    await this.times(live).catch((error) => console.error("Policies with hours were not updated", (error as Error).message));
     // The rules may be replaced while it asks. The next minute puts that right.
-    void this.names(config)?.catch((error) => console.error("Names in address lists were not updated", (error as Error).message));
+    void this.names(live)?.catch((error) => console.error("Names in address lists were not updated", (error as Error).message));
     const next = this.uplinks.snapshot();
-    if (previous !== next.lastChange)
+    if (previous.repairs !== next.repairs)
+      await this.record("system", "WAN routing repaired", ["Restored gateway-managed routing after a change outside the approved configuration."]);
+    if (previous.lastChange !== next.lastChange)
       await this.record(
         "system",
         "WAN paths changed",
@@ -321,24 +380,42 @@ export class Gateway {
       draft &&
       (draft.base !== base ||
         jacks(draft.plan.ports) !== jacks(config.ports));
+    const history = (await read<Entry[]>(this.audit, [])).slice(0,30);
+    const transit=config.dynamic && !this.options.simulation ?
+      await inspectRouting(config.dynamic,this.runner).catch(()=>null) : null;
     return {
       draft: draft && { ...draft, stale },
       ports,
       config,
       base,
       simulation: this.options.simulation,
+      capacity: this.options.simulation ? undefined : await connectionCapacity(),
       sampledAt: Date.now(),
       hosts: Object.fromEntries([...this.hosts].map(([name, found]) => [name, [...found.keys()]])),
+      routing: !config.dynamic ? "off" : this.options.simulation ? "simulation" :
+        transit?.ready ? "learned" : "waiting",
+      loopGuard: this.guard && {
+        ...this.guard.snapshot(),
+        // The staff monitor polls less often than the gateway. Preserve short incidents.
+        restored: history.filter(e=>e.actor==="system" && e.event==="Port restored")
+          .map(e=>({port:e.changes[0],peer:e.changes[1],at:e.time})),
+      },
+      timeSynchronized: this.options.simulation || performance.now()-this.lastSyncCheck > 60000 ? "unknown" : this.syncStatus,
+      routingPeers:transit?.peers,
+      routingWatch:this.routeWatch.snapshot(),
       uplinks: this.uplinks.snapshot(),
+      relay: this.options.simulation ? null : await relayStatus(),
+      relayExpected: !this.options.simulation && await fs.readFile("/etc/aurora-continuity/edge.env", "utf8")
+        .then(text => /^OPTIONS=.*--secondary\b/m.test(text), () => false),
       given: await this.given(live),
       ...(live.ipv6 && !this.options.simulation ? { six: await sixNow(live, this.runner).catch(() => null) } : {}),
       joined: this.options.simulation ? [] : await joinedLinks(live),
       multicast: !live.multicast ? "off" : this.options.simulation || await this.multicast() ? "running" : "stopped",
-      ...(await this.pair().then((p) => p?.paired ? { pair: { role: p.role, problem: p.problem ?? null } }
+      ...(await this.pair().then((p) => p?.paired ? { pair: { role: p.role, problem: p.problem ?? p.sessionProblem ?? null } }
         : !p && !this.options.simulation && config.ports.some((v) => v.role === "PAIR") ? { pair: { role: "unknown", problem: "The spare device service does not answer." } } : {})),
       pending: pending ? { id: pending.id, deadline: pending.deadline, actor: pending.actor } : null,
       legacy: live.version !== 2,
-      history: (await read<Entry[]>(this.audit, [])).slice(0, 30),
+      history,
     };
   }
   /** Same order as portal-service reads them, which confirms the list when it is ready. */
@@ -361,8 +438,14 @@ export class Gateway {
         protected: [...new Set([...this.guests(c), ...(previous ? this.guests(previous) : [])])],
       });
   }
-  private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false, guestsUntouched = false) {
-    await this.replace(next, old, firewallOnly, guestsUntouched);
+  private async install(next: PortsConfig, old: PortsConfig, firewallOnly = false, guestsUntouched = false, restoring = false) {
+    const reroute = !this.options.simulation && !!(next.dynamic || old.dynamic) && (restoring || !isDeepStrictEqual(next.dynamic, old.dynamic) || !isDeepStrictEqual(next.ports, old.ports));
+    if (reroute) {
+      this.adaptive.reset();
+      this.routeWatch.close();
+      await stopRouting(this.runner);
+    }
+    await this.installNetwork(next, old, firewallOnly, guestsUntouched);
     // The new rules begin with every timed policy closed.
     await this.times(next, true);
     // And with empty name lists. What is known goes back at once, and anything new is asked for straight away.
@@ -373,8 +456,20 @@ export class Gateway {
       // Without its own chains, IPv6 that is already open would carry on.
       await this.cut(moved ? [...ended, []] : ended, old.ipv6 ? old : next);
     }
+    if (reroute) {
+      if (next.dynamic) await startRouting(next, this.runner);
+      this.routeWatch.configure(next.dynamic);
+    }
   }
-  private async replace(next: PortsConfig, old: PortsConfig, firewallOnly: boolean, guestsUntouched: boolean) {
+  private async dropChangedVpn(old: PortsConfig, next: PortsConfig) {
+    if (this.options.simulation || isDeepStrictEqual(old.vpn, next.vpn)) return;
+    const there = await fs.access("/sys/class/net/" + VPN_INTERFACE).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; return false; },
+    );
+    if (there) await this.runner.run("networkctl", ["delete", VPN_INTERFACE]);
+  }
+  private async installNetwork(next: PortsConfig, old: PortsConfig, firewallOnly: boolean, guestsUntouched: boolean) {
     // nft replaces our tables in one transaction. A rule change has no reason
     // to interrupt guest DHCP, rebuild shapers or restart the portal.
     if (firewallOnly) {
@@ -382,13 +477,7 @@ export class Gateway {
       return;
     }
     // The VPN device keeps its old peers until it is made again.
-    const vpnMoved = !isDeepStrictEqual(next.vpn, old.vpn);
     if (next.vpn && !this.options.simulation) await ensureVpnKey(this.options.vpnKeyPath);
-    const dropVpn = async () => {
-      if (!vpnMoved || this.options.simulation) return;
-      const there = await fs.access("/sys/class/net/" + VPN_INTERFACE).then(() => true, () => false);
-      if (there) await this.runner.run("networkctl", ["delete", VPN_INTERFACE]);
-    };
     const dropTunnels = async () => {
       if (this.options.simulation) return;
       for (const link of tunnelLinks(old).filter((l) => !tunnelLinks(next).includes(l)))
@@ -396,7 +485,7 @@ export class Gateway {
     };
     // Routes, NAT and VPN leave guests signed in: no portal restart, no traffic hold.
     if (guestsUntouched) {
-      await dropVpn();
+      await this.dropChangedVpn(old, next);
       await applyPortsConfig(next, this.zones, this.runner, this.paths);
       await dropTunnels();
       await this.tunnels(next);
@@ -415,7 +504,7 @@ export class Gateway {
       );
       await this.runner.run("nft", ["-f", guard]);
     }
-    await dropVpn();
+    await this.dropChangedVpn(old, next);
     await applyPortsConfig(next, this.zones, this.runner, this.paths);
     await dropTunnels();
     await this.tunnels(next);
@@ -477,16 +566,19 @@ export class Gateway {
     const pending = await read<Pending | null>(this.marker, null);
     if (!pending || (!atStartup && pending.deadline > Date.now())) return;
     if (atStartup) {
-      await this.settle(pending.previous);
       if (!this.options.simulation) {
-        // Start networkd with the known-good config. After listen, finish the portal
-        // restart and remove the temporary traffic hold before clearing this marker.
-        await write(this.marker, { ...pending, deadline: 0 });
+        // networkd may already have loaded the trial files. Preserve that topology
+        // across retries before replacing ports.json, including for older markers.
+        const attempted = pending.attempted ?? await loadPortsConfig(this.paths.portsConfigPath);
+        await write(this.marker, { ...pending, attempted, restarting: true, deadline: 0 });
+        await this.dropChangedVpn(attempted, pending.previous);
+        await this.settle(pending.previous);
         return;
       }
+      await this.settle(pending.previous);
       await this.record("system", "Restored after restart", [pending.id]);
       await forget(this.marker);
-    } else await this.revert(pending, "system", "Confirmation timed out");
+    } else await this.revert(pending, "system", pending.restarting ? "Restored after restart" : "Confirmation timed out");
   }
   async startup() {
     await this.recover(true);
@@ -507,14 +599,15 @@ export class Gateway {
     }
     const live = await loadPortsConfig(this.paths.portsConfigPath);
     await this.protect(live);
+    if(!this.options.simulation)this.routeWatch.configure(live.dynamic);
     // A change that was undone by a restart left its own links behind. A missing key must not stop the hotel's internet.
     await this.tunnels(live).catch((error) => console.error("IPsec links could not be set up", (error as Error).message));
     await this.swapRoutes(live).catch((error) => console.error("Dynamic routing could not be set up", (error as Error).message));
     await this.dial(live).catch((error) => console.error("PPPoE lines could not be started", (error as Error).message));
   }
   private async revert(p: Pending, actor: string, reason: string) {
-    const current = await loadPortsConfig(this.paths.portsConfigPath);
-    await this.install(p.previous, current, p.firewallOnly, p.guestsUntouched);
+    const current = p.attempted ?? await loadPortsConfig(this.paths.portsConfigPath);
+    await this.install(p.previous, current, p.firewallOnly, p.guestsUntouched, true);
     await this.protect(p.previous);
     await this.settle(p.previous);
     await this.record(actor, reason, [p.id]);
@@ -544,6 +637,8 @@ export class Gateway {
           (this.uplinks.snapshot().error || !this.uplinks.snapshot().links.some((l) => l.active))
         )
           return error("Wait for a healthy uplink or revert the trial.");
+        if (current.config.dynamic && !this.options.simulation && !await routingReady(current.config.dynamic,this.runner).catch(()=>false))
+          return error("Waiting for the first approved prefix and all configured peers.");
         if (pending.deadline <= Date.now()) return error("Confirmation window expired.");
         await this.protect(current.config);
         await this.record(actor, "Confirmed", [pending.id]);
@@ -568,7 +663,9 @@ export class Gateway {
     }
     const next = action === "factory"
       ? firstBootPlan(current.config.ports.map((p) => p.portId), this.zones)
-      : (plan as PortsConfig);
+      : (modern("", plan) as PortsConfig);
+    if (current.config.dynamic?.peers && next.dynamic && !next.dynamic.peers)
+      return error("Remove the authenticated profile before setting up a plaintext link.",400);
     const issues = checkPlan(next);
     if (issues.length) return error(issues.join(" · "), 400);
     const keys = next.tunnels?.length ? await TunnelKeys(this.options.tunnelKeysPath) : {}, keyless = next.tunnels?.find((t) => !keys[t.key]);
@@ -583,6 +680,8 @@ export class Gateway {
     if (spare?.paired && next.ports.find((p) => p.portId === spare.port)?.role !== "PAIR")
       return error("Remove the spare device first. Port " + spare.port!.slice(4) + " is its cable.");
     const changes = describeChanges(current.config, next);
+    if (!isDeepStrictEqual(current.config.dynamic,next.dynamic))
+      changes.push(next.dynamic ? "Dynamic routing · " + JSON.stringify(next.dynamic) : "Disable dynamic routing");
     // Never hide a difference the wording above does not know about.
     if (!changes.length && !isDeepStrictEqual(next, current.config)) changes.push("Other settings");
     if (current.legacy) changes.push("Move to the current settings format. Remote login from the internet closes, and single-network ports stop using VLAN tags");
@@ -598,6 +697,30 @@ export class Gateway {
       return { status: 200, body: { changes, files, firewall: generateNftablesRuleset(next, this.zones) } };
     }
     const previous = await loadPortsConfig(this.paths.portsConfigPath);
+    // A draft may be prepared offline. Never switch users to an uncommissioned relay.
+    const added = next.nat?.filter(n => n.wan === "relay" && !previous.nat?.some(r => r.from === n.from && r.wan === "relay"));
+    if (added?.length && !this.options.simulation) {
+      const sessions = await this.runner.run("wg", ["show", "all", "latest-handshakes"], 1500).catch(() => null);
+      const recent = (sessions?.stdout ?? "").trim().split("\n").flatMap(row => {
+        const [dev, , stamp] = row.split(/\s+/);
+        const age = Date.now() / 1000 - Number(stamp);
+        return age >= 0 && age < 180 ? [dev] : [];
+      });
+      const pair = await relayStatus();
+      const commissioned = pair?.ready && recent.filter(dev => dev === "au-relay").length === pair.paths.length &&
+        pair.paths.every(path => path.healthy && next.ports.some(p =>
+          p.interfaceName === path.line && p.role === "WAN" && p.uplink));
+      const mirrored = !pair && ["au-path1", "au-path2", "au-relay"].every(dev => recent.includes(dev));
+      if (!commissioned && !mirrored)
+        return error("Connect the encrypted relay and verify all configured internet lines before enabling it.", 409);
+      if (networks(next).some(n => n.role === "HOTSPOT" && added.some(r => r.from === n.id))) {
+        const portal = await this.runner.run("nft", ["list", "chain", "inet", "hotelgw_portal", "forward"], 1500).catch(() => null);
+        if (!portal?.stdout.includes("aurora-relay-guard"))
+          return error("Update the guest portal service before enabling the relay.", 409);
+      }
+    }
+    if (this.guard && !(await this.guard.validateChange(next)))
+      return error("Resolve cable isolation before reassigning an isolated port.");
     // Record the scope before any side effects. A full installation may fail
     // before the new ports file is written, so never infer scope during recovery.
     // The guest DNS learns the addresses of these names, so it has to read a new list.
@@ -610,6 +733,7 @@ export class Gateway {
       id: randomUUID(),
       actor,
       previous,
+      attempted: next,
       deadline: Date.now() + (this.options.timeoutMs ?? 120000),
     };
     await this.record(actor, "Apply requested", [marker.id, ...changes]);

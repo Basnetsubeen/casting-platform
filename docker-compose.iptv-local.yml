@@ -17,6 +17,7 @@ services:
       - local-probe:/run/iptv-probe
       - local-hls:/run/iptv-hls
       - local-headend:/run/headend-service
+      - headend-state:/var/lib/headend-service
     restart: unless-stopped
   backend:
     environment:
@@ -31,3 +32,4 @@ volumes:
   local-probe:
   local-hls:
   local-headend:
+  headend-state:

@@ -8,7 +8,10 @@ import ipaddress
 import json
 import os
 import re
+from image_review import handle, zones, authorize, check_policy
 import socketserver
+import threading
+import image_monitor
 import subprocess
 import sys
 import tempfile
@@ -23,7 +26,7 @@ LABEL = "io.casting.appliance.profile"
 PREFIX = "hotel-addon-"
 PLAN = Path("/etc/network-config-service/ports.json")
 CONSOLE = "console"  # The profile leaves its network to the staff console.
-LINK, NET, VLAN = "apps", "hotel-net-vlan", "io.casting.appliance.vlan"
+LINK, NET, VLAN = "apps", "hotel-apps-vlan", "io.casting.appliance.vlan"
 ACTIONS = ("deploy", "start", "stop", "restart", "remove")
 
 
@@ -37,9 +40,114 @@ def docker(*args):
                           check=True, timeout=60, env={"PATH": "/usr/bin:/bin", "HOME": "/root"}).stdout.strip()
 
 
+
+
+def port(value):
+    return type(value) is int and 1 <= value <= 65535
+
+
+def validate_network(p):
+    net = p.get("network", "none")
+    # The gateway gives the address and its policies decide who gets in, so nothing here may open another way.
+    require(net != CONSOLE or not (p.get("ip") or p.get("forwards") or "serviceZone" in p), "Set the address and access of this container on the gateway")
+    require(isinstance(p.get("ip", ""), str), "Invalid IP address")
+    if p.get("ip"):
+        require(net != "none" and str(ipaddress.IPv4Address(p["ip"])) == p["ip"], "Invalid network address")
+    used = set()
+    forwards = p.get("forwards", [])
+    require(isinstance(forwards, list) and len(forwards) <= 16, "Too many forwards")
+    for f in forwards:
+        require(isinstance(f, dict) and isinstance(f.get("bind"), str) and net != "none" and set(f) == {"bind", "host", "target", "protocol"} and
+                port(f["host"]) and 20000 <= f["host"] <= 29999 and port(f["target"]) and
+                f["protocol"] in ("tcp", "udp"), "Invalid forwarding rule")
+        addr = ipaddress.IPv4Address(f["bind"])
+        require(str(addr) == f["bind"] and (addr == ipaddress.IPv4Address("127.0.0.1") or
+                any(addr in ipaddress.ip_network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))),
+                "Use loopback or a private service interface")
+        key = (f["protocol"], f["host"])
+        require(key not in used, "Duplicate host port")
+        used.add(key)
+
+
+def catalog():
+    result = {}
+    for path in sorted((STORE / "templates").glob("*.json")):
+        require(path.stat().st_size <= 65536, "Template exceeds 64 KiB")
+        policy = json.loads(path.read_bytes())
+        require(set(policy) == {"profile", "networks", "bindings", "services"}, "Invalid template")
+        p = validate(policy["profile"])
+        require(path.stem == p["name"] and not {"network", "ip", "forwards"} & p.keys(), "Invalid base profile")
+        networks = policy["networks"]
+        require(isinstance(networks, list) and 1 <= len(networks) <= 12 and
+                all(re.fullmatch("none|" + CONSOLE + "|hotel-net-" + NAME, n) for n in networks), "Invalid network choices")
+        require(isinstance(policy["bindings"], list) and len(policy["bindings"]) <= 8 and
+                isinstance(policy["services"], list) and len(policy["services"]) <= 16, "Invalid endpoint count")
+        for svc in policy["services"]:
+            require(set(svc) == {"label", "target", "protocol"} and
+                    re.fullmatch(r"[A-Za-z0-9 ._-]{1,40}", svc["label"]) and port(svc["target"]) and
+                    svc["protocol"] in ("tcp", "udp"), "Invalid service")
+        for bind in policy["bindings"]:
+            validate_network(dict(network="bridge", forwards=[dict(bind=bind, host=20000, target=80, protocol="tcp")]))
+        result[path.stem] = policy
+    require(len(result) <= 64, "Too many templates")
+    return result
+
+
+def instantiate(spec):
+    require(isinstance(spec, dict) and set(spec) == {"name", "template", "revision", "memory", "cpu",
+            "network", "ip", "forwards"}, "Invalid creation request")
+    policy = catalog().get(spec["template"])
+    require(policy and identity(policy) == spec["revision"], "Template changed. Refresh before creating.")
+    base = policy["profile"]
+    p = validate({**base, **{k: spec[k] for k in ("name", "cpu", "memory", "network", "ip", "forwards")}})
+    if "serviceZone" in p:
+        require(p["ip"] == p["serviceZone"]["zone"]["address"].split("/")[0], "Use the reserved service IP")
+    require(p["memory"] <= base["memory"] and p["cpu"] <= base["cpu"], "Resource limit exceeded")
+    require(p["network"] in policy["networks"], "Network not allowed")
+    for f in p["forwards"]:
+        require(f["bind"] in policy["bindings"] and any(
+            f["target"] == svc["target"] and f["protocol"] == svc["protocol"] for svc in policy["services"]),
+            "Service or binding not approved")
+    return p
+
+
+def check_capacity(items, p):
+    require(p["name"] not in items and len(items) < 64, "Name already reserved or no capacity")
+    memory = int(Path("/proc/meminfo").read_text().splitlines()[0].split()[1]) // 1024
+    require(sum(x["memory"] for x in items.values()) + p["memory"] <= memory // 2,
+            "Memory budget exceeded")
+    require(sum(x["cpu"] for x in items.values()) + p["cpu"] <= (os.cpu_count() or 1) / 2,
+            "CPU budget exceeded")
+    for other in items.values():
+        require(not p.get("ip") or p["network"] != other.get("network") or p["ip"] != other.get("ip"),
+                "Address reserved by another workload")
+        require(not any(a["protocol"] == b["protocol"] and a["host"] == b["host"]
+                        for a in p.get("forwards", []) for b in other.get("forwards", [])),
+                "Host port reserved by another workload")
+
+
+def save(path, data):
+    path.parent.mkdir(exist_ok=True, mode=0o700)
+    sync_dir(path.parent.parent)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        temp.write(json.dumps(data).encode())
+        temp.flush()
+        os.fsync(temp.fileno())
+    os.replace(temp.name, path)
+    sync_dir(path.parent)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def validate(p):
     require(isinstance(p, dict) and {"name", "image", "uid", "memory", "cpu"} <= p.keys()
-            and p.keys() <= {"name", "image", "uid", "memory", "cpu", "args", "network", "data", "env"},
+            and p.keys() <= {"name", "image", "uid", "memory", "cpu", "args", "network", "data", "env", "ip", "forwards", "serviceZone"},
             "Expected name, image, uid, memory and cpu, optionally args, network, data and env")
     require(re.fullmatch(NAME, p["name"]), "Invalid name")
     require(re.fullmatch("sha256:[0-9a-f]{64}", p["image"]), "Use the full local Docker image ID")
@@ -55,15 +163,11 @@ def validate(p):
     require(all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", k) for k in env), "Invalid environment key")
     require(all(isinstance(s, str) and len(s) <= 4096 and "\0" not in s for s in args + list(env.values())),
             "Invalid argument or environment value")
+    if "serviceZone" in p:
+        authorize(p["serviceZone"]["zone"], p["serviceZone"]["rules"])
+        require(not p.get("forwards"), "Use the gateway for service VLAN forwarding")
+    validate_network(p)
     return p
-
-
-def save(path, value):
-    with tempfile.NamedTemporaryFile(dir=STORE, delete=False) as temp:
-        temp.write(json.dumps(value).encode())
-        temp.flush()
-        os.fsync(temp.fileno())
-    os.replace(temp.name, path)
 
 
 def places():
@@ -96,9 +200,9 @@ def problem(p, nets):
 
 def profiles():
     items = {}
-    for f in sorted(STORE.glob("*.json")):
+    for f in sorted([*STORE.glob("*.json"), *(STORE / "instances").glob("*.json")]):
         p = validate(json.loads(f.read_bytes()))
-        require(f.stem == p["name"], "Profile filename mismatch")
+        require(f.stem not in items and f.stem == p["name"], "Profile filename mismatch")
         items[f.stem] = {**p, **choice(f.stem)} if p.get("network") == CONSOLE else p
     require(len(items) <= 64, "Too many profiles")
     return items
@@ -124,25 +228,30 @@ def inventory(items):
         p = items[name]
         owned = (info["Config"].get("Labels") or {}).get(LABEL) == identity(p) and info["Image"] == p["image"]
         state = info["State"]
+        net = info["NetworkSettings"].get("Networks") or {}
+        ip = net.get(p.get("network"), {}).get("IPAddress", "") if owned else ""
         found[name] = (info["Id"], state["Status"] if owned else "blocked",
-                       state.get("Health", {}).get("Status", "none"))
+                       state.get("Health", {}).get("Status", "none"), ip)
     return found
 
 
 def summary(items, found):
     rows, nets = [], places()
     for name, p in items.items():
-        _, state, health = found.get(name, ("", "approved", "none"))
+        _, state, health, address = found.get(name, ("", "approved", "none", ""))
         rows.append(dict(name=name, state=state, health=health, image=p["image"], cpu=p["cpu"],
                          network=p.get("network", "none"), memory=p["memory"], persistent="data" in p,
-                         vlan=p.get("vlan"), address=p.get("address"), problem=problem(p, nets)))
+                         vlan=p.get("vlan"), address=p.get("address"), problem=problem(p, nets),
+                         ip=p.get("ip") or address, forwards=p.get("forwards", []),
+                         serviceZone=p.get("serviceZone"),
+                         managed=(STORE / "instances" / (name + ".json")).exists()))
     return rows
 
 
 def check_image(p):
     info, = json.loads(docker("image", "inspect", p["image"]))
-    require((info["Id"], info["Os"], info["Architecture"]) == (p["image"], "linux", "amd64"),
-            "Load the approved Linux AMD64 image first")
+    require((info["Id"], info["Os"], info["Architecture"]) == (p["image"], "linux", os.environ.get("LOCAL_WORKLOAD_ARCH", "amd64")),
+            "Load the approved Linux host image first")
     volumes = set(info["Config"].get("Volumes") or {})
     require(volumes <= {p.get("data")}, "Undeclared image volumes")
     net = p.get("network", "none")
@@ -150,7 +259,31 @@ def check_image(p):
         network, = json.loads(docker("network", "inspect", net))
         require(network["Driver"] in ("ipvlan", "macvlan", "bridge") and
                 (network.get("Labels") or {}).get("io.casting.appliance.network") == "approved" and
-                (network["Driver"] != "bridge" or network["Internal"]), "Network not approved")
+                (network["Driver"] != "bridge" or network["Internal"] or
+                 network["Labels"].get("io.casting.appliance.egress") == "approved"), "Network not approved")
+        if "serviceZone" in p:
+            zone = p["serviceZone"]["zone"]
+            require(zones(STORE).get(zone["vlan"]) == zone and net == zone["network"] and
+                    network["Driver"] in ("ipvlan", "macvlan") and
+                    (network.get("Options") or {}).get("parent") == zone["device"],
+                    "Service VLAN does not match the approved network")
+            info = (Path("/proc/net/vlan") / zone["device"]).read_text()
+            require(re.search(r"\bVID:\s*" + str(zone["vlan"]) + r"\b", info),
+                    "Check the service VLAN tag")
+            interface = ipaddress.IPv4Interface(zone["address"])
+            require(re.search(r"Device:\s*" + re.escape(zone["device"].split(".")[0]) + r"(?:\s|$)", info) and
+                    any(pool.get("Subnet") == str(interface.network) and
+                        pool.get("Gateway") == str(interface.network[1]) for pool in network["IPAM"]["Config"]),
+                    "Check the service VLAN trunk, subnet and gateway")
+        if p.get("forwards"):
+            require(network["Driver"] == "bridge" and not network["Internal"],
+                    "Forwarding requires an approved publishing bridge")
+        if p.get("ip"):
+            addr = ipaddress.IPv4Address(p["ip"])
+            require(any(addr in subnet and addr not in (subnet.network_address, subnet.broadcast_address)
+                        and str(addr) != pool.get("Gateway")
+                        for pool in network["IPAM"]["Config"] if pool.get("Subnet")
+                        for subnet in [ipaddress.ip_network(pool["Subnet"])]), "Address outside the service subnet")
 
 
 def ensure_network(vlan, subnet):
@@ -233,7 +366,7 @@ def repair(wait=20):
         found = inventory(items)
         for name, p in items.items():
             # No container at all: the power went while it was being moved.
-            cid, state, _ = found.get(name, (None, "approved", ""))
+            cid, state, *_ = found.get(name, (None, "approved"))
             if p.get("on") and not problem(p, nets) and state in ("approved", "created", "exited"):
                 down.setdefault(p["vlan"], []).append((name, cid))
         limit = time.monotonic() + wait
@@ -270,6 +403,10 @@ def create_args(p):
                "02:42:" + ipaddress.ip_address(p["address"]).packed.hex(":")] if "vlan" in p
               else ["--network", p.get("network", "none")]), "--tmpfs", "/tmp:rw,nosuid,nodev,size=32m,mode=1777",
             "--log-driver=json-file", "--log-opt=max-size=5m", "--log-opt=max-file=3"]
+    if p.get("ip"):
+        args.extend(["--ip", p["ip"]])
+    for f in p.get("forwards", []):
+        args.extend(["--publish", "{bind}:{host}:{target}/{protocol}".format(**f)])
     if "data" in p:
         args.extend(["--mount", "type=volume,source=" + name + "-data,target=" + p["data"]])
     for key, value in p.get("env", {}).items():
@@ -280,20 +417,26 @@ def create_args(p):
 def apply(items, found, name, action):
     require(name in items and action in ACTIONS, "Unapproved operation")
     p = items[name]
-    cid, state, _ = found.get(name, ("", "approved", "none"))
+    cid, state, _, _ = found.get(name, ("", "approved", "none", ""))
     allowed = {"deploy": ("approved",), "start": ("created", "exited"), "remove": ("created", "exited"),
                "stop": ("running", "restarting"), "restart": ("running", "restarting")}
     require(state in allowed[action], "Refresh the workload state before retrying")
     require(action in ("stop", "remove") or not problem(p, places()), "Choose the network again first")
-    if action == "deploy":
+    if action in ("deploy", "start", "restart"):
         check_image(p)
+        if "serviceZone" in p:
+            check_policy(p["serviceZone"])
+    if action == "deploy":
+        image_monitor.guard(sys.modules[__name__], p["image"])
         if "vlan" in p:
             ensure_network(p["vlan"], p["subnet"])
         cid = docker(*create_args(p))
         require(re.fullmatch("[0-9a-f]{64}", cid), "Invalid container ID")
-        docker("start", cid)
+        start_checked(cid, p)
     elif action == "remove":
         docker("rm", cid)  # Preserve data. Never force removal of a running container.
+    elif action == "start":
+        start_checked(cid, p)
     else:
         docker(action, cid)
     if "vlan" in p:
@@ -307,26 +450,75 @@ def locked():
         yield
 
 
+def start_checked(cid, profile):
+    docker("start", cid)
+    if not profile.get("forwards"):
+        return
+    info, = json.loads(docker("container", "inspect", cid))
+    ports = info["NetworkSettings"].get("Ports") or {}
+    for f in profile["forwards"]:
+        key = "{target}/{protocol}".format(**f)
+        if not any(b["HostIp"] == f["bind"] and b["HostPort"] == str(f["host"])
+                   for b in ports.get(key) or []):
+            docker("stop", cid)
+            raise ValueError("Forwarding failed, container stopped")
+
+
 def manage(action="list", name=None, profile=None):
     with locked():
+        if action == "review":
+            if profile == {"action": "monitor"}:
+                return [{k: v for k, v in row.items() if k != "error"}
+                        for row in image_monitor.overview(sys.modules[__name__])]
+            return handle(sys.modules[__name__], profile)
         items = profiles()
         found = inventory(items)
-        if action == "approve":
-            require(name not in items and len(items) < 64, "Revoke the old profile first or free a slot")
+        if action == "templates":
+            blocked = image_monitor.blocked(sys.modules[__name__])
+            return [dict(name=k, revision=identity(t), blocked=t["profile"]["image"] in blocked, image=t["profile"]["image"],
+                         memory=t["profile"]["memory"], cpu=t["profile"]["cpu"],
+                         persistent="data" in t["profile"], serviceZone=t["profile"].get("serviceZone"), networks=t["networks"],
+                         bindings=t["bindings"], services=t["services"]) for k, t in catalog().items()]
+        if action in ("approve", "create"):
+            if action == "create":
+                profile = instantiate(profile)
+                image_monitor.guard(sys.modules[__name__], profile["image"])
+                name = profile["name"]
+                if "data" in profile:
+                    require(not docker("volume", "ls", "-q", "--filter", "name=^" + PREFIX + name + "-data$"),
+                            "A retained volume needs owner review")
+            check_capacity(items, profile)
             check_image(profile)
-            # Reserve at least half of the host's advertised RAM for the hotel stack.
-            total = int(Path("/proc/meminfo").read_text().splitlines()[0].split()[1]) // 1024
-            require(sum(p["memory"] for p in items.values()) + profile["memory"] <= total // 2,
-                    "Approved workload memory exceeds half of host RAM")
-            save(STORE / (name + ".json"), profile)
+            folder = STORE if action == "approve" else STORE / "instances"
+            path = folder / (name + ".json")
+            # Save first. If Docker times out we can still reconcile by profile and image identity.
+            save(path, profile)
+            # A container for a gateway network is made once staff have chosen that network.
+            if action == "create" and profile.get("network") != CONSOLE:
+                try:
+                    docker(*create_args(profile))
+                except subprocess.CalledProcessError:
+                    if name not in inventory({name: profile}):
+                        path.unlink()
+                        sync_dir(folder)
+                    raise
         elif action == "revoke":
             require(name in items and name not in found, "Stop and remove the container before revocation")
-            (STORE / (name + ".json")).unlink()
+            path = STORE / (name + ".json")
+            require(path.exists(), "Remove this managed instance instead")
+            path.unlink()
+            sync_dir(STORE)
             (STORE / (name + ".choice")).unlink(missing_ok=True)
         elif action == "network":
             connect(items, found, name, profile)
         elif action != "list":
-            apply(items, found, name, action)
+            instance = STORE / "instances" / (name + ".json")
+            if not (action == "remove" and instance.exists() and name not in found):
+                apply(items, found, name, action)
+            if action == "remove" and instance.exists():
+                instance.unlink()
+                (STORE / (name + ".choice")).unlink(missing_ok=True)
+                sync_dir(instance.parent)
         else:
             return summary(items, found)
         print("applied", action, name, file=sys.stderr, flush=True)
@@ -349,22 +541,27 @@ class Control(BaseHTTPRequestHandler):
     def handle_request(self):
         match = re.fullmatch("/(" + NAME + ")/(" + "|".join(ACTIONS) + ")", self.path)
         place = re.fullmatch("/(" + NAME + ")/network", self.path) if self.command == "PUT" else None
+        body = self.command == "POST" and self.path in ("/review", "/create")
+        limit = 720000 if self.path == "/review" else 4096 if body else 999 if place else 0
         length = self.headers.get("Content-Length", "0")
-        if self.headers.get("Transfer-Encoding") or not re.fullmatch("[1-9][0-9]{0,2}" if place else "0", length):
+        if self.headers.get("Transfer-Encoding") or not re.fullmatch("0|[1-9][0-9]{0,5}", length) or not bool(body or place) <= int(length) <= limit:
             return self.send_error(400)
-        if self.command == "GET" and self.path == "/":
-            args = ()
+        if self.command == "GET" and self.path in ("/", "/templates"):
+            args = ("list" if self.path == "/" else "templates",)
         elif self.command == "POST" and match:
             args = (match[2], match[1])
         elif place:
             args = ("network", place[1])
+        elif body:
+            args = (self.path[1:], None)
         else:
             return self.send_error(404)
         try:
-            rows = manage(*args, json.loads(self.rfile.read(int(length)))) if place else manage(*args)
+            rows = manage(*args, json.loads(self.rfile.read(int(length)))) if place or body else manage(*args)
         except Exception as exc:
             print("request failed", args, type(exc).__name__, file=sys.stderr, flush=True)
-            return self.reply(409, dict(message=str(exc) if type(exc) is ValueError else "The change was not confirmed"))
+            # Never subprocess output, template secrets or Docker's own words.
+            return self.reply(409, dict(message=(str(exc) if type(exc) is ValueError else "The change was not confirmed. Check the image, address and state of the container.")[:120]))
         self.reply(200, rows)
 
     do_GET = do_POST = do_PUT = handle_request
@@ -386,6 +583,7 @@ def main():
                 repair()
             except (ValueError, OSError, subprocess.SubprocessError) as error:
                 print("could not check the containers", type(error).__name__, file=sys.stderr, flush=True)
+            threading.Thread(target=image_monitor.run, args=(sys.modules[__name__],), daemon=True).start()
             service.serve_forever()
     elif args.action == "approve":
         require(args.value and Path(args.value).stat().st_size <= 65536, "Supply a bounded JSON file")

@@ -1,4 +1,4 @@
-import { areaFor, type Area, type Promo, type SignInPage } from "./areas.js";
+import { acceptsCode, areaFor, type Area, type Promo, type SignInPage } from "./areas.js";
 import type { GuestNetwork } from "./portal-networks.js";
 import { codeStatus, type PortalSettings, type WifiCode, type WifiPlan } from "./wifi.js";
 
@@ -25,7 +25,7 @@ export function howItLinks({ networks, areas, pages, plans, codes, promos, setti
     if (!n.signIn || n.off) return { ...row, ways: [], plans: [], codes: 0, problems };
     const ways: Way[] = area ? area.methods : (["terms", "room", "code"] as const).filter((m) => settings[m === "terms" ? "methodTerms" : m === "room" ? "methodRoom" : "methodCode"]);
     const free = area?.freePlanId ? on(area.freePlanId) : plans.find((p) => p.isFreePlan && p.active), rooms = (area ? area.roomPlanIds : [settings.roomPlanId]).flatMap((id) => on(id) ?? []);
-    const here = live.filter((c) => !c.areaIds.length || (!!area && c.areaIds.includes(area.id))), only = area ? live.filter((c) => c.areaIds.length === 1 && c.areaIds[0] === area.id).length : 0;
+    const here = live.filter((c) => acceptsCode(area,c.areaIds)), only = area ? live.filter((c) => c.areaIds.length === 1 && c.areaIds[0] === area.id).length : 0;
     if (!n.internet) problems.push("Guests can sign in, but this network has no internet.");
     if (ways.includes("terms") && !free) problems.push("Free sign-in has no plan that is on.");
     if (ways.includes("room") && !rooms.length) problems.push("Room sign-in has no plan that is on.");

@@ -620,3 +620,23 @@
 .dt-main .fl-scroll :is(th, td):first-child { padding-left: 16px; }
 .dt-main .fl-scroll tr.fl-row > td { padding-block: 7px; }
 .dt-main .fl-scroll .ch-spark { height: 16px; margin-top: 3px; }
+
+.fo-review { min-width: 0; flex: 1 0 100%; }
+.fo-review section {
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid #c0d7dc;
+  border-radius: 12px;
+  background: #f1f8fa;
+  color: #193443;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.fo-review .btn + .btn { margin-left: 8px; }
+.fo-review p { margin: 8px 0; }
+.fo-impact { overflow: auto; max-height: 30vh; }
+.fo-impact table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.fo-impact th, .fo-impact td { padding: 6px; border-bottom: 1px solid #cfdee1; text-align: right; }
+.fo-impact th:first-child { text-align: left; overflow-wrap: anywhere; }
+.fo-impact thead { position: sticky; top: 0; background: #dfedef; }
+.fo-impact small { display: block; font-weight: 400; }

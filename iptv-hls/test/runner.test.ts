@@ -80,7 +80,9 @@ describe("Runner", () => {
   it("never keeps more than its share of memory, whatever is free", async () => {
     // A segment holds its folder's path, which is far shorter on Linux than on a Mac.
     const cap = () => 10 * `${procs[0].outDir}:10`.length;
-    const runner = make({ rewindBytes: cap });
+    // Fix free space independently of the host. The low-space tests
+    // exercise cache shedding, which otherwise overrides this byte cap.
+    const runner = make({ rewindBytes: cap, freeBytes: () => 1024 ** 3 });
     runner.setRewind(30);
     runner.start("a", tv(A));
     const feed = procs[0];
@@ -111,6 +113,56 @@ describe("Runner", () => {
     expect(close).toHaveBeenCalledOnce();
     await runner.stopAll();
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("shares one bounded wait and unblocks all viewers on the second long GOP", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    expect(r.waitForPlaylist("tv")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2500);
+    procs[1].segment(0, 2);
+    await vi.advanceTimersByTimeAsync(125);
+    const done = r.waitForPlaylist("tv");
+    expect(done).toBeInstanceOf(Promise);
+    expect(r.waitForPlaylist("tv")).toBe(done);
+    await vi.advanceTimersByTimeAsync(1875);
+    expect(r.state("tv")).toBe("starting");
+    procs[1].segment(1, 2);
+    await vi.advanceTimersByTimeAsync(125);
+    await done;
+    expect(r.status().channels[0]).toMatchObject({ state: "ready", source: B });
+    await r.stopAll();
+  });
+
+  it("releases the shared wait on timeout or stop without publishing a stalled backup", async () => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    procs[1].segment(0, 2);
+    await vi.advanceTimersByTimeAsync(125);
+    const done = r.waitForPlaylist("tv");
+    await vi.advanceTimersByTimeAsync(2400);
+    await done;
+    const another = r.waitForPlaylist("tv");
+    expect(another).not.toBe(done);
+    expect(r.playlist("tv")).toBeUndefined();
+    await r.stopAll();
+    await another;
+    expect(r.state("tv")).toBe("stopped");
+  });
+
+  it.each([1000, 2000])("shortens a stable %i ms feed stall only with advancing backup", async step => {
+    const r = make({ maxStandbys: 1 });
+    r.start("tv", tv(A, B));
+    for (let i = 0; i < 4; i++) {
+      for (const p of procs) p.segment(i, step / 1000);
+      await vi.advanceTimersByTimeAsync(step);
+    }
+    procs[1].segment(4, step / 1000);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(r.status().channels[0].source).toBe(A);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(r.status().channels[0].source).toBe(B);
+    await r.stopAll();
   });
 
   it("keeps primary startup grace on traffic and closes the observer on primary output", async () => {
@@ -314,6 +366,64 @@ describe("Runner", () => {
     free = 80;
     r.start("lite", tv(A, B));
     expect(procs).toHaveLength(5);
+    await r.stopAll();
+  });
+
+  it.each(["TV","RADIO"] as const)("rearms %s three times without overlapping workers or resetting sequence", async kind => {
+    const r = make({ maxStandbys:1, idleMs:120000 });
+    r.start("live", { ...tv(A,B), kind });
+    const frame = async (...feeds: FakeProc[]) => {
+      for (const f of feeds) f.segment(next.get(f) ?? 0, 1);
+      for (const f of feeds) next.set(f, (next.get(f) ?? 0) + 1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(procs.filter(f => !f.exited).length).toBeLessThanOrEqual(2);
+    };
+    const next = new Map<FakeProc,number>();
+    let [active, other] = procs;
+    for (let i=0; i<3; i++) await frame(active,other);
+    for (let count=1; count<=3; count++) {
+      await frame(other);
+      expect(r.status().channels[0]).toMatchObject({
+        source:count%2 ? B : A, state:"ready", protection:{ switches:count, standby:"recovering" }
+      });
+      expect(active.exited).toBe(true);
+      active = other;
+      for (let i=0; i<4; i++) await frame(active);
+      expect(procs).toHaveLength(count+2);
+      other = procs.at(-1)!;
+      expect(other).not.toBe(active);
+      for (let i=0; i<3; i++) await frame(active,other);
+      expect(r.status().channels[0].protection).toEqual({ standby:"ready", restarts:count, switches:count });
+      const list = readFileSync(r.file("live","index.m3u8")!,"utf8");
+      const seq = Array.from(list.matchAll(/^seg(\d+)\.ts$/gm), m=>Number(m[1]));
+      expect(seq.at(-1)).toBe(2+count*8);
+      expect(seq.every((n,i) => n === seq[0]+i)).toBe(true);
+    }
+    await r.stopAll();
+    expect(procs.every(f=>f.exited)).toBe(true);
+  });
+
+  it("backs off a failed reserve launch without interrupting the active playlist", async () => {
+    let attempts = 0;
+    const r = new Runner({ root, maxChannels:1, maxStandbys:1, idleMs:120000,
+      ifaceAddress:()=>"10.0.0.2", freeBytes:()=>1024**3,
+      spawn:args=>{
+        if (++attempts === 3) throw Error("worker temporarily unavailable");
+        const proc = new FakeProc(args);
+        procs.push(proc);
+        return proc;
+      } });
+    r.start("live", tv(A,B));
+    procs[1].exit(1);
+    for (let n=0;n<40;n++) {
+      procs[0].segment(n,1);
+      await vi.advanceTimersByTimeAsync(1000);
+      if (n > 0) expect(r.state("live")).toBe("ready");
+    }
+    expect(attempts).toBe(4);
+    expect(procs.filter(p=>!p.exited)).toHaveLength(2);
+    expect(r.status().channels[0]).toMatchObject({ source:A, protection:{ switches:0, restarts:1, standby:"warming" } });
+    expect(r.file("live","seg39.ts")).toBeTruthy();
     await r.stopAll();
   });
 

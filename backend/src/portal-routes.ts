@@ -1,4 +1,4 @@
-import { areaFor, money, passwordNow, priceAfter, promoWorks, type Area } from "./areas.js";
+import { acceptsCode, areaFor, money, passwordNow, priceAfter, promoWorks, type Area } from "./areas.js";
 import { BrandPages, BrandTickets, type Reach } from "./brand-page.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -22,7 +22,7 @@ import {
   usedUp,
 } from "./wifi.js";
 import { limitsFor } from "./fair-use.js";
-import { DuplicateCodeError } from "./wifi-store.js";
+import { DuplicateCodeError, StayEndedError } from "./wifi-store.js";
 import { hotelWebsite } from "./hotel-website.js";
 
 const signinBody = z.discriminatedUnion("method", [
@@ -34,6 +34,7 @@ const signinBody = z.discriminatedUnion("method", [
 
 declare module "fastify" {
   interface FastifyInstance {
+    iptvEnded?: (room: string) => void;
     /** Closes whatever is cast in a room. Unset where there is no device manager. */
     castEnded?: (room: string) => Promise<unknown>;
   }
@@ -47,19 +48,22 @@ const FAIL_WINDOW_MS = 10 * 60_000;
 
 /** Checkout: close what the guest left on the TV, and revoke the room's sign-in code so the reconciler disconnects its devices. */
 export async function endRoomStay(app: FastifyInstance, roomNumber: string): Promise<void> {
+  app.iptvEnded?.(roomNumber);
   // A Chromecast that can't be reached must not hold up a checkout.
   void app.castEnded?.(roomNumber).catch((error: unknown) => app.log.warn({ error }, "The TV of a room that checked out could not be cleared"));
   const codes = await app.wifi.roomCodes(roomNumber);
-  if (codes.length === 0) return;
   const now = new Date();
   for (const c of codes) await app.wifi.updateCode(c.id, { revokedAt: now });
+  // The database trigger may already have revoked the codes. Push both
+  // the new allowlist and the room password list even in that case.
   app.reconciler.kick();
+  void app.roomWifi?.sync().catch(error => app.log.warn({ error }, "Room Wi-Fi key refresh will retry"));
 }
 
 const liveStayCode = async (app: FastifyInstance, room: string, plan: WifiPlan, now: Date) =>
   (await app.wifi.roomCodes(room)).find((c) => c.planId === plan.id && codeStatus(c, plan, now) !== "expired");
 
-async function newStayCode(app: FastifyInstance, room: string, plan: WifiPlan): Promise<WifiCode> {
+async function newStayCode(app: FastifyInstance, room: string, plan: WifiPlan, stayId?: string): Promise<WifiCode> {
   for (let i = 0; ; i++) {
     try {
       const [code] = await app.wifi.createCodes([generateCode(undefined, await app.roomWifi?.codeLength())], {
@@ -68,7 +72,7 @@ async function newStayCode(app: FastifyInstance, room: string, plan: WifiPlan): 
         createdBy: "room-signin",
         note: `Room ${room}`,
         roomNumber: room,
-      });
+      }, stayId);
       return code;
     } catch (error) {
       if (!(error instanceof DuplicateCodeError) || i >= 4) throw error;
@@ -246,6 +250,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
     const fail = (message: string) => reply.badRequest(message);
 
     let code: WifiCode | null;
+    let stayId: string | undefined;
     let plan: WifiPlan | null;
     let mac: string | null = null;
     const forgive = () => {
@@ -258,6 +263,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
       // The surname alone when the PMS or staff gave one, so a title like "MR" doesn't match.
       const known = guest?.lastName || guest?.guestName;
       if (!guest?.isActive || !known || !surnameMatches(known, parsed.data.surname)) return fail(ROOM_NO_MATCH);
+      stayId = guest.stayId;
       const level = guest.vip?.trim().toLowerCase(), gift = level ? area?.vip.find((v) => v.level.toLowerCase() === level) : undefined;
       const given = gift ? await app.wifi.getPlan(gift.planId) : null, included = !!given?.active;
       plan = included ? given : (roomPlans.find((p) => p.id === planId) ?? (!planId && roomPlans.length === 1 ? roomPlans[0] : null));
@@ -267,15 +273,17 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
       if (!device) return;
       const chosen = plan;
       const bought = await inTurn(room, async () => {
+        const current = await app.wifi.roomGuest(room);
+        if (!current?.isActive || current.stayId !== guest.stayId) throw new StayEndedError();
         // The room already has this plan: another device joins it and nothing is paid again.
         const live = await liveStayCode(app, room, chosen, now);
-        if (live || included || !chosen.priceCents) return { code: live ?? (await newStayCode(app, room, chosen)) };
+        if (live || included || !chosen.priceCents) return { code: live ?? (await newStayCode(app, room, chosen, guest.stayId)) };
         const wanted = promoText?.trim().toUpperCase(), promo = wanted ? (await app.wifi.promos()).find((p) => p.code === wanted && promoWorks(p, area?.id, now)) : undefined;
         if (wanted && !promo) return { refuse: "That promotion code isn't valid here." };
         const price = priceAfter(chosen, promo);
         if (agreedCents !== price) return { price };
         if (promo && !(await app.wifi.takePromo(promo.id))) return { refuse: "That promotion has been used up." };
-        const code = await newStayCode(app, room, chosen);
+        const code = await newStayCode(app, room, chosen, guest.stayId);
         if (price) {
           try {
             const { adapter } = await app.pmsStore.settings();
@@ -287,6 +295,9 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
           }
         }
         return { code };
+      }).catch(error => {
+        if (error instanceof StayEndedError) return { refuse: ROOM_NO_MATCH, code: undefined, price: undefined };
+        throw error;
       });
       if (bought.refuse) return fail(bought.refuse);
       if (bought.price !== undefined) {
@@ -309,7 +320,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
         app.reconciler.kick();
         return { online: true, planName: open.name, expiresAt, downKbps: open.downKbps };
       }
-      if (!code) return fail(CODE_MESSAGES.UNKNOWN);
+      if (!code || !acceptsCode(area,code.areaIds)) return fail(code ? CODE_MESSAGES.WRONG_AREA : CODE_MESSAGES.UNKNOWN);
       plan = await app.wifi.getPlan(code.planId);
       if (!plan) return fail(CODE_MESSAGES.UNKNOWN);
     }
@@ -336,8 +347,12 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
       ...resolveRate(plan, code),
       startedAt: now,
       expiresAt: check.expiresAt,
+    }, stayId).catch(error => {
+      if (error instanceof StayEndedError) return null;
+      throw error;
     });
-    app.experience?.begin("wifi",session.id,undefined,code.roomNumber);
+    if (!session) return fail("Access has ended. Please sign in again.");
+    app.experience?.begin("wifi",session.id,undefined,code.roomNumber,undefined,stayId ?? code.stayId);
     app.reconciler.kick();
     return {
       online: true, planName: plan.name, expiresAt: check.expiresAt,

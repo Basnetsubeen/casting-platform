@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { Cast, Tv, Wifi } from "lucide-react";
 import { JourneyPanel, type JourneyReport } from "./JourneyPanel";
@@ -38,6 +39,7 @@ export function GuestDiagnostics({data,at}:{data:Diagnostics;at:number}){
     && (c.number+" "+c.name).toLowerCase().includes(query.toLowerCase().trim()));
   return <section className={css.diagnostics}>
     <h2>Guest experience</h2>
+    <Link className="btn btn-sm" href="/rooms/troubleshoot">Troubleshoot a room ↗</Link>
     {data.journeys && <JourneyPanel report={data.journeys}/>}
     <h3>Request diagnostics</h3>
     <p>Last 15 minutes compared with the previous 15. Slow responses took at least two seconds.</p>

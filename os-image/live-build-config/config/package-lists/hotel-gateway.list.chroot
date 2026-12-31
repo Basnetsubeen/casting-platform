@@ -117,3 +117,5 @@ freeradius
 
 # Internet lines that dial in with a name and password
 ppp
+# Routing is opt-in. Only Aurora-managed daemons run.
+frr

@@ -119,6 +119,7 @@ export function registerAlertEmail(app: FastifyInstance, db: PrismaClient, send:
       const due = (a: Alert, early = 0) => {
         // remindedAt is the last email, or is set back when an alert turns critical (monitor.ts).
         if (a.remindedAt && a.remindedAt.valueOf() > now - REMIND_MS) return false;
+        if (!a.emailedAt && (a.key?.startsWith("isolation:") || a.key?.startsWith("cable:pair:")) && a.severity === "critical") return true;
         if (!a.emailedAt) return a.openedAt.valueOf() <= now - s.thresholdMinutes * MIN + early;
         return a.severity === "critical";
       };

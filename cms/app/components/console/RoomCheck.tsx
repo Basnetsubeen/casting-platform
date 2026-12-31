@@ -56,6 +56,7 @@ export default function RoomCheck({ token, kind }: { token: string; kind: "cast"
   const what = kind === "cast" ? "Chromecast" : "TV";
 
   return <>
+    {can("system.view") && <div><Link className="btn btn-sm" href={"/rooms/troubleshoot" + (room ? "?room=" + encodeURIComponent(room) : "")}>Guest troubleshooting ↗</Link></div>}
     <Panel title="Which room?"><form className="cx-room" onSubmit={(e) => { e.preventDefault(); router.replace("?room=" + encodeURIComponent(text.trim())); }}>
       <input className="input" list="cx-rooms" aria-label="Room number" placeholder="Room number" value={text} onChange={(e) => setText(e.target.value)} />
       <datalist id="cx-rooms">{known.map((r) => <option key={r} value={r} />)}</datalist>

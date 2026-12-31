@@ -92,6 +92,8 @@ export function registerWifiRoutes(app: FastifyInstance, networkConfigSocketPath
     const { count, text, ...data } = parsed.data, areas = await app.wifi.areas();
     if (data.areaIds.some((a) => !areas.some((v) => v.id === a))) return reply.badRequest("Choose areas that exist");
     if (!(await app.wifi.getPlan(data.planId))?.active) return reply.badRequest("Choose a plan that is switched on");
+    if (data.areaIds.length > 1 && areas.some(a=>a.kind==="PROPERTY" && data.areaIds.includes(a.id)))
+      return reply.badRequest("Issue a separate access code for each hotel.");
     const closed = noCodesIn(areas, data.areaIds);
     if (closed) return reply.badRequest(`Guests in ${closed.name} can’t type a code. Switch access codes on there first.`);
     const length = await app.roomWifi?.codeLength();

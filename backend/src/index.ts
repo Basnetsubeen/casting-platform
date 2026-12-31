@@ -1,7 +1,11 @@
+import { changeContent } from "./content-write.js";
+import { registerCapacityPlan } from "./capacity-plan.js";
+import { guardCastTests, safeToTest, currentReceivers, sharedTestFailures } from "./cast-safety.js";
 import { registerGuideSync, manualGuide } from "./iptv/guide-sync.js";
 import { observePages, diagnosePages, diagnoseChannels } from "./alerts/guest-diagnostics.js";
 import { registerControllerRecovery } from "./controller-recovery.js";
 import { startReporter } from "./fleet/reporter.js";
+import { gateway as gatewayReading, gatewayStatus } from "./alerts/gateway.js";
 import { gatewaySample } from "./fleet/gateway.js";
 import { gatewayRequest } from "./network-config-client.js";
 import { hostService } from "./host-service.js";
@@ -16,10 +20,12 @@ import { registerProtection, registerShield } from "./shield.js";
 import { signingKey } from "./signing-key.js";
 import sensible from "@fastify/sensible";
 import jwt from "@fastify/jwt";
+import { registerGuestCare } from "./alerts/guest-care.js";
 import { Experience } from "./alerts/experience.js";
 import { registerMonitor } from "./alerts/monitor.js";
 import { collect } from "./alerts/checks.js";
 import { registerAlertEmail } from "./alerts/email.js";
+import { GuestIsolation } from "./guest-isolation.js";
 import { registerCastPairing } from "./cast-pairing.js";
 import { website } from "./hotel-website.js";
 import os from "node:os";
@@ -54,6 +60,7 @@ import { occupied } from "./guest-services/occupied.js";
 import { registerChannelCare, sendersOf } from "./iptv/care.js";
 import { registerDeviceTasks } from "./device-tasks.js";
 import { registerHotelTime, useHotelTime } from "./hotel-time.js";
+import { registerBrief } from "./operations-brief.js";
 import { registerAutoShare, type LineDay } from "./auto-share.js";
 import { registerTrends, STEP } from "./trends.js";
 import { registerRating } from "./rating.js";
@@ -101,9 +108,8 @@ import { randomInt } from "node:crypto";
 import { instructionSchema } from "./instruction-schema.js";
 import { HttpPmsClient } from "./pms/client.js";
 import { wirePms } from "./pms/routes.js";
-import { personalizedWelcome, staffGuestFields } from "./pms/settings.js";
+import { staffGuestFields } from "./pms/settings.js";
 import { PrismaPmsStore } from "./pms/store.js";
-import { fromGuestWifi } from "./guest-network.js";
 import { z } from "zod";
 import { mkdirSync } from "node:fs";
 import { statfs } from "node:fs/promises";
@@ -160,7 +166,7 @@ const headendService = { socketPath: process.env.HEADEND_SOCKET_PATH ?? "/run/he
 const deviceStatus = { socketPath: process.env.DEVICE_STATUS_SOCKET_PATH ?? "/run/device-status/status.sock", url: process.env.DEVICE_STATUS_URL || undefined };
 
 const roomCreateSchema = z.object({
-  roomNumber: z.string().min(1),
+  roomNumber: z.string().trim().min(1).max(64).regex(/^[^/\\?#\x00-\x1f]+$/, "Use a room number without URL separators."),
   chromecastIp: z.union([z.ipv4(), z.ipv6()], "Invalid ip"),
   brandTheme: z.string().optional(),
 });
@@ -200,9 +206,17 @@ const experience = new Experience(Date.now,
     void prisma.auditEvent.create({ data: { username: "aurora-monitor", method: "AUTO",
       route: "guest-retry/" + path, target: result, status: result === "attempt" ? 202 : result === "restored" ? 200 : 503 } })
       .catch(() => app.log.warn("Could not persist guest retry audit"));
-  }, (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32);
+  }, (process.env.CAST_APP_REPORT_TOKEN?.length ?? 0) >= 32, process.env.GUEST_RECOVERY_PROFILE);
 app.decorate("experience", experience);
 app.decorate("reconciler", new WifiReconciler(app.wifi, app.portal, app.log, undefined, experience));
+let guestChecks: NodeJS.Timeout | undefined;
+app.addHook("onReady",async()=>{
+  guestChecks=setInterval(()=>{
+    void experience.recoverSilent(app.reconciler.syncing ? undefined : () => app.reconciler.runChecked())
+      .catch(()=>app.log.warn("Guest confirmation check failed"));
+  },5000).unref();
+});
+app.addHook("onClose",async()=>clearInterval(guestChecks));
 wirePms(app, {
   client: new HttpPmsClient({ socketPath: pmsServiceSocketPath, url: pmsServiceUrl }),
   store: new PrismaPmsStore(prisma),
@@ -237,14 +251,20 @@ app.post("/api/rooms", { preHandler: requirePermission("guests.manage") }, async
   const parsed = roomCreateSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const room = await prisma.room.create({
-    data: {
-      ...parsed.data,
-      pairingCode: generatePairingCode(),
-      pairingCodeUntil: new Date(Date.now() + pairingCodeTtlSeconds * 1000),
-    },
-  });
-  return reply.code(201).send(room);
+  try {
+    const room = await prisma.room.create({
+      data: {
+        ...parsed.data,
+        pairingCode: generatePairingCode(),
+        pairingCodeUntil: new Date(Date.now() + pairingCodeTtlSeconds * 1000),
+      },
+    });
+    return reply.code(201).send(room);
+  } catch (error) {
+    if ((error as { code?: string }).code === "P2002")
+      return reply.conflict("This room already exists. Open the existing room to make changes.");
+    throw error;
+  }
 });
 
 app.get("/api/rooms", { preHandler: requirePermission("guests.manage") }, async () =>
@@ -253,29 +273,6 @@ app.get("/api/rooms", { preHandler: requirePermission("guests.manage") }, async 
 
 const roomGuestUpdateSchema = z.object({
   guestDisplayName: z.string().nullable(),
-});
-
-/** Public: in-room TV / apps — personalized welcome when guest is checked in on this room */
-app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
-  const roomNumber = (req.params as { roomNumber: string }).roomNumber;
-  const room = await prisma.room.findUnique({ where: { roomNumber } });
-  if (!room || !room.isActive) return reply.notFound("Room not found");
-
-  const landing = await prisma.hotelLandingPage.findFirst({
-    select: { hotelName: true, guestName: true },
-  });
-  const hotelName = landing?.hotelName ?? "Hotel";
-  // Guest Wi-Fi can reach this API (pairing); names go only to TV and staff networks.
-  const guestName = fromGuestWifi(req.ip) ? undefined : room.guestDisplayName?.trim();
-
-  return {
-    roomNumber,
-    guestDisplayName: guestName ?? null,
-    checkedIn: Boolean(guestName),
-    hotelName,
-    personalizedWelcome: await personalizedWelcome(app.pmsStore, guestName, hotelName),
-    cmsFallbackGuestName: landing?.guestName ?? null,
-  };
 });
 
 /** Admin: set guest name on check-in; send null or "" to clear on checkout */
@@ -313,6 +310,8 @@ app.put(
 
 registerCastingInsights(app,prisma);
 const meetingRooms = registerMeetingCasting(app, prisma);
+const isolation = new GuestIsolation(app, prisma);
+app.decorate("isolation", isolation);
 registerCastPairing(app, prisma, { sessionTtlMinutes, castingProxyUrl, proxySharedSecret, rotateCodeByRoomNumber, gate: meetingRooms.gate, tell: tellAttack });
 
 app.post(
@@ -438,10 +437,12 @@ app.put("/api/admin/site-config", { preHandler: requirePermission("config.manage
 });
 
 registerNetworkRoutes(app, networkConfigSocketPath);
+registerCapacityPlan(app, prisma);
 registerKnownDevices(app, prisma);
 const assets = registerAssets(app, prisma);
-registerDeviceRoutes(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
-const deviceManagerCall = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+const rawDevices = deviceManager(app, { socketPath: deviceManagerSocketPath, url: deviceManagerUrl });
+const deviceManagerCall = guardCastTests(prisma, rawDevices);
+registerDeviceRoutes(app, deviceManagerCall);
 // Every casting test passes here, so a failed one is looked after whoever started it.
 const callDevices: typeof deviceManagerCall = async (method, path, ...rest) => {
   const answer = await deviceManagerCall(method, path, ...rest), tested = method === "POST" && answer.status === 200 && /^casting\/test\/([^/?]+)$/.exec(path);
@@ -452,10 +453,16 @@ const casting = async (id: string) => ((await answered(deviceManagerCall("GET", 
 const castCare = registerCastCare(app, prisma, {
   restart: (id) => restartDevice(id),
   test: async (id) => (await answered(deviceManagerCall("POST", `casting/test/${encodeURIComponent(id)}`, {}, "repair"))) as { ok: boolean; step: string | null },
-  empty: async (roomNumber) => {
-    const room = await prisma.room.findUnique({ where: { roomNumber }, include: { castSessions: { where: { status: "ACTIVE", expiresAt: { gt: new Date() } }, select: { id: true }, take: 1 } } });
-    return !!room && !occupied(room) && !room.castSessions.length;
+  networkHold: async (step) => {
+    const {devices,at} = await currentReceivers(rawDevices,Date.now);
+    const issue = sharedTestFailures(devices,at).find(x=>x.step===step);
+    if(issue) return "Automatic restart paused. "+issue.rooms.length+" rooms failed at the same stage. "+issue.hint;
+    const reading = gatewayReading.parse(await askGateway());
+    const status = gatewayStatus(reading, Date.now());
+    return status.state === "down" || status.state === "unknown"
+      ? "Automatic restart paused. " + status.detail : null;
   },
+  empty: async (roomNumber, id) => (await safeToTest(prisma,rawDevices,id,roomNumber).catch(()=>"unavailable"))===null,
 });
 const castResult = async (id: string, result: { ok: boolean; step: string | null }) => castCare.heard(id, (await casting(id))?.room ?? null, result);
 const deviceTasks = registerDeviceTasks(app, prisma, callDevices);
@@ -575,7 +582,7 @@ const review = registerReview(app, [
 ]);
 const alertEmail = registerAlertEmail(app, prisma);
 const playerReports = new IptvPlaybackDiagnostics();
-const monitor = registerMonitor(app, prisma, async now => { const [snapshot, waits] = await Promise.all([collect(prisma, iptvHealth, [
+const monitor = registerMonitor(app, prisma, async now => { const [snapshot, waits, boundaries] = await Promise.all([collect(prisma, iptvHealth, [
   { name: "casting-proxy", url: castingProxyUrl, path: "/health" },
   { name: "network-config-service", socket: networkConfigSocketPath, path: "/gateway" },
   { name: "guest-check", socket: networkConfigSocketPath, path: "/guest-check" },
@@ -587,11 +594,12 @@ const monitor = registerMonitor(app, prisma, async now => { const [snapshot, wai
   { name: "iptv-probe", socket: process.env.IPTV_PROBE_SOCKET_PATH ?? "/run/iptv-probe/probe.sock", url: process.env.IPTV_PROBE_URL, path: "/results" },
   { name: "headend-service", socket: headendService.socketPath, url: headendService.url, path: "/status" },
   { name: "iptv-hls", socket: process.env.IPTV_HLS_SOCKET_PATH ?? "/run/iptv-hls/hls.sock", url: process.env.IPTV_HLS_URL, path: "/status" },
-], now), review.check()]); return { ...snapshot, conditions: [...snapshot.conditions, ...waits.conditions], skipped: [...snapshot.skipped, ...waits.skipped] }; }, async (services) => { await availability.record(services); await alertEmail.run(); await reports.run(); }, journeys, async (snapshot,now) => ({
+], now), review.check(), isolation.check(hlsRoutes.tickets, now)]); return { ...snapshot, conditions: [...snapshot.conditions, ...waits.conditions, ...boundaries.conditions], skipped: [...snapshot.skipped, ...waits.skipped, ...boundaries.skipped] }; }, async (services) => { await availability.record(services); await alertEmail.run(); await reports.run(); }, journeys, async (snapshot,now) => ({
   pages:diagnosePages(snapshot,pageMeter,journeys,sessionMeter),
   channels:await diagnoseChannels(snapshot,prisma,iptvHealth,playerReports,now),
   journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
 }));
+registerGuestCare(app, prisma, experience, monitor.readings, roomDevices.observations);
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 hlsRoutes.catchUp.start(app);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });
@@ -604,6 +612,7 @@ registerLogExport(app, prisma, async (path) => {
   if (status !== 200) throw new Error("security-service answered " + status);
   return body;
 }).start();
+registerBrief(app, prisma, false, requirePermission("system.view"));
 const trends = registerTrends(app, prisma, [...hotelReadings({
   db: prisma, health: iptvHealth, sessions: async () => (await app.wifi.activeSessions()).length,
   devices: () => callDevices("GET", "devices"), security: (path) => hostSecurity.call(path), lines: () => gatewayRequest(networkConfigSocketPath, undefined, "/lines"),
@@ -715,7 +724,11 @@ startReporter(
     if (status !== 200) throw Error("Not available");
     return body;
   }),
-  async (rules) => (await hostSecurity.call("/standard", "PUT", rules)).status === 200,
+  async (rules) => {
+    const result = await hostSecurity.call("/standard", "PUT", rules);
+    const receipt = result.body as { firewallVersion?: number; applied?: boolean };
+    return result.status === 200 && (receipt?.firewallVersion === 1 ? receipt.applied === true : rules.firewall === undefined);
+  },
   () => { const now = trends.latest(); return now && { at: now.at, values: now.reading }; },
   async () => {
     // Thirty days barely move within a few minutes.
@@ -744,6 +757,10 @@ setInterval(() => {
 
 // Landing Page APIs
 const landingPageUpdateSchema = z.object({
+  // Only editable text and presentation belong here. The page owns step order and identity.
+  instructionEdits: z.array(instructionSchema.pick({ title: true, description: true, iconType: true })
+    .extend({ id: z.string().min(1) })).refine(rows =>
+      new Set(rows.map(row => row.id)).size === rows.length, "Duplicate casting instruction").optional(),
   castProgram:castProgram.optional(),
   hotelName: z.string().optional(),
   subtitle: z.string().optional(),
@@ -837,20 +854,14 @@ app.put(
     const parsed = landingPageUpdateSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    let landingPage = await prisma.hotelLandingPage.findFirst();
-    if (!landingPage) {
-      landingPage = await prisma.hotelLandingPage.create({
-        data: {
-          hotelName: "Welcome to Hotel",
-          subtitle: "Your Stay Awaits",
-          welcomeTitle: "Welcome",
-        },
-      });
-    }
-
-    const {castProgram:program,...fields}=parsed.data;
-    const pageId=landingPage.id;
-    return prisma.$transaction(async tx=>{
+    const { castProgram: program, instructionEdits = [], ...fields } = parsed.data;
+    return prisma.$transaction(async tx => {
+      const page = await tx.hotelLandingPage.findFirst({ select: { id: true } }) ??
+        await tx.hotelLandingPage.create({
+          data: { hotelName: "Welcome to Hotel", subtitle: "Your Stay Awaits", welcomeTitle: "Welcome" },
+          select: { id: true },
+        });
+      const pageId = page.id;
       if(program){
         const local=program.slides.filter(s=>s.url.startsWith("/media/files/"));
         if(local.length){
@@ -859,6 +870,12 @@ app.put(
             throw app.httpErrors.badRequest("Select active uploads with the correct media type.");
         }
         await tx.siteConfig.upsert({where:{id:castProgramKey},create:{id:castProgramKey,payload:program},update:{payload:program}});
+      }
+      // A step may have been removed since the editor loaded. Abort the entire
+      // transaction, including the slide programme and any earlier step edits.
+      for (const { id, ...data } of instructionEdits) {
+        const result = await tx.landingPageInstruction.updateMany({ where: { id, landingPageId: pageId }, data });
+        if (result.count !== 1) throw app.httpErrors.conflict("Casting instructions changed. Reload and review them before saving.");
       }
       const updated = await tx.hotelLandingPage.update({
         where: { id: pageId },
@@ -925,7 +942,7 @@ app.delete(
 
 // Hotel Menus APIs
 const menuSchema = z.object({
-  name: z.string(),
+  name: z.string().trim().min(1).max(160),
   description: z.string().optional(),
   category: z.string().optional(),
   sortOrder: z.number().optional(),
@@ -938,7 +955,7 @@ const menuSchema = z.object({
 });
 
 const menuItemSchema = z.object({
-  name: z.string(),
+  name: z.string().trim().min(1).max(160),
   description: z.string().optional(),
   price: z.string().optional(),
   priceCents: z.number().int().min(0).max(10_000_000).nullable().optional(),
@@ -981,11 +998,10 @@ app.put("/api/menus/:id", { preHandler: requirePermission("content.manage") }, a
   const parsed = menuSchema.partial().safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const menu = await prisma.hotelMenu.update({
-    where: { id },
-    data: parsed.data,
-  });
-  return menu;
+  return changeContent(req, reply, match => prisma.hotelMenu.update({
+      where: { id, ...match },
+      data: parsed.data,
+    }));
 });
 
 app.delete(
@@ -993,8 +1009,10 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.hotelMenu.delete({ where: { id } });
-    return { message: "Menu deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.hotelMenu.delete({ where: { id, ...match } });
+      return { message: "Menu deleted" };
+    });
   },
 );
 
@@ -1006,10 +1024,9 @@ app.post(
     const parsed = menuItemSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    const item = await prisma.menuItemEntry.create({
+    return changeContent(req, reply, () => prisma.menuItemEntry.create({
       data: { ...parsed.data, menuId },
-    });
-    return item;
+    }));
   },
 );
 
@@ -1021,11 +1038,10 @@ app.put(
     const parsed = menuItemSchema.partial().safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    const item = await prisma.menuItemEntry.update({
-      where: { id: itemId },
-      data: parsed.data,
-    });
-    return item;
+    return changeContent(req, reply, match => prisma.menuItemEntry.update({
+        where: { id: itemId, ...match },
+        data: parsed.data,
+      }));
   },
 );
 
@@ -1034,8 +1050,10 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const itemId = (req.params as { itemId: string }).itemId;
-    await prisma.menuItemEntry.delete({ where: { id: itemId } });
-    return { message: "Menu item deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.menuItemEntry.delete({ where: { id: itemId, ...match } });
+      return { message: "Menu item deleted" };
+    });
   },
 );
 
@@ -1051,7 +1069,13 @@ const serviceSchema = z.object({
   email: z.string().email().nullish(),
   hours: z.string().max(120).nullish(),
   iconUrl: z.string().url().optional(),
+  isActive: z.boolean().optional(),
   sortOrder: z.number().optional(),
+});
+
+app.get("/api/admin/services", { preHandler: requirePermission("content.manage") }, async (_req, reply) => {
+  reply.header("Cache-Control", "private, no-store");
+  return prisma.hotelService.findMany({ orderBy: { sortOrder: "asc" } });
 });
 
 app.get("/api/services", async () => {
@@ -1078,11 +1102,10 @@ app.put(
     const parsed = serviceSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    const service = await prisma.hotelService.update({
-      where: { id },
-      data: parsed.data,
-    });
-    return service;
+    return changeContent(req, reply, match => prisma.hotelService.update({
+        where: { id, ...match },
+        data: parsed.data,
+      }));
   },
 );
 
@@ -1091,15 +1114,17 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.hotelService.delete({ where: { id } });
-    return { message: "Service deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.hotelService.delete({ where: { id, ...match } });
+      return { message: "Service deleted" };
+    });
   },
 );
 
 // Custom Pages APIs
 const pageSchema = z.object({
-  title: z.string(),
-  slug: z.string(),
+  title: z.string().trim().min(1).max(160),
+  slug: z.string().trim().min(1).max(160).regex(/^[a-z0-9-]+$/),
   content: z.string(),
   backgroundColor: z.string().optional(),
   textColor: z.string().optional(),
@@ -1121,8 +1146,7 @@ app.post("/api/pages", { preHandler: requirePermission("content.manage") }, asyn
   const parsed = pageSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const page = await prisma.customPage.create({ data: parsed.data });
-  return page;
+  return changeContent(req, reply, () => prisma.customPage.create({ data: parsed.data }));
 });
 
 app.put("/api/pages/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
@@ -1130,11 +1154,10 @@ app.put("/api/pages/:id", { preHandler: requirePermission("content.manage") }, a
   const parsed = pageSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const page = await prisma.customPage.update({
-    where: { id },
-    data: parsed.data,
-  });
-  return page;
+  return changeContent(req, reply, match => prisma.customPage.update({
+      where: { id, ...match },
+      data: parsed.data,
+    }));
 });
 
 app.delete(
@@ -1142,8 +1165,10 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.customPage.delete({ where: { id } });
-    return { message: "Page deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.customPage.delete({ where: { id, ...match } });
+      return { message: "Page deleted" };
+    });
   },
 );
 
@@ -1158,6 +1183,12 @@ const scheduleSchema = z.object({
   date: time.optional(),
   location: z.string().max(120).nullish(),
   isActive: z.boolean().optional(),
+}).refine(row => !row.endTime || Date.parse(row.endTime) > Date.parse(row.startTime),
+  "The event must end after it starts.");
+
+app.get("/api/admin/schedules", { preHandler: requirePermission("content.manage") }, async (_req, reply) => {
+  reply.header("Cache-Control", "private, no-store");
+  return prisma.schedule.findMany({ orderBy: { startTime: "asc" } });
 });
 
 app.get("/api/schedules", async () => {
@@ -1191,16 +1222,15 @@ app.put(
     const parsed = scheduleSchema.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-    const schedule = await prisma.schedule.update({
-      where: { id },
-      data: {
-        ...parsed.data,
-        startTime: new Date(parsed.data.startTime),
-        endTime: parsed.data.endTime && new Date(parsed.data.endTime),
-        date: parsed.data.date ? new Date(parsed.data.date) : undefined,
-      },
-    });
-    return schedule;
+    return changeContent(req, reply, match => prisma.schedule.update({
+        where: { id, ...match },
+        data: {
+          ...parsed.data,
+          startTime: new Date(parsed.data.startTime),
+          endTime: parsed.data.endTime && new Date(parsed.data.endTime),
+          date: parsed.data.date ? new Date(parsed.data.date) : undefined,
+        },
+      }));
   },
 );
 
@@ -1209,23 +1239,31 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    await prisma.schedule.delete({ where: { id } });
-    return { message: "Schedule deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.schedule.delete({ where: { id, ...match } });
+      return { message: "Schedule deleted" };
+    });
   },
 );
 
 // Media Gallery APIs
 const mediaSchema = z.object({
-  title: z.string(),
+  title: z.string().trim().min(1).max(160),
   description: z.string().optional(),
-  url: z.string().url(),
-  type: z.string().optional(),
-  category: z.string().optional(),
+  url: z.url({ protocol: /^https?$/ }),
+  type: z.enum(["IMAGE","VIDEO","AUDIO","DOCUMENT"]).optional(),
+  isActive: z.boolean().optional(),
+  category: z.string().trim().min(1).max(100).optional(),
   sortOrder: z.number().optional(),
 });
 
 // Every column but the BIGINT bytes, which JSON can't carry.
 const linkSelect = { id: true, title: true, description: true, url: true, type: true, category: true, isActive: true, sortOrder: true, uploaded: true, fileName: true, mime: true, posterId: true, createdAt: true, updatedAt: true } as const;
+
+app.get("/api/admin/media", { preHandler: requirePermission("content.manage") }, async (_req, reply) => {
+  reply.header("Cache-Control", "private, no-store");
+  return prisma.mediaGallery.findMany({ where: { uploaded: false }, select: linkSelect, orderBy: { sortOrder: "asc" } });
+});
 
 app.get("/api/media", async () => {
   // Link rows only: uploads belong to /api/library, and their BIGINT bytes can't be sent as JSON.
@@ -1241,7 +1279,7 @@ app.post("/api/media", { preHandler: requirePermission("content.manage") }, asyn
   const parsed = mediaSchema.safeParse(req.body);
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
-  const media = await prisma.mediaGallery.create({ data: parsed.data });
+  const media = await prisma.mediaGallery.create({ data: parsed.data, select: linkSelect });
   return media;
 });
 
@@ -1251,9 +1289,9 @@ app.put("/api/media/:id", { preHandler: requirePermission("content.manage") }, a
   if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
 
   // Link rows only: uploaded files are managed through /api/library.
-  const { count } = await prisma.mediaGallery.updateMany({ where: { id, uploaded: false }, data: parsed.data });
-  if (!count) return reply.notFound("This item no longer exists. Reload to see the latest.");
-  return prisma.mediaGallery.findUnique({ where: { id }, select: linkSelect });
+  return changeContent(req, reply, match => prisma.mediaGallery.update({
+    where: { id, uploaded: false, ...match }, data: parsed.data, select: linkSelect,
+  }));
 });
 
 app.delete(
@@ -1261,9 +1299,10 @@ app.delete(
   { preHandler: requirePermission("content.manage") },
   async (req, reply) => {
     const id = (req.params as { id: string }).id;
-    const { count } = await prisma.mediaGallery.deleteMany({ where: { id, uploaded: false } });
-    if (!count) return reply.notFound("This item no longer exists. Reload to see the latest.");
-    return { message: "Media deleted" };
+    return changeContent(req, reply, async match => {
+      await prisma.mediaGallery.delete({ where: { id, uploaded: false, ...match } });
+      return { message: "Media deleted" };
+    });
   },
 );
 

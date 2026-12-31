@@ -68,7 +68,7 @@ export function guestNetworks(ports: PortRoleEntry[]) {
   if (!guests.length) throw Error("No HOTSPOT interfaces");
   const wans = ports.filter((p) => p.role === "WAN");
   return guests.map((guest, i) => ({
-    ...guestNetFrom([guest, ...wans]),
+    ...guestNetFrom([guest, ...wans, ...ports.filter(p => p.role === "CORPORATE")]),
     ...(i ? { ifb: "ifb-" + guest.interfaceName } : {}),
     ...(wans.length > 1 ? { wanIfs: wans.map((w) => w.interfaceName) } : {}),
   }));
@@ -103,8 +103,15 @@ export function guestNetFrom(
   const gatewayIp = guest.gateway ?? intToIp(base + 1), own = ipToInt(gatewayIp);
   if (!inSubnet(gatewayIp, subnet) || own === base || own === base + size - 1 || (own >= (pool ? ipToInt(pool.start) : base + 10) && own <= (pool ? ipToInt(pool.end) : base + size - 6)))
     throw Error("Invalid guest gateway address");
+  const staff = ports.find(p => p.role === "CORPORATE");
+  const servers = guest.relay;
+  if (servers && (guest.dhcp !== false || !staff?.subnet || !/^port[1-6]$/.test(staff.interfaceName) ||
+      !Array.isArray(servers) || !servers.length || servers.length > 2 ||
+      servers.some(ip => intToIp(ipToInt(ip)) !== ip || !inSubnet(ip, staff.subnet!))))
+    throw Error("Invalid guest DHCP relay");
   return {
     guestIf: guest.interfaceName,
+    ...(servers && { relay: { servers, via: staff!.interfaceName } }),
     ...(guest.signIn === false ? { open: true as const } : {}),
     ...(guest.six ? { six: true as const } : {}),
     ...(guest.dhcp === false ? { noDhcp: true as const } : {}),
@@ -155,7 +162,7 @@ export function sitesRuleset(nets: GuestNet | GuestNet[]): string {
     "  chain forward {",
     "    type filter hook forward priority -11; policy accept;",
     ...listed.flatMap(({ net, set }) =>
-      (net.wanIfs ?? [net.wanIf]).map(
+      [...(net.wanIfs ?? [net.wanIf]), "au-relay"].map(
         (wan) =>
           `    iifname "${net.guestIf}" oifname "${wan}" ip saddr ${net.subnet} ip daddr != { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } ip daddr @${set} tcp dport 443 meta mark set ${SITE_MARK}`,
       ),
@@ -204,7 +211,7 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], bl
     lines.push("  }");
     const macs = net.six ? [...new Set(entries.map((e) => e.mac))].filter((mac) => shaped.has(sixKey(net, mac))) : [];
     if (net.six) lines.push(`  set six${index ? "_" + index : ""} {`, "    type ether_addr;", ...(macs.length ? [`    elements = { ${macs.join(", ")} }`] : []), "  }");
-    for (const wan of net.wanIfs ?? [net.wanIf]) {
+    for (const wan of [...(net.wanIfs ?? [net.wanIf]), "au-relay"]) {
       const path = `${g} oifname "${wan}"`;
       if (net.preAuthHttps?.length)
         forward.push(
@@ -219,6 +226,8 @@ export function nftRuleset(input: GuestNet | GuestNet[], allow: AllowEntry[], bl
       `    ${g} tcp dport 80 ether saddr . ip saddr != @${name} dnat ip to ${net.gatewayIp}:${RESPONDER_PORT}`,
     );
   }
+  // Installation marker checked before the gateway enables protected guest networks.
+  forward.push('    oifname "au-relay" counter comment "aurora-relay-guard"');
   return [...lines, ...forward, "  }", ...redirect, "  }", "}", ""].join("\n");
 }
 
@@ -236,6 +245,11 @@ export function dnsmasqConf(input: GuestNet | GuestNet[], stateDir = STATE_DIR_D
     const tag = nets.length > 1 ? net.guestIf : null;
     const match = tag ? "tag:" + tag + "," : "";
     lines.push("interface=" + net.guestIf);
+    if (net.relay) {
+      for (const server of net.relay.servers)
+        lines.push("dhcp-relay=" + net.gatewayIp + "," + server + "," + net.relay.via);
+      continue;
+    }
     if (net.noDhcp) {
       lines.push("no-dhcp-interface=" + net.guestIf);
       continue;

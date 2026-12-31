@@ -2,12 +2,57 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import { backendUrl } from "../lib/cms-config";
 import { api } from "../lib/api";
 import { describeChange } from "../lib/audit";
 
 type AuditRow = { id: string; at: string; username: string; method: string; route: string; target: string | null; status: number };
 
-export default function AuditPanel() {
+function Export({ token }: { token: string }) {
+  const utc = (date: number) => new Date(date).toISOString().slice(0, 16);
+  const [from, start] = useState(() => utc(Date.now() - 86400000));
+  const [until, end] = useState(() => utc(Date.now() + 60000));
+  const [busy, lock] = useState(false), [result, notify] = useState("");
+  const [forward, report] = useState("Checking automatic forwarding…");
+  useEffect(() => {
+    const check = () => api<{state:string; oldestPending?:string}>(token, "/api/fleet/audit/forwarding")
+      .then(s => report(s.state === "enabled" ? s.oldestPending ? "Oldest pending event · " + new Date(s.oldestPending).toLocaleString() : "Forwarding enabled · no pending events"
+        : s.state === "off" ? "Automatic forwarding is off." : "Check the collector settings on the fleet host."),
+        () => report("Forwarding status unavailable."));
+    void check();
+    const timer = setInterval(check, 30000);
+    return () => clearInterval(timer);
+  }, [token]);
+  return <details style={{ padding: 16 }}>
+    <summary>Export audit records</summary>
+    <p>{forward}</p>
+    <p>All accounts in the selected UTC interval, up to 10,000 events. The end time is exclusive. Table filters only affect the list below.</p>
+    <form className="cx-buttons" onSubmit={async e => {
+      e.preventDefault(); lock(true); notify("");
+      try {
+        const response = await fetch(backendUrl + "/api/fleet/audit/export", {
+          method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ from: new Date(from + "Z").toISOString(), until: new Date(until + "Z").toISOString() }),
+        });
+        if (!response.ok) throw Error((await response.json()).message ?? "Export failed.");
+        const blob = await response.blob(), digest = response.headers.get("X-Audit-SHA256");
+        if (!digest) throw Error("Missing audit checksum.");
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = "aurora-audit-" + from.slice(0, 10) + ".ndjson";
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        notify(response.headers.get("X-Audit-Count") + " events · SHA-256 " + digest);
+      } catch (e) { notify((e as Error).message); }
+      finally { lock(false); }
+    }}>
+      <label>From <input type="datetime-local" required className="input" value={from} onChange={e => start(e.target.value)} /></label>
+      <label>Until <input type="datetime-local" required className="input" value={until} onChange={e => end(e.target.value)} /></label>
+      <button className="btn btn-primary" disabled={busy}>{busy ? "Preparing…" : "Download NDJSON"}</button>
+    </form>
+    <p role="status" style={{ overflowWrap: "anywhere" }}>{result}</p>
+  </details>;
+}
+
+export default function AuditPanel({ fleet = false }: { fleet?: boolean }) {
   const { token } = useCmsAuth();
   const [rows, setRows] = useState<AuditRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +81,7 @@ export default function AuditPanel() {
         </select></div>
       </div>
       {error && <p className="notice notice-error" style={{ margin: 16 }}>{error}</p>}
+      {fleet && token && <Export token={token} />}
       <div className="table-wrap">
         <table className="dtable">
           <thead>

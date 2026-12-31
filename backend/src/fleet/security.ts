@@ -26,7 +26,7 @@ const parsed = z.object({
   at: z.number().nullish(),
   services: z.array(z.object({ id: serviceId, state: z.enum(["up","warning","down","unknown"]) })).nullish(),
 });
-type Site = { id: string; name: string; region: string; received: Date | null; healthReport: unknown; healthSimulated: boolean };
+type Site = { supportHeldAt?: Date | null; supportHoldReason?: string | null; id: string; name: string; region: string; received: Date | null; healthReport: unknown; healthSimulated: boolean };
 export function assessSecurity(row: Site, now: number) {
   const source = parsed.safeParse(row.healthReport);
   const fresh = (at?: number) => !!at && now-at <= 180000 && at <= now+10000;
@@ -44,9 +44,9 @@ export function assessSecurity(row: Site, now: number) {
     else steps.add("service");
   }
   if (partial) steps.add("coverage");
-  return { id:row.id, name:row.name, region:row.region, simulated:row.healthSimulated,
+  return { heldAt: row.supportHeldAt, holdReason: row.supportHoldReason, id:row.id, name:row.name, region:row.region, simulated:row.healthSimulated,
     sample, partial, findings: findings.map(c => ({ title:c.title, severity:c.severity })),
-    faults, steps:[...steps], critical:findings.some(c=>c.severity==="critical") };
+    faults, steps:[...steps], critical:!!row.supportHeldAt || findings.some(c=>c.severity==="critical") };
 }
 
 const configured = () => process.env.FLEET_LOCAL_TRIAGE === "1";
@@ -115,20 +115,20 @@ export function registerSecurity(app: FastifyInstance, db: PrismaClient, read: C
     const scope=visibility(req.account!).sql();
     // Project only the two bounded observations, never room or directory records.
     const sites=await db.$queryRaw<Site[]>`
-      SELECT id,name,region,received,"healthSimulated",
+      SELECT id,name,region,received,"healthSimulated","supportHeldAt","supportHoldReason",
         jsonb_build_object('at',"healthReport"->'at','services',"healthReport"->'services',
           'security',"healthReport"->'security') AS "healthReport"
-      FROM (SELECT id,name,region,received,"healthSimulated","healthReport","keyHash" IS NOT NULL AS enrolled
+      FROM (SELECT id,name,region,received,"healthSimulated","supportHeldAt","supportHoldReason","healthReport","keyHash" IS NOT NULL AS enrolled
             FROM "FleetHotel" ${scope}) h WHERE enrolled`;
     const rows=sites.filter(h=>!needle || [h.id,h.name,h.region].some(s=>s.toLowerCase().includes(needle)))
       .map(h=>assessSecurity(h,now));
-    const review=rows.filter(r=>r.findings.length), missing=rows.filter(r=>r.partial);
+    const review=rows.filter(r=>r.heldAt || r.findings.length), missing=rows.filter(r=>r.partial);
     const matches=filter==="review"?review:filter==="missing"?missing:rows;
     matches.sort((a,b)=>Number(b.critical)-Number(a.critical)||b.findings.length-a.findings.length||
       b.faults.length-a.faults.length||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
     const shown=matches.slice((page-1)*50,page*50), ids=shown.map(r=>r.id),
       [ratings,days]=await Promise.all([latestRatings(db,ids,now),dayOfThreats(db,ids,now)]);
-    return {total:rows.length,review:review.length,missing:missing.length,matched:matches.length,
+    return {admin:req.account!.role==="ADMINISTRATOR",total:rows.length,review:review.length,missing:missing.length,matched:matches.length,
       rows:shown.map(r=>({...r,rating:ratings.get(r.id) ?? null,day:days.get(r.id) ?? null})),local:configured()};
   });
   app.post(root+":id/triage",{preHandler:read},async(req,reply)=>{

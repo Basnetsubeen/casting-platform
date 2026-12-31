@@ -1,5 +1,7 @@
 "use client";
 
+import { Cable, Globe2, Network, Unplug } from "lucide-react";
+import { useFocusBar } from "../console/FocusBar";
 import Link from "next/link";
 import { Fragment, useState } from "react";
 import { api } from "../../lib/api";
@@ -25,7 +27,7 @@ export default function Interfaces() {
 }
 function Ports() {
   const { plan, state, update, locked } = useGateway();
-  const { current } = useLive();
+  const { current, stale } = useLive();
   const edit = useEditing<string>();
   const live = (id: string) => (current ?? state!).ports.find((v) => v.portId === id);
   const p = plan!.ports.find((v) => v.portId === edit.key);
@@ -36,20 +38,31 @@ function Ports() {
   // The staff, property system and management ports exist once, so choosing one on another port moves it.
   const usb = p?.portId === USB_PORT;
   const role = (r: Role) => { update((d) => assign(d, d.ports.find((v) => v.portId === edit.key)!, r)); };
+  const purpose = (v: Port) => joinedTo(plan!, v.portId) ? "Joined port" : ROLES[v.role];
+  const missing = (v: Port) => !state!.simulation && (v.role !== "SPARE" || joinedTo(plan!, v.portId)) && link(live(v.portId), false)[0] !== "status-online";
+  const { bar, visible } = useFocusBar("ports", plan!.ports.filter(isSocket), "Port, VLAN, address or MAC", v =>
+    [v.portId, named(v), purpose(v), v.subnet, where(v, (current ?? state!).given), live(v.portId)?.mac, v.tags?.map(t => t.id).join(" ")].join(" "), [
+      ["WAN", Globe2, v => v.role === "WAN"],
+      ["VLAN trunks", Network, v => v.role === "VLAN_TRUNK"],
+      ["Link missing", Unplug, v => !!missing(v), "risk"],
+      ["Unused", Cable, v => v.role === "SPARE" && !joinedTo(plan!, v.portId), "quiet"],
+    ]);
   return <>
+    {stale && <p role="status" className="notice notice-error">Port readings are out of date. Link states and speeds below are from the last report.</p>}
+    {bar}
     {live(USB_PORT)?.present && !plan!.ports.some((v) => v.portId === USB_PORT) && <div className="notice" role="status">A phone or modem is connected over USB. It stays closed until you use it.{" "}
       <button type="button" className="btn btn-sm" disabled={locked} onClick={() => edit.add(addUsb, USB_PORT)}>Use as backup internet</button></div>}
-    <section className="panel cx-face" aria-label="Front panel">
-      {plan!.ports.filter(isSocket).map((v) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`${v.portId === USB_PORT ? "" : "Port "}${portNumber(v.portId)}, ${named(v)}, ${text}`}>
+    {!!visible.length && <section className="panel cx-face" aria-label="Front panel">
+      {visible.map(({ row: v }) => { const [tone, text] = link(live(v.portId), state!.simulation); return <button data-missing={!!missing(v)} key={v.portId} type="button" onClick={() => edit.open(v.portId)} aria-label={`${v.portId === USB_PORT ? "" : "Port "}${portNumber(v.portId)}, ${named(v)}, ${text}`}>
         <small>{portNumber(v.portId)}</small>
         <svg viewBox="0 0 88 44" width="64" aria-hidden><path fill="#0b1622" stroke="#7496a9" strokeWidth="2" d={v.portId === USB_PORT ? "M20 11h48v20H20Zm6 10h36" : "M10 5h68v27H60v7H28v-7H10Z"} />
           {v.portId !== USB_PORT && Array.from({ length: 8 }, (_, n) => <path key={n} stroke="#d5ae66" strokeWidth="3" d={"M" + (23 + n * 6) + " 7v10"} />)}
           <circle cx={v.portId === USB_PORT ? 78 : 17} cy="26" r="3" fill={tone === "status-online" ? "#4bd4a6" : "#8f9aaa"} /></svg>
-        <strong>{named(v)}</strong></button>; })}
-    </section>
-    <Panel title="Ports">
-      <Table head={["Port", "Name", "Used for", "Address", "Link", "Speed", "MAC address"]} empty="No ports are mapped on this server.">
-        {plan!.ports.filter(isSocket).map((v) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <Fragment key={v.portId}><tr onClick={() => edit.open(v.portId)}>
+        <strong>{named(v)}</strong><small className="wf-speed">{part(v.portId) ? JOINED[part(v.portId)!][1] : text}{!state!.simulation && live(v.portId)?.speed ? " · " + live(v.portId)?.speed + " Mbps" : ""}</small></button>; })}
+    </section>}
+    <Panel title="Ports" note="Link reflects the cable and switch. Check Line use and speed for upstream health.">
+      <Table head={["Port", "Name", "Used for", "Address", "Link", "Speed", "MAC address"]} empty={plan!.ports.length ? "No ports match." : "No ports are mapped on this server."}>
+        {visible.map(({ row: v }) => { const l = live(v.portId), [tone, text] = link(l, state!.simulation); return <Fragment key={v.portId}><tr onClick={() => edit.open(v.portId)}>
           <td><Open onClick={() => edit.open(v.portId)}>{portNumber(v.portId)}</Open></td><td>{named(v)}</td><td>{joinedTo(plan!, v.portId) ? "Joined port" : lentTo(plan!, v.portId) ? "Bridged to port " + portNumber(lentTo(plan!, v.portId)!.portId) : ROLES[v.role] + (v.bond ? ", joined link" : "")}</td><td className="mono">{where(v, (current ?? state!).given)}</td>
           <td><span className={"status " + (part(v.portId) ? JOINED[part(v.portId)!][0] : tone)}>{part(v.portId) ? JOINED[part(v.portId)!][1] : text}</span></td><td>{l?.speed ? l.speed + " Mbps" : "—"}</td><td className="mono">{l?.mac || "—"}</td></tr>
           {networksOf(plan!).filter((n) => n.portId === v.portId && n.vlan !== undefined).map((n) => <tr key={n.id} style={{ cursor: "default" }}><td className="muted">VLAN {n.vlan}</td><td><Link href={"/network/networks?open=" + n.id}>{n.name}</Link></td>
@@ -93,6 +106,10 @@ function Join({ p, free, set }: { p: Port; free: Port[]; set: (change: (v: Port)
 function Wan({ p, set, many, problem }: { p: Port; set: (change: (v: Port) => void) => void; many: boolean; problem?: string }) {
   return <>
     {problem && <p className="notice notice-error span-2" role="status">{problem}</p>}
+    {many && <div className="notice span-2">
+      <strong>{p.uplink?.tier === 1 ? "Primary link" : p.uplink?.tier === 2 ? "Secondary link" : p.uplink?.tier === 3 ? "Third link" : "Reserve link"}</strong>
+      <p>Each provider can use DHCP, PPPoE or a fixed address. Equal priorities share traffic by weight. Higher numbers take over if earlier links fail.</p>
+    </div>}
     {p.portId !== USB_PORT && <Pick label="Address" wide value={p.staticWan ? "static" : p.pppoe ? "pppoe" : "dhcp"} options={[["dhcp", "Automatic from the provider (DHCP)"], ["pppoe", "Username and password (PPPoE)"], ["static", "Fixed address"]]}
       hint={p.staticWan || p.pppoe ? undefined : many ? "Works with a cable modem or a 4G or 5G router, so either can be a backup." : undefined}
       onChange={(v) => set((x) => setLine(x, v as "dhcp"))} />}

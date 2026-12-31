@@ -14,7 +14,7 @@ export type NetSettings = {
   /** Switched off, with its settings kept. */
   off?: boolean;
   /** Only ever false: no sign-in page, own addresses kept on the internet lines, no addresses given out. */
-  signIn?: false; nat?: false; dhcp?: false;
+  signIn?: false; nat?: false; dhcp?: false; relay?: string[];
   /** This device's own address here, which devices use as their gateway. Left out means the first one. */
   gateway?: string;
   /** What the whole network may use of the internet lines. Guests have `qos` instead. */
@@ -43,9 +43,9 @@ export type Rule = Omit<Service, "protocol"> & { protocol: Service["protocol"] |
 export type ServiceGroup = { name: string; tcp?: string[]; udp?: string[]; ping?: boolean };
 /** Days are 0 (Sunday) to 6. */
 export type Hours = { name: string; days: number[]; from: string; to: string; timeZone: string };
-export type Forward = { name: string; off?: boolean; until?: number; protocol: "tcp" | "udp"; port: number; portEnd?: number; to: string; toPort: number; sources?: string[]; wan?: string; address?: string };
+export type Forward = { name: string; off?: boolean; until?: number; protocol: "tcp" | "udp"; port: number; portEnd?: number; to: string; toPort: number; targetNetwork?: string; sourceList?: string; sources?: string[]; wan?: string; address?: string };
 /** One device with a public address of its own. */
-export type Mapping = { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] };
+export type Mapping = { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sourceList?: string; sources?: string[] };
 export type LineRule = Partial<Service> & { name: string; from: string; destinationList?: string; sites?: string[]; wan: string; only?: boolean };
 export type Vpn = {
   port: number; subnet: string;
@@ -61,6 +61,17 @@ export type Plan = {
   addressLists?: { name: string; entries: string[]; six?: string[]; hosts?: string[] }[];
   /** Several networks, services or hours under one name. A policy names a zone as "zone:Name". */
   zones?: { name: string; networks: string[] }[]; services?: ServiceGroup[]; schedules?: Hours[];
+  dynamic?: {
+    protocol: string; link: string; peer: string; imports: string[];
+    slots?: number[]; fast?: boolean; bfd?: boolean; bfdAdaptive?: boolean; bfdIntervalMs?: 100 | 200;
+    additional?: {
+      protocol: string; slots?: number[]; imports: string[];
+      local?: number; remote?: number; area?: string; exports?: string[];
+    }[];
+    redistribute?: { from: string; to: string; prefixes: string[] }[];
+    peers?: { endpoint: string; publicKey: string; remote?: number }[];
+    forwardFrom?: string[]; local?: number; remote?: number; area?: string; exports?: string[];
+  };
   /** `portId` is a port, or a VLAN network such as "vlan100". */
   routes: { name?: string; off?: boolean; alternate?: string; destination: string; gateway: string; metric: number; portId: string }[];
   rules: Rule[]; forwards?: Forward[]; mappings?: Mapping[]; nat?: { name: string; from: string; wan: string; address: string }[]; steering?: LineRule[]; vpn?: Vpn; tunnels?: Tunnel[]; routing?: Routing;
@@ -69,10 +80,26 @@ export type Plan = {
   ipv6?: { wan: string; static?: { address: string; gateway: string; prefix: string }; networks: { network: string; id: number }[] };
 };
 export type State = {
+  loopGuard?: {
+    phase: "starting" | "live" | "error" | "stale";
+    sampledAt: number;
+    checked: string[];
+    rows: {port: string; peer: string; status: "isolated" | "checking" | "protected" | "failed"; clean: number}[];
+  };
+  timeSynchronized?: "yes" | "no" | "unknown";
+  routingWatch?: { online: boolean; total: number; alerts: { protocol: string; prefix: string; changes: number; last: number; withdrawn: boolean }[] };
+  routingPeers?:{protocol?:string;bfd?:"up"|"down"|"unknown";bfdDetectMs?:number;bfdMismatch?:boolean;endpoint:string;authenticated:boolean;active:boolean;established?:boolean}[];
+  routing?: "off"|"simulation"|"waiting"|"learned";
   sampledAt: number;
   /** The addresses each name in a list has now. */
   hosts?: Record<string, string[]>;
-  uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; jitter?: number | null; loss?: number | null; score?: number | null; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
+  relayExpected?: boolean;
+  relay?: {
+    at: number; active: number | null; stale: boolean; ready: boolean;
+    paths: { line: string; relay: number; healthy: boolean; upstreamDown?: boolean; latencyMs: number | null }[];
+    events: { at: number; previous: number | null; current: number | null }[];
+  } | null;
+  uplinks?: { links: { id: string; healthy: boolean; active: boolean; latency: number | null; jitter?: number | null; loss?: number | null; score?: number | null; stabilizing?: number; forecast?: { delay: number; risk: boolean } | null; preferred?: boolean; successes: number; failures: number; checked: number }[]; lastChange: number; error: string | null };
   /** What the lines without a fixed address have now. `clash` is a hotel network that uses the same addresses. */
   given?: { id: string; address: string | null; router: string | null; clash: string | null; trouble: "password" | "silent" | null }[];
   /** What the provider gave the line and each network. */
@@ -433,7 +460,7 @@ function watch(d: Plan, added?: Port) {
     if (wans.length === 1) delete w.uplink;
     else {
       // A public name server that also answers on 443. A new line starts as a backup.
-      w.uplink ??= { target: "9.9.9.9", port: 443, tier: w === added ? 2 : 1, weight: 1 };
+      w.uplink ??= { target: "9.9.9.9", port: 443, tier: w === added ? Math.min(4, 1 + Math.max(1, ...wans.filter((v) => v !== added).map((v) => v.uplink?.tier ?? 1))) : 1, weight: 1 };
     }
   }
 }
@@ -535,15 +562,63 @@ export function freeVpnAddress(vpn: Vpn) {
 }
 export const bytes = (n: number) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB");
 
-/** Which policy decides about a connection. `maybe` are earlier ones that only cover some addresses or hours. */
-export function decide(d: Plan, from: string, to: string, s: Service): { allow: boolean; rule: number | null; why: string; maybe: number[] } {
+function ipv4(value: string) {
+  const octets = value.split(".");
+  if (octets.length !== 4 || octets.some(v => !/^(0|[1-9][0-9]{0,2})$/.test(v) || Number(v) > 255)) return null;
+  return octets.reduce((n,v) => n * 256 + Number(v), 0);
+}
+
+// Unknown addresses and incomplete drafts must never produce a definite match.
+function containsAddress(entry: string, address: string): boolean | undefined {
+  const [base, bits = "32", ...extra] = entry.split("/");
+  const network = ipv4(base), ip = ipv4(address);
+  if (network === null || ip === null || extra.length || !/^(0|[1-9][0-9]?)$/.test(bits) || +bits > 32) return;
+  const size = 2 ** (32 - Number(bits));
+  return Math.floor(network / size) === Math.floor(ip / size);
+}
+
+export function flowProblem(d: Plan, from: string, to: string, source: string, destination: string, service: Service) {
+  const nets = networksOf(d), a = nets.find(n => n.id === from), b = nets.find(n => n.id === to);
+  const far = (id: string) => /^(vpn|ipsec)/.test(id);
+  if ((!a && !far(from)) || (to && !b && !far(to)) || from === to) return "Choose two different networks.";
+  if (source && a && !containsAddress(a.subnet, source)) return "Enter a source IPv4 address in " + a.subnet + ".";
+  if (destination && ipv4(destination) === null) return "Enter a valid destination IPv4 address.";
+  if (destination && b && !containsAddress(b.subnet, destination)) return "Choose an address in " + b.subnet + ".";
+  if (destination && !to && nets.some(n => containsAddress(n.subnet, destination))) return "Choose the local destination network instead of Internet.";
+  if (service.protocol === "any" || !service.port || !Number.isInteger(service.port) || service.port < 1 || service.port > 65535 ||
+    (service.portEnd !== undefined && service.portEnd !== service.port)) return "Choose one service and a single port from 1 to 65535 to test a connection.";
+  return "";
+}
+
+function inList(d: Plan, name?: string, address?: string) {
+  if (!name) return true;
+  if (!address) return;
+  const lists = d.addressLists?.filter(l => l.name === name);
+  if (lists?.length !== 1 || !(lists[0].entries.length || lists[0].hosts?.length)) return;
+  const matches = lists[0].entries.map(entry => containsAddress(entry, address));
+  if (!matches.includes(undefined)) return matches.includes(true) || (lists[0].hosts?.length ? undefined : false);
+}
+
+/** On the clock those hours are written for, as the gateway counts them. */
+function inHours(h: Hours, at: Date) {
+  const part = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: h.timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((p) => [p.type, p.value]));
+  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(part.weekday), time = part.hour + ":" + part.minute;
+  if (h.from < h.to) return h.days.includes(day) && time >= h.from && time < h.to;
+  return (h.days.includes(day) && time >= h.from) || (h.from !== h.to && h.days.includes((day + 6) % 7) && time < h.to);
+}
+/** Which policy decides about a connection. `maybe` are earlier ones that only cover some addresses, or some hours when no time is given. */
+export function decide(d: Plan, from: string, to: string, s: Service, at?: Date, flow?: { source: string; destination: string }): { allow: boolean; rule: number | null; why: string; maybe: number[] } {
   const wans = lines(d).map((p) => p.portId), maybe: number[] = [], net = networksOf(d).find((n) => n.id === from);
-  if (net?.role === "HOTSPOT" && to) return { allow: false, rule: null, why: "because guest networks never reach other networks.", maybe };
+  if ((net?.role === "HOTSPOT" && to) || networksOf(d).some(n=>n.id===to&&n.role==="HOTSPOT")) return { allow: false, rule: null, why: "because guest networks never reach other networks.", maybe };
   for (const [i, r] of d.rules.entries()) {
     const group = r.protocol === "group" && s.protocol !== "any" ? d.services?.find((g) => g.name === r.service)?.[s.protocol] : undefined;
     const service = r.protocol === "any" || group?.some((v) => { const [a, b = a] = v.split("-").map(Number); return !!s.port && s.port >= a && (s.portEnd ?? s.port) <= b; }) || (r.protocol === s.protocol && (!r.port || (!!s.port && s.port >= r.port && (s.portEnd ?? s.port) <= (r.portEnd ?? r.port))));
-    if (r.off || (r.until && r.until <= Date.now()) || !members(d, r.from).includes(from) || (to ? !members(d, r.to).includes(to) : !wans.includes(r.to)) || !service) continue;
-    if (r.sourceList || r.destinationList || r.when || r.until) { maybe.push(i); continue; }
+    if (r.off || (r.until && r.until <= (at?.getTime() ?? Date.now())) || !members(d, r.from).includes(from) || (to ? !members(d, r.to).includes(to) : !wans.includes(r.to)) || !service) continue;
+    const hours = r.when && at ? d.schedules?.find((h) => h.name === r.when) : undefined;
+    if (r.when && at && !(hours && inHours(hours, at))) continue;
+    const src = inList(d, r.sourceList, flow?.source), dst = inList(d, r.destinationList, flow?.destination);
+    if (src === false || dst === false) continue;
+    if (src === undefined || dst === undefined || (!at && (r.when || r.until))) { maybe.push(i); continue; }
     return { allow: r.action === "accept", rule: i, why: "", maybe };
   }
   const far = remotes(d).find((r) => r.id === from) ?? remotes(d).find((r) => r.id === to);

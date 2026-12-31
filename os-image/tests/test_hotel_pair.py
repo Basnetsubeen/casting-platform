@@ -4,6 +4,7 @@ import importlib.util
 import tempfile
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 FILE = Path(__file__).resolve().parents[1] / "live-build-config/config/includes.chroot/usr/local/sbin/hotel-pair"
@@ -316,6 +317,127 @@ class Setup(unittest.TestCase):
         self.assertTrue(p.is_gateway(stranger, own, []), "never met the partner: any answer counts")
         for nobody in (None, own):
             self.assertFalse(p.is_gateway(nobody, own, []))
+
+
+class FlowTests(unittest.TestCase):
+    row = ("ipv4     2 tcp      6 431999 ESTABLISHED src=10.10.20.2 dst=93.184.216.34 sport=57628 dport=443 "
+           "src=93.184.216.34 dst=192.0.2.1 sport=443 dport=57628 [ASSURED] mark=0 use=1")
+
+    def setUp(self):
+        self.wan = {"role": "WAN", "staticWan": {"address": "192.0.2.1/24"}}
+        self.guest = {"role": "HOTSPOT", "subnet": "10.10.20.0/24"}
+        self.plan = {"version": 2, "ports": [self.wan, self.guest]}
+        self.allow = {"entries": [{"ip": "10.10.20.2", "mac": "02:00:00:00:00:50"}], "blocked": []}
+        self.scope = p.flow_scope(self.plan, self.allow)
+        self.record = self.pack(self.row)
+        self.snapshot = {"scope": self.scope[0], "term": 5, "rows": self.record}
+
+    def pack(self, line):
+        return p.pack_flow(line, self.scope, lambda dst: p.valid_destination(dst, self.scope))
+
+    def test_only_assured_guest_traffic_on_the_same_static_wan(self):
+        self.assertEqual(p.FLOW_ROW.unpack(self.record)[0], 120)
+        for old, new in [("10.10.20.2", "10.10.20.3"), ("192.0.2.1", "192.0.2.2"),
+                         ("93.184.216.34", "10.10.40.3"), ("ASSURED", "EXPECTED"),
+                         ("ESTABLISHED", "SYN_SENT"), ("57628", "70000"), ("443", "0"),
+                         ("dport=57628", "dport=80")]:
+            self.assertIsNone(self.pack(self.row.replace(old,new)))
+        self.assertIsNone(self.pack(self.row+" --mark 42"))
+        self.assertIsNone(self.pack(self.row+"\n-A"))
+        self.assertIsNone(self.pack(self.row.replace("431999","1")))
+
+    def test_binary_transfer_is_exact_and_all_ports_survive_translation(self):
+        row = self.pack(self.row.replace("443","23500").replace("dport=57628","dport=54321")
+                        .replace("tcp      6","udp      17").replace(" ESTABLISHED",""))
+        data = p.FLOW_HEADER.pack(b"HAF3",5,self.scope[0],2)+self.record+row
+        for bad in [data[:-1], data+b"x", data[1:], data[:10]]:
+            with self.assertRaises(p.Refused):
+                p.decode_flows(bad)
+        with patch.object(p,"live_scope",return_value=self.scope), patch.object(p,"flow_capacity",return_value=True), patch.object(p,"must") as command:
+            self.assertEqual(p.import_flows(p.decode_flows(data),6,1),2)
+            self.assertIn("--reply-port-src 23500 --reply-port-dst 54321",command.call_args.kwargs["input"])
+
+    def test_restore_only_an_exact_wan_mark_and_translation_pair(self):
+        ports = [dict(self.wan,portId="port1"), self.guest,
+                 dict(self.wan,portId="port4", staticWan={"address":"198.51.100.1/24"})]
+        self.scope = p.flow_scope(dict(self.plan,ports=ports), self.allow)
+        first = self.row.replace("mark=0", "mark=16777216")
+        second = self.row.replace("mark=0", "mark=67108864").replace("192.0.2.1","198.51.100.1").replace("57628","52000")
+        for bad in [self.row, first.replace("16777216","67108864"), second.replace("67108864","67108865"),
+                    first.replace("mark=16777216", "zone=1 mark=16777216"), second+" helper=ftp"]:
+            self.assertIsNone(self.pack(bad))
+        snap = dict(self.snapshot,scope=self.scope[0],rows=self.pack(first)+self.pack(second))
+        with patch.object(p,"live_scope",return_value=self.scope), patch.object(p,"flow_capacity",return_value=True), patch.object(p,"must") as cmd:
+            with self.assertRaises(p.Refused):
+                p.import_flows(dict(snap,rows=snap["rows"][:-1]+bytes([5])),6,1)
+            cmd.assert_not_called()
+            self.assertEqual(p.import_flows(snap,6,1),2)
+            a,b = cmd.call_args.kwargs["input"].splitlines()
+            self.assertIn("-n 192.0.2.1 ",a)
+            self.assertTrue(a.endswith("-m 16777216"))
+            self.assertIn("-n 198.51.100.1 ",b)
+            self.assertTrue(b.endswith("-m 67108864"))
+        for other in [dict(ports[2],portId="port1"),dict(ports[2],staticWan=self.wan["staticWan"]),dict(ports[2],staticWan=None)]:
+            self.assertIsNone(p.flow_scope(dict(self.plan,ports=[*ports[:2],other]),self.allow))
+
+    def test_no_truncated_or_partial_generations(self):
+        with patch.object(p,"live_scope",return_value=self.scope), patch.object(p,"must") as command:
+            snapshot = dict(self.snapshot,rows=self.record * 70001)
+            with patch.object(p,"flow_capacity",return_value=False):
+                with self.assertRaises(p.Refused):
+                    p.import_flows(snapshot,6,1)
+            with patch.object(p,"flow_capacity",return_value=True):
+                bad = dict(snapshot,rows=snapshot["rows"]+bytes(p.FLOW_ROW.size))
+                with self.assertRaises(p.Refused):
+                    p.import_flows(bad,6,1)
+                command.assert_not_called()
+                self.assertEqual(p.import_flows(snapshot,6,1),70001)
+                self.assertEqual(sum(c.kwargs["input"].count("\n") for c in command.call_args_list),70001)
+            with patch.object(p,"FLOW_LIMIT",1), patch.object(p,"kernel_rows",return_value=(self.row for _ in range(2))):
+                with self.assertRaises(p.Refused):
+                    p.export_flows(5)
+
+    def test_replaced_snapshot_cannot_resurrect_removed_entries(self):
+        with patch.object(p,"live_scope",return_value=self.scope), patch.object(p,"kernel_rows",side_effect=[
+            (x for x in [self.row]), (x for x in [])]):
+            self.assertEqual(p.flow_count(p.export_flows(5)),1)
+            self.assertEqual(p.flow_count(p.export_flows(5)),0)
+
+    def test_unsupported_plans_and_removed_access(self):
+        for ports in [[self.guest, {"role":"WAN"}], [self.wan, self.wan, self.guest],
+                      [self.wan, dict(self.guest, signIn=False)], [self.wan, dict(self.guest, role="CORPORATE")]]:
+            self.assertIsNone(p.flow_scope(dict(self.plan, ports=ports), self.allow))
+        self.assertFalse(p.flow_scope(self.plan, dict(self.allow, blocked=["02:00:00:00:00:50"]))[2])
+
+    def test_changed_allowlist_plan_age_or_term_never_imports(self):
+        with patch.object(p,"flow_capacity",return_value=True), patch.object(p, "must") as command, patch.object(p, "live_scope", return_value=self.scope) as scope:
+            for term, age in [(5, 1), (7, 1), (6, -1), (6, 13)]:
+                self.assertEqual(p.import_flows(self.snapshot, term, age), 0)
+            scope.return_value = p.flow_scope(dict(self.plan, versionTag="changed"), self.allow)
+            self.assertEqual(p.import_flows(self.snapshot, 6, 1), 0)
+            self.allow["entries"][0]["mac"] = "02:00:00:00:00:51"
+            scope.return_value = p.flow_scope(self.plan, self.allow)
+            self.assertEqual(p.import_flows(self.snapshot, 6, 1), 0)
+            command.assert_not_called()
+            scope.return_value = self.scope
+            self.assertEqual(p.import_flows(dict(self.snapshot, rows=self.record * (p.FLOW_LIMIT + 1)), 6, 1), 0)
+            self.assertEqual(p.import_flows(self.snapshot, 6, 1), 1)
+            command.assert_called_once()
+
+    def test_restore_once_on_matching_release_and_skip_on_failure(self):
+        pair = p.Pair.__new__(p.Pair)
+        pair.release = "a"
+        pair.machine = types.SimpleNamespace(role="active", term=6, peer={"release": "b"})
+        pair.remember = lambda text: None
+        with patch.object(p, "import_flows", side_effect=RuntimeError()) as restore:
+            pair.flows = (p.time.monotonic(), self.snapshot)
+            pair.restore_flows()
+            restore.assert_not_called()
+            pair.machine.peer["release"] = "a"
+            pair.flows = (p.time.monotonic(), self.snapshot)
+            pair.restore_flows()
+            pair.restore_flows()
+            restore.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -35,7 +35,10 @@ export type Status = {
   networks: { id: string; role: string; subnet: string; name?: string; mayOpen: boolean; mayApprove?: boolean }[];
   catalog: { id: string; name: string; group: string; note?: string }[];
   categories: Named[]; fileTypes: Named[];
-  traffic: { mbps: number | null; loaded: number } | null;
+  traffic: { mbps: number | null; loaded: number; failed?: number } | null;
+  reloadUnconfirmed?: boolean;
+  containmentPending?: boolean;
+  ruleShortfall?: number | null;
   rules: { count: number; blocking: number; updated: number | null; error: string | null };
   isolated: { mac: string; ip: string | null; /** Null until someone decides. */ until: number | null; by: "staff" | "automatic"; reason: string }[];
   /** Missing on an older security service. */

@@ -3,9 +3,11 @@ import type { PrismaClient, Room } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
+import { fromGuestWifi } from "./guest-network.js";
 import { occupied } from "./guest-services/occupied.js";
 import { languageOf } from "./guest-services/language.js";
 import { isOpen } from "./guest-services/orders.js";
+import { roomTvFor } from "./guest-services/token.js";
 import { TILE_TYPES } from "./tv/schema.js";
 import type { PublicAnnouncement } from "./tv/store.js";
 import { zodMessage } from "./zod-message.js";
@@ -29,6 +31,10 @@ const saved = z.object({
   if (v.startDate && v.endDate && v.endDate <= v.startDate) no("The end must be after the start.");
   if ((v.fromMinute == null) !== (v.toMinute == null)) no("Enter both hours, or neither.");
 });
+
+/** The version someone was looking at, so an edit made meanwhile isn't lost. */
+const instant = z.iso.datetime({ offset: true }).transform((v) => new Date(v));
+const STALE = "This announcement has changed. Refresh before trying again.";
 
 /** A saved announcement. Everything past the old columns is optional, so older rows and test doubles count as "everyone, always". */
 export type Campaign = PublicAnnouncement & Partial<{ createdAt: Date; days: number[]; fromMinute: number | null; toMinute: number | null; audience: string; audienceValues: string[]; image: { url: string } | null }>;
@@ -64,7 +70,7 @@ const rank = (c: Campaign) => PRIORITY.indexOf(c.priority.toUpperCase() as "LOW"
 /** What one screen shows now: three at most, the most important first. Who it is aimed at never leaves the server. */
 export const show = (list: Campaign[], who: Viewer, now: Date): PublicAnnouncement[] => list.filter((c) => due(c, now) && aimedAt(c, who, now))
   .sort((a, b) => rank(b) - rank(a) || (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)).slice(0, 3)
-  .map(({ id, title, message, priority, isActive, startDate, endDate, backgroundColor, textColor, tile, image }) => ({ id, title, message, priority, isActive, startDate, endDate, backgroundColor, textColor, tile: tile ?? null, imageUrl: image?.url ?? null }));
+  .map(({ id, title, message, priority, isActive, startDate, endDate, backgroundColor, textColor, tile, image, updatedAt }) => ({ ...(updatedAt && { updatedAt }), id, title, message, priority, isActive, startDate, endDate, backgroundColor, textColor, tile: tile ?? null, imageUrl: image?.url ?? null }));
 
 const pad = (h: number) => String(h).padStart(2, "0") + ":00";
 /** One thing to change, or null. It waits for enough stays, so a quiet first evening isn't called a failure. */
@@ -106,12 +112,13 @@ export function registerCampaigns(app: FastifyInstance, db: PrismaClient) {
   app.get("/api/ops/announcements", { preHandler: requirePermission("content.manage") }, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     const now = new Date();
-    const [list, rooms, groups, classes, totals, hours] = await Promise.all([
+    const [list, rooms, groups, classes, totals, hours, receipts] = await Promise.all([
       db.announcement.findMany({ orderBy: { createdAt: "desc" }, include: withImage }),
       db.room.findMany({ where: { isActive: true }, orderBy: { roomNumber: "asc" }, select: { roomNumber: true, stayId: true, isActive: true, guestDisplayName: true, reservationId: true, guestDeparture: true, guestVip: true, guestLanguage: true, _count: { select: { tvs: true } } } }),
       db.guestGroup.findMany({ orderBy: { name: "asc" } }), db.tvClass.findMany({ orderBy: { name: "asc" }, select: { name: true, published: true } }),
       db.$queryRaw<{ id: string; reached: number; opened: number }[]>`SELECT "announcementId" AS id, count(*)::int AS reached, count("openedAt")::int AS opened FROM "AnnouncementView" GROUP BY 1`,
       db.$queryRaw<{ id: string; hour: number; stays: number }[]>`SELECT "announcementId" AS id, h AS hour, count(*)::int AS stays FROM "AnnouncementView", generate_series(0, 23) h WHERE ("hours" >> h) & 1 = 1 GROUP BY 1, 2`,
+      db.$queryRaw<{ id: string; screens: number; last: Date }[]>`SELECT a.id, count(*)::int AS screens, max(r."displayedAt") AS last FROM "AnnouncementReceipt" r JOIN "Announcement" a ON a.id = r."announcementId" AND a."updatedAt" = r.version GROUP BY a.id`,
     ]);
     // Only campaigns that run all day show when guests look at the TV.
     const always = new Set(list.filter((c) => c.fromMinute === null).map((c) => c.id)), look = Array.from({ length: 24 }, (_, h) => hours.reduce((n, r) => n + (r.hour === h && always.has(r.id) ? r.stays : 0), 0));
@@ -121,7 +128,7 @@ export function registerCampaigns(app: FastifyInstance, db: PrismaClient) {
         const { reached = 0, opened = 0 } = totals.find((v) => v.id === c.id) ?? {}, s = state(c, now);
         const aimed = staying.filter((r) => aimedAt(c, { roomNumber: r.roomNumber, guest: r, groups }, now)).length;
         const days = (now.getTime() - Math.max(c.createdAt.getTime(), c.startDate?.getTime() ?? 0)) / 86400_000;
-        return { ...c, state: s, aimed, reached, opened, hours: Array.from({ length: 24 }, (_, h) => hours.find((r) => r.id === c.id && r.hour === h)?.stays ?? 0),
+        return { ...c, state: s, aimed, reached, opened, screens: receipts.find((r) => r.id === c.id)?.screens ?? 0, confirmedAt: receipts.find((r) => r.id === c.id)?.last ?? null, hours: Array.from({ length: 24 }, (_, h) => hours.find((r) => r.id === c.id && r.hour === h)?.stays ?? 0),
           advice: advice({ state: s, days, aimed, reached, opened, tile: c.tile, picture: !!c.image, fromMinute: c.fromMinute, toMinute: c.toMinute, busiest }) };
       }),
       hidden: classes.filter((c) => (c.published as { showAnnouncements?: boolean } | null)?.showAnnouncements === false).map((c) => c.name),
@@ -129,21 +136,53 @@ export function registerCampaigns(app: FastifyInstance, db: PrismaClient) {
     };
   });
 
+  /** A TV says a message has been on its screen. Only a TV the hotel set up counts. */
+  app.post("/api/tv/announcement-receipt", {bodyLimit:1024}, async (req,reply)=>{
+    if(fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
+    const parsed=z.strictObject({id:z.string().min(1).max(100),version:instant}).safeParse(req.body);
+    if(!parsed.success) return reply.badRequest("Missing message or version");
+    const binding=await roomTvFor(db,req);
+    if(!binding) return reply.unauthorized("Enrol the TV first");
+    if(binding.tv.resetId || !binding.room.isActive) return reply.forbidden("Screen unavailable");
+    const {id,version}=parsed.data, at=new Date();
+    // Check the current revision, visibility and enrolment again at write time.
+    // A replay or expired message has no effect and reveals no campaign data.
+    await db.$executeRaw`
+      INSERT INTO "AnnouncementReceipt" ("announcementId","tvId","version","displayedAt")
+      SELECT a.id,t.id,a."updatedAt",${at} FROM "Announcement" a
+      CROSS JOIN "RoomTv" t JOIN "Room" r ON r.id=t."roomId"
+      WHERE t.id=${binding.tv.id} AND t."tokenHash"=${binding.tv.tokenHash}
+        AND t."resetId" IS NULL AND r."isActive"
+        AND a.id=${id} AND a."updatedAt"=${version} AND a."isActive"
+        AND (a."startDate" IS NULL OR a."startDate"<=${at})
+        AND (a."endDate" IS NULL OR a."endDate">${at})
+      ON CONFLICT DO NOTHING`;
+    return reply.code(204).send();
+  });
+
   app.post("/api/announcements", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
     const b = saved.safeParse(req.body);
     if (!b.success) return reply.badRequest(zodMessage(b.error));
     if (!await picture(b.data.imageId)) return reply.badRequest("Choose a picture from the Media library.");
-    return db.announcement.create({ data: b.data });
+    const row = await db.announcement.create({ data: b.data });
+    req.auditTarget = "/api/announcements/" + row.id;
+    return row;
   });
   app.put("/api/announcements/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
-    const b = saved.safeParse(req.body);
+    const { version: seen, ...body } = z.looseObject({ version: z.unknown().optional() }).catch({ version: undefined }).parse(req.body), version = instant.optional().safeParse(seen);
+    const b = saved.safeParse(body);
     if (!b.success) return reply.badRequest(zodMessage(b.error));
+    if (!version.success) return reply.badRequest("Reload the page and try again.");
     if (!await picture(b.data.imageId)) return reply.badRequest("Choose a picture from the Media library.");
-    const { count } = await db.announcement.updateMany({ where: { id: key(req) }, data: b.data });
-    return count ? { id: key(req) } : reply.notFound("It was removed. Reload the page.");
+    const id = key(req), { count } = await db.announcement.updateMany({ where: { id, updatedAt: version.data }, data: b.data });
+    if (count) return { id };
+    return await db.announcement.count({ where: { id } }) ? reply.conflict(STALE) : reply.notFound("It was removed. Reload the page.");
   });
-  app.delete("/api/announcements/:id", { preHandler: requirePermission("content.manage") }, async (req) => {
-    await db.announcement.deleteMany({ where: { id: key(req) } });
+  app.delete("/api/announcements/:id", { preHandler: requirePermission("content.manage") }, async (req, reply) => {
+    const q = z.object({ version: instant.optional() }).safeParse(req.query);
+    if (!q.success) return reply.badRequest("Reload the page and try again.");
+    const id = key(req), { count } = await db.announcement.deleteMany({ where: { id, updatedAt: q.data.version } });
+    if (!count && await db.announcement.count({ where: { id } })) return reply.conflict(STALE);
     return { message: "Announcement deleted" };
   });
 }

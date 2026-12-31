@@ -11,6 +11,13 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-casting}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-casting}
       POSTGRES_DB: ${POSTGRES_DB:-casting_platform}
+    healthcheck:
+      # The temporary init server accepts Unix sockets before remote APIs can connect.
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER:-postgres}" -d "$${POSTGRES_DB:-postgres}"']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
     volumes:
       - pgdata:/var/lib/postgresql/data
 
@@ -21,7 +28,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 512
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     environment:
       DATABASE_URL: ${DATABASE_URL}
       BACKEND_PORT: ${BACKEND_PORT:-4000}
@@ -36,7 +44,12 @@ services:
       CASTING_PROXY_URL: ${CASTING_PROXY_URL:-http://casting-proxy:4100}
       PROXY_SHARED_SECRET: ${PROXY_SHARED_SECRET}
       MONITOR_SCRAPE_SHA256: ${MONITOR_SCRAPE_SHA256:-}
+      GUEST_RECOVERY_PROFILE: ${GUEST_RECOVERY_PROFILE:-}
+      GUEST_RETRY_DISABLED: ${GUEST_RETRY_DISABLED:-0}
+      FLEET_SHARE_JOURNEYS: ${FLEET_SHARE_JOURNEYS:-1}
       FLEET_SHARE_DIRECTORY: ${FLEET_SHARE_DIRECTORY:-1}
+      FLEET_ROUTING_ENABLED: ${FLEET_ROUTING_ENABLED:-0}
+      AURORA_BRIEF_MODEL: ${AURORA_BRIEF_MODEL:-0}
       FLEET_REMOTE_ENABLED: ${FLEET_REMOTE_ENABLED:-0}
       ASSISTANT_KEY: ${ASSISTANT_KEY:-}
       FLEET_DELEGATION_ENABLED: ${FLEET_DELEGATION_ENABLED:-0}

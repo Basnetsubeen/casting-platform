@@ -1,0 +1,7 @@
+# Hub overlay, alongside docker-compose.fleet-pq.yml
+services:
+  fleet-api:
+    environment:
+      FLEET_REPORT_MTLS_DIR: /run/fleet-devices
+    volumes:
+      - "${FLEET_DEVICE_TRUST_DIRECTORY:?Set the client CA and certificate registry directory}:/run/fleet-devices:ro"

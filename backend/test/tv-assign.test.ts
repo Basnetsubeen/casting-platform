@@ -18,6 +18,23 @@ async function setup(roomNums = ["101", "102"]) {
 const home = (app: any, q = "") => app.inject({ method: "GET", url: `/api/tv/home${q}` });
 
 describe("tv assignments, home and preview", () => {
+  it("copies a class and resets only unchanged TV overrides as a unit", async () => {
+    const { app, store, h, t } = await setup();
+    const c = await store.createClass("Suite", cls(t.id), cls(t.id));
+    await store.setOverride("tv102", c.id);
+    const copy = (tvClassId: string, roomNumbers = ["102"]) => app.inject({
+      method: "PUT", url: "/api/tv/assignments/rooms", headers: h,
+      payload: { select: { roomNumbers }, tvClassId: c.id, clearOverrides: [{ deviceId: "tv102", tvClassId }] },
+    });
+    expect((await copy("stale")).statusCode).toBe(409);
+    expect((await copy(c.id, ["102", "removed"])).statusCode).toBe(409);
+    expect((await store.rooms())[1].tvClassId).toBeNull();
+    expect(await store.overrides()).toHaveLength(1);
+    expect((await copy(c.id)).statusCode).toBe(200);
+    expect((await store.rooms())[1].tvClassId).toBe(c.id);
+    expect(await store.overrides()).toEqual([]);
+    await app.close();
+  });
   it("serves the room's published class without auth", async () => {
     const { app, store, t } = await setup();
     const d = await store.createClass("Default", cls(t.id, "Default"), cls(t.id, "Default")); await store.setDefault(d.id);

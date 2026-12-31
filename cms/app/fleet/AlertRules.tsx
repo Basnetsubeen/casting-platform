@@ -1,3 +1,4 @@
+import { revisionQuery } from "../lib/revision";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Open, Panel, Pick, Table, Text, Tick } from "../components/gateway/kit";
 import SaveDrawer from "../components/wifi/SaveDrawer";
@@ -6,7 +7,7 @@ import { useCmsAuth } from "../providers/CmsAuthProvider";
 import { indexTree, type Tree } from "./tree";
 
 type Channel = "email" | "chat" | "teams";
-type Rule = { id: string; name: string; enabled: boolean; unitId: string; topics: string[]; urgentOnly: boolean; channel: Channel; target: string; failures: number; error: string | null; sent: number; sentAt: string | null };
+type Rule = { id: string; revision?: string; name: string; enabled: boolean; unitId: string; topics: string[]; urgentOnly: boolean; channel: Channel; target: string; failures: number; error: string | null; sent: number; sentAt: string | null };
 type Data = { mailReady: boolean; topics: { id: string; name: string }[]; rules: Rule[] };
 const path = "/api/fleet/alert-rules";
 const CHANNEL: Record<Channel, string> = { email: "Email", chat: "Slack or Google Chat", teams: "Microsoft Teams" };
@@ -23,7 +24,7 @@ export function AlertRules({ tree }: { tree: Tree | null | undefined }) {
   const send = async (r: Rule) => {
     test(r.id); say(undefined);
     try {
-      const { warning } = await api<{ warning: string | null }>(token!, `${path}/${r.id}/test`, { method: "POST" });
+      const { warning } = await api<{ warning: string | null }>(token!, `${path}/${r.id}/test` + revisionQuery(r), { method: "POST" });
       say(warning ? { text: warning, bad: true } : { text: `Test sent for ${r.name}. Check that it arrived.` });
     } catch (e) { say({ text: `The test for ${r.name} didn’t go out. ${(e as Error).message}`, bad: true }); }
     test("");
@@ -48,8 +49,8 @@ function Editor({ rule, data, places, close, token }: { rule: Rule | null; data:
   const [f, set] = useState<Omit<Rule, "id" | "failures" | "error" | "sent" | "sentAt">>(() => rule ? { ...rule, target: rule.channel === "email" ? rule.target.split(",").join(", ") : "" }
     : { name: "", enabled: true, unitId: "all", topics: ["offline", "internet"], urgentOnly: false, channel: data.mailReady ? "email" : "chat", target: "" });
   const put = (patch: Partial<typeof f>) => set((old) => ({ ...old, ...patch })), kept = rule && rule.channel === f.channel && f.channel !== "email";
-  const save = () => api(token, rule ? `${path}/${rule.id}` : path, { method: rule ? "PUT" : "POST", body: { name: f.name, enabled: f.enabled, unitId: f.unitId, topics: f.topics, urgentOnly: f.urgentOnly, channel: f.channel, ...(f.target.trim() ? { target: f.target } : {}) } });
-  return <SaveDrawer title={rule ? rule.name : "Add rule"} onClose={close} save={save} remove={rule ? { ask: `Delete ${rule.name}? Its people stop getting alerts.`, run: () => api(token, `${path}/${rule.id}/delete`, { method: "POST" }) } : undefined}>
+  const save = () => api(token, rule ? `${path}/${rule.id}` + revisionQuery(rule) : path, { method: rule ? "PUT" : "POST", body: { name: f.name, enabled: f.enabled, unitId: f.unitId, topics: f.topics, urgentOnly: f.urgentOnly, channel: f.channel, ...(f.target.trim() ? { target: f.target } : {}) } });
+  return <SaveDrawer title={rule ? rule.name : "Add rule"} onClose={close} save={save} remove={rule ? { ask: `Delete ${rule.name}? Its people stop getting alerts.`, run: () => api(token, `${path}/${rule.id}/delete` + revisionQuery(rule), { method: "POST" }) } : undefined}>
     <div className="cx-stack">
     <Text label="Name" value={f.name} onChange={(name) => put({ name })} required hint="People see this in every message." />
     <Pick label="Hotels" value={f.unitId} options={[["all", "Every hotel"], ...places.map(([id, name]) => [id, name] as [string, string])]} onChange={(unitId) => put({ unitId })} hint="Hotels added there later are included." />

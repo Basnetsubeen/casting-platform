@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AccessSettings } from "./room-wifi.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -23,12 +24,13 @@ export type SessionPatch = Partial<
 export type UsageRow = { day: string; mac: string; codeId: string; planId: string; bytesDown: number; bytesUp: number };
 export type Asset = { id: string; mime: string; data: Buffer };
 
-export type RoomGuest = { isActive: boolean; guestName: string | null; lastName: string | null; vip: string | null; reservationId: string | null };
+export type RoomGuest = { stayId?: string; isActive: boolean; guestName: string | null; lastName: string | null; vip: string | null; reservationId: string | null };
 export type ChargePatch = Partial<Pick<Charge, "state" | "attempts" | "nextTry" | "message" | "doneAt" | "doneBy">>;
 
 export type RulePatch = Partial<Omit<DeviceRule, "mac" | "updatedAt" | "updatedBy">> & { updatedBy: string };
 const NO_RULE = { label: "", downKbps: null, upKbps: null, dataMb: null, blocked: false, unlimited: false, until: null };
 
+export class StayEndedError extends Error {}
 export class DuplicateCodeError extends Error {}
 export class DuplicateDeviceError extends Error {}
 export type AllowedDevice = { id: string; name: string; kind: string; mac: string; ip: string | null; downKbps: number; upKbps: number; createdBy: string; createdAt: Date };
@@ -43,7 +45,7 @@ export interface WifiStore {
   freePlan(): Promise<WifiPlan | null>;
 
   /** Codes are stored upper-case; throws DuplicateCodeError if any already exists. */
-  createCodes(codes: string[], data: CodeCreate): Promise<WifiCode[]>;
+  createCodes(codes: string[], data: CodeCreate, stayId?: string): Promise<WifiCode[]>;
   findCode(code: string): Promise<WifiCode | null>;
   getCode(id: string): Promise<WifiCode | null>;
   codesById(ids: string[]): Promise<WifiCode[]>;
@@ -57,7 +59,7 @@ export interface WifiStore {
   /** Every device that ever signed in with a code. */
   devicesOfCode(codeId: string): Promise<string[]>;
   /** Ends the device's current session (REPLACED) and starts the new one, atomically. */
-  startSession(data: SessionStart): Promise<WifiSession>;
+  startSession(data: SessionStart, stayId?: string): Promise<WifiSession>;
   getSession(id: string): Promise<WifiSession | null>;
   endSession(id: string, reason: WifiEndReason, at: Date): Promise<void>;
   updateSession(id: string, patch: SessionPatch): Promise<WifiSession>;
@@ -103,6 +105,7 @@ export interface WifiStore {
   areas(): Promise<Area[]>;
   createArea(data: AreaInput & { secret: string }): Promise<Area>;
   updateArea(id: string, patch: Partial<AreaInput & { secret: string }>): Promise<Area>;
+  commitBindings(before: Area[], changes: Pick<Area, "id" | "bindings">[]): Promise<boolean>;
   deleteArea(id: string): Promise<void>;
   /** By name. */
   portals(): Promise<SignInPage[]>;
@@ -155,6 +158,12 @@ export class MemoryWifiStore implements WifiStore {
   async updateArea(id: string, patch: Partial<AreaInput & { secret: string }>) {
     this.areaRows = this.areaRows.map((a) => (a.id === id ? { ...a, ...patch } : a));
     return this.areaRows.find((a) => a.id === id)!;
+  }
+  async commitBindings(before: Area[], changes: Pick<Area, "id" | "bindings">[]) {
+    if (!isDeepStrictEqual([...this.areaRows].sort((a,b) => a.name.localeCompare(b.name)), before)) return false;
+    const byId = new Map(changes.map(a => [a.id, a.bindings]));
+    this.areaRows = this.areaRows.map(a => byId.has(a.id) ? { ...a, bindings: byId.get(a.id)! } : a);
+    return true;
   }
   async deleteArea(id: string) { this.areaRows = this.areaRows.filter((a) => a.id !== id); }
   async portals() { return [...this.portalRows].sort((a, b) => a.name.localeCompare(b.name)); }
@@ -444,6 +453,14 @@ const toArea = ({ settings, ...row }: AreaRow) => ({ ...row, stayOnPage: false, 
 const areaRow = ({ name, kind, portalId, bindings, secret, methods, freePlanId, roomPlanIds, vip, rememberDays, landingUrl, password, stayOnPage, brand }: AreaInput & { secret: string }) =>
   ({ name, kind, portalId, bindings, secret, settings: { methods, freePlanId, roomPlanIds, vip, rememberDays, landingUrl, password, stayOnPage, brand } });
 
+async function requireStay(tx: Prisma.TransactionClient, roomNumber: string | null | undefined, stayId: string) {
+  if (!roomNumber) throw new StayEndedError();
+  const current = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "Room" WHERE "roomNumber" = ${roomNumber} AND "stayId" = ${stayId}
+    AND "isActive" AND ("guestDeparture" IS NULL OR "guestDeparture" > now() AT TIME ZONE 'UTC') FOR SHARE`;
+  if (!current.length) throw new StayEndedError();
+}
+
 export class PrismaWifiStore implements WifiStore {
   constructor(private readonly db: PrismaClient) {}
 
@@ -456,6 +473,18 @@ export class PrismaWifiStore implements WifiStore {
   async updateArea(id: string, patch: Partial<AreaInput & { secret: string }>) {
     const old = toArea(await this.db.wifiArea.findUniqueOrThrow({ where: { id } }));
     return toArea(await this.db.wifiArea.update({ where: { id }, data: areaRow({ ...old, ...patch }) }));
+  }
+  async commitBindings(before: Area[], changes: Pick<Area, "id" | "bindings">[]) {
+    // Validate the snapshot under a short write lock. No gateway calls inside the transaction.
+    return this.db.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "WifiArea" IN SHARE ROW EXCLUSIVE MODE`;
+      const current = await tx.wifiArea.findMany({ orderBy: { name: "asc" } });
+      if (!isDeepStrictEqual(current.map(toArea), before)) return false;
+      for (const { id, bindings } of changes) {
+        await tx.wifiArea.update({ where: { id }, data: { bindings } });
+      }
+      return true;
+    });
   }
   async deleteArea(id: string) {
     await this.db.wifiArea.deleteMany({ where: { id } });
@@ -505,8 +534,8 @@ export class PrismaWifiStore implements WifiStore {
   }
 
   async roomGuest(roomNumber: string) {
-    const room = await this.db.room.findUnique({ where: { roomNumber }, select: { isActive: true, guestDisplayName: true, guestLastName: true, guestVip: true, reservationId: true } });
-    return room ? { isActive: room.isActive, guestName: room.guestDisplayName, lastName: room.guestLastName, vip: room.guestVip, reservationId: room.reservationId } : null;
+    const room = await this.db.room.findUnique({ where: { roomNumber }, select: { isActive: true, guestDisplayName: true, guestLastName: true, guestVip: true, reservationId: true, stayId: true, guestDeparture: true } });
+    return room ? { stayId: room.stayId, isActive: room.isActive && (!room.guestDeparture || room.guestDeparture.getTime() > Date.now()), guestName: room.guestDisplayName, lastName: room.guestLastName, vip: room.guestVip, reservationId: room.reservationId } : null;
   }
   roomCodes(roomNumber: string) {
     return this.db.wifiCode.findMany({ where: { roomNumber, revokedAt: null } });
@@ -528,8 +557,14 @@ export class PrismaWifiStore implements WifiStore {
     return this.db.wifiPlan.findFirst({ where: { isFreePlan: true } });
   }
 
-  async createCodes(codes: string[], data: CodeCreate) {
+  async createCodes(codes: string[], data: CodeCreate, stayId?: string) {
     try {
+      if (stayId) return await this.db.$transaction(async tx => {
+        // Serialize issuance with checkout. If checkout wins, no code is
+        // issued. Otherwise the turnover trigger sees and revokes this code.
+        await requireStay(tx, data.roomNumber, stayId);
+        return Promise.all(codes.map(code => tx.wifiCode.create({ data: { ...data, stayId, code: code.toUpperCase() } })));
+      });
       return await this.db.$transaction(codes.map((code) => this.db.wifiCode.create({ data: { ...data, code: code.toUpperCase() } })));
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new DuplicateCodeError();
@@ -572,9 +607,18 @@ export class PrismaWifiStore implements WifiStore {
   async activeByCode(codeId: string) {
     return (await this.db.wifiSession.findMany({ where: { codeId, endedAt: null } })).map(fromDb);
   }
-  async startSession(data: SessionStart) {
+  async startSession(data: SessionStart, stayId?: string) {
     // Keep replacement and counter handoff atomic when a busy appliance delays the insert.
     const created = await this.db.$transaction(async (tx) => {
+      if (stayId && !data.codeId) throw new StayEndedError();
+      if (data.codeId) {
+        const code = await tx.wifiCode.findUnique({ where: { id: data.codeId }, select: { roomNumber: true, stayId: true } });
+        if (!code || (stayId && stayId !== code.stayId)) throw new StayEndedError();
+        if (code.stayId) await requireStay(tx, code.roomNumber, code.stayId);
+        const valid = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "WifiCode" WHERE id = ${data.codeId} AND "revokedAt" IS NULL FOR SHARE`;
+        if (!valid.length) throw new StayEndedError();
+      }
       // One session per device and per IP: portal-service refuses a list that repeats an IP.
       const where = { endedAt: null, OR: [{ mac: data.mac }, { ip: data.ip }] };
       // The tc class (and its counter) belongs to the IP, whichever device held it.

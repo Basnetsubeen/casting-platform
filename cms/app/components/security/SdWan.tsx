@@ -36,12 +36,17 @@ export function InternetLines() {
   const { update, locked } = useGateway();
   const wans = lines(plan!), p = wans.find((v) => v.portId === edit.key && v.uplink);
   return <>
-    <Panel title="Internet lines" note={wans.length > 1 ? "Two failed checks take a line out of use. Three good ones bring it back." : "Add a second internet port, or a phone or modem over USB, to get failover and line rules."}
+    <Panel title="Internet lines" note={wans.length > 1 ? "Two failed checks take a line out of use and three good ones bring it back. After three outages in a minute it must stay stable for 15 seconds first, while another line works." : "Add a second internet port, or a phone or modem over USB, to get failover and line rules."}
       action={<>{!wans.some((v) => v.portId === USB_PORT) && <button type="button" className="btn btn-sm" disabled={locked} onClick={() => edit.add(addUsb, USB_PORT)}><Plus size={15} /> Add backup over USB</button>}<Link className="btn btn-sm" href="/network/interfaces">Edit ports</Link></>}>
       <Table head={["Line", "Port", "State", "Delay", "Jitter", "Loss", "Calls", "Priority", "Share", "Limits"]} empty="No internet port yet. Set one under Interfaces and IPs.">
         {wans.map((v) => { const [tone, text] = lineState(live.current, live.stale, v.portId), link = live.current?.uplinks?.links.find((l) => l.id === v.portId); return <tr key={v.portId} onClick={v.uplink ? () => edit.open(v.portId) : undefined} style={v.uplink ? undefined : { cursor: "default" }}>
           <td>{v.uplink ? <Open onClick={() => edit.open(v.portId)}>{lineName(v)}</Open> : lineName(v)}</td><td>{portNumber(v.portId)}</td><td><span className={"status " + tone}>{text}</span></td>
-          {[link?.latency, link?.jitter, link?.loss].map((n, i) => <td key={i} className="cx-num">{n != null && !live.stale ? Math.round(n * 10) / 10 + (i === 2 ? "%" : " ms") : "—"}</td>)}<td>{link?.score != null && !live.stale ? callWord(link.score) : "—"}</td><td>{v.uplink?.tier ?? "—"}</td><td>{v.uplink?.weight ?? "—"}</td><td>{[v.uplink?.maxMs && v.uplink.maxMs + " ms", v.uplink?.maxJitter && v.uplink.maxJitter + " ms jitter", v.uplink?.maxLoss && v.uplink.maxLoss + "% loss"].filter(Boolean).join(", ") || "—"}</td></tr>; })}
+          {[link?.latency, link?.jitter, link?.loss].map((n, i) => <td key={i} className="cx-num">{n != null && !live.stale ? Math.round(n * 10) / 10 + (i === 2 ? "%" : " ms") : "—"}</td>)}<td>{link?.score != null && !live.stale ? callWord(link.score) : "—"}
+            {!live.stale && live.current && link && !live.current.uplinks?.error && live.current.sampledAt - link.checked <= 10000 && <>
+              {link.stabilizing && <div className="status status-degraded">Checking stability · {link.stabilizing}s</div>}
+              {link.preferred && <div className="cx-hint">Selected for new calls</div>}
+              {link.forecast && <div className={link.forecast.risk ? "status status-degraded" : "cx-hint"}>Rising to ~{link.forecast.delay} ms</div>}
+            </>}</td><td>{v.uplink?.tier ?? "—"}</td><td>{v.uplink?.weight ?? "—"}</td><td>{[v.uplink?.maxMs && v.uplink.maxMs + " ms", v.uplink?.maxJitter && v.uplink.maxJitter + " ms jitter", v.uplink?.maxLoss && v.uplink.maxLoss + "% loss"].filter(Boolean).join(", ") || "—"}</td></tr>; })}
       </Table>
     </Panel>
     {p && <Editor title={lineName(p)} edit={edit}><LineHealth p={p} set={(change) => update((d) => change(d.ports.find((v) => v.portId === p.portId)!))} /></Editor>}
@@ -67,7 +72,7 @@ function LineRules() {
         onChange={(v) => set((x) => { delete x.destinationList; delete x.sites; if (v === "*") { x.sites = []; delete x.only; } else if (v) x.destinationList = v; })} />
       {r.sites && <Names sites={r.sites} onChange={(v) => set((x) => { x.sites = v; })} />}
       <ServicePick key={i} value={r} onChange={(v) => set((x) => { delete x.protocol; delete x.port; delete x.portEnd; if (v.protocol !== "any") Object.assign(x, v); })} />
-      <Pick label="Use this line" wide value={r.wan} options={[["best", "Best line for calls right now"], ...lineOptions(d)]} hint={r.wan === "best" ? "Compares delay, jitter and loss. Calls in progress stay on the line they began on." : undefined} onChange={(v) => set((x) => { x.wan = v; if (v === "best") delete x.only; })} />
+      <Pick label="Use this line" wide value={r.wan} options={[["best", "Best line for calls right now"], ...lineOptions(d)]} hint={r.wan === "best" ? "Uses delay, jitter and loss. Sustained rising delay can move new calls before the line reaches its limit. Existing calls keep their line." : undefined} onChange={(v) => set((x) => { x.wan = v; if (v === "best") delete x.only; })} />
       {!r.sites && r.wan !== "best" && <Tick label="Never use another line" checked={!!r.only} hint="This traffic stops when the line is down." onChange={(on) => set((x) => { if (on) x.only = true; else delete x.only; })} />}
     </Editor>}
   </>;

@@ -21,7 +21,8 @@ import { fetchWithTimeout } from "./utils/fetchWithTimeout";
 import type { TvHome } from "./types/tvHome";
 import { useLiveData } from "./utils/useLiveData";
 import { MeetingRoomView, type MeetingRoom } from "./views/MeetingRoomView";
-import { getToken } from "./guest/roomTv";
+import { SetupTvView } from "./guest/SetupTvView";
+import { getToken, needsSetup, roomFetch } from "./guest/roomTv";
 import { useRoomState } from "./guest/useRoomState";
 import { entryFor } from "./utils/entry";
 import { RoomOverlay } from "./guest/RoomOverlay";
@@ -35,8 +36,8 @@ import "./app.css";
 import "./polish.css";
 
 /** GET JSON from the API; throws on a network error, a timeout or a non-2xx answer, so useLiveData retries. */
-async function getJson<T>(path: string, headers?: Record<string, string>): Promise<T> {
-  const res = await fetchWithTimeout(`${API_BASE}${path}`, { cache: "no-store", headers }, 10_000);
+async function getJson<T>(path: string, asRoomTv = false): Promise<T> {
+  const res = asRoomTv ? await roomFetch(path, { redirect:"error" }) : await fetchWithTimeout(`${API_BASE}${path}`, { cache: "no-store" }, 10_000);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return (await res.json()) as T;
 }
@@ -60,18 +61,34 @@ function PreviewScreen() {
 // Remount all guest content only on a confirmed change of stay or TV binding.
 // The shared room poll stays subscribed, including while the child remounts.
 function EnrolledScreen() {
-  const { generation, state, paired } = useRoomState(), stay = state?.stay ?? null, booked = state?.language;
+  const room = useRoomState(), stay = room.state?.stay ?? null, booked = room.state?.language;
   useLanguage();
-  const known = !paired || !!state;
+  const known = !room.paired || !!room.state;
   useEffect(() => { if (known) setGuest(stay, booked); }, [known, stay, booked]);
-  return <Screen key={generation} />;
+  // Effects run after the old screen and its tuner have been unmounted.
+  // Retry on the next room response if the receipt was lost.
+  useEffect(() => {
+    const resetId = room.state?.resetId;
+    if (!resetId) return;
+    void roomFetch("/api/tv/room/reset", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resetId }),
+    }).catch(() => undefined);
+  }, [room.state]);
+  // A removed TV must never fall back to an unverified room in the URL.
+  if (!room.paired && needsSetup()) return <SetupTvView title="Contact reception to reconnect this TV"
+    onCancel={() => window.location.reload()}
+    onDone={number => window.location.replace("?view=tv&room=" + encodeURIComponent(number))} />;
+  return <Screen key={room.generation} enrollment={room} />;
 }
 
-function Screen() {
+function Screen({ enrollment }: { enrollment?: ReturnType<typeof useRoomState> }) {
+  const [codeVersion, refreshCode] = useState(0);
   const params = getSearchParams();
   const view = params.get("view");
   const customPageSlug = params.get("slug")?.trim() ?? "";
-  const roomFromUrl = params.get("room") ?? "101";
+  const requestedRoom = params.get("room") ?? "101";
+  // Never fetch a previous room's guest data or code while resolving the TV's assignment.
+  const roomNumber = enrollment?.paired ? enrollment.state?.room ?? "" : requestedRoom;
   const tv = params.get("tv");
   const preview = params.get("preview") === "1";
 
@@ -83,29 +100,30 @@ function Screen() {
 
   const landing = useLiveData(wantsPair ? null : () => getJson<LandingPageData>("/api/landing-page"), 30_000, []);
   const wantsHome = ["tv", "menus", "services", "events", "gallery", "wifi", "weather", "videos", "music", "documents", "iptv", "guest-services", "films"].includes(view ?? "");
-  const meeting = useLiveData(view === "meeting" ? () => getJson<MeetingRoom>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/meeting`) : null, 15_000, [view, roomFromUrl]);
+  const meeting = useLiveData(roomNumber && view === "meeting" ? () => getJson<MeetingRoom>(`/api/rooms/${encodeURIComponent(roomNumber)}/meeting`) : null, 15_000, [view, roomNumber]);
   const meetingCode = useLiveData(
-    view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`) : null, 60_000,
+    view === "meeting" && meeting.data?.on ? () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`, true) : null, 60_000,
     // Another event has another code.
-    [roomFromUrl, meeting.data?.on?.startsAt], (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true);
-  const needsCode = view !== "meeting" && !wantsPair && !wantsHome && view !== "page" && !preview &&
+    [roomNumber, meeting.data?.on?.startsAt], (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true);
+  const vacant = enrollment?.state?.occupied === false;
+  const needsCode = !vacant && !!roomNumber && view !== "meeting" && !wantsPair && !wantsHome && view !== "page" && !preview &&
     !!landing.data?.instructions?.some(step => step.iconType === "qr");
   // Codes rotate on the server when they expire and when staff end a stay, so the TV must follow them.
   const pairing = useLiveData(
-    !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/pairing-code`),
+    !needsCode ? null : () => getJson<PairingCode>(`/api/rooms/${encodeURIComponent(roomNumber)}/pairing-code`, true),
     60_000,
-    [roomFromUrl, needsCode],
+    [roomNumber, needsCode, codeVersion],
     (c) => new Date(c.expiresAt).getTime() - Date.now() + 1000, true,
   );
   const guest = useLiveData(
     // The console preview must never show a real guest's name.
-    wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomFromUrl)}/guest-experience`),
+    vacant || !roomNumber || wantsPair || preview || view === "meeting" ? null : () => getJson<GuestExperience>(`/api/rooms/${encodeURIComponent(roomNumber)}/guest-experience`, true),
     15_000,
-    [roomFromUrl, wantsPair, preview], undefined, true,
+    [roomNumber, wantsPair, preview, vacant], undefined, true,
   );
 
-  const homeQuery = `room=${encodeURIComponent(roomFromUrl)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
-  const live = useLiveData(wantsHome && !preview ? () => { const token = getToken(); return getJson<TvHome>(`/api/tv/home?${homeQuery}`, token ? { "X-Room-Tv": token } : undefined); } : null, 30_000, [roomFromUrl, tv, preview]);
+  const homeQuery = `room=${encodeURIComponent(roomNumber)}${tv ? `&tv=${encodeURIComponent(tv)}` : ""}`;
+  const live = useLiveData(roomNumber && wantsHome && !preview ? () => getJson<TvHome>(`/api/tv/home?${homeQuery}`, !!getToken()) : null, 30_000, [roomNumber, tv, preview]);
   const local = useLiveData(view === "tv" || view === "weather" ? () => getJson<LocalInfo>("/api/tv/local-info") : null, 60_000, [view]);
   // The console embeds the TV in an iframe and posts the draft home to it.
   const [previewHour, setPreviewHour] = useState<number>();
@@ -136,7 +154,7 @@ function Screen() {
   useEffect(() => { if (home) (preview ? setPreview : setHotel)(home.language); }, [preview, home]);
 
   const landingPageData = castPreview ? castDraft ?? landing.data : landing.data;
-  const guestExperience = guest.failing ? null : guest.data;
+  const guestExperience = vacant || guest.failing ? null : guest.data;
   // Only a screen with nothing to show yet shows the connecting message; a working screen stays up during blips.
   const connecting = !landingPageData && landing.failing;
 
@@ -146,6 +164,9 @@ function Screen() {
   if (wantsPair) {
     return <PairDeviceView />;
   }
+
+  if (enrollment?.paired && !roomNumber)
+    return <ConnectingScreen connecting label="Checking room assignment…" />;
 
   if (view === "meeting") {
     if (!landingPageData || !meeting.data) return <ConnectingScreen connecting={connecting || meeting.failing} label="Loading this room…" />;
@@ -175,11 +196,11 @@ function Screen() {
     if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label={t("Loading…")} />);
     const tile = home.tiles.find((t) => t.id === params.get("tile") && t.type === view);
     // A tile unpublished since the link was made sends the guest home.
-    if (!tile) return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
-    const p = { tile, theme: home.theme, roomNumber: roomFromUrl, tv };
+    if (!tile) return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomNumber} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    const p = { tile, theme: home.theme, roomNumber, tv };
     if (view === "menus") return withRoom(<MenusView landing={landingPageData} {...p} />);
     // Live TV switched off for this class (or a stale link) sends the guest home, never to pairing.
-    if (view === "iptv") return withRoom(home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    if (view === "iptv") return withRoom(home.liveTv !== "off" ? <IptvView {...p} hls={home.liveTv === "appliance-hls"} castTile={home.tiles.find(t => t.type === "cast")} /> : <TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomNumber} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
     if (view === "weather") return withRoom(<WeatherView {...p} info={local.data} />);
     if (view === "guest-services") return withRoom(<GuestServicesView {...p} />);
     if (view === "films") return withRoom(<FilmsView {...p} />);
@@ -189,7 +210,7 @@ function Screen() {
 
   if (view === "tv") {
     if (!landingPageData || !home) return withRoom(<ConnectingScreen connecting={connecting || live.failing} label={t("Loading guest experience…")} />);
-    return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomFromUrl} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
+    return withRoom(<TvHomeView previewHour={previewHour} home={home} landing={landingPageData} roomNumber={roomNumber} guestExperience={guestExperience} tv={tv} localInfo={local.data} />);
   }
 
   if (!landingPageData) return <ConnectingScreen connecting={connecting} label={t("Loading guest experience…")} />;
@@ -197,14 +218,22 @@ function Screen() {
   // No placeholder code: a QR with a made-up code would send guests to a pairing that can't work.
   const code = pairing.data?.pairingCode && /^\d{4}$/.test(pairing.data.pairingCode)
     ? pairing.data.pairingCode : null;
-  const pairUrl = code ? buildPairingUrl(landingPageData, roomFromUrl, code) : "";
+  const pairUrl = code ? buildPairingUrl(landingPageData, roomNumber, code) : "";
 
   return withRoom(
     <EnterpriseCastingView
       homeHref={preview ? undefined : `?view=tv&${homeQuery}`}
       data={landingPageData}
-      roomNumber={roomFromUrl}
+      roomNumber={roomNumber}
+      vacant={vacant}
       pairingUrl={pairUrl}
+      resetCasting={enrollment?.state?.canResetCasting && enrollment.state.occupied &&
+        enrollment.state.room === roomNumber && enrollment.state.stay ? async expiresAt => {
+          const result = await enrollment.act({ type: "reset-casting", expiresAt });
+          // A lost response can still mean the old code has been revoked.
+          refreshCode(n => n + 1);
+          return "error" in result ? result.error : null;
+        } : undefined}
       pairingCode={code}
       expiresAt={pairing.data?.expiresAt}
       pairingFailed={pairing.failing}

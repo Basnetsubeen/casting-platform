@@ -1,17 +1,21 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { describeChange } from "../../cms/app/lib/audit.js";
+import { DEVICE_ROUTES } from "../src/shield.js";
 
 const src = new URL("../src/", import.meta.url);
 const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts") && !f.endsWith(" 2.ts"));
 const routes = files.flatMap((f) => [...readFileSync(new URL(encodeURI(f), src), "utf8").matchAll(/app\.(post|put|patch|delete)(?:<[^(]*>)?\(\s*["`](\/api\/[^"`$]+)["`]/g)].map((m) => [m[1].toUpperCase(), m[2]] as const));
 // Guests, TVs, iPads, hotel systems and the hub: no console account makes these requests.
-const NOT_STAFF = /^\/api\/(auth\/mfa|emergency\/panel$|fleet|site|casting\/app-start|iptv\/(playback|unlock|watch)|pair|pms\/webhook$|portal\/(brand|signin|return)|screen\/pair|tablet|tv\/(films|housekeeping|launch|pair|room|speed))/;
+const NOT_STAFF = /^\/api\/(auth\/mfa|emergency\/panel$|fleet|site|casting\/app-start|iptv\/(playback|unlock|watch)|pair|pms\/webhook$|portal\/(brand|signin|return)|screen\/pair|tablet|tv\/(announcement-receipt$|landing-receipt$|films|housekeeping|launch|pair|room|speed))/;
 
 it("names every change staff can make", () => {
   const staff = routes.filter(([, r]) => !NOT_STAFF.test(r));
   expect(staff.length).toBeGreaterThan(80);
   expect(staff.filter(([m, r]) => !describeChange(m, r, r.replace(/:\w+/g, "x"))).map((r) => r.join(" "))).toEqual([]);
+});
+it("lets every TV reach what a TV calls, or the shield turns it away as staff", () => {
+  expect(routes.filter(([m, r]) => r.startsWith("/api/tv/") && NOT_STAFF.test(r) && !DEVICE_ROUTES.has(m + " " + r)).map((r) => r.join(" "))).toEqual([]);
 });
 it("says what was changed and where", () => {
   expect(describeChange("PUT", "/api/rooms/:roomNumber/guest", "/api/rooms/40%201/guest")).toBe("Changed the guest in room 40 1");

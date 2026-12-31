@@ -16,16 +16,16 @@ const publicOf = (key: string) =>
   bare(createPublicKey(createPrivateKey({ key: Buffer.concat([PKCS8, Buffer.from(key, "base64")]), format: "der", type: "pkcs8" })));
 
 /** Makes the gateway's own key once. systemd-networkd reads it, nobody else. Returns the public half. */
-export async function ensureVpnKey(path = VPN_KEY): Promise<string> {
+export async function ensureVpnKey(path = VPN_KEY, rootOnly = false): Promise<string> {
   try {
     return publicOf((await fs.readFile(path, "utf8")).trim());
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
   const { privateKey, publicKey } = newKeys();
-  await fs.writeFile(path + ".tmp", privateKey + "\n", { mode: 0o640, flush: true });
+  await fs.writeFile(path + ".tmp", privateKey + "\n", { mode: rootOnly ? 0o600 : 0o640, flush: true });
   const group = (await fs.readFile("/etc/group", "utf8").catch(() => "")).match(/^systemd-network:[^:]*:(\d+):/m);
-  if (group && process.getuid?.() === 0) await fs.chown(path + ".tmp", 0, Number(group[1]));
+  if (!rootOnly && group && process.getuid?.() === 0) await fs.chown(path + ".tmp", 0, Number(group[1]));
   await fs.rename(path + ".tmp", path);
   return publicKey;
 }
@@ -39,4 +39,20 @@ export function parsePeers(dump: string) {
 }
 export async function peers(runner: CommandRunner) {
   return runner.run("wg", ["show", VPN_INTERFACE, "dump"]).then((r) => parsePeers(r.stdout), () => null);
+}
+
+// WireGuard remembers the local address that received each peer's last
+// packet. Setting the same remote endpoint clears that cached local source
+// without removing the peer or losing its session keys. Use the kernel's
+// numeric endpoint so a failover never waits for DNS or rewinds roaming.
+export async function reselectSitePaths(runner: CommandRunner, keys: Set<string>) {
+  if (!keys.size) return;
+  const { stdout } = await runner.run("wg", ["show", VPN_INTERFACE, "endpoints"], 1200);
+  const args = ["set", VPN_INTERFACE];
+  for (const line of stdout.trim().split("\n")) {
+    const [key, endpoint] = line.split("\t");
+    if (keys.has(key) && /^\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}$/.test(endpoint))
+      args.push("peer", key, "endpoint", endpoint);
+  }
+  if (args.length > 2) await runner.run("wg", args, 1200);
 }

@@ -1,3 +1,4 @@
+import { changeRoutes } from "./routing.js";
 import { licensedChange, localPermission } from "./licensing.js";
 import { applyWireless, PlanInUse } from "./wireless.js";
 import { applyRelease } from "./editions.js";
@@ -60,7 +61,7 @@ export async function runDevice(
   }
 }
 
-async function apply(db: PrismaClient, c: Exclude<Operation, { device: string }>): Promise<Outcome> {
+async function apply(db: PrismaClient, c: Exclude<Operation, { device: string } | {kind:"routing"}>): Promise<Outcome> {
   if (c.kind === "policy")
     return db.$transaction(
       async (tx) => {
@@ -132,7 +133,8 @@ export async function execute(
       })) };
     }
     if ("batchId" in c) return { id, ...(await applyRelease(db, hotelId, id, c)) };
-    result = c.kind === "repair" ? (heal && await heal(c)
+    result = c.kind === "routing" ? await changeRoutes(c,actor)
+      : c.kind === "repair" ? (heal && await heal(c)
       ? done("Repair submitted. Awaiting fresh service checks.")
       : failed("Local safety check refused repair or no eligible work."))
       : c.kind === "site"
@@ -140,7 +142,8 @@ export async function execute(
       : "device" in c ? await runDevice(c, actor, call) : await apply(db, c);
   } catch (err) {
     result = failed(
-      c.kind === "repair" ? "Local repair failed."
+      c.kind === "routing" ? "Gateway response unavailable. Check local history before retrying."
+      : c.kind === "repair" ? "Local repair failed."
       : err instanceof PlanInUse ? "Cannot remove a plan linked to codes or sessions. Publish a replacement instead."
       : c.kind === "site" ? "Hub action failed at the hotel."
       : "wifi" in c ? "Wi-Fi update rejected. Check local plans and newer changes before previewing again."

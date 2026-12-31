@@ -1,9 +1,10 @@
 import { keep, kept } from "./kept.js";
+import { modern } from "./objects.js";
 import { defaultPortsConfig, PHYSICAL_PORTS, type PortsConfig } from "./types.js";
 
 export async function loadPortsConfig(configPath: string): Promise<PortsConfig> {
   return (await kept(configPath, (raw) => {
-    const config = JSON.parse(raw) as PortsConfig;
+    const config = JSON.parse(raw, modern) as PortsConfig;
     // Interface names are derived from the port, never chosen; this also migrates configs
     // saved when NICs were eth0..eth5 in kernel probe order.
     for (const port of config.ports ?? []) {

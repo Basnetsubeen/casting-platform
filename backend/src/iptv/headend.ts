@@ -165,7 +165,17 @@ export function registerHeadend(app: FastifyInstance, db: PrismaClient, target: 
     const h = await readHeadend(db);
     if (!h.version) return;
     const { status, body } = await host.call("/status");
-    if (status === 200 && (body as { revision?: string }).revision !== h.revision) { const { version: _v, ...config } = h; await host.call("/config", "PUT", config); }
+    if (status !== 200 || (body as { revision?: string }).revision === h.revision) return;
+    // A slow status response may arrive after a newer edit. Recheck under
+    // the editor's lock before sending anything back to the running tuner.
+    await db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(98461031)`;
+      const current = await readHeadend(tx);
+      if (current.revision !== h.revision) return;
+      const { version: _v, ...config } = current;
+      const result = await host.call("/config", "PUT", config);
+      if (result.status !== 200) throw new Refused(result.status, DOWN);
+    }, { timeout: 25_000 });
   }
   /** Copies the broadcast guide into the TV guide. A channel that sends nothing new keeps what it had. */
   async function syncGuide(now = Date.now()) {

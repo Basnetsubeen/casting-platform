@@ -127,6 +127,9 @@ mkdir -p "$LB_DIR/config/includes.chroot/etc/systemd/system"
 cp "$REPO_ROOT/network-config-service/deploy/network-config-service.service" \
    "$LB_DIR/config/includes.chroot/etc/systemd/system/network-config-service.service"
 
+cp "$REPO_ROOT/network-config-service/deploy/aurora-route@.service" \
+   "$LB_DIR/config/includes.chroot/etc/systemd/system/aurora-route@.service"
+
 echo "==> Building and staging device-manager"
 # Same pattern as network-config-service above: tsc output plus a production-only
 # node_modules (fastify, @fastify/sensible, multicast-dns, zod; all pure JS).
@@ -259,11 +262,12 @@ for svc in backend cms tv-landing casting-proxy; do
   recipe="$REPO_ROOT/$svc/Dockerfile"
   if [[ -f "$recipe.appliance" ]]; then recipe="$recipe.appliance"; fi
   docker build --platform linux/amd64 -f "$recipe" -t "$tag" "$REPO_ROOT/$svc"
-  docker save "$tag" -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/$svc.tar"
+  # Match the catalog packs. docker load detects gzip. The loader still verifies the exact ID.
+  docker save "$tag" | gzip -1 > "$LB_DIR/config/includes.chroot/opt/casting-platform/images/$svc.tar"
 done
 if [[ "${OS_LOCAL_POSTGRES:-0}" != 1 ]]; then docker pull --platform linux/amd64 postgres:16; fi
 test "$(docker image inspect postgres:16 --format '{{.Architecture}}')" = amd64
-docker save postgres:16 -o "$LB_DIR/config/includes.chroot/opt/casting-platform/images/db.tar"
+docker save postgres:16 | gzip -1 > "$LB_DIR/config/includes.chroot/opt/casting-platform/images/db.tar"
 
 stage="$LB_DIR/config/includes.chroot"
 # Verify exact image IDs, even when a subsequent release reuses an appliance tag.
@@ -318,6 +322,9 @@ echo "==> Generating appliance docker-compose.yml"
   sed \
     -e 's#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock#NETWORK_CONFIG_SOCKET_PATH: /run/network-config-service/network-config.sock\n      REQUIRE_GUEST_POLICY: "1"\n      CASTING_MONITOR_REQUIRED: "1"#' \
     -e 's#- media:/data/media#- media:/data/media\n      - /var/lib/casting-monitor:/run/casting-monitor:ro#' \
+    -e 's#- media:/data/media#- media:/data/media\n      - /srv/casting/fleet-device:/run/fleet-device:ro#' \
+    -e 's#FLEET_TLS_MODE:#FLEET_DEVICE_TLS_DIR: ${FLEET_DEVICE_TLS_DIR:-}\n      FLEET_TLS_MODE:#' \
+    -e '/^  \(backend\|cms\|tv-landing\|casting-proxy\):$/,/^    build:/ { /^    restart: /d; }' \
     -e 's#build: \./backend#image: casting-platform/backend:appliance\n    restart: on-failure#' \
     -e 's#build: \./cms#image: casting-platform/cms:appliance\n    restart: "on-failure:2"#' \
     -e 's#build: \./tv-landing#image: casting-platform/tv-landing:appliance\n    restart: "on-failure:2"#' \
@@ -335,6 +342,20 @@ echo "==> Generating appliance docker-compose.yml"
     -e 's#\${BACKUP_STATUS_DIR:-/tmp/casting-backup-status}#/var/lib/casting-backup-status#' \
     "$REPO_ROOT/docker-compose.yml"
 } > "$LB_DIR/config/includes.chroot/opt/casting-platform/docker-compose.yml"
+if ! grep -qF -- '/srv/casting/fleet-device:/run/fleet-device:ro' "$stage/opt/casting-platform/docker-compose.yml" ||
+   ! grep -qF 'FLEET_DEVICE_TLS_DIR:' "$stage/opt/casting-platform/docker-compose.yml"; then
+  echo "Missing appliance TLS identity mount or switch" >&2
+  exit 1
+fi
+# Each app has one appliance restart policy. Duplicates may be silently
+# overridden by old Compose versions and are a parse error in recent ones.
+awk '
+  /^  [^ ]+:$/ { service=$1 }
+  /^    restart:/ { if (++count[service] > 1) exit 1 }
+' "$stage/opt/casting-platform/docker-compose.yml" || {
+  echo "Duplicate service restart policy in appliance Compose" >&2
+  exit 1
+}
 # Always remove the generated override when switching back to a base build.
 override="$stage/opt/casting-platform/docker-compose.override.yml"
 if [[ -e "$override" || -L "$override" ]]; then
@@ -471,8 +492,8 @@ echo "==> Running live-build"
 # NOTE: --hdd-size explicitly overrides live-build's default "auto" sizing
 # (`du -ms` of the built chroot content, see /usr/lib/live/build/binary_hdd).
 # Auto-sizing produced an image too small to actually boot successfully: the
-# app-stack Docker tarballs baked into includes.chroot (~2.6GB) need roughly
-# their own size again in free space at first boot, since `docker load`
+# app-stack Docker tarballs baked into includes.chroot require additional
+# room for their full uncompressed contents at first boot, since `docker load`
 # expands each tarball into Docker's own image store on top of the space the
 # tarball itself already occupies — auto-sizing doesn't account for this
 # runtime-only requirement, only for the static content size. Confirmed by an

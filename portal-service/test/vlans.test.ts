@@ -49,3 +49,19 @@ describe("guest networks on VLANs", () => {
     expect(() => guestNetworks([ports[0], { role: "HOTSPOT", interfaceName: "vlan120", subnet: "10.20.0.0/22", pool: { ...pool, ...change } }])).toThrow(/DHCP/);
   });
 });
+
+it("relays a guest VLAN to staff DHCP without serving its own pool or affecting the local guest port", () => {
+  const config = structuredClone(ports);
+  config.push({role:"CORPORATE",interfaceName:"port5",subnet:"10.10.40.0/24"});
+  const tag = config[2].tags![1];
+  tag.dhcp = false;
+  tag.relay = ["10.10.40.8","10.10.40.9"];
+  const conf = dnsmasqConf(guestNetworks(guestEntries(config)));
+  expect(conf).toContain("dhcp-relay=10.20.0.1,10.10.40.8,port5");
+  expect(conf).toContain("dhcp-relay=10.20.0.1,10.10.40.9,port5");
+  expect(conf).toContain("dhcp-range=set:port2");
+  expect(conf).not.toContain("dhcp-range=set:vlan120");
+  expect(conf).not.toContain("no-dhcp-interface=vlan120");
+  tag.relay=["10.10.40.8\nport=1"];
+  expect(()=>guestNetworks(guestEntries(config))).toThrow();
+});

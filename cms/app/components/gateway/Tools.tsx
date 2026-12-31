@@ -10,6 +10,7 @@ import GatewayTools from "../GatewayTools";
 import s from "../gateway.module.css";
 import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
 import { usePoll } from "../console/bits";
+import CableHealth from "./CableHealth";
 import LiveMap from "./LiveMap";
 import { Panel, Table, WithPlan } from "./kit";
 
@@ -22,7 +23,7 @@ export function NetworkMap() {
   const router = useRouter();
   const { state } = useGateway();
   const live = useLive(4000);
-  return <WithPlan>{() => <><LiveMap plan={(live.current ?? state!).config} live={live.current ?? state!} stale={live.stale} /><div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/network/interfaces")} /></div></>}</WithPlan>;
+  return <WithPlan>{() => <><CableHealth current={live.current ?? state!} stale={live.stale} /><LiveMap plan={(live.current ?? state!).config} live={live.current ?? state!} stale={live.stale} /><div className={s.root}><Topology current={live.current ?? state!} previous={live.previous} stale={live.stale} open={() => router.push("/network/interfaces")} /></div></>}</WithPlan>;
 }
 /** Management → Test and capture. Nothing here changes the network. */
 export function Tools() {
@@ -156,6 +157,40 @@ function ConnectionTest({ token }: { token: string }) {
     </form>
   );
 }
+function RelayPaths({current, stale}: { current: State; stale: boolean }) {
+  const pair = current.relay;
+  if (!pair && !current.relayExpected) return null;
+  if (!pair || stale || pair.stale) return <p className={s.warn} role="alert">
+    Encrypted relay status unavailable. Check the continuity service before relying on failover.
+  </p>;
+  const describePath = (i: number | null) => {
+    if (i === null) return "No path";
+    const p = pair.paths[i];
+    return "Relay " + p.relay + " · Port " + p.line.slice(-1) + (p.line.startsWith("pppoe") ? " · PPPoE" : "");
+  };
+  const count = pair.paths.filter(p => p.healthy).length;
+  return <Panel title="Encrypted relays" note="One path carries traffic. Standby paths exchange health checks.">
+    <div className={s.relay}>
+      <strong role="status">{pair.ready ? describePath(pair.active) + " in use" : "Waiting for a confirmed return path"}</strong>
+      <span> · {count} of {pair.paths.length} paths responding</span>
+      <div className={s.grid}>
+        {pair.paths.map((p,i) => {
+          const selected = pair.ready && pair.active === i;
+          return <div key={i} data-state={selected ? "active" : p.healthy ? "standby" : "lost"}>
+            <strong>{describePath(i)}</strong>
+            <div>{selected ? "Active" : p.healthy ? "Standby" : p.upstreamDown ? "Upstream down" : "No reply"}{p.healthy && p.latencyMs !== null && " · " + p.latencyMs + " ms"}</div>
+          </div>;
+        })}
+      </div>
+      {pair.events.length > 0 && <details className="cx-details"><summary>Recent path changes</summary>
+        {pair.events.slice().reverse().map((event,i) => <p key={i}>
+          {new Date(event.at).toLocaleString()} · {describePath(event.previous)} → {describePath(event.current)}
+        </p>)}
+      </details>}
+    </div>
+  </Panel>;
+}
+
 function Topology({ current, previous, stale, open }: { current: State; previous?: State; stale: boolean; open: () => void }) {
   const branch = (p: Port) => {
     const port = current.ports.find((v) => v.portId === p.portId);
@@ -167,6 +202,12 @@ function Topology({ current, previous, stale, open }: { current: State; previous
       if (current.simulation) return "Simulation";
       if (!port?.present) return "Absent";
       if (port.state !== "up") return port.state;
+      const issue = current.loopGuard?.rows.find(r => r.port === p.portId || r.peer === p.portId);
+      if (issue) {
+        if (current.loopGuard?.phase !== "live" || issue.status === "failed") return "Check cable";
+        if (issue.status === "protected" || issue.peer === p.portId) return "Loop detected";
+        return issue.status === "checking" ? "Verifying" : "Isolated";
+      }
       if (!p.uplink) return "Up";
       if (current.uplinks?.error) return "Route error";
       if (!link || age > 10000) return "Awaiting check";
@@ -233,6 +274,14 @@ function Topology({ current, previous, stale, open }: { current: State; previous
       <p>
         {current.simulation ? "Simulator, Physical traffic and health probes are unavailable. " : ""}Select a port to edit it.
       </p>
+      {!current.simulation && (
+        <p role={!stale && current.timeSynchronized === "no" ? "alert" : "status"}>
+          {stale || !current.timeSynchronized || current.timeSynchronized === "unknown"
+            ? "Clock synchronization status unavailable"
+            : current.timeSynchronized === "yes" ? "System clock synchronized" : "System clock unsynchronized. Check the NTP service and upstream access."}
+        </p>
+      )}
+      <RelayPaths current={current} stale={stale} />
       {current.uplinks?.error && <p role="alert">{current.uplinks.error}</p>}
       {current.uplinks &&
         current.uplinks.links.length > 0 &&

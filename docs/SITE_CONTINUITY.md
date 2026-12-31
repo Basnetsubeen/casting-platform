@@ -80,6 +80,8 @@ Two devices can serve one hotel. One works. The other keeps a live copy, stays s
 
 The page then shows which device works, how fresh the copy is and what happened before. The [status light](DEVICE_STATUS.md#the-status-light) of the spare is mostly blue.
 
+The following timings are from the earlier functional drill. See [the peak-load results](HA_PEAK.md#multi-wan-appliance-failure-drill) for the updated pair.
+
 | What happens | Result in the drill |
 |---|---|
 | The working device loses power | The spare serves after about 5 seconds |
@@ -92,8 +94,8 @@ The page then shows which device works, how fresh the copy is and what happened 
 
 Know these limits:
 
-- Open connections drop when the spare takes over. A call or download starts again. An internet address from the provider's DHCP can change.
-- The last moment before a power cut can be missing, because the copy follows a fraction of a second behind.
+- [Guest session handover](#guest-session-handover) can preserve eligible static WAN connections on matched releases. Other sessions can drop. An internet address from the provider's DHCP can change.
+- Changes after the latest completed copy can be missing after a power cut. Check the displayed age before planned maintenance.
 - After a power cut to both, the one that served last serves again. If only the older one comes back, it waits five minutes and then serves older data.
 - Update both devices in the same visit. They don't copy between different releases.
 - Everything between the two is encrypted, and only the paired device is answered.
@@ -153,3 +155,17 @@ This starts two temporary PostgreSQL 16 nodes on a private replication network a
 Three local runs measured 1.353, 1.343 and 1.342 seconds from the last successful query to the first completed write on the new owner. Each run missed eleven polls. These measurements exclude whole-VM boot, DHCP, active playback, receiver handoff, physical networks and returning to redundant operation.
 
 This is a local failover test profile. Keep it separate from the shared-disk supervisor and the normal Compose database, which has an automatic restart policy. It depends on exclusive control of a single Docker engine, a dedicated private network, immutable container IDs, no restarts and a single witness. Never restart the old writer after promotion. Loss of the synchronous standby can stall writes. A lost management connection, insufficient evidence or uncertain promotion requires operator intervention. The witness cannot fence a failed physical host. Before multi-host deployment, provide independent power fencing, authenticated encrypted replication, a highly available application endpoint, a durable witness and a tested standby rebuild plan. Review [PostgreSQL synchronous replication](https://www.postgresql.org/docs/16/warm-standby.html#SYNCHRONOUS-REPLICATION) and [failover procedures](https://www.postgresql.org/docs/16/warm-standby-failover.html).
+
+### Guest session handover
+
+The updated hotel-pair systemd unit sets `HOTEL_PAIR_FLOWS=1`. Use matching releases and settings on both appliances. Existing installations stay unchanged until the service is deployed. To opt out, set `Environment=HOTEL_PAIR_FLOWS=0` under `[Service]` in a drop-in on both members during maintenance. Stopping a running active service can trigger handover.
+
+The spare fetches complete in-memory snapshots of eligible guest connections over the private WireGuard service at `/flows/v3`. Each generation includes a 48-byte header and up to 262,144 records of 17 bytes each, including the WAN selector. Both peers need v3 for session replication. The spare waits two seconds between completed polls. Treat this as sensitive endpoint data. The spare page shows the state, age and count of the latest copy. Investigate stale or missing copies before maintenance.
+
+The confirmed gateway plan must use distinct static IPv4 WANs without steering, custom routes, tunnels or address mappings. For multiple WANs, each flow's connection mark and translated address must agree with the same physical port in the plan. The receiver derives the mark and address locally. A single WAN uses slot zero. The spare page reports eligible flows per line. An unchanged external address must be reachable on the new owner to preserve a session. Changing providers and public IPs during an ISP outage can still break established sockets.
+
+The pair sends a heartbeat every 200 ms. An unplanned takeover requires two seconds of silence with both paths lost within 800 ms of one another, the existing readiness checks and ownership probes. Neither this timing nor the restore stage alone predicts the length of a guest interruption.
+
+The exporter checks the portal admission list and blocks, local networks, public destination, TCP establishment or UDP assurance, source NAT and nonprivileged client and translated ports. The receiver checks the previous ownership term, policy and admission digest, capacities, age and contents before import. Malformed and oversized generations are rejected. The 12-second age bound includes time spent waiting for promotion. Initial restored lifetimes are capped at 120 seconds.
+
+Changes since the last copy, unsupported flows and expired state can require reconnection. Kernel imports use batches of 2,048 and can partially succeed. Submission counts alone do not prove continuity. See the [two-appliance peak drill](HA_PEAK.md) for socket, media, isolation and recovery checks, operational limits and reproduction instructions.

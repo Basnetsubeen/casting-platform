@@ -1,10 +1,33 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { ipsecName, networks, VPN_INTERFACE, type PortsConfig, type Schedule } from "./types.js";
 
 export type Rule = NonNullable<PortsConfig["rules"]>[number];
 type Forward = NonNullable<PortsConfig["forwards"]>[number];
 type Policies = Pick<PortsConfig, "ports" | "rules" | "forwards" | "zones" | "services" | "schedules" | "addressLists" | "vpn" | "tunnels" | "routing">;
 export const TAG_MASK = "0x00ffffff";
+
+type Older = Omit<PortsConfig, "rules"> & {
+  securityZones?: { name: string; members: string[] }[];
+  rules: (Rule & { window?: { days: number[]; start: number; end: number } })[];
+};
+/** For JSON.parse. Turns zones and weekly hours, as they were saved until the end of 2026, into the ones used now. */
+export function modern(_key: string, value: unknown): unknown {
+  const c = value as Older;
+  if (!c || !Array.isArray(c.ports) || !Array.isArray(c.rules) || (!c.securityZones && !c.rules.some((r) => r?.window))) return value;
+  const { securityZones = [], ...rest } = c, clock = (m: number) => [Math.floor(m / 60), m % 60].map((n) => String(n).padStart(2, "0")).join(":");
+  const schedules = [...(c.schedules ?? [])], zones = [...(c.zones ?? []), ...securityZones.map((z) => ({ name: z.name, networks: z.members }))];
+  const rules = c.rules.map(({ window: w, ...r }) => {
+    if (!w) return r;
+    const hours = { days: [...w.days].sort(), from: clock(w.start), to: clock(w.end), timeZone: "UTC" }, known = schedules.find(({ name: _, ...s }) => isDeepStrictEqual(s, hours));
+    if (known) return { ...r, when: known.name };
+    let n = 1;
+    while (schedules.some((s) => s.name === "Weekly hours " + n)) n++;
+    schedules.push({ name: "Weekly hours " + n, ...hours });
+    return { ...r, when: "Weekly hours " + n };
+  });
+  return { ...rest, rules, ...(zones.length ? { zones } : {}), ...(schedules.length ? { schedules } : {}) };
+}
 
 /** The networks a policy side stands for. A line or a network is itself, "zone:Name" is every network in that zone. */
 export const members = (c: Pick<PortsConfig, "zones">, side: string) =>
@@ -56,7 +79,7 @@ const hash = (v: unknown) => {
 };
 /** Put on every connection a policy lets through, so the ones it opened can be found again. Follows what it matches, not its name or place. */
 export const tagOf = (c: Policies, r: Rule) => hash([pairs(c, r), kinds(c, r), ...(r.protection ? [r.protection] : [])]);
-export const forwardTag = (f: Forward) => hash(["forward", f.wan, f.address, f.protocol, f.port, f.portEnd, f.to, f.toPort, f.sources]);
+export const forwardTag = (c: Pick<PortsConfig, "addressLists">, f: Forward) => hash(["forward", f.wan, f.address, f.protocol, f.port, f.portEnd, f.to, f.toPort, f.sourceList ? c.addressLists?.find((l) => l.name === f.sourceList)?.entries : f.sources]);
 const byTag = (tag: string) => ["--mark", tag + "/" + TAG_MASK];
 
 const FEW = 64;
@@ -74,7 +97,7 @@ function forbidden(c: Policies, r: Rule): string[][] {
 /** Which connections to end after a change. The firewall lets a connection that is already open carry on, so without this a block would only count for new ones. */
 export function cuts(was: Policies, now: Policies): string[][] {
   const live = (c: Policies) => (c.rules ?? []).filter((r) => !r.off).map((r) => ({ r, tag: tagOf(c, r) + r.action }));
-  const a = live(was), b = live(now), open = (c: Policies, l: typeof a) => [...l.filter((x) => x.r.action === "accept").map((x) => tagOf(c, x.r)), ...(c.forwards ?? []).filter((f) => !f.off).map(forwardTag)];
+  const a = live(was), b = live(now), open = (c: Policies, l: typeof a) => [...l.filter((x) => x.r.action === "accept").map((x) => tagOf(c, x.r)), ...(c.forwards ?? []).filter((f) => !f.off).map((f) => forwardTag(c, f))];
   const kept = open(now, b), at = (l: typeof a, tag: string) => l.findIndex((x) => x.tag === tag);
   const gone = [...new Set(open(was, a))].filter((t) => !kept.includes(t)).map(byTag);
   const blocks = b.filter((x, i) => {
@@ -117,7 +140,7 @@ export function timedItems(c: Policies, now: number): Timed[] {
       key: [tagOf(c, r), r.action, r.when, r.until].join(), cut: r.action === "accept" ? [byTag(tagOf(c, r))] : forbidden(c, r),
     }]),
     ...(c.forwards ?? []).flatMap((f, i): Timed[] => f.off || !f.until ? [] : [{
-      set: `forward_${i}_on`, ports: [(wans.find((w) => w.portId === f.wan) ?? wans[0]).interfaceName], on: due(f), opens: true, key: [forwardTag(f), f.until].join(), cut: [byTag(forwardTag(f))],
+      set: `forward_${i}_on`, ports: [(wans.find((w) => w.portId === f.wan) ?? wans[0]).interfaceName], on: due(f), opens: true, key: [forwardTag(c, f), f.until].join(), cut: [byTag(forwardTag(c, f))],
     }]),
   ];
 }

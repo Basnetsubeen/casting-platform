@@ -1,5 +1,17 @@
 # Installed A/B appliance
 
+## Measure the pilot server before hardware selection
+
+Run the read-only sampler directly on the Linux host. Select actual physical interface names from Gateway & ports. Replace the examples below. The sampler reads kernel counters without installing a service or generating traffic.
+
+```sh
+python3 os-image/ab/pilot_profile.py --port port1 --port port2 --interval 2 --samples 300
+```
+
+Collect separate windows at idle, during a representative mix of casting, guest traffic and IPTV, and during failover. Record the active device and channel counts, codec mix and number of software conversions alongside each output. Compare p95 and peak CPU utilisation, memory in use, per-port throughput and observed errors or drops. Review missing intervals before accepting the results. Counter resets and disappearing links leave gaps. Keep VLANs and their physical parent separate to avoid double counting.
+
+These are observed rates. Determining maximum throughput requires controlled traffic on an isolated appliance. A container can see Linux VM CPU and memory totals alongside its own network namespace. Do not use those values to size a physical site. Pair the server profile with measurements of actual playback on the target TV and dongle.
+
 ## Make one signed release and provision each server separately
 
 Use a clean source checkout for each release. Keep three roles separate. The build host produces a credential-free OS. The offline signer signs the release. The provisioning host creates a different encrypted state volume for every appliance. A site with two servers needs two device IDs. See [appliance security](../../docs/APPLIANCE_SECURITY.md) for the hardware and recovery requirements.
@@ -279,3 +291,19 @@ Build with OS_SERVICE_CATALOG=1 to embed the FreeRADIUS, PMS adapter and SNMPv3 
 For a new state volume with this listener, set CASTING_CONSOLE_CERT_DIR when invoking state-image.sh. This directory must contain a fullchain.pem issued for localhost, its corresponding unencrypted key.pem and the trusted ca.pem. Use a separate private issuer and key per deployment. Commission the directory through a trusted path on an existing state volume before updating. The files belong in /srv/casting/commission/console, directory 0750, files 0640, owner root and group 33. The proxy runs as UID and GID 33. Check expiry and rotate before it affects boot confirmation. Do not put private materials in a release root. Use a client with hybrid key exchange support over an authenticated management tunnel and validate the certificate against the commissioned CA.
 
 During each boot the slot gate checks each catalogue image ID and Docker health status. The supervisors perform local protocol checks. A saved operator stop remains healthy. When the console is included the gate also checks certificate trust, hybrid TLS and rejection of legacy handshakes. Both slots must carry appropriate policy and commissioning files. See [Post-quantum rollout](../../docs/POST_QUANTUM.md) for the separate build-root.sh release pin, SSH exchange policy and signing key.
+
+### Controller disk planning
+
+Run `python3 os-image/ab/capacity.py --disk-gb 64` for a read-only factory layout estimate. On the offline build host, supply `--root release.ext4 --state state.luks` to check actual image lengths. The tool reads the ext4 superblock of an unmounted root and only the file metadata of state. It reports a nonzero exit status if the requested disk is too small. It does not unlock state, inspect guest data or replace signature and filesystem checks.
+
+The standard layout reserves 6 GiB each for A, B and recovery plus 16 GiB of persistent state and 66 MiB of boot and alignment space. The initially empty B slot must fit the next update. Sparse raw files can occupy less space on the build machine. Extra physical space beyond the image does not automatically increase state capacity.
+
+For a pilot, measure CPU, memory, throughput, state growth and writes during casting, concurrent streams, WAN failover, backups and a full update. Include container layers, logs, recordings, uploaded media and temporary recovery space. Size local storage separately from the Fleet database and cloud dashboards. Keep recovery intact and verify both updates and rollback before changing slot sizes.
+
+### Controller footprint measurements
+
+The build stages the backend, console, casting proxy, guest TV and PostgreSQL archives with gzip level 1. They keep the existing .tar names. Docker detects compression during loading. The image ID checks and signed release workflow stay in place. On five cached amd64 images the raw archives totalled 1,421,686,272 bytes and the compressed copies totalled 555,577,259 bytes. Every image ID matched and every archive decompressed to the original bytes. These figures exclude the base OS, catalog services and site data.
+
+The appliance backend keeps the Prisma migration CLI as a production dependency. Its final image excludes development dependencies. The backend and casting proxy keep npm downloads on temporary build mounts. On the local builder the backend image went from 465,336,162 to 366,295,594 bytes and the casting proxy from 180,899,351 to 178,953,847 bytes. Both ran on an isolated network with a disposable PostgreSQL database. The backend applied 74 migrations offline. The native gateway and other host sockets were absent during that container test.
+
+Recheck these numbers on a new signed build before changing the partition geometry. Compressed archives reduce staging space. The running Docker store still needs expanded layers, and A/B update space and recovery must remain available. Measure actual resident memory and throughput on the intended server with active streams and an update in progress.

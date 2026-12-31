@@ -320,6 +320,14 @@ export function IptvView({
       tuner.subscribe((e) => {
         if (e.type === "key") return void keyRef.current.onKey(e.key);
         const a = attempt.current;
+        if (e.type === "recovered") {
+          if (a && phaseRef.current === "playing") {
+            const source = a.order[a.i];
+            if (e.source === (source === "backup" ? a.channel.backupSource : a.channel.source))
+              reportEvent({event:"recovered", channelId:a.channel.id, source, evidence:e.evidence, elapsedMs:e.elapsedMs});
+          }
+          return;
+        }
         // A late answer for an abandoned tune is ignored; a stream that dies while playing (the HLS tuner gave up recovering) is not.
         if (!a || !(phaseRef.current === "tuning" || (phaseRef.current === "playing" && e.type === "failed")))
           return;
@@ -328,7 +336,7 @@ export function IptvView({
         if (e.source && e.source !== (source === "backup" ? a.channel.backupSource : a.channel.source))
           return;
         if (e.type === "playing") {
-          reportEvent({ event: "started", traceId: e.traceId, channelId: a.channel.id, source });
+          reportEvent({ event: "started", retried:e.retried, traceId: e.traceId, channelId: a.channel.id, source });
           flashBanner();
           return setPhaseBoth("playing");
         }

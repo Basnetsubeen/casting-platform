@@ -178,7 +178,7 @@ COMMIT;"""%(mac,address))
         time.sleep(2)
     else:
         raise RuntimeError("Wi-Fi authorization not restored")
-    assert "tcp dport 9001 drop" in run("nft","list","table","inet","hotelgw")
+    assert vm["drops_tcp"](run("nft", "list", "table", "inet", "hotelgw"), 9001)
     print("PASS persistent lease, Wi-Fi authorization and firewall",flush=True)
     req=Request("http://127.0.0.1:4000/api/sessions/qa-pair-session1/authorize-proxy",
                 headers={"authorization":"Bearer "+data["token"],"x-guest-device-id":"qa-phone"})

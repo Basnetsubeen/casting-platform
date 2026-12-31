@@ -1,8 +1,15 @@
+import type { ServiceZone } from "./workload-plan";
+
+export type Forward = { bind: string; host: number; target: number; protocol: "tcp" | "udp" };
 /** One approved container, as the appliance reports it. */
 export type Workload = {
   name: string; image: string; state: string; health: string; memory: number; cpu: number; persistent: boolean;
   /** "console" when the network is chosen here, otherwise what its profile says. */
   network: string; vlan: number | null; address: string | null; problem: "choose" | "gone" | "changed" | null;
+  /** Set when its network comes from its profile. */
+  ip?: string; forwards?: Forward[]; serviceZone?: ServiceZone | null;
+  /** Made on this page, so it can be removed here too. */
+  managed?: boolean;
 };
 export const isOn = (w: Workload) => ["running", "restarting"].includes(w.state);
 export const chosenHere = (w: Workload) => w.network === "console";

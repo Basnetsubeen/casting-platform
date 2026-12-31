@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,15 +16,17 @@ afterEach(async () => { for (const f of off.splice(0)) await f(); });
 
 /** A pretend Chromecast that behaves like a real one: it tells every sender about each change. */
 async function receiver() {
-  const unit = { app: null as string | null, level: 0.5, n: 0, asked: [] as string[], sockets: new Set<tls.TLSSocket>(), fixed: false };
+  const unit = { loseStopReply: false, partial: false, app: null as string | null, level: 0.5, n: 0, asked: [] as string[], sockets: new Set<tls.TLSSocket>(), fixed: false };
   const say = () => unit.sockets.forEach((s) => s.write(encodeCastMessage({ sourceId: "receiver-0", destinationId: "*", namespace: NS.receiver, payload: JSON.stringify({ type: "RECEIVER_STATUS", requestId: 0, status: {
-    applications: [unit.app ? { appId: "X" + unit.app, displayName: unit.app, statusText: "Private title", sessionId: "s" + unit.n } : { appId: "E8C28D3C", isIdleScreen: true }], volume: { level: unit.level, muted: false, controlType: unit.fixed ? "fixed" : "attenuation" } } }) })));
+    applications: unit.partial ? undefined : [unit.app ? { appId: "X" + unit.app, displayName: unit.app, statusText: "Private title", sessionId: "s" + unit.n } : { appId: "E8C28D3C", isIdleScreen: true }], volume: { level: unit.level, muted: false, controlType: unit.fixed ? "fixed" : "attenuation" } } }) })));
   const server = tls.createServer({ key: readFileSync(join(dir, "k")), cert: readFileSync(join(dir, "c")) }, (s) => {
     unit.sockets.add(s); s.on("error", () => 0); s.on("close", () => unit.sockets.delete(s));
     let rest: Buffer = Buffer.alloc(0);
     s.on("data", (part) => { const r = splitFrames(Buffer.concat([rest, part])); rest = r.rest;
       for (const m of r.frames.map(decodeCastMessage)) { if (m.namespace !== NS.receiver) continue; const q = JSON.parse(m.payload); unit.asked.push(q.type);
-        if (q.type === "STOP" && q.sessionId === "s" + unit.n) unit.app = null; if (q.type === "SET_VOLUME") unit.level = q.volume.level; say(); } });
+        if (q.type === "STOP" && q.sessionId === "s" + unit.n) unit.app = null;
+        if (unit.loseStopReply && q.type === "STOP") continue;
+        if (q.type === "SET_VOLUME") unit.level = q.volume.level; say(); } });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   off.push(() => { unit.sockets.forEach((s) => s.destroy()); server.close(); });
@@ -80,9 +82,88 @@ describe("live casting", () => {
     const { live, units: [a, b] } = await hotel(["101", "102"]);
     a.open("Netflix"); b.open("Netflix");
     await vi.waitFor(() => expect(live.view().devices.every((d) => d.app)).toBe(true));
-    expect(live.ended("101")).toEqual({ stopped: 1 });
+    expect(await live.ended("101")).toEqual({ stopped: 1 });
     await vi.waitFor(() => expect(a.unit.app).toBeNull());
     expect(b.unit.app).toBe("Netflix");
+  });
+  it("verifies a lost stop acknowledgement without a second STOP or affecting other rooms", async () => {
+    const { live, units: [a,b] } = await hotel(["101","102"]);
+    for (const receiver of [a,b]) receiver.open("Player");
+    await vi.waitFor(() => expect(live.view().devices.every(d => d.app)).toBe(true));
+    a.unit.loseStopReply = true;
+    await live.ended("101");
+    expect(seen(live,"101").checkoutPending).toBe(true);
+    await vi.waitFor(() => expect(seen(live,"101").checkoutPending).toBe(false), { timeout: 3000 });
+    expect(seen(live,"101").app).toBeNull();
+    expect(a.unit.asked.slice(-2)).toEqual(["STOP","GET_STATUS"]);
+    expect(a.unit.asked.filter(q => q === "STOP")).toHaveLength(1);
+    expect(b.unit.asked).not.toContain("STOP");
+    expect(b.unit.app).toBe("Player");
+  });
+  it("keeps checkout pending on a volume-only status and rechecks the session before acting", async () => {
+    const {live, units:[a,b]} = await hotel(["101","102"]);
+    for (const receiver of [a,b]) receiver.open("Player");
+    await vi.waitFor(() => expect(live.view().devices.every(d => d.app)).toBe(true));
+    for (const receiver of [a,b]) { receiver.unit.partial = true; receiver.turn(.3); }
+    await vi.waitFor(() => expect(live.view().devices.every(d => !d.live)).toBe(true));
+    for (const room of ["101","102"]) expect(await live.ended(room)).toEqual({stopped:0});
+    expect(live.view().devices.every(d => d.checkoutPending)).toBe(true);
+    for (const receiver of [a,b]) receiver.unit.partial = false;
+    a.turn(.4); // same app and session
+    b.open("Player"); // new guest
+    await vi.waitFor(() => expect(live.view().devices.every(d => d.live && !d.checkoutPending)).toBe(true));
+    expect(a.unit.app).toBeNull();
+    expect(b.unit.asked).not.toContain("STOP");
+  });
+  it("retries checkout on reconnect only for the same session, even when the new guest opens the same app", async () => {
+    const {live,units:[a,b],store}=await hotel(["101","102"]);
+    a.open("Player"); b.open("Player");
+    await vi.waitFor(()=>expect(live.view().devices.every(d=>d.app)).toBe(true));
+    for (const id of ["101","102"]) store.get(id)!.state.status="offline";
+    live.sync();
+    for (const id of ["101","102"]) await live.ended(id);
+    expect(live.view().devices.every(d=>d.checkoutPending)).toBe(true);
+    b.open("Player");
+    for (const id of ["101","102"]) store.get(id)!.state.status="online";
+    live.sync();
+    await vi.waitFor(()=>expect(live.view().devices.every(d=>d.live && !d.checkoutPending)).toBe(true));
+    expect(a.unit.app).toBeNull();
+    expect(b.unit.app).toBe("Player");
+    expect(b.unit.asked).not.toContain("STOP");
+  });
+  it("restores a pending stop after restart without persisting app names or stopping the next guest", async () => {
+    let now = Date.now();
+    const {live, units, store, file} = await hotel(["101","102","103"], {now: () => now});
+    for (const unit of units) unit.open("PrivateApp");
+    await vi.waitFor(() => expect(live.view().devices.every(d => d.app)).toBe(true));
+    for (const d of store.devices()) d.state.status = "offline";
+    live.sync();
+    for (const d of store.devices()) await live.ended(d.roomNumber!);
+    await live.stop();
+    const disk = readFileSync(file, "utf8");
+    expect(JSON.parse(disk).pending).toHaveLength(3);
+    expect(JSON.stringify(JSON.parse(disk).pending)).not.toContain("PrivateApp");
+    units[1].open("PrivateApp");
+    now += 125_000;
+    const back = new CastLive(store, file, { now: () => now, port: d => units[Number(d.id) - 101].port });
+    off.push(() => back.stop());
+    await back.load();
+    expect(back.overdueStops()).toBe(3);
+    for (const id of ["101","102"]) store.get(id)!.state.status = "online";
+    back.sync();
+    await vi.waitFor(() => expect(back.overdueStops()).toBe(1));
+    expect(units[0].unit.app).toBeNull();
+    expect(units[1].unit.asked).not.toContain("STOP");
+    now += 600_000;
+    store.get("103")!.state.status = "online";
+    back.sync();
+    await vi.waitFor(() => expect(seen(back, "103").app).toBeTruthy());
+    expect(units[2].unit.asked).not.toContain("STOP");
+    expect(back.overdueStops()).toBe(1);
+    units[2].open("NewApp");
+    await vi.waitFor(() => expect(back.overdueStops()).toBe(0));
+    await back.stop();
+    expect(JSON.parse(readFileSync(file, "utf8")).pending).toBeUndefined();
   });
   it("counts starts and time for the hotel, and still has them after a restart", async () => {
     let t = new Date(2026, 11, 24, 12).getTime();
@@ -108,6 +189,30 @@ describe("live casting", () => {
 });
 
 describe("casting rules", () => {
+  it("keeps the last good restrictions if a valid JSON file contains damaged rules", async () => {
+    const {store, live, file} = await hotel([]);
+    const restricted = {...DEFAULT_RULES, everyone:{...free, maxVolume:40}};
+    await live.setRules(restricted, "test");
+    await live.save();
+    writeFileSync(file, JSON.stringify({rules:{everyone:{}}, days:{}}));
+    const back = new CastLive(store,file);
+    await back.load();
+    expect(back.rules).toEqual(restricted);
+  });
+  it("keeps active rules unchanged if a queued write fails", async () => {
+    const {file, live} = await hotel([]);
+    mkdirSync(file+".new");
+    await expect(live.setRules({...DEFAULT_RULES, everyone:{...free,maxVolume:55}}, "test")).rejects.toThrow();
+    expect(live.rules).toEqual(DEFAULT_RULES);
+  });
+  it("serializes rule changes and checkpoints before restart", async () => {
+    const {file, live, store} = await hotel([]);
+    const save = (maxVolume:number) => live.setRules({...DEFAULT_RULES, everyone:{...free,maxVolume}}, "test");
+    await Promise.all([save(50),live.save(),save(35)]);
+    const back = new CastLive(store,file);
+    await back.load();
+    expect(back.rules.everyone.maxVolume).toBe(35);
+  });
   const at = (h: number) => new Date(2026, 11, 24, h);
   it("matches app names the way people write them", () => {
     const only: CastRule = { ...free, apps: { mode: "only", names: ["Disney Plus"] } };

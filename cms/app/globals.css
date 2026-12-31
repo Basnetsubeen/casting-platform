@@ -450,6 +450,18 @@ textarea {
   z-index: 30;
   background: rgba(35, 38, 43, 0.24);
 }
+dialog.drawer {
+  padding: 0;
+  margin: 0 0 0 auto;
+  height: 100%;
+  max-height: 100%;
+  max-width: 100%;
+  border: none;
+  color: var(--ink);
+}
+dialog.drawer:not([open]) { display: none; }
+dialog.drawer::backdrop { background: #081b32a1; }
+html:has(dialog.drawer[open]) { overflow: hidden; }
 .drawer {
   position: fixed;
   top: 0;

@@ -21,9 +21,21 @@ The rolling window keeps up to 12,000 outcomes and retry results per path over 1
 
 Review repeated failures when at least three failures affect 10% or more of measured outcomes. Slow confirmations require at least ten confirmations, with at least a quarter taking five seconds for Wi-Fi, ten for HLS or thirty for device readback. The alert engine requires distinct observations to open and clear an incident. Check WAN, feed and local service evidence alongside the counts. A dependency warning alone does not establish the cause. Existing fleet signals reflect degraded portal, discovery or HLS service status without exporting guest traces.
 
+### Missing confirmations
+
+Select **Timed out** under **Outcome** on [Guest experience](http://localhost:3080/fleet#journeys). Open a property and choose a service to see which rooms missed its deadline. Multiple observations for one room, service and outcome in a single second share one row. A timed-out operation also counts as unconfirmed. The timeout rate divides expired operations by confirmed, failed and expired operations combined. Superseded or evicted measurements that never reached the deadline stay outside that rate. Cancellation receipts remove pending measurements. Older site reports have no timeout evidence.
+
+The local monitor warns after three timeouts affecting at least 25% of those operations. Receiver app launch uses 80% because guests may pair without choosing content. Persistent silence is assessed in 30-second intervals. A missing receipt alone does not mark a service down. **History & trends → Alerts & reports** lets administrators adjust these three defaults for each hotel's fleet alerts and recurring warnings. The fleet uses two fresh reports 30 to 180 seconds apart and waits for the configured escalation delay on silence alone. Its incident score includes the expired operations for a missing-confirmation warning. Ordinary confirmation rates still use completed outcomes only.
+
+Update the fleet API and apply its nullable JourneyHour migration first. The hub advertises support through x-fleet-timeouts and x-fleet-checks. Updated sites omit the new fields for older hubs. Old hours are left unknown. A scheduled report shows timeout totals only for periods with complete timeout coverage.
+
 ### Automatic retries
 
-A transient failure can trigger one extra attempt per path every 30 seconds per property API process. Operations never overlap on the same retry path. Wi-Fi reloads current sessions and revocations before pushing the list. An idle, disconnected portal consumes no retries. Casting repeats the proxy readiness check against the same session and revalidates the stay. IPTV retries the same channel startup. Room control retries only a transport failure on a state read, never a physical command.
+A transient failure can trigger one extra attempt per path every 30 seconds per property API process. Operations never overlap on the same retry path. Wi-Fi reloads current sessions and revocations before pushing the list. An idle, disconnected portal consumes no retries. Casting repeats the proxy readiness check against the same session and revalidates the stay. IPTV retries the same channel startup. Room control can repeat a state read after a transport failure. It never replays a physical command.
+
+Every five seconds the backend checks for silence. After 15 seconds it can reconcile current Wi-Fi grants if the normal worker is idle, or request up to eight matching room state reads with three-second limits. They share the same per-path cooldown as transient errors. Session replacement, blocking and fixed-device address precedence cannot credit the wrong sign-in.
+
+When the backend allows recovery, the pairing page can make three further discovery checks with backoff after the two fast retries. It never repeats pairing. The TV can refresh its startup ticket once after five seconds without playable data. A channel change cancels a pending receipt when the player can reach the API. A phone with playback controls does not receive the speculative refresh. Client retries take their permission at pairing or ticket issuance. Service retry counts and the audit log cover backend attempts. Successful player and discovery retries count as guest recoveries when the original operation is confirmed.
 
 On appliances the watchdog must be fresh and active. Local development can retry without a watchdog. Set `GUEST_RETRY_DISABLED=1` on the backend to disable these extra attempts. Normal reconciliation and existing failover continue independently. The **Recovery log** shows recent retry outcomes separately from appliance recovery. Audit entries use `aurora-monitor`, method `AUTO` and route `guest-retry/<path>`. An accepted retry confirms a service response. Check the journey separately for guest confirmation.
 
@@ -51,7 +63,7 @@ By default, an hour is flagged for a service when at least three failures accoun
 
 With fleet and hotel automation enabled, two consecutive rolling 15-minute reports 30 to 180 seconds apart must show the same warning to open an incident. A third rule detects three or more failures and a confirmation rate at least two percentage points below the previous 24 full hours, using at least 100 prior completions from the same hotel, service and source. Incidents are deduplicated by hotel and service. The displayed score is the rounded confirmation rate at opening. The general forecast opening score applies only to predictions.
 
-Review open alerts in **History & trends**. Administrators can acknowledge them in **Automation**. By default, the fleet urgency score and delay govern escalation. Delivery follows fleet email settings, which default to off. Simulation email is suppressed. Guest alerts never request a device restart. By default, recovery requires two fresh, healthy readings 30 to 180 seconds apart, each with at least ten confirmations, under 5% failures and no unconfirmed outcomes. The automation audit records opening, escalation, acknowledgement and closure.
+Review open alerts in **History & trends**. Administrators can acknowledge them in **Automation**. By default, the fleet urgency score and delay govern escalation. Delivery follows fleet email settings, which default to off. Simulation email is suppressed. Guest alerts never request a device restart. By default, recovery requires two fresh, healthy readings 30 to 180 seconds apart, each with at least ten confirmations, under 5% failures and no timed-out outcomes. Older reporters must have no unconfirmed outcomes. The automation audit records opening, escalation, acknowledgement and closure.
 
 ### Missing hotel reports
 
@@ -73,6 +85,12 @@ In [Fleet → Guest experience → History & trends](http://localhost:3080/fleet
 Configure the fleet API with `FLEET_SMTP_HOST`, `FLEET_SMTP_PORT`, `FLEET_SMTP_FROM`, and authenticated relay credentials `FLEET_SMTP_USER` and `FLEET_SMTP_PASSWORD` when needed. Port 465 uses TLS. Other ports require STARTTLS. Inherited fleet digests also require `FLEET_ALERT_TO` and `FLEET_URGENT_TO`. Keep relay credentials in the server's secret configuration. Without SMTP, dashboards and previews remain available and live email cannot be delivered.
 
 The worker checks schedules every 30 seconds. It persists the next run and queues recipients in one transaction. After downtime it advances directly to the next future slot. Failed recipients retry independently after three minutes, up to four attempts. Unsent alerts expire after one hour and reports after 24 hours. A relay acceptance followed by a crash before the database update can cause a duplicate. Alert emails include the hotel and incident reason. Report emails omit guest and room identifiers.
+
+## Checking gateway and security evidence
+
+Fleet gateway diagnostics suppress line results if probes are missing, duplicated, older than 15 seconds or ahead of the snapshot. Check the sampler and assigned ports before changing routing. Routing errors, no active routes and active lines over their limits have separate explanations. The simulator is labelled separately.
+
+When local or central policy enables threat checks, a running engine with no rules, a missing update time, an update over 48 hours old or a timestamp more than a minute ahead raises a warning. Check connectivity and appliance time, then use **Security → Threat protection → Update rules now**. The timestamp measures the last refresh recorded by the appliance. It does not establish that every signature is effective.
 
 ## Reading gateway and guest service health
 
@@ -184,6 +202,12 @@ node iptv-probe/test/quality-load.mjs --realtime
 
 The default workload runs two 98-feed sweeps, pacing the live TV and radio pairs and bursting background samples. The real-time workload paces all 28 feeds across two sweeps. Both inject RTP sequence gaps and timing variation, check generated media faults, and decode the two resulting playlists. The reported handoff starts at the switch request and ends when both HLS workers report the alternate. It excludes detection time and player buffering.
 
+### Paired IPTV startup and interruption
+
+The copy-mode HLS pair keeps a single public timeline. After media begins arriving, pending first-playlist requests share a wait of up to 2.4 seconds for complete media. Completely silent starts keep returning a retry response. A worker without a packet observer can promote a fresh backup at four seconds when two segments have appeared at least 1.5 seconds apart. The normal primary grace still applies when the observer sees traffic.
+
+For four recent segments of consistent length up to 2.1 seconds and steady arrival, the stall detector allows the longest recent duration plus 600 ms. Irregular feeds retain a wider margin. The alternate must also have fresh, advancing media. For commissioning, log time from watch request to first playable playlist separately from mid-stream worker failover and the interruption measured at the display. These measurements cover different stages of playback.
+
 ### Aurora VM fault timing
 
 Use a disposable, network-isolated four-port Aurora QA clone with a confirmed boot, four vCPUs, no alert webhook and the QA MAC addresses in `os-image/tests/iptv-load.py`. The scripts generate multicast on loopback with TTL zero. Stage the compiled services separately so appliance services can continue running.
@@ -228,3 +252,17 @@ Aurora 1.3.3, QEMU software emulation, four virtual CPUs, 1,792 MiB RAM, three C
 The final blackout test at 99.3% busy reported the first fault at 16.86 s, accepted the switch at 16.95 s and observed replacement media at 18.09 s for TV and 18.15 s for radio. A previous run requiring another decoder pass took 24.90 s. Sample alignment and decoder scheduling affect that comparison.
 
 Separately, the sequential HTTP test under load observed TV and radio backup media after 7.02 s and 3.74 s, compared with 6.49 s and 2.78 s on the baseline. Tuning a silent channel took 8.88 s compared with 9.29 s. These single runs include concurrent startup and sequential client work. The paired test establishes faster publication. The HTTP runs do not establish a faster end-to-end viewing experience.
+
+## Checking the effect of a change
+
+* **Inspection.** The service compares the running engine's reload timestamp with the one observed before a policy change. If the engine keeps reporting without acknowledging it, the service retries one live reload. A late successful report cancels the retry. Check the local Security panel for the failed rule count, missing confirmation or zero loaded rules with threat inspection enabled. Review the engine log and last approved policy before acting. The Fleet gateway report carries these findings when the server advertises support.
+* **WAN.** For the managed IPv4 default route, the gateway matches each expected device to its next hop and ECMP weight. The order printed by the kernel may change. Persistent differences after link stabilisation trigger route replacement. Externally managed defaults are outside this check.
+* **Casting.** New web clients complete discovery after receiving the authorised room mapping and posting it back. A checkout invalidates the old session, including any late confirmation. The result does not measure playback on the receiver.
+* **IPTV.** Where frame callbacks are available, measured HLS TV starts require playback and a picture callback from the current attachment. Check a timed-out tune against the upstream feed and the device decoder. Audio-only services use the playback event. External panel, speaker and receiver tests remain separate.
+
+### Protecting guest service during shared faults
+
+* In **Internet lines**, three confirmed WAN drops in one minute put a recovering link on a 15-second stability check when a healthy alternative exists. The gateway keeps probing and will use the last viable path immediately. Existing carrier-loss detection and connection marking remain in place. The stability timer is local to the running gateway and resets on a WAN plan change.
+* Under **Automatic actions**, casting repair checks network status, the receiver assignment, occupancy and active casting. A down or unverified gateway pauses the restart and sends the case to staff review. Restart attempts are recorded before dispatch. Automatic casting repair allows three attempts per ten minutes across the hotel and one per receiver in six hours. Closing a case does not reset these limits. Staff should resolve any common network fault and retest affected rooms.
+* Automatic TV and radio removal requires a sequence of fresh readings spanning ten minutes from all configured inputs. Either source can establish five minutes of recovery. A single repeated timestamp never establishes a transition. A feed change resets the observation window. Intervals longer than 150 seconds or readings older than 90 seconds break continuity. Slow sweeps may therefore leave a channel listed for staff review. Automatic removal stops at 30% and preserves the last station of each kind.
+* The controller requests the full lineup every ten seconds. A 45-second gap marks that monitor stale even if a focused feed is working. Watching a protected pair wakes faster checks, shared by viewers. A short lease puts idle systems back on the normal schedule.

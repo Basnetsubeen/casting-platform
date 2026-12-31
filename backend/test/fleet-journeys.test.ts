@@ -22,7 +22,8 @@ it("attributes only verified automatic recoveries to known rooms, omitting secre
   const journeys = meter.fleet(rooms)!;
   expect(journeys.events).toContainEqual({ path: "iptv", room: "201", at: now, result: "recovered" });
   expect(journeys.events).toContainEqual({ path: "cast", room: null, at: now, result: "failed" });
-  expect(JSON.stringify(journeys)).not.toMatch(/private-ticket|404|other/);
+  // Match the room string. Epoch milliseconds can also contain the digits 404.
+  expect(JSON.stringify(journeys)).not.toMatch(/private-ticket|"404"|other/);
   const data = {
     version: 1,
     rooms,
@@ -133,3 +134,22 @@ it.skipIf(!url)(
     }
   },
 );
+
+it("filters expired receipts separately from superseded requests and bounds the event count", () => {
+  let at=now-62000;
+  const x=new Experience(()=>at);
+  x.begin("room","private",undefined,"201");
+  x.begin("room","private",undefined,"201");
+  at=now;
+  x.report(sample());
+  const result=x.fleet(rooms)!;
+  const {events,...summary}=result;
+  const item={id:"site",name:"Test",brand:null,region:"",received:new Date(now),summary};
+  const found=compareJourneys([item],journeySearch.parse({filter:"timedOut"}),now);
+  expect(found.rows[0]).toMatchObject({timedOut:1,unconfirmed:2,failed:0});
+  const timeout=result.events.find(e=>e.result==="timedOut")!;
+  expect(timeout.room).toBe("201");
+  const data={version:1,rooms,devices:[],controls:[],captured:new Date(now).toISOString(),journeys:result};
+  expect(report.safeParse(data).success).toBe(true);
+  expect(report.safeParse({...data,journeys:{...result,events:[timeout,timeout]}}).success).toBe(false);
+});

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Cast, History, Radio, Tablet, MonitorPlay, Plus, X } from "lucide-react";
+import { Route, Cast, History, Radio, Tablet, MonitorPlay, Plus, X } from "lucide-react";
 import type { Client } from "./Dashboard";
 
 type Settings = { tv: boolean; radio: boolean; cast: boolean; version: number };
@@ -14,7 +14,8 @@ type Channel = {
   guideId: string | null;
   isActive: boolean;
 };
-export type Configuration = { wifi?: import("./Wireless").Snapshot; publishing?: { number: string }[]; policy: Settings; channels: Channel[] };
+import { Routing, type RoutingState } from "./Routing";
+export type Configuration = { routing?:RoutingState; wifi?: import("./Wireless").Snapshot; publishing?: { number: string }[]; policy: Settings; channels: Channel[] };
 export type Task = {
   id: string;
   actor: string;
@@ -37,6 +38,8 @@ type Props = {
   children: (actions: (d: Device) => ReactNode) => ReactNode;
 };
 const verbs: Record<string, string> = {
+  routing:"NAT and routing",
+  alignment: "Reviewed remediation",
   repair: "Automatic recovery",
   publish: "Publication",
   rollback: "Rollback",
@@ -192,8 +195,8 @@ export function Controls({ id, name, enabled, managerDown, config, call, refresh
     <>
       <section className="fl-panel fl-control">
         <div className="fl-actions">
-          {["IPTV & radio", "iPad features", "Action history"].map((label, i) => {
-            const Icon = [MonitorPlay, Tablet, History][i];
+          {["IPTV & radio", "iPad features", "Action history", "NAT & routing"].map((label, i) => {
+            const Icon = [MonitorPlay, Tablet, History, Route][i];
             return (
               <button
                 className="fl-btn"
@@ -208,6 +211,8 @@ export function Controls({ id, name, enabled, managerDown, config, call, refresh
             );
           })}
         </div>
+        {panel==="NAT & routing" && <Routing key={id} state={config?.routing} active={active} refresh={refresh}
+          submit={(title,body,payload)=>setPending({title,body:name+" · "+body,payload})}/>}
         {!config && (
           <p className="fl-note">
             Remote controls are off. Enable fleet remote management on this hotel’s appliance to sync its lineup

@@ -64,12 +64,15 @@ def simulator(project):
     return sim["Id"]
 
 
-def sample(path, backup=False):
+def sample(path, switches=0):
     start = time.monotonic()
     while time.monotonic() - start < 30:
         playlist = get(path)
         segments = re.findall(rb"(?m)^seg[0-9]+\.ts\r?$", playlist)
-        if segments and (not backup or b"#EXT-X-DISCONTINUITY\n" in playlist):
+        # An older switch may have rolled off the live window.
+        offset = re.search(rb"#EXT-X-DISCONTINUITY-SEQUENCE:(\d+)", playlist)
+        changes = int(offset[1] if offset else 0) + playlist.count(b"#EXT-X-DISCONTINUITY\n")
+        if segments and changes >= switches:
             media = get(path.rsplit("/", 1)[0] + "/" + segments[-1].decode().strip())
             return media, time.monotonic() - start
         time.sleep(.12)
@@ -94,6 +97,26 @@ def verify(media, number, expected):
         raise RuntimeError(f"Channel {number} expected {expected} Hz, got {hz:.0f} Hz. Wait for existing streams to expire.")
 
 
+def wait_for_standby(cid, channel):
+    # Only inspect the isolated test worker. Leave the guest ticket intact.
+    script = """
+    require("node:http").get({socketPath:"/run/iptv-hls/hls.sock", path:"/status"}, r=>{
+      let text="";
+      r.on("data", chunk=>text+=chunk);
+      r.on("end",()=>{
+        const entry=JSON.parse(text).channels.find(c=>c.id===process.argv[1]);
+        console.log(entry?.protection?.standby ?? "missing");
+      });
+    });
+    """
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if docker("exec", cid, "node", "-e", script, channel) == "ready":
+            return
+        time.sleep(.5)
+    raise RuntimeError("The original source did not rejoin as a healthy standby")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", default="castingplatform")
@@ -113,17 +136,21 @@ def main():
         if number == 1:
             if not ticket.get("hasFallback"):
                 raise RuntimeError("No alternate feed available")
-            # Bound the interruption inside the container even if this process exits.
-            command = ["docker", "exec", cid, "sh", "-ec",
-                       "mkdir /tmp/pause-330; trap 'rmdir /tmp/pause-330' EXIT; echo paused; sleep 10"]
-            with subprocess.Popen(command, stdout=subprocess.PIPE) as pause:
-                if pause.stdout.readline() != b"paused\n":
-                    raise RuntimeError("Unable to pause the local test signal")
-                media, elapsed = sample(path, backup=True)
-                if pause.wait(timeout=15):
-                    raise RuntimeError("Check the simulator pause marker")
-            verify(media, number, 550)
-            print(f"TV 1 backup on same ticket in {elapsed:.2f}s", flush=True)
+            for switches, tone, expected in ((1, 330, 550), (2, 550, 330)):
+                if switches == 2:
+                    wait_for_standby(cid, lineup[number])
+                # Bound the interruption even if the checker exits.
+                marker = f"/tmp/pause-{tone}"
+                command = ["docker", "exec", cid, "sh", "-ec",
+                           f"mkdir {marker}; trap 'rmdir {marker}' EXIT; echo paused; sleep 10"]
+                with subprocess.Popen(command, stdout=subprocess.PIPE) as pause:
+                    if pause.stdout.readline() != b"paused\n":
+                        raise RuntimeError("Unable to pause the local test signal")
+                    media, elapsed = sample(path, switches)
+                    if pause.wait(timeout=15):
+                        raise RuntimeError("Check the simulator pause marker")
+                verify(media, number, expected)
+                print(f"TV 1 switch {switches} on same ticket in {elapsed:.2f}s", flush=True)
 
 
 if __name__ == "__main__":

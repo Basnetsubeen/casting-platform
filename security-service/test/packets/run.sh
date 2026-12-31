@@ -357,7 +357,8 @@ want "a new device gets nowhere" "$(page office https://www.example.org/) $(cons
 round
 want "and is waiting for approval" "$(get /status '[(w["mac"], w["network"]) for w in d["waiting"]]')" "[('02:00:00:aa:bb:cc', 'port5')]"
 want "guests never wait" "$(page guest https://www.example.org/)" 200
-api POST /waiting/02:00:00:aa:bb:cc '{"admit":true,"by":"test"}' >/dev/null
+ticket=$(get /status 'd["waiting"][0]["id"]')
+api POST /waiting/02:00:00:aa:bb:cc "{\"id\":\"$ticket\",\"decision\":\"admit\",\"by\":\"test\"}" >/dev/null
 want "approved: it works at once" "$(page office https://www.example.org/) $(console office 10.10.40.1)" "200 200"
 # A visitor from the internet that attacked.
 quiet '{"visitors":"block"}'

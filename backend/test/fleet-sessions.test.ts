@@ -1,0 +1,84 @@
+import { randomUUID,randomBytes } from "node:crypto";
+import Fastify from "fastify";
+import sensible from "@fastify/sensible";
+import jwt from "@fastify/jwt";
+import { PrismaClient } from "@prisma/client";
+import { expect,it } from "vitest";
+import { credentialVersion } from "../src/auth.js";
+import { registerAudit } from "../src/audit.js";
+import { mfaKey,stepAt,totp } from "../src/mfa.js";
+import { registerSessions } from "../src/fleet/sessions.js";
+import { registerUserRoutes } from "../src/user-routes.js";
+import { PrismaUserStore } from "../src/users.js";
+import { bearer } from "./helpers.js";
+
+const url=process.env.FLEET_SCOPE_TEST_URL;
+const origin="https://fleet.example", secret=randomBytes(32).toString("hex"), key=mfaKey(secret);
+const list="/api/fleet/sessions";
+it.skipIf(!url)("shares session revocation across replicas, rotates refresh cookies and isolates users",async()=>{
+  expect(new URL(url!).hostname).toBe("127.0.0.1");
+  expect(new URL(url!).pathname).toBe("/fleet_scope_test");
+  const db=new PrismaClient({datasourceUrl:url}), store=new PrismaUserStore(db);
+  const prefix=randomUUID();
+  const replica=async()=>{
+    const app=Fastify();
+    app.register(sensible);app.register(jwt,{secret});app.decorate("users",store);
+    registerAudit(app);registerSessions(app,db,origin);
+    registerUserRoutes(app,{fleet:true,mfaKey:key});
+    await app.ready();
+    return app;
+  };
+  const a=await replica(),b=await replica();
+  const login=async(role:"ADMINISTRATOR"|"IT_TECHNICIAN"|"SITE_STAFF",suffix="")=>{
+    const user=await store.create({username:prefix+role+suffix,displayName:role,role,passwordHash:"scrypt$00$00"});
+    const seed=randomBytes(20);
+    const ticket=a.jwt.sign({sub:user.id,purpose:"mfa",version:credentialVersion(user),setup:seed.toString("base64url")},{expiresIn:"5m"});
+    const send=()=>a.inject({method:"POST",url:"/api/auth/mfa",headers:{origin},payload:{ticket,code:totp(seed,stepAt(Date.now()))}});
+    const attempts=await Promise.all([send(),send()]);
+    expect(attempts.map(r=>r.statusCode).sort()).toEqual([200,401]);
+    const response=attempts.find(r=>r.statusCode===200)!;
+    const token=response.json().token;
+    const {sid,exp,iat}=a.jwt.verify<{sid:string;exp:number;iat:number}>(token);
+    expect(exp-iat).toBe(300);
+    const header=String(response.headers["set-cookie"]);
+    expect(header).toContain("Secure; HttpOnly; SameSite=Strict");
+    return {sid,token,cookie:header.split(";")[0],user};
+  };
+  const renew=(cookie:string,from=origin)=>b.inject({method:"POST",url:"/api/auth/refresh",headers:{origin:from,"x-fleet-session":"1",cookie}});
+  const get=(t:string)=>b.inject({url:list,headers:bearer(t)});
+  const end=(t:string,sid:string)=>a.inject({method:"DELETE",url:list+"/"+sid,headers:bearer(t)});
+  try{
+    const admin=await login("ADMINISTRATOR"),staff=await login("SITE_STAFF"),itUser=await login("IT_TECHNICIAN");
+    const all=await get(admin.token);
+    expect(all.json().sessions).toHaveLength(3);
+    expect(all.body).not.toMatch(/refreshHash|mfaSecret|passwordHash|binding/);
+    expect((await get(staff.token)).json().sessions).toHaveLength(1);
+    expect((await end(itUser.token,staff.sid)).statusCode).toBe(404);
+    expect((await renew(admin.cookie,"https://other.example")).statusCode).toBe(403);
+    expect((await b.inject({method:"POST",url:"/api/auth/refresh",headers:{origin,cookie:admin.cookie}})).statusCode).toBe(403);
+    expect((await get(admin.cookie.split("=")[1])).statusCode).toBe(401);
+    expect((await end(admin.token,staff.sid)).statusCode).toBe(200);
+    expect((await get(staff.token)).statusCode).toBe(401);
+    expect((await renew(staff.cookie)).statusCode).toBe(401);
+    const rotated=await renew(itUser.cookie);
+    expect(rotated.statusCode).toBe(200);
+    expect(String(rotated.headers["set-cookie"]).split(";")[0]).not.toBe(itUser.cookie);
+    expect((await renew(itUser.cookie)).statusCode).toBe(401);
+    expect((await get(rotated.json().token)).statusCode).toBe(401);
+    const out=await a.inject({method:"POST",url:"/api/auth/logout",headers:{cookie:admin.cookie,origin,"x-fleet-session":"1","x-fleet-id":admin.sid}});
+    expect(out.statusCode).toBe(204);
+    expect((await get(admin.token)).statusCode).toBe(401);
+    expect((await renew(admin.cookie)).statusCode).toBe(401);
+    const another=await login("IT_TECHNICIAN","2");
+    const lost=await b.inject({method:"POST",url:"/api/auth/logout",headers:{...bearer(another.token),origin,"x-fleet-session":"1","x-fleet-id":another.sid}});
+    expect(lost.statusCode).toBe(204);
+    expect((await get(another.token)).statusCode).toBe(401);
+    expect((await renew(another.cookie)).statusCode).toBe(401);
+    expect(await db.auditEvent.count({where:{username:admin.user.username,method:"DELETE"}})).toBe(1);
+  }finally{
+    await a.close();await b.close();
+    await db.user.deleteMany({where:{username:{startsWith:prefix}}});
+    await db.auditEvent.deleteMany({where:{username:{startsWith:prefix}}});
+    await db.$disconnect();
+  }
+});

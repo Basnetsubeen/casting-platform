@@ -55,14 +55,14 @@ on nft -f /made/firewall.nft; on nft -f /made/portal.nft; on systemd-run -q --un
 
 on ip link set port1 down
 check
-ok "a dead internet line is reported as not known, not as a fault of the guest network" "n['port2']['c']['names'] is None and n['port2']['c']['page'] is True and n['port2']['state']=='ok'"
+ok "a dead internet line is reported as not known, not as a fault of the guest network" "n['port2']['c']['names'] is None and n['port2']['c']['page'] is True and n['port2']['state']=='skipped'"
 on ip link set port1 up; on ip route replace default via 203.0.113.1
 
 on systemctl stop dns-here
 on ip -n phone link set e0 down
 # A change to the network settings starts a test by itself.
 before=$(status "l['at']"); on sh -c 'cp /made/ports.json /etc/network-config-service/new && mv /etc/network-config-service/new /etc/network-config-service/ports.json'
-for _ in $(seq 60); do [ "$(status "l['at']!=$before and not s['running']")" = True ] && break; sleep 1; done
+for _ in $(seq 60); do [ "$(status "l.get('at',0)>$before and not s['running']")" = True ] && break; sleep 1; done
 ok "after a change it tests by itself, finds that no address is handed out, and does not guess about an unplugged port" "l['why']=='change' and n['vlan50']['c'].get('address') is False and n['port2']['state']=='skipped'"
 if clean; then echo "PASS: nothing is left behind after a failed test either"; else echo "FAIL: something was left behind after a failed test"; FAILED=1; fi
 exit $FAILED

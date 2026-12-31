@@ -3,6 +3,7 @@ import { ALWAYS_ALLOWED, APP_IDS as known, APPS, WEB_IDS } from "./catalog.js";
 import { FILE_IDS } from "./files.js";
 import type { Network } from "./networks.js";
 import { ownSchema } from "./own.js";
+import { firewall } from "./firewall.js";
 import { country } from "./countries.js";
 import { CATEGORY_IDS } from "./threats.js";
 import { SITE } from "./site.js";
@@ -98,7 +99,7 @@ const blocked = z.object({
   files: z.array(z.string().max(40)).max(50).default([]).transform((l) => l.filter((id) => (FILE_IDS as readonly string[]).includes(id))),
 }).prefault({});
 /** Rules from the hub. They add to the hotel's own policy and never change what is saved here. */
-export const standardSchema = z.object({ threats: z.enum(["off", "watch", "block"]).default("off"), guests: blocked, hotel: blocked,
+export const standardSchema = z.object({ firewall, threats: z.enum(["off", "watch", "block"]).default("off"), guests: blocked, hotel: blocked,
   countries: z.array(country).max(250).default([]), safeSearch: policySchema.shape.safeSearch });
 export type Standard = z.infer<typeof standardSchema>;
 const union = <T>(a: T[], b: T[]) => [...new Set([...a, ...b])];

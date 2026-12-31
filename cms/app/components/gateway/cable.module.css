@@ -1,0 +1,146 @@
+.rack {
+  --muted: #a9bfd0;
+  color: #f6faff;
+  padding: clamp(16px, 2vw, 26px);
+  background: linear-gradient(116deg, #142c40, #102031 75%);
+  border: 1px solid #213b52;
+  border-radius: 18px;
+  margin-bottom: 20px;
+  box-shadow: 0 5px 14px #0f273411;
+  container-type: inline-size;
+}
+.rack [data-tone="ready"] {
+  --signal: #70e2c3;
+}
+.rack [data-tone="alert"] {
+  --signal: #ffae82;
+}
+.rack [data-tone="idle"] {
+  --signal: var(--muted);
+}
+.heading,
+.heading div,
+.heading span,
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.heading h2 {
+  color: inherit;
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+.heading span {
+  color: var(--signal);
+  font: 600 13px/1.4 system-ui;
+}
+.heading span:before {
+  content: "";
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 8px;
+  margin: 20px 0;
+}
+.grid button {
+  border-radius: 10px;
+  border: 1px solid #405367;
+  cursor: pointer;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 3px;
+  background: #0a182644;
+  font: inherit;
+  font-size: 14px;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.grid button:hover,
+.grid button[aria-pressed="true"] {
+  background: #ffffff0c;
+  border-color: var(--signal);
+}
+.grid button:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+.grid button svg {
+  width: 60px;
+  max-width: 90%;
+  color: var(--signal);
+  margin: 4px 0;
+}
+.grid button span {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  font-size: 13px;
+}
+.grid button small {
+  font: 600 12px/1.4 system-ui;
+  color: var(--signal);
+  margin-top: auto;
+}
+.grid [data-tone="alert"] {
+  background: #482f2a;
+  border-color: #956346;
+}
+.note {
+  gap: 14px;
+  border-top: 1px solid #ffffff2b;
+  padding-top: 16px;
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+.note div {
+  flex: 1 1 min(220px, 100%);
+}
+.note p {
+  color: #c2d5e4;
+  font-size: 14px;
+  line-height: 1.45;
+  margin: 3px 0 0;
+}
+.note time,
+.note label {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.note progress {
+  display: block;
+  width: 125px;
+  height: 7px;
+  margin-top: 5px;
+  accent-color: #70e2c3;
+}
+@container (max-width:690px) {
+  .grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width:330px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .grid button {
+    transition: none;
+  }
+}

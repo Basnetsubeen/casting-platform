@@ -7,13 +7,14 @@ const found = (o: Partial<Found> = {}): Found => ({ at: 0, cases: [], problems: 
 const light = (f: Found, id: string) => services(f).find((s) => s.id === id)?.state;
 
 describe("the first sentence", () => {
-  it("says how much one cause explains, and never claims health for what couldn’t be read", () => {
-    expect(headline(found())).toBe("Everything that was checked is working");
-    expect(headline(found({ missing: ["Internet lines"] }))).toBe("No problems found in what could be read");
-    expect(headline(found({ problems: 24, cases: [cause({ explains: 20 }), cause({}), cause({ explains: 3 })] }))).toBe("One cause explains 20 of 24 problems");
-    expect(headline(found({ problems: 24, cases: [cause({ explains: 8 }), cause({ explains: 7 }), cause({ explains: 5 }), cause({ explains: 4 })] }))).toBe("Two causes explain 15 of 24 problems");
-    expect(headline(found({ problems: 2, cases: [cause({}), cause({})] }))).toBe("2 things need attention");
-    expect(headline(found({ problems: 5, cases: [cause({ explains: 5 })] }))).toBe("One cause explains all 5 problems");
+  it("reports unreadable checks without claiming that all services are healthy", () => {
+    expect(headline(found())).toBe("No open incidents");
+    expect(headline(found({ missing: ["Internet lines"] }))).toBe("Some checks are unavailable");
+  });
+  it("counts incidents by urgency without counting each affected device as a separate incident", () => {
+    expect(headline(found({ problems: 24, cases: [cause({ explains: 20 }), cause({ level: "critical" }), cause({ level: "medium", explains: 3 })] }))).toBe("2 urgent incidents · 3 open in total");
+    expect(headline(found({ cases: [cause({ level: "low" })] }))).toBe("1 low-priority incident");
+    expect(headline(found({ cases: [cause({ level: "medium" }), cause({ level: "low" })] }))).toBe("2 open incidents");
   });
 });
 describe("a light for each service", () => {

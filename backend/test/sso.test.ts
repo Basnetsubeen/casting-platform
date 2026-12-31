@@ -1,4 +1,6 @@
-import { createHash, generateKeyPairSync, sign as rsaSign, type KeyObject } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+import { PrismaUserStore } from "../src/users.js";
+import { randomUUID, createHash, generateKeyPairSync, sign as rsaSign, type KeyObject } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { mfaKey, stepAt, totp } from "../src/mfa.js";
 import { providersFromEnv, publicOrigin, type Provider } from "../src/oidc.js";
@@ -8,11 +10,31 @@ import { registerUserRoutes } from "../src/user-routes.js";
 import { credentialVersion } from "../src/auth.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
+const testUrl=process.env.FLEET_SCOPE_TEST_URL;
+it.skipIf(!testUrl)("links exactly one identity in PostgreSQL and treats quoted names as data",async()=>{
+  expect(new URL(testUrl!).hostname).toBe("127.0.0.1");
+  expect(new URL(testUrl!).pathname).toBe("/fleet_scope_test");
+  const db=new PrismaClient({datasourceUrl:testUrl});
+  const store=new PrismaUserStore(db);
+  const username=randomUUID(), email="o'brien."+username+"@hotel.example";
+  try{
+    const user=await store.create({username,email,displayName:"O'Brien",passwordHash:"unused",role:"VIEWER"});
+    expect((await store.findByEmail(email))?.displayName).toBe("O'Brien");
+    expect(await store.findByEmail(email.replace("'",""))).toBeNull();
+    const attempts=await Promise.all(["google","jumpcloud"].map(p=>store.linkSso(user.id,email,p,username)));
+    expect(attempts.filter(Boolean)).toHaveLength(1);
+    expect((await store.findById(user.id))?.ssoProvider).toBe(attempts.find(Boolean)?.ssoProvider);
+  }finally{
+    await db.user.deleteMany({where:{username}});
+    await db.$disconnect();
+  }
+});
+
 const HUB = "https://hub.example";
 const MS_ISS = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0";
 const G_ISS = "https://accounts.google.com";
 const providers: Provider[] = [
-  { id: "microsoft", label: "Microsoft", discovery: "https://ms.test/.well-known/openid-configuration", clientId: "ms-client", clientSecret: "ms-secret" },
+  { id: "microsoft", invitations:new Map([["boss-object","boss@hotel.example"]]), label: "Microsoft", discovery: "https://ms.test/.well-known/openid-configuration", clientId: "ms-client", clientSecret: "ms-secret" },
   { id: "google", label: "Google", discovery: "https://g.test/.well-known/openid-configuration", clientId: "g-client", clientSecret: "g-secret", domains: ["hotel.example"] },
 ];
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -24,13 +46,13 @@ function idToken(claims: object, o: { header?: object; key?: KeyObject } = {}) {
   return `${head}.${body}.${rsaSign("RSA-SHA256", Buffer.from(`${head}.${body}`), o.key ?? privateKey).toString("base64url")}`;
 }
 
-async function hub() {
+async function hub(extra: Provider[] = []) {
   let mint: (nonce: string) => string = () => "";
   let nonce = "";
   const tokenRequests: URLSearchParams[] = [];
   const fetchFn = async (url: string, init?: RequestInit) => {
     const host = new URL(url).host;
-    const iss = host === "ms.test" ? MS_ISS : G_ISS;
+    const iss = extra.find(p => new URL(p.discovery).host === host)?.issuer ?? (host === "ms.test" ? MS_ISS : G_ISS);
     if (url.endsWith("openid-configuration")) {
       return Response.json({ issuer: iss, authorization_endpoint: `https://${host}/authorize`, token_endpoint: `https://${host}/token`, jwks_uri: `https://${host}/keys` });
     }
@@ -41,18 +63,18 @@ async function hub() {
   const key = mfaKey("test-mfa-key-of-at-least-32-chars!");
   const ctx = await buildTestApp((app) => {
     registerUserRoutes(app, { fleet: true, mfaKey: key, sso: true });
-    registerSsoRoutes(app, { providers, mfaKey: key, publicUrl: HUB, fetchFn });
+    registerSsoRoutes(app, { providers: [...providers,...extra], mfaKey: key, publicUrl: HUB, fetchFn });
   });
   const boss = await ctx.store.create({
     username: "boss", displayName: "Boss", role: "ADMINISTRATOR",
     passwordHash: await hashPassword("hub-admin-password"), email: "boss@hotel.example",
   });
   const now = () => Math.floor(Date.now() / 1000);
-  const msClaims = (n: string) => ({ iss: MS_ISS, aud: "ms-client", sub: "ms-sub-1", preferred_username: "Boss@Hotel.example", nonce: n, iat: now(), exp: now() + 600 });
+  const msClaims = (n: string) => ({ iss: MS_ISS, tid:MS_ISS.split("/")[3], oid:"boss-object", aud: "ms-client", sub: "ms-sub-1", preferred_username: "Boss@Hotel.example", nonce: n, iat: now(), exp: now() + 600 });
   const gClaims = (n: string) => ({ iss: G_ISS, aud: "g-client", sub: "g-sub-1", email: "boss@hotel.example", email_verified: true, hd: "hotel.example", nonce: n, iat: now(), exp: now() + 600 });
 
   /** Runs start → provider → callback and returns the fragment the browser lands on. */
-  async function signIn(provider: "microsoft" | "google", token: (nonce: string) => string, o: { cookie?: string } = {}) {
+  async function signIn(provider: Provider["id"], token: (nonce: string) => string, o: { cookie?: string } = {}) {
     const start = await ctx.app.inject({ method: "GET", url: `/api/auth/sso/${provider}/start` });
     expect(start.statusCode).toBe(302);
     const at = new URL(String(start.headers.location));
@@ -78,8 +100,32 @@ async function hub() {
   return { ...ctx, boss, signIn, msClaims, gClaims, tokenRequests, adminSession };
 }
 
-describe("Microsoft and Google sign-in", () => {
-  it("sends PKCE, links the invited account by email and still asks for an authenticator code", async () => {
+describe("Work directory sign-in", () => {
+  const directories=providersFromEnv({
+    FLEET_OIDC_JUMPCLOUD_CLIENT_ID:"jump", FLEET_OIDC_JUMPCLOUD_CLIENT_SECRET:"jump-key",
+    FLEET_OIDC_JUMPCLOUD_DOMAINS:"hotel.example",
+    FLEET_OIDC_CUSTOM_CLIENT_ID:"custom", FLEET_OIDC_CUSTOM_CLIENT_SECRET:"custom-key",
+    FLEET_OIDC_CUSTOM_DOMAINS:"hotel.example", FLEET_OIDC_CUSTOM_ISSUER:"https://directory.example/staff",
+    FLEET_OIDC_CUSTOM_SUBJECTS:JSON.stringify({"boss@hotel.example":"pinned"})
+  });
+  it.each(directories)("accepts invited $label staff and requires MFA",async provider=>{
+    const {signIn,gClaims,boss,store,tokenRequests}=await hub(directories);
+    const claims=(n:string)=>({...gClaims(n),iss:provider.issuer,aud:provider.clientId,sub:"pinned",email_verified:provider.id==="jumpcloud"});
+    for(const bad of [{email:"boss@other.example"},{iss:"https://other.example"},{azp:"other"},
+        provider.id==="jumpcloud"?{email_verified:false}:{sub:"wrong",email_verified:true}]){
+      expect((await signIn(provider.id,n=>idToken({...claims(n),...bad}))).fragment).toBe("sso_error=failed");
+    }
+    expect((await signIn(provider.id,n=>idToken(claims(n)))).fragment).toMatch(/^sso=/);
+    expect((await store.findById(boss.id))?.ssoProvider).toBe(provider.id);
+    expect(tokenRequests.at(-1)?.get("client_secret")).toBe(provider.clientSecret);
+  });
+
+  it("binds each invitation once",async()=>{
+    const {store,boss}=await hub();
+    const result=await Promise.all(["first","second"].map(sub=>store.linkSso(boss.id,boss.email!,"google",sub)));
+    expect(result.filter(Boolean)).toHaveLength(1);
+  });
+  it("sends PKCE, links the invited account by directory ID and still asks for an authenticator code", async () => {
     const { app, store, boss, signIn, msClaims, tokenRequests } = await hub();
     const { fragment, authorize } = await signIn("microsoft", (n) => idToken(msClaims(n)));
     expect(authorize.searchParams.get("redirect_uri")).toBe(`${HUB}/casting-api/api/auth/sso/callback`);
@@ -108,7 +154,7 @@ describe("Microsoft and Google sign-in", () => {
 
   it("turns away accounts nobody invited, and never takes over an account linked to someone else", async () => {
     const { signIn, msClaims } = await hub();
-    expect((await signIn("microsoft", (n) => idToken({ ...msClaims(n), preferred_username: "guest@hotel.example" }))).fragment).toBe("sso_error=not_invited");
+    expect((await signIn("microsoft", (n) => idToken({ ...msClaims(n), oid:"another-object" }))).fragment).toBe("sso_error=not_invited");
     expect((await signIn("microsoft", (n) => idToken(msClaims(n)))).fragment).toMatch(/^sso=/);
     expect((await signIn("microsoft", (n) => idToken({ ...msClaims(n), sub: "ms-sub-2" }))).fragment).toBe("sso_error=not_invited");
   });
@@ -124,6 +170,7 @@ describe("Microsoft and Google sign-in", () => {
   });
 
   it.each([
+    ["another tenant", {tid:"unapproved"}],
     ["another audience", { aud: "someone-else" }],
     ["another issuer", { iss: "https://login.microsoftonline.com/other/v2.0" }],
     ["an expired token", { exp: Math.floor(Date.now() / 1000) - 3600 }],
@@ -166,15 +213,15 @@ describe("accounts without password sign-in", () => {
     expect(made.json()).toMatchObject({ email: "desk@hotel.example", passwordLogin: false, ssoLinked: false });
   });
 
-  it("answer a correct password with a pointer to Microsoft or Google", async () => {
+  it("answer a correct password with a pointer to work directory", async () => {
     const { app, store, boss } = await hub();
     await store.update(boss.id, { passwordLogin: false });
     const res = await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: "boss", password: "hub-admin-password" } });
     expect(res.statusCode).toBe(403);
-    expect(res.json().message).toBe("Sign in with Microsoft or Google.");
+    expect(res.json().message).toBe("Sign in through your work identity provider.");
   });
 
-  it("can't be set up on a hub without Microsoft or Google configured, or on a hotel console", async () => {
+  it("can't be set up on a hub without work directory configured, or on a hotel console", async () => {
     const key = mfaKey("test-mfa-key-of-at-least-32-chars!");
     for (const opts of [{ fleet: true, mfaKey: key }, {}]) {
       const { app, tokenFor } = await buildTestApp((a) => registerUserRoutes(a, opts));
@@ -194,11 +241,23 @@ describe("accounts without password sign-in", () => {
     await store.update(boss.id, { ssoProvider: "microsoft", ssoSubject: "ms-sub-1" });
     const token = await adminSession();
     const res = await app.inject({ method: "PATCH", url: `/api/users/${boss.id}`, headers: bearer(token), payload: { email: "new@hotel.example" } });
-    expect(res.json()).toMatchObject({ email: "new@hotel.example", ssoLinked: false });
+    expect(res.statusCode).toBe(403); // A single operator cannot relink an administrator.
+    const target = await store.create({ username: "reader", displayName: "Viewer", role: "VIEWER", passwordHash: "unused" });
+    await store.update(target.id, { ssoProvider: "microsoft", ssoSubject: "ms-sub-2" });
+    const updated = await app.inject({ method: "PATCH", url: "/api/users/" + target.id, headers: bearer(token), payload: { email: "new@hotel.example" } });
+    expect(updated.json()).toMatchObject({ email: "new@hotel.example", ssoLinked: false });
   });
 });
 
 describe("provider settings", () => {
+  it("normalizes directory invitations and supports regional JumpCloud",()=>{
+    const [ms,jump]=providersFromEnv({FLEET_OIDC_MICROSOFT_TENANT:"hotel.example",FLEET_OIDC_MICROSOFT_CLIENT_ID:"app",
+      FLEET_OIDC_MICROSOFT_CLIENT_SECRET:"private",FLEET_OIDC_MICROSOFT_OBJECT_IDS:JSON.stringify({"Boss@hotel.example":"boss-object"}),
+      FLEET_OIDC_JUMPCLOUD_CLIENT_ID:"app",FLEET_OIDC_JUMPCLOUD_CLIENT_SECRET:"private",
+      FLEET_OIDC_JUMPCLOUD_DOMAINS:"hotel.example",FLEET_OIDC_JUMPCLOUD_REGION:"EU"});
+    expect(ms.invitations?.get("boss-object")).toBe("boss@hotel.example");
+    expect(jump.issuer).toBe("https://oauth.id.eu.jumpcloud.com/");
+  });
   it("needs a single tenant, Google domains and an HTTPS origin", () => {
     expect(() => providersFromEnv({ FLEET_OIDC_MICROSOFT_TENANT: "common", FLEET_OIDC_MICROSOFT_CLIENT_ID: "a", FLEET_OIDC_MICROSOFT_CLIENT_SECRET: "b" })).toThrow();
     expect(() => providersFromEnv({ FLEET_OIDC_GOOGLE_CLIENT_ID: "a", FLEET_OIDC_GOOGLE_CLIENT_SECRET: "b" })).toThrow();

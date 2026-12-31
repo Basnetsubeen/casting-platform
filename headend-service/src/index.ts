@@ -78,6 +78,10 @@ async function main(): Promise<void> {
   });
   const save = (c: Config) => keep(statePath, JSON.stringify(c));
   const app = buildApp({ engine, tuners, version: () => version, save, look, ctl: ask });
+  // TV comes back after a restart without waiting for the API.
+  const saved = (await kept(statePath, (t) => config.parse(JSON.parse(t))).catch(() => { console.error("The saved TV channels could not be read. Restore them from a backup."); return null; })) ?? EMPTY;
+  await engine.apply(saved);
+  engine.start();
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
   await fs.rm(socketPath, { force: true });
   await app.listen({ path: socketPath });
@@ -85,10 +89,6 @@ async function main(): Promise<void> {
   const tcp = tcpPort ? http.createServer((req, res) => app.routing(req, res)) : null;
   tcp?.listen(tcpPort, process.env.HEADEND_TCP_HOST ?? "127.0.0.1");
 
-  // TV comes back after a restart without waiting for the API.
-  const saved = (await kept(statePath, (t) => config.parse(JSON.parse(t))).catch(() => { console.error("The saved TV channels could not be read. Restore them from a backup."); return null; })) ?? EMPTY;
-  await engine.apply(saved);
-  engine.start();
   const stop = async () => { tcp?.close(); await app.close(); await engine.stop(); process.exit(0); };
   process.on("SIGTERM", stop); process.on("SIGINT", stop);
 }

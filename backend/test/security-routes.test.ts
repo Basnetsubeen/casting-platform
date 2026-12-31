@@ -37,7 +37,7 @@ describe("security routes", () => {
     const { token } = await tokenFor("FRONT_DESK");
     for (const [method, url] of [["GET", "/api/security"], ["PUT", "/api/security/policy"], ["POST", "/api/security/rules/update"],
       ["POST", "/api/security/isolate"], ["DELETE", "/api/security/isolate/02:00:00:00:00:01"],
-      ["GET", "/api/security/incidents"], ["PUT", "/api/security/incidents/1"], ["DELETE", "/api/security/held/a.example"]] as const) {
+      ["GET", "/api/security/approvals"], ["DELETE", "/api/security/approvals/test"], ["GET", "/api/security/incidents"], ["PUT", "/api/security/incidents/1"], ["DELETE", "/api/security/held/a.example"]] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(401);
       expect((await app.inject({ method, url, headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
     }
@@ -55,6 +55,17 @@ describe("security routes", () => {
     await app.inject({ method: "PUT", url: "/api/security/incidents/7", headers, payload: { closed: true, note: "ok", by: "someone else" } });
     expect(JSON.parse(seen.pop()!.replace("PUT /incidents/7 ", ""))).toEqual({ closed: true, note: "ok", by: expect.not.stringContaining("someone") });
     expect(seen.slice(-2)).toEqual(["DELETE /isolate/02%3A00%3A00%3A00%3A00%3A01 ", "DELETE /isolate/..%2F..%2Fpolicy "]);
+  });
+  it("keeps admission searches local and stamps revocation with the signed-in operator", async () => {
+    await listen();
+    const { app, tokenFor } = await build();
+    const headers = { authorization: `Bearer ${(await tokenFor("IT_TECHNICIAN")).token}` };
+    const id = "f5726d2f-94b9-4091-bd91-cfed5ea1fddd";
+    const page = await app.inject({url:"/api/security/approvals?q=port5&offset=50",headers});
+    expect(page.headers["cache-control"]).toBe("no-store");
+    expect(seen.pop()).toContain("GET /approvals?q=port5&offset=50");
+    await app.inject({method:"DELETE",url:"/api/security/approvals/"+id,headers,payload:{by:"forged"}});
+    expect(JSON.parse(seen.pop()!.replace("POST /approvals/"+id+"/revoke ",""))).toEqual({by:expect.not.stringContaining("forged")});
   });
   it("say so when the service is not running", async () => {
     const { app, tokenFor } = await build();

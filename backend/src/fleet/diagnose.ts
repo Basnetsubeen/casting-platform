@@ -1,3 +1,4 @@
+import { ruleAdvice } from "../alerts/inspection.js";
 import type { Gateway } from "./gateway.js";
 import { reportLifetime } from "./guest-policy.js";
 
@@ -24,6 +25,10 @@ export const PLAYBOOK = {
   "heat": ["The device is too hot", "Check that the fans turn and the vents are clear.", "Cool the room."],
   "disk": ["Storage is nearly full", "Delete unused videos in the media library.", "Call support if it fills again."],
   "memory": ["Memory is nearly full", "Restart the device at a quiet time.", "Call support if it returns."],
+  "relay-down": ["Encrypted relay unavailable", "Check both relays in the network map.", "Verify the return route with the provider before changing guest rules."],
+  "relay-risk": ["Check encrypted relay redundancy", "Open the network map and inspect each relay path.", "Check the continuity service and confirm that both relays can forward traffic."],
+  "wan-check": ["WAN status needs verification", "Check the gateway sampler, assigned ports and route changes.", "Compare each provider’s live probes with an independent guest network check."],
+  "rule-check": ["Threat rules need attention", "Open Security and verify the last successful update and appliance clock.", "Check update connectivity, then confirm the rules loaded."],
   "inspection": ["Traffic inspection has stopped", "Open Security in the hotel’s console and read the error.", "Turn the check off and on again."],
   "pair": ["The spare device can’t take over", "Open Network → Spare device in the hotel’s console. It names the reason.", "Check the cable between the two devices, and that both have power."],
   "silent": ["The hotel stopped reporting", "Call the hotel. Ask what colour the status light is and whether guests have internet.", "Light off: check the power. Red with 2 flashes: restart the provider’s modem.", "Light green: check the reporting key and the hub’s address."],
@@ -32,7 +37,7 @@ export type Key = keyof typeof PLAYBOOK;
 export type Finding = { id: string; key: Key; level: "urgent" | "soon"; title: string; because: string[]; checks: string[]; port?: string; service?: string; explainedBy?: string };
 export type Diagnosis = { state: Gateway["light"] | "silent"; findings: Finding[] };
 
-const URGENT: Key[] = ["program", "firewall", "silent", "port-lost", "internet-down", "names-down", "service"];
+const URGENT: Key[] = ["relay-down", "program", "firewall", "silent", "port-lost", "internet-down", "names-down", "service"];
 const NETWORK: Key[] = ["internet-down", "names-down", "backup-line", "internet-unstable", "internet-slow", "service"];
 const ORDER = Object.keys(PLAYBOOK) as Key[];
 const ROLE: Record<string, string> = { WAN: "internet", HOTSPOT: "guest Wi-Fi", VLAN_TRUNK: "shared networks (VLANs)", CORPORATE: "staff network", IPTV: "TV headend", PMS: "booking system", LAN: "private network", MGMT: "management", PAIR: "spare device", SPARE: "not used" };
@@ -91,8 +96,17 @@ export function diagnose(row: Row, now: number): Diagnosis {
     else add(kind as Key, ["The device reported it in its last check."]);
   }
   const has = (key: Key) => found.some((f) => f.key === key);
+  if (g.ruleCheck) add("rule-check", [ruleAdvice[g.ruleCheck]]);
+  if (g.relayCheck === "offline") add("relay-down", ["No relay confirms the return path for protected networks."]);
+  else if (g.relayCheck) add("relay-risk", [g.relayCheck === "stale" ? "Relay readings are missing or stale." : "At least one standby path stopped responding."]);
+  if (g.wanCheck) add("wan-check", [{
+    stale: "WAN checks are incomplete, unavailable or older than 15 seconds.",
+    routing: "The last route change failed.",
+    inactive: "No monitored line has an active route.",
+    limits: "Active lines are outside their quality limits.",
+  }[g.wanCheck]]);
   const spare = g.uplinks.filter((u) => !u.healthy);
-  if (spare.length && g.uplinks.some((u) => u.active)) add("backup-line", [`The line on port ${spare.map((u) => u.id.replace("port", "")).join(" and ")} doesn’t answer, or is over its limits.`]);
+  if (!g.wanCheck && spare.length && g.uplinks.some((u) => u.active && u.healthy)) add("backup-line", [`The line on port ${spare.map((u) => u.id.replace("port", "")).join(" and ")} doesn’t answer, or is over its limits.`]);
   if (!has("internet-down") && !has("names-down")) {
     const share = failing(g, now), recent = average(g.hours.filter((h) => h.at > now - 3 * HOUR)), usual = average(g.hours.filter((h) => h.at <= now - 3 * HOUR));
     if (share !== null && share >= 5) add("internet-unstable", [`${share}% of internet checks failed in the last 3 hours.`]);

@@ -37,7 +37,7 @@ function Scopes() {
   const nets = networksOf(d).filter((n) => n.role !== "PMS" && isSocket(n)), without = nets.filter((n) => !hands(n));
   const n = nets.find((v) => v.id === edit.key), pool = n?.settings.pool;
   const set = (change: (p: Pool) => void) => update((d) => change(settingsOf(d, edit.key!)!.pool!));
-  const fixed = nets.flatMap((v) => (v.settings.pool?.reserved ?? []).map((r) => ({ ...r, net: v })));
+  const fixed = nets.filter(v => !v.settings.relay).flatMap((v) => (v.settings.pool?.reserved ?? []).map((r) => ({ ...r, net: v })));
   const drop = <T,>(list: T[], i: number) => { list.splice(i, 1); return list.length ? list : undefined; };
   const by = (list: { mac?: string; name: string }[] | null | undefined) => new Map((list ?? []).flatMap((v) => (v.mac ? [[v.mac.toLowerCase(), v.name] as const] : [])));
   const names = [new Map(fixed.map((r) => [r.mac, r.name])), by(managed), by(known), by(allowed)], called = (mac: string) => names.map((m) => m.get(mac)).find(Boolean) ?? "";
@@ -62,10 +62,10 @@ function Scopes() {
       <Table head={["Network", "Status", "Range", "In use", "Lease time", "Gateway and DNS", "Options", "Reserved", "Who may connect"]} empty="Add a network first.">
         {nets.map((v) => { const p = v.settings.pool, on = hands(v), [from, to] = ends(v), size = to - from + 1, used = rows.filter((r) => r.net.id === v.id && number(r.address) >= from && number(r.address) <= to).length, tight = on && used / size > 0.9; return <tr key={v.id} onClick={() => edit.open(v.id)}>
           <td><Open onClick={() => edit.open(v.id)}>{v.name}</Open><small className="cx-hint" style={{ display: "block" }}>{placeOf(v)}</small></td><td>{status(v)}</td>
-          <td className="mono">{!on ? "—" : <>{p?.start ?? address(v.subnet, 10)}<small style={{ display: "block" }}>to {p?.end ?? address(v.subnet, -6)}</small></>}</td>
+          <td className="mono">{v.settings.relay ? "Relay to " + v.settings.relay.join(", ") : !on ? "—" : <>{p?.start ?? address(v.subnet, 10)}<small style={{ display: "block" }}>to {p?.end ?? address(v.subnet, -6)}</small></>}</td>
           <td className="cx-num" onClick={(e) => e.stopPropagation()}>{on ? <button type="button" className="cx-open" onClick={() => { setOnly(v.id); document.getElementById("given")?.scrollIntoView({ block: "start" }); }}><span className={tight ? "status status-degraded" : undefined}>{used.toLocaleString()} of {size.toLocaleString()}</span></button> : "—"}</td>
           <td>{on ? hours(p?.lease ?? 14400) : "—"}</td><td className="mono">{on ? <>{gatewayOf(v)}{p?.dns && <small className="cx-hint" style={{ display: "block" }}>DNS {p.dns.join(", ")}</small>}</> : "—"}</td>
-          <td>{p?.options?.length ?? 0}</td><td>{p?.reserved?.length ?? 0}</td><td>{v.settings.known ? "Known devices only" : "Any device"}</td></tr>; })}
+          <td>{v.settings.relay ? "—" : p?.options?.length ?? 0}</td><td>{v.settings.relay ? "—" : p?.reserved?.length ?? 0}</td><td>{v.settings.known ? "Known devices only" : "Any device"}</td></tr>; })}
       </Table>
     </Panel>
     {note && !picked && <p className={"notice" + (note.bad ? " notice-error" : " notice-ok")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
@@ -102,7 +102,20 @@ function Scopes() {
       {picked.net.role !== "HOTSPOT" && !picked.fixed && <p className="cx-hint">A reserved address also puts it on the list of known devices for {picked.net.name}.</p>}
     </Drawer>}
     {n && <Editor title={"DHCP on " + n.name} edit={edit}>
-      <Tick label="Give devices an address" checked={hands(n)} onChange={(on) => update((d) => setDhcp(d, n.id, on))} hint={hands(n) ? undefined : "Devices need another DHCP server or a fixed address."} />
+      {n.role === "HOTSPOT" && <>
+        <Pick label="Address assignment" value={n.settings.relay ? "relay" : n.settings.dhcp === false ? "off" : "local"}
+          options={[["local","Local DHCP server"],["relay","DHCP relay"],["off","Off"]]}
+          onChange={mode=>update(d=>{const s=settingsOf(d,n.id)!;
+            if (mode==="local") delete s.dhcp; else s.dhcp=false;
+            if (mode==="relay") s.relay=[""]; else delete s.relay;
+          })}/>
+        {n.settings.relay && <>
+          <Text label="Staff DHCP server" mono value={n.settings.relay[0]} onChange={ip=>update(d=>{settingsOf(d,n.id)!.relay![0]=ip.trim();})}/>
+          <Text label="Second server (optional)" mono value={n.settings.relay[1]??""} onChange={ip=>update(d=>{const s=settingsOf(d,n.id)!; s.relay=[s.relay![0], ...(ip.trim()?[ip.trim()]:[])];})}/>
+          <p className="cx-hint span-2">Use fixed addresses on the staff subnet. Both servers receive requests. Configure the guest scope, gateway, DNS, portal and renewal handling upstream. Local reservations and lease monitoring are unavailable on this network.</p>
+        </>}
+      </>}
+      {n.role !== "HOTSPOT" && <Tick label="Give devices an address" checked={hands(n)} onChange={(on) => update((d) => setDhcp(d, n.id, on))} hint={hands(n) ? undefined : "Devices need another DHCP server or a fixed address."} />}
       {n.role === "HOTSPOT" && hands(n) && <Tick label="Choose the range, lease time and options" checked={!!pool} hint={pool ? undefined : "Now guests get addresses from the whole network, for 4 hours."}
         onChange={(on) => { if (!on && (pool?.options || pool?.reserved) && !confirm("This also removes its options and reserved addresses.")) return; update((d) => { const s = settingsOf(d, n.id)!; if (on) s.pool = guestPool(s.subnet!); else delete s.pool; }); }} />}
       {n.role !== "HOTSPOT" && <Tick label="Only known devices may connect" checked={!!n.settings.known} onChange={(on) => update((d) => { const s = settingsOf(d, n.id)!; if (on) s.known = true; else delete s.known; })} hint="Known devices are the ones with a reserved address below. Any other gets no address, and reaches nothing past this network." />}

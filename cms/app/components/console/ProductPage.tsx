@@ -50,6 +50,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "iptv/media": page(content, {}, "Media"),
 
   "rooms/": page(overview, {}, "RoomsOverview"),
+  "rooms/troubleshoot": page(() => import("../rooms/GuestCare")),
   "rooms/board": page(() => import("../rooms/Board")),
   "rooms/ready": page(() => import("../rooms/Ready")),
   "rooms/housekeeping": page(() => import("../rooms/Housekeeping")),

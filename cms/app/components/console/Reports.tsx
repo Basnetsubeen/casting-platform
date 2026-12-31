@@ -1,5 +1,6 @@
 "use client";
 
+import { revisionQuery } from "../../lib/revision";
 import Link from "next/link";
 import { useState } from "react";
 import { useAct } from "../../hooks/useAct";
@@ -10,7 +11,7 @@ import { when } from "../wifi/shared";
 import { usePoll } from "./bits";
 
 /** Mirrors backend/src/reports.ts. */
-type Plan = { id: string; name: string; every: "day" | "week" | "month"; weekday: number; hour: number; sections: string[]; recipients: string[]; on: boolean; sentAt: string | null; error: string | null };
+type Plan = { id: string; revision?: string; name: string; every: "day" | "week" | "month"; weekday: number; hour: number; sections: string[]; recipients: string[]; on: boolean; sentAt: string | null; error: string | null };
 type Draft = Omit<Plan, "id" | "sentAt" | "error" | "recipients"> & { id?: string; recipients: string };
 type Preview = { period: string; sections: { title: string; note?: string; rows: { label: string; value: string; before?: string; bad?: true }[] }[] };
 const PARTS: [string, string, string][] = [["availability", "Availability", "Each service, switch and access point against its target."], ["incidents", "Incidents", "What failed, and for how long."], ["usage", "Guests and casting", "Signed-in devices, casting, TVs and channels, next to the time before."],
@@ -28,7 +29,7 @@ export default function Reports() {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const { id, name, every, weekday, hour, sections, on } = draft!;
-    if (await act(id ? "PUT" : "POST", "/api/reports" + (id ? "/" + id : ""), { name, every, weekday, hour, sections, on, recipients: draft!.recipients.split(/[\s,;]+/).filter(Boolean) }, on ? "Saved. The first one goes out at the next time you chose." : "Saved, and switched off.")) setDraft(null);
+    if (await act(id ? "PUT" : "POST", "/api/reports" + (id ? "/" + id + revisionQuery(draft!) : ""), { name, every, weekday, hour, sections, on, recipients: draft!.recipients.split(/[\s,;]+/).filter(Boolean) }, on ? "Saved. The first one goes out at the next time you chose." : "Saved, and switched off.")) setDraft(null);
   };
   return <>
     {!draft && <Said said={said} />}
@@ -37,7 +38,7 @@ export default function Reports() {
       <Table head={["Report", "When", "To", "Last sent", ""]} empty="No reports yet. A weekly one for the hotel manager is a good first.">{plans.map((p) => <tr key={p.id} style={{ cursor: "default" }}>
         <td className="eq-text"><Open onClick={() => edit(p)}>{p.name}</Open><small className="cx-hint">{p.sections.map((s) => PARTS.find(([id]) => id === s)?.[1] ?? s).join(", ")}</small></td><td>{p.on ? says(p) : "Off"}</td><td className="eq-text">{p.recipients.join(", ")}</td>
         <td className="eq-text">{p.error && <span className="status status-offline">Problem</span>}{p.sentAt ? when(p.sentAt) : "Not yet"}{p.error && <small className="cx-hint">{p.error}</small>}</td>
-        <td><div className="cx-buttons" style={{ flexWrap: "nowrap" }}><button type="button" className="btn btn-sm" onClick={() => setSeen(p)}>Look</button><button type="button" className="btn btn-sm" disabled={busy} onClick={() => act("POST", `/api/reports/${p.id}/send`, {}, `Sent to ${p.recipients.join(", ")}.`)}>Send now</button></div></td></tr>)}</Table>
+        <td><div className="cx-buttons" style={{ flexWrap: "nowrap" }}><button type="button" className="btn btn-sm" onClick={() => setSeen(p)}>Look</button><button type="button" className="btn btn-sm" disabled={busy} onClick={() => act("POST", `/api/reports/${p.id}/send` + revisionQuery(p), {}, `Sent to ${p.recipients.join(", ")}.`)}>Send now</button></div></td></tr>)}</Table>
     </Panel>
     {seen && <Look plan={seen} onClose={() => setSeen(null)} />}
     {draft && <Drawer title={draft.id ? "Change report" : "New report"} onClose={() => setDraft(null)}><Said said={said} />
@@ -49,7 +50,7 @@ export default function Reports() {
         <label className="field span-2"><span>Send to</span><textarea className="input" rows={3} required value={draft.recipients} onChange={(e) => setDraft({ ...draft, recipients: e.target.value })} /><small className="cx-hint">One email address on each line, up to 20.</small></label>
         <fieldset className="cx-plain span-2"><legend className="cx-label">What it holds</legend>{PARTS.map(([id, label, hint]) => <Tick key={id} label={label} hint={hint} checked={draft.sections.includes(id)} onChange={(on) => setDraft({ ...draft, sections: on ? [...draft.sections, id] : draft.sections.filter((s) => s !== id) })} />)}</fieldset>
         <Tick label="Send it on this schedule" checked={draft.on} onChange={(on) => setDraft({ ...draft, on })} />
-      </div><div className="cx-actions">{draft.id && <button type="button" className="btn btn-danger" disabled={busy} onClick={async () => { if (confirm(`Delete “${draft.name}”?`) && await act("DELETE", "/api/reports/" + draft.id, undefined, "Deleted.")) setDraft(null); }}>Delete</button>}<span className="cx-grow" /><button className="btn btn-primary" disabled={busy || !draft.sections.length}>Save</button></div></form></Drawer>}
+      </div><div className="cx-actions">{draft.id && <button type="button" className="btn btn-danger" disabled={busy} onClick={async () => { if (confirm(`Delete “${draft.name}”?`) && await act("DELETE", "/api/reports/" + draft.id + revisionQuery(draft), undefined, "Deleted.")) setDraft(null); }}>Delete</button>}<span className="cx-grow" /><button className="btn btn-primary" disabled={busy || !draft.sections.length}>Save</button></div></form></Drawer>}
   </>;
 }
 

@@ -126,3 +126,28 @@ it("requires network.manage to test a connection and passes only the target on",
  expect((await request((await tokenFor("IT_TECHNICIAN")).token)).json()).toEqual({path:"/reach",sent:{target:"192.0.2.1"}});
  await app.close();
 });
+
+it("restricts policy scenarios to network managers and forwards only simulation fields", async () => {
+  const seen: unknown[] = [];
+  server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    seen.push([req.method, req.url, JSON.parse(body)]);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ simulation: { scenario: { preferred: 2 } } }));
+  });
+  await new Promise<void>((resolve) => server!.listen(socketPath, resolve));
+  const { app, tokenFor } = await buildTestApp();
+  const url = "/api/network/gateway/routing-preview";
+  const profile = { protocol: "bgp", bfd: true };
+  const scenario = { protocol: "bgp", prefix: "172.20.0.0/24", failed: [1] };
+  const request = (token: string) => app.inject({
+    method: "POST", url, headers: { authorization: "Bearer " + token },
+    payload: { profile, scenario, action: "apply", actor: "fake" },
+  });
+  expect((await request((await tokenFor("FRONT_DESK")).token)).statusCode).toBe(403);
+  const result = await request((await tokenFor("IT_TECHNICIAN")).token);
+  expect(result.statusCode).toBe(200);
+  expect(result.json().simulation.scenario.preferred).toBe(2);
+  expect(seen).toEqual([["POST", "/routing-preview", { profile, scenario }]]);
+});

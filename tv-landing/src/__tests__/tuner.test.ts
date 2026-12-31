@@ -129,6 +129,169 @@ describe("hls tuner", () => {
   };
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); document.body.innerHTML = ""; });
 
+  it("requires presentation on video, ignores superseded frames and exempts radio", async () => {
+    const callbacks: Array<() => void> = [];
+    const proto = HTMLVideoElement.prototype;
+    const saved = Object.getOwnPropertyDescriptor(proto,"requestVideoFrameCallback");
+    Object.defineProperty(proto,"requestVideoFrameCallback",{configurable:true,value:(cb:()=>void)=>callbacks.push(cb)});
+    try {
+      const {t,seen}=setup(async id=>({url:"/watch",kind:id==="radio"?"RADIO" as const:"TV" as const,traceId:id}));
+      for (const id of ["first","next","radio"]) {
+        t.tune(id);
+        await vi.advanceTimersByTimeAsync(10);
+        document.querySelector("video")!.dispatchEvent(new Event("playing"));
+        if(id==="next") {
+          callbacks[0]();
+          expect(seen).toEqual([]);
+          callbacks[1]();
+        }
+      }
+      expect(seen).toEqual([{type:"playing",source:"next",traceId:"next"},{type:"playing",source:"radio",traceId:"radio"}]);
+      t.stop();
+    } finally {
+      if(saved) Object.defineProperty(proto,"requestVideoFrameCallback",saved);
+      else Reflect.deleteProperty(proto,"requestVideoFrameCallback");
+    }
+  });
+
+  it("still requires a picture after the one unmeasured startup retry", async () => {
+    const frames: Array<() => void> = [];
+    const fetchTicket = vi.fn().mockResolvedValueOnce({url:"/one",kind:"TV",traceId:"video",recovery:true}).mockResolvedValue({url:"/two"});
+    const {t,seen}=setup(fetchTicket);
+    t.tune("live");
+    const v=document.querySelector("video")!;
+    Object.defineProperty(v, "requestVideoFrameCallback", {value:(cb:()=>void)=>frames.push(cb)});
+    await vi.advanceTimersByTimeAsync(20);
+    v.dispatchEvent(new Event("playing"));
+    await vi.advanceTimersByTimeAsync(5100);
+    v.dispatchEvent(new Event("playing"));
+    frames[0]();
+    expect(seen).toEqual([]);
+    frames[1]();
+    expect(seen).toEqual([{type:"playing",source:"live",traceId:"video",retried:true}]);
+    t.stop();
+  });
+  it.each(["tv", undefined])("recovers a silent compositor with moving audio and no decoder counters (trace %s)", async traceId => {
+    const frames: Array<() => void> = [];
+    const ticket = vi.fn().mockResolvedValueOnce({url:"/one",kind:"TV",traceId}).mockResolvedValue({url:"/two"});
+    const {t,seen}=setup(ticket);
+    t.tune("channel");
+    const v=document.querySelector("video")!;
+    Object.defineProperty(v,"currentTime",{get:()=>Date.now()/1000});
+    Object.defineProperty(v,"requestVideoFrameCallback",{value:(cb:()=>void)=>frames.push(cb)});
+    const cancel = vi.fn();
+    Object.defineProperty(v,"cancelVideoFrameCallback",{value:cancel});
+    await vi.advanceTimersByTimeAsync(10);
+    v.dispatchEvent(new Event("playing"));
+    frames[0]();
+    const hidden = vi.spyOn(document,"hidden","get").mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(12_000);
+    hidden.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(ticket).toHaveBeenCalledTimes(1);
+    expect(frames).toHaveLength(3);
+    frames[1](); // a late callback from the original request is insufficient
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ticket).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledWith(2);
+    v.dispatchEvent(new Event("playing"));
+    frames[2](); // late response to the cancelled probe
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(seen).toEqual([{type:"playing",source:"channel",traceId},{type:"failed",reason:"no_signal",source:"channel"}]);
+    t.stop();
+  });
+  it("reports recovery only on a new presentation after the replacement starts", async () => {
+    const frames: Array<() => void> = [];
+    const { t, seen } = setup(async () => ({url:"/stream", kind:"TV" as const}));
+    vi.spyOn(performance, "now").mockImplementation(() => Date.now());
+    t.tune("channel");
+    const v = document.querySelector("video")!;
+    Object.defineProperties(v, {
+      paused: {get: () => false},
+      requestVideoFrameCallback: {value:(cb:()=>void) => frames.push(cb)},
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    v.dispatchEvent(new Event("playing"));
+    frames[0]();
+    v.dispatchEvent(new Event("error"));
+    await vi.advanceTimersByTimeAsync(120);
+    v.dispatchEvent(new Event("playing"));
+    frames[1](); // old probe
+    frames[2](); // first frame confirms startup
+    expect(seen).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(80);
+    frames[3](); frames[3]();
+    expect(seen).toEqual([{type:"playing",source:"channel"}, {type:"recovered",source:"channel",evidence:"frame",elapsedMs:200}]);
+    t.stop();
+  });
+  it.each([true,false])("distinguishes radio decoder progress from clock-only recovery (counter %s)", async counter => {
+    const {t,seen} = setup(async () => ({url:"/radio", kind:"RADIO" as const}));
+    t.tune("radio");
+    const v = document.querySelector("video")!;
+    let bytes = 500;
+    Object.defineProperties(v, {
+      currentTime: {get: () => Date.now()/1000}, paused: {get: () => false},
+      webkitAudioDecodedByteCount: {get: () => counter ? bytes : undefined}
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    v.dispatchEvent(new Event("playing"));
+    v.dispatchEvent(new Event("error"));
+    await vi.advanceTimersByTimeAsync(20);
+    v.dispatchEvent(new Event("playing"));
+    await vi.advanceTimersByTimeAsync(1000);
+    if (counter) expect(seen).toHaveLength(1);
+    bytes++;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toMatchObject({type:"recovered",evidence:counter?"audio":"clock"});
+    t.stop();
+  });
+  it("gives a dropped callback a second chance before replacing the stream", async () => {
+    const callbacks: Array<() => void> = [];
+    const ticket = vi.fn().mockResolvedValue({url:"/one",kind:"TV"});
+    const {t,seen}=setup(ticket);
+    t.tune("channel");
+    const v=document.querySelector("video")!;
+    Object.defineProperty(v,"currentTime",{get:()=>Date.now()/1000});
+    Object.defineProperty(v,"requestVideoFrameCallback",{value:(cb:()=>void)=>callbacks.push(cb)});
+    await vi.advanceTimersByTimeAsync(10);
+    v.dispatchEvent(new Event("playing"));
+    callbacks[0]();
+    await vi.advanceTimersByTimeAsync(3000);
+    callbacks[2]();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ticket).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveLength(1);
+    t.stop();
+  });
+
+  it("refreshes a silent TV startup once and preserves its receipt", async () => {
+    const fetchTicket = vi.fn(async () => ({url:"http://b/live/x/index.m3u8",traceId:"receipt",recovery:true}));
+    const { t, seen } = setup(fetchTicket);
+    t.tune("live");
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    expect(seen).toEqual([]);
+    document.querySelector("video")!.dispatchEvent(new Event("playing"));
+    expect(seen).toEqual([{type:"playing", source:"live", traceId:"receipt", retried:true}]);
+    t.stop();
+  });
+
+  it("keeps the first picture when the decoder starts during a speculative refresh", async () => {
+    let reject!: (error: Error) => void;
+    const ticket = {url:"http://b/live/x/index.m3u8",traceId:"receipt",recovery:true};
+    const fetchTicket = vi.fn().mockResolvedValueOnce(ticket).mockImplementationOnce(() =>
+      new Promise((_, fail) => { reject = fail; }));
+    const { t, seen } = setup(fetchTicket);
+    t.tune("live");
+    await vi.advanceTimersByTimeAsync(5500);
+    document.querySelector("video")!.dispatchEvent(new Event("playing"));
+    reject(new Error("refresh lost"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(seen).toEqual([{type:"playing", source:"live", traceId:"receipt"}]);
+    t.stop();
+  });
+
   it("returns each playback receipt only on the corresponding first terminal event", async () => {
     const { t, seen } = setup(async id => ({url:"http://b/live/x/index.m3u8",traceId:id+"-receipt"}));
     t.tune("old");

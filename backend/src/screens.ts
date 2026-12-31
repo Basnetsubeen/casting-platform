@@ -1,6 +1,7 @@
+import { configRevision, staleConfig, conflictMessage } from "./config-revision.js";
 import { randomBytes, randomInt } from "node:crypto";
-import type { LobbyScreen, PrismaClient, ScreenShow } from "@prisma/client";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { LobbyScreen, Prisma, PrismaClient, ScreenShow } from "@prisma/client";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter } from "./attempt-limiter.js";
 import { requirePermission } from "./auth.js";
@@ -39,13 +40,27 @@ export function registerScreens(app: FastifyInstance, db: PrismaClient) {
   const code = (e: unknown) => (e as { code?: string }).code;
   const saving = async <T,>(reply: FastifyReply, run: () => Promise<T>) => {
     try { return await run(); } catch (e) {
-      if (code(e) === "P2002") return reply.conflict("That name is already used.");
-      if (code(e) === "P2003") return reply.badRequest("That show no longer exists.");
-      if (code(e) === "P2025") return reply.notFound("It was removed. Reload the page.");
+      if (code(e) === "P2002") { reply.conflict("That name is already used."); return; }
+      if (code(e) === "P2003") { reply.badRequest("That show no longer exists."); return; }
+      if (code(e) === "P2025") { reply.notFound("It was removed. Reload the page."); return; }
       throw e;
     }
   };
-  const view = ({ codeHash, tokenHash, ...s }: LobbyScreen) => ({ ...s, paired: !!tokenHash });
+  const screenRevision = (s: LobbyScreen) => configRevision(s.id, s.name, s.showId, s.schedule);
+  const showRevision = (s: ScreenShow) => configRevision(s.id, s.name, s.ticker, s.clock, s.events, s.items);
+  const showView = (s: ScreenShow) => ({ ...s, revision: showRevision(s) });
+  const view = (row: LobbyScreen) => {
+    const { codeHash, tokenHash, ...s } = row;
+    return { ...s, paired: !!tokenHash, revision: screenRevision(row) };
+  };
+
+  // Schedule slots are JSON references. Keep reference checks and changes
+  // in one transaction so a show cannot disappear while it is assigned.
+  const change = <T,>(reply: FastifyReply, write: (tx: Prisma.TransactionClient) => Promise<T>) =>
+    saving(reply, () => db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(813382572)`;
+      return write(tx);
+    }));
   const readAlert = async (now: Date) => {
     const a = alert.safeParse((await db.siteConfig.findUnique({ where: { id: ALERT } }))?.payload);
     return a.success && new Date(a.data.until) > now ? a.data : null;
@@ -58,33 +73,49 @@ export function registerScreens(app: FastifyInstance, db: PrismaClient) {
     });
   };
   const badItems = async (items: Item[]) => (await playable(items)).length !== items.length;
-  const missingShow = async (b: z.infer<typeof screen>) => {
+  const missingShow = async (tx: Prisma.TransactionClient, b: z.infer<typeof screen>) => {
     const used = [...new Set([b.showId, ...b.schedule.map((s) => s.showId)].filter((v): v is string => !!v))];
-    return (await db.screenShow.count({ where: { id: { in: used } } })) !== used.length;
+    return (await tx.screenShow.count({ where: { id: { in: used } } })) !== used.length;
   };
 
   app.get("/api/screens", edit, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     const now = new Date(), [screens, shows, urgent] = await Promise.all([db.lobbyScreen.findMany({ orderBy: { name: "asc" } }), db.screenShow.findMany({ orderBy: { name: "asc" } }), readAlert(now)]);
-    return { screens: screens.map((s) => ({ ...view(s), playing: showAt({ showId: s.showId, schedule: s.schedule as Slot[] }, now) })), shows, alert: urgent };
+    return { screens: screens.map((s) => ({ ...view(s), playing: showAt({ showId: s.showId, schedule: s.schedule as Slot[] }, now) })), shows: shows.map(showView), alert: urgent };
   });
-  app.post("/api/screens", edit, async (req, reply) => {
+  const saveScreen = async (req: FastifyRequest, reply: FastifyReply, id?: string) => {
     const b = screen.safeParse(req.body);
     if (!b.success) return reply.badRequest(zodMessage(b.error));
-    if (await missingShow(b.data)) return reply.badRequest("That show no longer exists.");
-    return saving(reply, async () => reply.code(201).send(view(await db.lobbyScreen.create({ data: b.data }))));
-  });
-  app.put("/api/screens/:id", edit, async (req, reply) => {
-    const b = screen.safeParse(req.body);
-    if (!b.success) return reply.badRequest(zodMessage(b.error));
-    if (await missingShow(b.data)) return reply.badRequest("That show no longer exists.");
-    return saving(reply, async () => view(await db.lobbyScreen.update({ where: { id: key(req) }, data: b.data })));
-  });
+    const result = await change(reply, async tx => {
+      if (await missingShow(tx, b.data)) return { error: "missing" } as const;
+      if (!id) return view(await tx.lobbyScreen.create({ data: b.data }));
+      const old = await tx.lobbyScreen.findUnique({ where: { id } });
+      if (!old) return { error: "gone" } as const;
+      if (staleConfig(req, screenRevision(old))) return { error: "stale" } as const;
+      return view(await tx.lobbyScreen.update({ where: { id }, data: b.data }));
+    });
+    if (!result) return reply;
+    if ("error" in result) {
+      if (result.error === "gone") return reply.notFound("It was removed. Reload the page.");
+      if (result.error === "missing") return reply.badRequest("That show no longer exists.");
+      return reply.conflict(conflictMessage);
+    }
+    return reply.code(id ? 200 : 201).send(result);
+  };
+  app.post("/api/screens", edit, (req, reply) => saveScreen(req, reply));
+  app.put("/api/screens/:id", edit, (req, reply) => saveScreen(req, reply, key(req)));
   app.delete("/api/screens/:id", edit, async (req, reply) => {
-    await db.lobbyScreen.deleteMany({ where: { id: key(req) } });
-    return reply.code(204).send();
+    const id = key(req);
+    const reason = await change(reply, async tx => {
+      const old = await tx.lobbyScreen.findUnique({ where: { id } });
+      if (!old) return null;
+      if (staleConfig(req, screenRevision(old))) return conflictMessage;
+      await tx.lobbyScreen.delete({ where: { id } });
+      return null;
+    });
+    if (reason === undefined) return reply;
+    return reason ? reply.conflict(reason) : reply.code(204).send();
   });
-  // A screen that is already connected keeps playing until the new one types the code.
   app.post("/api/screens/:id/code", edit, async (req, reply) => {
     const codeUntil = new Date(Date.now() + 600_000);
     for (let attempt = 0; ; attempt++) {
@@ -98,23 +129,40 @@ export function registerScreens(app: FastifyInstance, db: PrismaClient) {
     }
   });
 
-  app.post("/api/screen-shows", edit, async (req, reply) => {
+  const saveShow = async (req: FastifyRequest, reply: FastifyReply, id?: string) => {
     const b = show.safeParse(req.body);
     if (!b.success) return reply.badRequest(zodMessage(b.error));
     if (await badItems(b.data.items)) return reply.badRequest("Only uploaded pictures and videos can go on a screen.");
-    return saving(reply, async () => reply.code(201).send(await db.screenShow.create({ data: b.data })));
-  });
-  app.put("/api/screen-shows/:id", edit, async (req, reply) => {
-    const b = show.safeParse(req.body);
-    if (!b.success) return reply.badRequest(zodMessage(b.error));
-    if (await badItems(b.data.items)) return reply.badRequest("Only uploaded pictures and videos can go on a screen.");
-    return saving(reply, () => db.screenShow.update({ where: { id: key(req) }, data: b.data }));
-  });
+    const result = await change(reply, async tx => {
+      if (!id) return showView(await tx.screenShow.create({ data: b.data }));
+      const old = await tx.screenShow.findUnique({ where: { id } });
+      if (!old) return { error: "gone" } as const;
+      if (staleConfig(req, showRevision(old))) return { error: "stale" } as const;
+      return showView(await tx.screenShow.update({ where: { id }, data: b.data }));
+    });
+    if (!result) return reply;
+    if ("error" in result) {
+      if (result.error === "gone") return reply.notFound("It was removed. Reload the page.");
+      return reply.conflict(conflictMessage);
+    }
+    return reply.code(id ? 200 : 201).send(result);
+  };
+  app.post("/api/screen-shows", edit, (req, reply) => saveShow(req, reply));
+  app.put("/api/screen-shows/:id", edit, (req, reply) => saveShow(req, reply, key(req)));
   app.delete("/api/screen-shows/:id", edit, async (req, reply) => {
-    const uses = (await db.lobbyScreen.findMany()).filter((s) => s.showId === key(req) || (s.schedule as Slot[]).some((t) => t.showId === key(req)));
-    if (uses.length) return reply.conflict("Still on: " + uses.map((s) => s.name).join(", ") + ". Choose another show there first.");
-    await db.screenShow.deleteMany({ where: { id: key(req) } });
-    return reply.code(204).send();
+    const id = key(req);
+    const reason = await change(reply, async tx => {
+      const old = await tx.screenShow.findUnique({ where: { id } });
+      if (!old) return null;
+      if (staleConfig(req, showRevision(old))) return conflictMessage;
+      const uses = (await tx.lobbyScreen.findMany({ select: { name: true, showId: true, schedule: true } }))
+        .filter(s => s.showId === id || (s.schedule as Slot[]).some(t => t.showId === id));
+      if (uses.length) return "Still on: " + uses.map(s => s.name).join(", ") + ". Choose another show there first.";
+      await tx.screenShow.delete({ where: { id } });
+      return null;
+    });
+    if (reason === undefined) return reply;
+    return reason ? reply.conflict(reason) : reply.code(204).send();
   });
   app.put("/api/screen-alert", edit, async (req, reply) => {
     const b = alert.safeParse(req.body);

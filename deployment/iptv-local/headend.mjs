@@ -3,6 +3,8 @@ import { execFile, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { buildApp } from "./headend/dist/app.js";
 import { ctl } from "./headend/dist/ctl.js";
+import { config, EMPTY } from "./headend/dist/config.js";
+import { keep, kept } from "./headend/dist/kept.js";
 import { Engine } from "./headend/dist/engine.js";
 
 const DIR = "/tmp/headend", font = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
@@ -62,7 +64,11 @@ export async function headend(sender) {
       services: b.services.map((name, k) => ({ sid: b.first + k, name, provider: "Simulated", kind: "TV", scrambled: false, video: "h264", audio: ["AAC"], number: null, pids: [], pmtPid: 0 })) } : null;
   };
   const tuners = [["Simulated aerial tuner", ["DVBT", "DVBT2", "DVBC"]], ["Simulated satellite tuner", ["DVBS", "DVBS2"]]].map(([name, systems], adapter) => ({ adapter, frontend: 0, name, systems, cardSlot: false }));
+  // Keep configuration independent of the ephemeral recordings and sockets.
+  const state = "/var/lib/headend-service/config.json";
+  const save = (next) => keep(state, JSON.stringify(next));
+  await engine.apply(await kept(state, text => config.parse(JSON.parse(text))) ?? EMPTY);
   engine.start();
-  return { app: buildApp({ engine, tuners: async () => tuners, version: () => "simulator", save: async () => {}, look, ctl: ask }),
+  return { app: buildApp({ engine, tuners: async () => tuners, version: () => "simulator", save, look, ctl: ask }),
     stop: async () => { children.forEach((c) => c.kill()); await engine.stop(); rmSync(DIR, { recursive: true, force: true }); } };
 }

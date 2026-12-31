@@ -1,13 +1,16 @@
 import importlib.util
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workloads"))
 spec = importlib.util.spec_from_file_location("workloads", Path(__file__).resolve().parents[1] / "workloads/manager.py")
 manager = importlib.util.module_from_spec(spec)
+sys.modules["workloads"] = manager
 spec.loader.exec_module(manager)
 PROFILE = dict(name="site-service", image="sha256:" + "a"*64, uid=1000, memory=64, cpu=.5)
 
@@ -37,15 +40,15 @@ class Workloads(unittest.TestCase):
         for state, action in [("blocked", "restart"), ("blocked", "remove"), ("running", "remove"),
                               ("approved", "exec"), ("running", "deploy")]:
             with self.assertRaises(ValueError):
-                manager.apply(items, {name: ("container", state, "none")}, name, action)
+                manager.apply(items, {name: ("container", state, "none", "")}, name, action)
         docker.assert_not_called()
-        manager.apply(items, {name: ("precise-id", "exited", "none")}, name, "remove")
+        manager.apply(items, {name: ("precise-id", "exited", "none", "")}, name, "remove")
         docker.assert_called_once_with("rm", "precise-id")
 
     @patch.object(manager, "docker")
     def test_collision(self, docker):
         docker.side_effect = ["abc", '[{"Name":"/hotel-addon-site-service","Config":{"Labels":{}},'
-                              '"State":{"Status":"running"},"Id":"abc","Image":"sha256:bad"}]']
+                              '"State":{"Status":"running"},"Id":"abc","Image":"sha256:bad","NetworkSettings":{}}]']
         actual = manager.inventory({"site-service": PROFILE})
         self.assertEqual(actual["site-service"][1], "blocked")
 
@@ -87,7 +90,7 @@ class FakeDocker:
         elif a[0] == "create":
             cid, net = format(len(self.calls), "064x"), a[a.index("--network") + 1]
             assert net == "none" or net in self.nets
-            self.boxes[cid] = dict(net=net, args=a, info=dict(Id=cid, Name="/" + a[a.index("--name") + 1], Image=PROFILE["image"],
+            self.boxes[cid] = dict(net=net, args=a, info=dict(Id=cid, Name="/" + a[a.index("--name") + 1], Image=PROFILE["image"], NetworkSettings={},
                 State=dict(Status="created"), Config=dict(Labels=dict([a[a.index("--label") + 1].split("=")]))))
             return cid
         elif a[0] == "rm":
@@ -144,8 +147,8 @@ class ChosenNetworks(unittest.TestCase):
         manager.manage("network", "till-link", dict(vlan=4000, address=None))
         manager.manage("deploy", "till-link")
         manager.manage("network", "till-link", dict(vlan=4001, address="10.61.0.50"))
-        self.assertEqual((self.row()["state"], self.row()["address"], self.box()["net"]), ("running", "10.61.0.50", "hotel-net-vlan4001"))
-        self.assertEqual(list(self.docker.nets), ["hotel-net-vlan4001"])
+        self.assertEqual((self.row()["state"], self.row()["address"], self.box()["net"]), ("running", "10.61.0.50", "hotel-apps-vlan4001"))
+        self.assertEqual(list(self.docker.nets), ["hotel-apps-vlan4001"])
         self.assertFalse([c for c in self.docker.calls if c[0] == "volume" or "-v" in c])
         manager.manage("stop", "till-link")
         manager.manage("network", "till-link", dict(vlan=4000, address=None))

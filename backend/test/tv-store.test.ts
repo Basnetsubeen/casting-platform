@@ -1,10 +1,49 @@
 import { describe, expect, it } from "vitest";
-import { MemoryTvStore, NameTaken, NotFound, VersionConflict } from "../src/tv/store.js";
+import { PrismaClient } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import { MemoryTvStore, PrismaTvStore, NameTaken, NotFound, VersionConflict } from "../src/tv/store.js";
 import type { ClassJson, ThemeJson } from "../src/tv/schema.js";
 
 const theme: ThemeJson = { colors: { primary: "#111111", secondary: "#222222", tertiary: "#333333", quaternary: "#444444", text: "#ffffff" }, font: "modern", tileStyle: "rounded" };
 const cls = (themeId: string): ClassJson => ({ themeId, showWelcome: true, showClock: true, showWeather: true, showAnnouncements: true, tiles: [] });
 const rooms = [{ roomNumber: "101", isActive: true, tvClassId: null }, { roomNumber: "102", isActive: true, tvClassId: null }];
+
+const url = process.env.FLEET_SCOPE_TEST_URL;
+it.skipIf(!url)("rolls back the room and earlier TV resets when a later override changed", async () => {
+  const target = new URL(url!);
+  expect(["127.0.0.1", "localhost"]).toContain(target.hostname);
+  expect(target.pathname).toBe("/fleet_scope_test");
+  const db = new PrismaClient({ datasourceUrl: url });
+  const store = new PrismaTvStore(db);
+  const key = randomUUID();
+  try {
+    const t = await store.createTheme(key, theme);
+    const c = await store.createClass(key, cls(t.id));
+    const room = await db.room.create({ data: {
+      roomNumber: key, chromecastIp: "192.0.2.1", pairingCode: "0000", pairingCodeUntil: new Date(0),
+    } });
+    const clear = Array.from({ length: 101 }, (_, i) => ({ deviceId: key + i, tvClassId: c.id }));
+    await db.tvOverride.createMany({ data: clear });
+    const stale = [...clear.slice(0, 100), { ...clear[100], tvClassId: "changed" }];
+    await expect(store.setRoomClass([key], c.id, stale)).rejects.toBeInstanceOf(VersionConflict);
+    const saved = () => db.room.findUniqueOrThrow({ where: { id: room.id } });
+    const remaining = () => db.tvOverride.count({ where: { tvClassId: c.id } });
+    expect((await saved()).tvClassId).toBeNull();
+    expect(await remaining()).toBe(101);
+    expect(await store.setRoomClass([key], c.id, clear)).toBe(1);
+    expect((await saved()).tvClassId).toBe(c.id);
+    expect(await remaining()).toBe(0);
+  } finally {
+    try {
+      await db.room.deleteMany({ where: { roomNumber: key } });
+      await db.tvOverride.deleteMany({ where: { deviceId: { startsWith: key } } });
+      await db.tvClass.deleteMany({ where: { name: key } });
+      await db.tvTheme.deleteMany({ where: { name: key } });
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
 
 describe("MemoryTvStore", () => {
   it("content() defaults to no playlists or documents", async () => {

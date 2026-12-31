@@ -2,6 +2,7 @@
 
 import { Building2, Globe2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import { FleetChallenge } from "./FleetChallenge";
 import { ControllerRecovery } from "./ControllerRecovery";
 import { useEffect, useState } from "react";
 import { backendUrl, leaveRemote, propertyName, remote } from "../lib/cms-config";
@@ -17,7 +18,27 @@ export default function AuthGate({ children, fleet = false }: { children: React.
   const [code, setCode] = useState("");
   const [providers, setProviders] = useState<{ id: string; label: string }[]>([]);
 
-  // The hub lists Microsoft and Google when configured. Their sign-in returns here with a fragment.
+  const [siteKey,configure]=useState("");
+  const [proof,setProof]=useState("");
+  const [attempt,reset]=useState(0);
+  const locked=busy||!!siteKey&&!proof;
+  function renew(){setProof("");reset(n=>n+1);}
+  async function startSso(provider:string){
+    if(locked)return;
+    setBusy(true);
+    try{
+      const response=await fetch(backendUrl+"/api/auth/sso/"+provider+"/start",{
+        method:"POST",headers:{"x-fleet-challenge":proof},redirect:"error"
+      });
+      const result=await response.json();
+      if(!response.ok||typeof result.url!=="string"||new URL(result.url).protocol!=="https:")throw Error();
+      window.location.assign(result.url);
+    }catch{
+      setError("Work sign-in could not start. Repeat the security check and try again.");
+      renew();setBusy(false);
+    }
+  }
+
   useEffect(() => {
     if (!fleet || authState !== "signed-out") return;
     const back = new URLSearchParams(window.location.hash.slice(1));
@@ -27,9 +48,9 @@ export default function AuthGate({ children, fleet = false }: { children: React.
       if (ticket) void continueSso(ticket).then(setError);
       else setError(SSO_ERRORS[back.get("sso_error") ?? ""] ?? SSO_ERRORS.failed);
     }
-    fetch(`${backendUrl}/api/auth/sso`)
+    fetch(backendUrl+"/api/auth/sso",{cache:"no-store"})
       .then((r) => (r.ok ? r.json() : { providers: [] }))
-      .then((b: { providers?: { id: string; label: string }[] }) => setProviders(b.providers ?? []))
+      .then((b: { siteKey?:string; providers?: { id: string; label: string }[] }) => {configure(b.siteKey??"");setProviders(b.providers ?? []);})
       .catch(() => setProviders([]));
   }, [fleet, authState, continueSso]);
 
@@ -58,9 +79,11 @@ export default function AuthGate({ children, fleet = false }: { children: React.
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if(locked)return;
     success(false);
     setBusy(true);
-    setError(await signIn(username, password));
+    setError(await signIn(username, password,proof));
+    renew();
     setPassword("");
     setBusy(false);
   }
@@ -181,14 +204,16 @@ export default function AuthGate({ children, fleet = false }: { children: React.
             {error}
           </p>
         )}
-        <button className="btn btn-primary" type="submit" disabled={busy}>
+        {fleet&&siteKey&&<FleetChallenge key={attempt} siteKey={siteKey} onToken={setProof}/>}
+        <button className="btn btn-primary" type="submit" disabled={locked}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
         {providers.length > 0 && (
           <>
             <p className="auth-or">or</p>
-            {providers.map((p) => (
-              <a key={p.id} className="btn" href={`${backendUrl}/api/auth/sso/${p.id}/start`}>
+            {providers.map((p) => siteKey?
+              <button key={p.id} type="button" className="btn auth-provider" disabled={locked} onClick={()=>void startSso(p.id)}>Sign in with {p.label}</button>:(
+              <a key={p.id} className="btn auth-provider" href={`${backendUrl}/api/auth/sso/${p.id}/start`}>
                 Sign in with {p.label}
               </a>
             ))}
@@ -208,6 +233,6 @@ const SSO_ERRORS: Record<string, string> = {
   locked: "Too many failed sign-ins. Try again in 15 minutes.",
   expired: "That sign-in took too long or started in another browser. Try again.",
   cancelled: "Sign-in was cancelled.",
-  unavailable: "Microsoft or Google sign-in isn't reachable right now. Try again shortly.",
+  unavailable: "Work sign-in isn't reachable right now. Try again shortly.",
   failed: "Sign-in didn't work. Try again.",
 };

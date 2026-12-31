@@ -1,3 +1,4 @@
+import { configRevision, staleConfig, conflictMessage } from "../config-revision.js";
 import { randomUUID } from "node:crypto";
 import type { FleetAlertRule, PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -6,6 +7,7 @@ import { smtp, type Send } from "../alerts/email.js";
 import { mfaKey, seal, unseal } from "../mfa.js";
 import { publicPost } from "../public-post.js";
 import { smtpTransport } from "./notifications.js";
+import { lockOrganisation } from "./units.js";
 import { EVERYONE } from "./standards.js";
 
 type Check = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -108,14 +110,16 @@ export async function deliver(db: PrismaClient, now = new Date(), d: Deps = live
 export function registerAlertRules(app: FastifyInstance, db: PrismaClient, manage: Check, d: Deps = live) {
   const root = "/api/fleet/alert-rules", admin = { preHandler: manage };
   const id = (req: FastifyRequest) => (req.params as { id: string }).id;
-  const shown = ({ target, ...r }: FleetAlertRule) => ({ ...r, target: r.channel === "email" ? target : (() => { try { return new URL(unseal(key(d), "alert:" + r.id, target).toString()).hostname; } catch { return ""; } })() });
+  const revision = (r: FleetAlertRule) =>
+    configRevision(r.id, r.name, r.enabled, r.unitId, r.topics, r.urgentOnly, r.channel, r.target);
+  const shown = ({ target, ...r }: FleetAlertRule) => ({ ...r, revision: revision({ ...r, target }), target: r.channel === "email" ? target : (() => { try { return new URL(unseal(key(d), "alert:" + r.id, target).toString()).hostname; } catch { return ""; } })() });
   app.get(root, admin, async () => ({ mailReady: mailReady(d), topics: Object.entries(TOPICS).map(([id, t]) => ({ id, name: t.name })), rules: (await db.fleetAlertRule.findMany({ orderBy: { name: "asc" } })).map(shown) }));
 
   const save = async (req: FastifyRequest, reply: FastifyReply, old: FleetAlertRule | null) => {
+    if (old && staleConfig(req, revision(old))) return reply.conflict(conflictMessage);
     const body = ruleBody.safeParse(req.body);
     if (!body.success) return reply.badRequest("Give the rule a name, and choose what it is about.");
     const { target, ...b } = body.data, ruleId = old?.id ?? randomUUID(), same = old?.channel === b.channel && !target;
-    if (b.unitId !== EVERYONE && !(await db.fleetUnit.count({ where: { id: b.unitId } }))) return reply.badRequest("That part of the organisation no longer exists.");
     let kept = old?.target ?? "";
     if (!same && b.channel === "email") {
       if (!mailReady(d)) return reply.badRequest("Email isn’t set up on this hub. Choose a chat channel, or set up email first.");
@@ -129,15 +133,33 @@ export function registerAlertRules(app: FastifyInstance, db: PrismaClient, manag
     // What was already going on when the rule started, or was turned back on, is not news.
     const now = new Date(), since = old?.enabled || !b.enabled ? old?.since ?? now : now;
     const data = { ...b, topics: [...new Set(b.topics)], target: kept, since, nextAt: now, failures: 0, error: null, updatedBy: req.account!.username };
-    return shown(old ? await db.fleetAlertRule.update({ where: { id: old.id }, data }) : await db.fleetAlertRule.create({ data: { id: ruleId, ...data } }));
+    // FleetAlertRule.unitId can also denote every hotel. Serialise the
+    // reference check with unit deletion in lieu of a foreign key.
+    const result = await db.$transaction(async tx => {
+      await lockOrganisation(tx);
+      if (b.unitId !== EVERYONE && !(await tx.fleetUnit.count({ where: { id: b.unitId } }))) return null;
+      if (!old) return tx.fleetAlertRule.create({data:{id:ruleId,...data}});
+      const updated = await tx.fleetAlertRule.updateMany({where:{id:old.id,updatedAt:old.updatedAt},data});
+      return updated.count ? tx.fleetAlertRule.findUniqueOrThrow({where:{id:old.id}}) : false;
+    });
+    if (result === null) return reply.badRequest("That part of the organisation no longer exists.");
+    if (!result) return reply.conflict("This rule changed. Reopen it to see the latest settings.");
+    return shown(result);
   };
   const found = async (req: FastifyRequest, reply: FastifyReply) => (await db.fleetAlertRule.findUnique({ where: { id: id(req) } })) ?? (reply.notFound("That rule no longer exists."), null);
   app.post(root, admin, async (req, reply) => ((await db.fleetAlertRule.count()) >= 500 ? reply.badRequest("Use at most 500 rules.") : save(req, reply, null)));
   app.put(root + "/:id", admin, async (req, reply) => { const old = await found(req, reply); return old ? save(req, reply, old) : reply; });
-  app.post(root + "/:id/delete", admin, async (req, reply) => ((await db.fleetAlertRule.deleteMany({ where: { id: id(req) } })).count ? { id: id(req) } : reply.notFound("That rule no longer exists.")));
+  app.post(root + "/:id/delete", admin, async (req, reply) => {
+    const old = await found(req, reply);
+    if (!old) return reply;
+    if (staleConfig(req, revision(old))) return reply.conflict(conflictMessage);
+    const removed = await db.fleetAlertRule.deleteMany({ where: { id: old.id, updatedAt: old.updatedAt } });
+    return removed.count ? { id: old.id } : reply.conflict(conflictMessage);
+  });
   app.post(root + "/:id/test", admin, async (req, reply) => {
     const rule = await found(req, reply);
     if (!rule) return reply;
+    if (staleConfig(req, revision(rule))) return reply.conflict(conflictMessage);
     try { return { warning: await tell(d, rule, `Test from ${rule.name}`, ["Alerts from this rule will arrive here."]) }; } catch (e) { return reply.badGateway((e as Error).message); }
   });
 }

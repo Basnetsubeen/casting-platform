@@ -122,6 +122,7 @@ export function registerMonitor(app: FastifyInstance, db: PrismaClient, sample: 
   app.addHook("onClose", async () => { clearInterval(timer); });
   return {
     tick,
+    readings: () => ({at:telemetry.at || null, stale:telemetry.stale(Date.now()), services:telemetry.last?.services ?? []}),
     repairsAllowed: () => !telemetry.stale(Date.now()) && telemetry.last?.recovery === "active",
     quality: () => telemetry.stale(Date.now())?undefined:latest,
     signals: () => telemetry.signals(Date.now()),

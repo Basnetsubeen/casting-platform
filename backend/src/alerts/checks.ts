@@ -1,4 +1,5 @@
-import { gateway, gatewayStatus } from "./gateway.js";
+import { gateway, gatewayStatus, cableAlerts } from "./gateway.js";
+import { ruleProblem, ruleAdvice } from "./inspection.js";
 import { securitySample, securityFindings } from "./security.js";
 import { resources, type Resources } from "./quality.js";
 import { existsSync } from "node:fs";
@@ -26,10 +27,11 @@ const reportSchema = z.object({
   events: z.array(z.object({ at: z.number(), name: z.string(), action: z.enum(["failed","restored","requested","submitted","rejected"]) })).max(100),
 });
 type Host = z.infer<typeof reportSchema>;
-export type Reading = { id: string; name: string; state: "up" | "down" | "unknown" | "warning"; detail: string };
+export type Reading = { id: string; name: string; state: "up" | "down" | "unknown" | "warning"; detail: string; incomplete?: boolean };
 export type FeedCounts = { primary: number; standbyLost: number; backup: number; down: number; unchecked: number };
 export type Snapshot = CheckResult & {
   resources?: Resources; hostAt?:number;
+  cableImpact?: ReturnType<typeof cableAlerts>["impact"];
   feeds?: FeedCounts;
   services: Reading[]; recovery: "paused" | "active" | "unavailable" | "observe";
   events: { at: number; name: string; action: string }[];
@@ -74,7 +76,7 @@ const checks: Record<string, z.ZodTypeAny> = {
   "network-config-service": gateway,
   "casting-proxy": z.object({ ok: z.literal(true) }),
   // Absent from an older device manager.
-  "device-manager": z.object({ ok: z.literal(true), equipment: equipmentHealth.optional() }),
+  "device-manager": z.object({ ok: z.literal(true), equipment: equipmentHealth.optional(), overdueStops: z.number().int().nonnegative().optional() }),
   "portal-service": z.object({ ready: z.boolean() }),
   "pms-service": z.object({ state: z.enum(["off", "connecting", "connected", "error"]) }),
   "security-service": z.object({ state: z.enum(["off", "starting", "running", "down"]), error: z.string().nullable(),
@@ -85,14 +87,15 @@ const checks: Record<string, z.ZodTypeAny> = {
     inputs: z.array(z.object({ state: z.string() })), services: z.array(z.object({ state: z.string(), on: z.enum(["main", "backup"]) })) }),
   "iptv-probe": z.object({ results: z.record(z.string(), z.unknown()) }),
   "guest-check": z.object({ report: z.object({ last: z.object({ read: z.boolean(),
-    networks: z.array(z.object({ state: z.string(), checks: z.array(z.object({ id: z.string(), ok: z.boolean().nullable() })) })) }).nullable() }).nullable() }),
+    networks: z.array(z.object({ state: z.enum(["failed","ok","skipped"]), checks: z.array(z.object({ id: z.string(), ok: z.boolean().nullable() })) })) }).nullable() }).nullable() }),
 };
 /** What the pretend guest found, in our own words. Names and addresses stay on its page. */
 const GUEST_TESTS: Record<string, string> = { address: "getting an address", names: "finding websites", page: "the sign-in page", closed: "internet without signing in", internet: "the internet", staff: "staff pages open to guests", devices: "hotel devices open to guests", control: "staff controls open to guests", space: "few free addresses" };
 const NOT_TESTED = "No guest network could be tested";
 
-type Poll = { required: boolean; now: number; observations: Map<string,string>; lineup: Promise<Channel[]> };
-async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll): Promise<Reading> {
+type Poll = { cable?:ReturnType<typeof cableAlerts>; required: boolean; now: number; observations: Map<string,string>; lineup: Promise<Channel[]> };
+async function inspect(e: Endpoint, poll: Poll): Promise<Reading> {
+  const {required, now, observations, lineup}=poll;
   const started = performance.now();
   const row = (state: Reading["state"], detail: string): Reading => ({ id: e.name, name: labels[e.name], state, detail });
   // The gateway controller answers for the pretend guest, and raises its own alert when it stops.
@@ -108,6 +111,7 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
     if (!parsed.success) return fault("Invalid service response");
     if (e.name === "network-config-service") {
       const received = now + Math.ceil(performance.now() - started);
+      poll.cable=cableAlerts(parsed.data as z.infer<typeof gateway>,received);
       const status = gatewayStatus(parsed.data as z.infer<typeof gateway>, received);
       if (status.observation) observations.set("service:" + e.name, status.observation);
       return row(status.state, status.detail);
@@ -125,6 +129,8 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
       if (state === "starting") return row("unknown", "Starting");
       if (state === "down") return row("down", "Traffic inspection has stopped. Open Configuration, Security.");
       if (infected) return row("warning", `${infected} ${infected === 1 ? "device" : "devices"} contacted a harmful address in the last hour. Open Configuration, Security.`);
+      const issue = ruleProblem(data, now);
+      if (issue) return row("warning", ruleAdvice[issue] + " Review updates in Configuration, Security.");
       if (error || rules.error) return row("warning", "Rules could not be updated. Open Configuration, Security.");
     }
     if (e.name === "device-status") {
@@ -135,19 +141,26 @@ async function inspect(e: Endpoint, {required, now, observations, lineup}: Poll)
     }
     if (e.name === "device-manager") {
       const warning = equipmentWarning((parsed.data as { equipment?: z.infer<typeof equipmentHealth> }).equipment);
+      const overdue = (parsed.data as { overdueStops?: number }).overdueStops;
+      if (overdue) return row("warning", [warning, overdue + " Cast stop(s) unconfirmed after checkout. Open Casting, Quality and tests."].filter(Boolean).join(" "));
       if (warning) return row("warning", warning);
     }
     if (e.name === "guest-check") {
       const last = (parsed.data as { report: { last: { read: boolean; networks: { state: string; checks: { id: string; ok: boolean | null }[] }[] } | null } | null }).report?.last;
       if (!last?.read) return row("unknown", "Status unavailable");
-      const tested = last.networks.filter(n => n.state !== "skipped"), bad = tested.filter(n => n.state === "failed"), count = (n: number) => `${n} ${n === 1 ? "network" : "networks"}`;
+      // Older appliances could call an incomplete DNS or WAN check a pass.
+      const bad = last.networks.filter(n => n.state === "failed" || n.checks.some(c => c.ok === false));
+      const passed = last.networks.filter(n => n.state === "ok" && n.checks.length && n.checks.every(c => c.ok === true));
+      const total = last.networks.length;
       if (!last.networks.length) return row("unknown", "No guest network is set up");
-      if (!tested.length) return row("unknown", NOT_TESTED);
       const why = [...new Set(bad.flatMap(n => n.checks.filter(c => c.ok === false).map(c => c.id)))];
-      if (bad.length) return row(why.every(id => id === "space") ? "warning" : "down",
-        `${bad.length} of ${tested.length} guest networks failed a test: ${why.map(id => GUEST_TESTS[id] ?? "another test").join(", ")}. Open Network, Guest test.`);
-      const left = last.networks.length - tested.length;
-      return row("up", `A new guest gets in on the ${count(tested.length)} tested` + (left ? `, ${left} not tested` : ""));
+      if (bad.length) return row(why.length && why.every(id => id === "space") ? "warning" : "down",
+        `${bad.length} of ${total} guest networks failed a test: ${why.map(id => GUEST_TESTS[id] ?? "another test").join(", ")}. Open Network, Guest test.`);
+      if (passed.length < total) {
+        const detail = passed.length ? `${passed.length} of ${total} guest networks verified` : NOT_TESTED;
+        return { ...row("warning", detail + ". Open Network, Guest test."), incomplete: true };
+      }
+      return row("up", `All checks passed on ${total} guest ${total === 1 ? "network" : "networks"}`);
     }
     if (e.name === "headend-service") {
       // Counts only: names and addresses stay on the headend page.
@@ -256,19 +269,24 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
   const observations = new Map<string,string>();
   // Materialise the Prisma promise once for both streaming and signal checks.
   const lineup = Promise.resolve(db.iptvChannel.findMany({ where: { isActive: true }, select: { id:true, number:true, source:true, backupSource:true } }));
-  const poll = { required, now, observations, lineup };
+  const poll:Poll = { required, now, observations, lineup };
   const [host, services, channels, quiet, paired, unseen, tvs, tvAlert, backups, security] = await Promise.all([
     required ? hostReport(now) : null, Promise.all(endpoints.map(e => inspect(e, poll))), lineup,
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: { lt: new Date(now - 300000) } } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true } } }),
     db.roomTablet.count({ where: { tokenHash: { not: null }, room: { isActive: true }, lastSeen: null } }),
-    db.roomTv.findMany({ where: { tokenHash: { not: null }, room: { isActive: true } }, select: { lastSeen: true } }),
+    db.roomTv.findMany({ where: { tokenHash: { not: null }, room: { isActive: true } }, select: { lastSeen: true, resetId: true, resetRequestedAt: true } }),
     db.alert.findFirst({ where: { key: "service:room-tvs", clearedAt: null }, select: { openedAt: true } }),
     readStatus(process.env.CASTING_BACKUP_STATUS_PATH ?? "/run/casting-backup-status/status.json", now),
     securitySample(db, now),
   ]);
   const signal = channelChecks(channels, health, observations);
   const { conditions, skipped } = signal;
+  if (poll.cable) {
+    conditions.push(...poll.cable.conditions);
+    skipped.push(...poll.cable.skipped);
+    for(const [key,value] of poll.cable.readings??[]) observations.set(key,value);
+  } else skipped.push("cable:");
   const activity = securityFindings(security);
   conditions.push(...activity.conditions);
   skipped.push(...activity.skipped);
@@ -297,6 +315,23 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     detail: !paired ? "No paired iPads" : quiet ? quiet + " of " + paired + " silent for over five minutes" : unseen ? unseen + " paired without a check-in" : paired + " paired, none overdue" });
   // After a restart every TV looks silent until it has had time to check in again.
   const settling = uptime < 180;
+  const awaiting = tvs.filter(tv => tv.resetId && tv.resetRequestedAt && now - tv.resetRequestedAt.getTime() >= 2 * MIN);
+  if (awaiting.length) {
+    // Escalate only when a subsequent stay is at risk. A vacant room's
+    // powered-off TV alone should not page the on-call team.
+    const inUse = await db.roomTv.count({ where: {
+      resetId: { not: null }, resetRequestedAt: { lte: new Date(now - 2 * MIN) }, tokenHash: { not: null },
+      room: { isActive: true, AND: [
+        { OR: [{ reservationId: { not: null } }, { guestDisplayName: { not: null } }] },
+        { OR: [{ guestDeparture: null }, { guestDeparture: { gt: new Date(now) } }] },
+      ] },
+    } });
+    conditions.push({
+      key: "turnover:tv", kind: "service", severity: inUse ? "critical" : "warning", page: "tv-resets",
+      title: inUse ? "Occupied room awaiting TV reset" : "TV checkout confirmation overdue",
+      detail: awaiting.length + " overdue TV resets, " + inUse + " in occupied rooms. Open Casting, Quality and tests. Verify the screens with hotel staff.",
+    });
+  }
   const noTvReadings = tvs.length > 0 && !tvs.some(tv => tv.lastSeen && tv.lastSeen.getTime() >= now - 30 * MIN);
   if (settling) skipped.push("service:room-tvs");
   if (unseen && !quiet) skipped.push("service:tablets");
@@ -310,8 +345,16 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     detail: !backups.available ? "Status unavailable" : !backups.configured ? "Not configured" : backups.alerts.length ? "Backup failed or overdue" : "On schedule" });
   for (const s of services) {
     const key = "service:" + s.id;
+    if (s.id === "guest-check" && s.incomplete) {
+      // Missing evidence cannot close or downgrade a confirmed outage.
+      skipped.push(key);
+      conditions.push({ key: "coverage:guest", kind: "service", severity: "warning", page: "guest-test",
+        title: "Guest network checks incomplete", detail: s.detail });
+      continue;
+    }
     if (s.state === "unknown") {
-      if (s.detail === "No local service connected" || s.detail === "Status unavailable" || s.detail === "Starting" || s.detail === NOT_TESTED) skipped.push(key);
+      if (s.id === "guest-check" && s.detail === "Status unavailable") skipped.push("coverage:guest");
+      if (s.detail === "No local service connected" || s.detail === "Status unavailable" || s.detail === "Starting") skipped.push(key);
       else if (s.id === "network-config-service") {
         skipped.push(key);
         conditions.push({key:"coverage:wan", kind:"service", severity:"warning", page:"system-status",
@@ -323,10 +366,18 @@ export async function collect(db: PrismaClient, health: ChannelHealth, endpoints
     conditions.push({ key, kind: "service", severity: s.state === "warning" ? "warning" : "critical",
       title: s.name + (/s$/i.test(s.name) ? " need" : " needs") + " attention", detail: s.detail, page: s.id === "guest-check" ? "guest-test" : "system-status", reading: signal.readings?.get(key) });
   }
+  // Reuse the established fleet service signal. Keep the separate local
+  // checkout incident so that a failed reset never hides a broader TV outage.
+  const roomTvs = services.find(s => s.id === "room-tvs");
+  if (awaiting.length && roomTvs && roomTvs.state !== "down") {
+    roomTvs.state = "warning";
+    roomTvs.detail = awaiting.length + " overdue checkout confirmations. Open Casting, Quality and tests.";
+  }
   const feedProblems = conditions.filter(c => c.kind === "iptv").sort((a,b) => Number(b.severity === "critical") - Number(a.severity === "critical"));
   services.push({ id: "feeds", name: "TV and radio feeds",
     state: !channels.length ? "unknown" : feedProblems.some(c => c.severity === "critical") ? "down" : feedProblems.length ? "warning" : "up",
     detail: !channels.length ? "No published channels" : feedProblems.length ? feedProblems[0].detail : channels.length + " channels checked" });
-  return { ...signal, services, resources:host?.resources, hostAt:host?.at, recovery: !required ? "observe" : !host ? "unavailable" : host.maintenance ? "paused" : "active",
-    events: (host?.events ?? []).filter(e => Object.hasOwn(labels, e.name)).map(e => ({ ...e, name: labels[e.name] })) };
+  return { ...signal, services, cableImpact:poll.cable?.impact, resources:host?.resources, hostAt:host?.at, recovery: !required ? "observe" : !host ? "unavailable" : host.maintenance ? "paused" : "active",
+    events: [...(poll.cable?.events ?? []), ...(host?.events ?? []).filter(e => Object.hasOwn(labels, e.name))
+      .map(e => ({ ...e, name: labels[e.name] }))].sort((a,b)=>b.at-a.at).slice(0,100) };
 }

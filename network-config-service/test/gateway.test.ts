@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gateway, firstBootPlan } from "../src/gateway.js";
@@ -127,6 +127,34 @@ describe("Gateway", () => {
   afterEach(async () => {
     vi.useRealTimers();
     await rm(dir, { recursive: true, force: true });
+  });
+  it.each([true, false])("keeps the trial topology across repeated interrupted recovery (legacy marker: %s)", async (legacy) => {
+    const g = service();
+    const result = await g.run({ action: "apply", actor: "admin", base: (await g.state()).base, plan: plan() });
+    expect(result.status).toBe(200);
+    const trial = (await g.state()).config;
+    const file = join(dir, "ports.json.pending");
+    const marker = async () => JSON.parse(await readFile(file, "utf8"));
+    const pending = await marker();
+    expect(pending.attempted).toEqual(trial);
+    if (legacy) {
+      delete pending.attempted;
+      await writeFile(file, JSON.stringify(pending));
+    } else {
+      // A crash can occur before the new plan has made it into ports.json.
+      await writeFile(join(dir, "ports.json"), JSON.stringify(pending.previous));
+    }
+    for (let i = 0; i < 2; i++) {
+      const restarted = service(false);
+      await restarted.recover(true);
+      restarted.close();
+      expect(await marker()).toMatchObject({ attempted: trial, restarting: true, deadline: 0 });
+      expect(JSON.parse(await readFile(join(dir, "ports.json"), "utf8"))).toEqual(pending.previous);
+    }
+    await service().recover();
+    const restored = await g.state();
+    expect(restored.pending).toBeNull();
+    expect(restored.history[0]).toMatchObject({ event: "Restored after restart", actor: "system", changes: [pending.id] });
   });
   it("commissions three to six jacks with WAN, guest and a reachable management jack", () => {
     for (const count of [3, 4, 5, 6]) {

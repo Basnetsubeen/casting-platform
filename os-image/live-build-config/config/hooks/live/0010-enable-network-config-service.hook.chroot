@@ -1,3 +1,4 @@
 #!/bin/sh
 set -e
+systemctl disable frr.service
 systemctl enable network-config-service.service

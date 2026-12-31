@@ -1,3 +1,4 @@
+import {localDay} from "../src/wifi.js";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { registerIptvPlayback } from "../src/iptv/playback.js";
@@ -31,6 +32,9 @@ it.skipIf(!url)("adds up tune-ins and minutes by day, at the speed of the clock,
   expect(await read(7)).toEqual([[2, 15], [0, 0]]);
   expect(await read(1)).toEqual([[1, 0], [0, 0]]);
   expect((await app.inject({ url: "/api/admin/iptv/viewing" })).statusCode).toBe(401);
+  await db.iptvChannelDay.create({data:{channelId:news.id,day:localDay(new Date(now-9*86400000)),starts:12,minutes:55}});
+  const recent=(await app.inject({url:"/api/admin/iptv/viewing?days=1",headers})).json().audience;
+  expect(recent.find((entry:{key:string})=>entry.key===news.id)).toMatchObject({prior:{starts:12,seconds:3300,days:1},current:{starts:1,seconds:900,days:1}});
   expect(film.id).toBeTruthy();
   await app.close();
 });

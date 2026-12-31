@@ -72,6 +72,11 @@ def catalog_rows(api):
         time.sleep(4)
 
 
+def drops_tcp(rules, port):
+    # nft prints the live packet/byte counters between the port and verdict.
+    return bool(re.search(rf"\btcp dport {port} (?:counter packets [0-9]+ bytes [0-9]+ )?drop\b", rules))
+
+
 def six_port():
     return os.environ.get("AURORA_QA_SIX_PORT") == "1"
 
@@ -441,7 +446,7 @@ def verify_playback():
         limit = 32 if after < 0 else 40
         while time.monotonic() - began < limit:
             code, playlist = request(channel, "/index.m3u8")
-            assert code in (200, 503), (channel, code)
+            assert code in (200, 503), (channel, code, socket(service, "status")["channels"])
             numbers = [int(i) for i in re.findall(rb"^seg(\d+)\.ts\r?$", playlist, re.M)]
             if numbers and max(numbers) > after and (after < 0 or b"#EXT-X-DISCONTINUITY" in playlist.splitlines()):
                 elapsed = time.monotonic() - began
@@ -454,11 +459,8 @@ def verify_playback():
         assert current["state"] == "ready" and bool(current.get("failover")) == switched, current
         code, segment = request(channel, "/seg%d.ts" % max(numbers))
         assert code == 200
-        probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
-                                         "-of", "json", "pipe:0"], input=segment, timeout=20)
-        codecs = {s["codec_name"] for s in json.loads(probe)["streams"]}
-        assert codecs == ({"aac"} if channel == "qa-radio" else {"h264", "aac"}), codecs
-        print("PASS", channel, "backup" if switched else "primary", sorted(codecs), "segment", max(numbers),
+        samples.append((channel, switched, segment))
+        print("PASS", channel, "backup" if switched else "primary", "segment", max(numbers),
               "observed within %.2fs" % elapsed, flush=True)
         return max(numbers)
 
@@ -479,10 +481,19 @@ def verify_playback():
             time.sleep(5)
         raise AssertionError("Timed out waiting for IPTV incident " + ("clear" if resolved else "open"))
 
-    tx = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-re", "-f", "lavfi", "-i",
-                           "testsrc2=size=160x96:rate=12", "-f", "lavfi", "-i", "sine=frequency=440",
-                           "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-g", "12",
-                           "-c:a", "aac", "-f", "mpegts", "pipe:1"], stdout=subprocess.PIPE)
+    # Keep diagnostic encoding and decoding outside the live switchover.
+    # Otherwise a slow ffprobe can starve the simulated viewer on TCG.
+    import tempfile
+    samples = []
+    clip = tempfile.TemporaryDirectory()
+    source = str(Path(clip.name) / "sample.ts")
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=160x96:rate=12", "-f", "lavfi", "-i", "sine=frequency=440",
+                    "-t", "10", "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-g", "12",
+                    "-c:a", "aac", "-f", "mpegts", source], timeout=60, check=True)
+    tx = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-stream_loop", "-1",
+                           "-re", "-i", source, "-c", "copy", "-f", "mpegts", "pipe:1"],
+                          stdout=subprocess.PIPE)
     thread = threading.Thread(target=relay, args=(tx.stdout,), daemon=True)
     thread.start()
     try:
@@ -491,9 +502,11 @@ def verify_playback():
         signals("healthy")
         lost = time.monotonic()
         cut.set()
+        # Read the live playlist immediately, before the discontinuity rolls
+        # out of its sliding window while the independent probe samples.
+        media(tv, True, lost, last)
         signals("unhealthy")
         radio, tuned = start("RADIO")
-        media(tv, True, lost, last)
         media(radio, True, tuned)
         opened = incident()
         print("PASS staff warning for alternate feeds", flush=True)
@@ -501,6 +514,7 @@ def verify_playback():
         tx.kill()
         tx.wait(timeout=10)
         thread.join(timeout=5)
+        clip.cleanup()
         for channel in active:
             request(channel, method="DELETE")
         active.clear()
@@ -508,6 +522,12 @@ def verify_playback():
     assert socket(probe, "results")["targetCount"] == 0
     assert not socket(service, "status")["channels"]
     incident(opened)
+    for channel, switched, segment in samples:
+        probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
+                                         "-of", "json", "pipe:0"], input=segment, timeout=20)
+        codecs = {s["codec_name"] for s in json.loads(probe)["streams"]}
+        assert codecs == ({"aac"} if channel == "qa-radio" else {"h264", "aac"}), codecs
+        print("PASS codecs", channel, "backup" if switched else "primary", sorted(codecs), flush=True)
     print("PASS stream cleanup and staff incident resolution", flush=True)
 
 
@@ -524,7 +544,7 @@ def main(phase):
     assert not state["simulation"] and not state["pending"]
     roles = ["WAN", "HOTSPOT", "VLAN_TRUNK", "CORPORATE"]
     if six_port():
-        assert phase in ("health", "interrupt"), "Use the six-port gateway fixture for setup and verification"
+        assert phase in ("health", "interrupt", "verify-playback"), "Use the six-port gateway fixture for setup and verification"
         roles = ["WAN", "HOTSPOT", "VLAN_TRUNK", "WAN", "CORPORATE", "HOTSPOT"]
     assert [p["mac"].lower() for p in state["ports"] if p["present"]] == [
         f"52:54:00:00:11:0{i}" for i in range(1, len(roles) + 1)]
@@ -581,20 +601,20 @@ def main(phase):
         plan["rules"][0]["port"] = 9002
         state = send("apply", plan=plan)
         assert state["pending"] and state["config"] == plan
-        assert "tcp dport 9002 drop" in run("nft", "list", "table", "inet", "hotelgw")
+        assert drops_tcp(run("nft", "list", "table", "inet", "hotelgw"), 9002)
         print("PASS unconfirmed change is active. Reboot now.", flush=True)
     else:
         assert state["pending"] is None, "Gateway rollback is still pending"
         assert "table inet hotelgw_switch" not in run("nft", "list", "tables"), "Traffic still on hold"
         history = state["history"]
-        assert history[0]["actor"] == "system" and history[0]["event"] == "Confirmation timed out"
+        assert history[0]["actor"] == "system" and history[0]["event"] == "Restored after restart"
         assert history[1]["event"] == "Apply requested" and history[2]["event"] == "Confirmed"
         assert plan["rules"][0]["port"] == 9001
         assert "10.34.0.1/24" in run("ip", "-4", "addr", "show", "vlan340")
         assert "10.99.0.0/24 via 10.10.40.2 dev port4" in run("ip", "route")
         assert "PoolSize=16" in Path("/etc/systemd/network/10-port4.network").read_text()
         rules = run("nft", "list", "table", "inet", "hotelgw")
-        assert "tcp dport 9001 drop" in rules and "tcp dport 9002" not in rules
+        assert drops_tcp(rules, 9001) and "tcp dport 9002" not in rules
         print("PASS reboot, rollback audit, confirmed VLAN, route, DHCP pool and firewall")
 
 

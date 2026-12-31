@@ -1,0 +1,42 @@
+.trigger,.panel button {display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;border:1px solid transparent;border-radius:9px;font:inherit;font-weight:600;background:transparent;color:inherit;min-height:35px;padding:6px 10px}
+button.trigger {background:#133e51;color:#effffe;border:1px solid #467180;white-space:nowrap;font-size:13px}
+.trigger svg {color:#84ecdd}
+button.trigger:hover {background:#195d66}
+dialog.panel {margin:0 0 0 auto;height:100%;height:100dvh;max-height:100%;width:min(540px,100%);max-width:100vw;box-sizing:border-box;border:none;background:#f3f6f9;color:#395162;padding:0;font:14px/1.5 system-ui,sans-serif;overflow:hidden;box-shadow:-16px 0 68px #0c233430}
+.panel[open] {display:flex;flex-direction:column}
+.panel::backdrop {background:#08182975}
+.panel header {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:20px 24px;background:radial-gradient(ellipse at top right,#13656e,transparent 78%),#132539;color:#cce2ed;overflow-wrap:anywhere}
+.panel h2 {color:white;font:600 25px/1.25 system-ui,sans-serif;margin:2px 0 4px}
+.panel header small {font-size:11px;letter-spacing:1.9px;color:#86edda;font-weight:700}
+.panel header button {color:white;border-color:#ffffff50}
+.controls,.chips {display:flex;gap:6px;flex-wrap:wrap}
+.controls {padding:12px 20px 4px}
+.controls button,.chips button {background:white;border-color:#d5e1e9;font-size:13px;color:#16495c}
+.panel button:disabled {opacity:.55;cursor:default}
+.panel button:not(:disabled):hover {border-color:#12958c}
+.panel button[aria-pressed=true],.panel form button,.panel button.export {background:#096962;color:white;border-color:transparent}
+.panel button.export {margin-top:12px}
+.feed {flex:1;min-height:100px;overflow:auto;padding:12px 20px;overscroll-behavior:contain}
+.intro {margin:auto;padding:clamp(12px,8vh,96px) 12px;color:#4c6577}
+.intro svg {color:#07796f}
+.panel h3 {font-size:18px;line-height:1.4;letter-spacing:-.3px;color:#102d44;margin:10px 0}
+.intro h3 {font-size:23px}
+.feed article {background:#fff;border-radius:16px;padding:18px;border:1px solid #dce6ed;margin-bottom:14px;overflow-wrap:anywhere;color:#466174;font-size:13px}
+.title {display:flex;justify-content:space-between;color:#07695e;gap:12px}
+.panel section {background:#ecf8f5;color:#1b5455;border-radius:10px;padding:13px;margin-top:14px}
+.panel ol,.panel ul {padding-left:19px;margin:6px 0}
+.panel li+li {margin-top:6px}
+.panel table {border-collapse:collapse;width:100%;margin:14px 0;font-variant-numeric:tabular-nums}
+.panel td,.panel th {padding:8px 3px;text-align:right;border-bottom:1px solid #e3ebef;vertical-align:top}
+.panel th:first-child {text-align:left}
+.panel tbody th {color:#182e45;font-weight:600;width:48%}
+.panel small {display:block;color:#536b7c;font-weight:400;font-size:12px}
+.panel summary {cursor:pointer;font-weight:600;color:#096962}
+.panel footer {background:white;border-top:1px solid #d8e2e8;padding:14px 20px;max-height:42%;overflow:auto}
+.panel footer p {margin:0 0 10px;color:#974515}
+.panel form {display:flex;gap:8px;align-items:center;margin:12px 0 6px;border:1px solid #a4bdc9;border-radius:12px;padding:6px;background:#f7fbfc}
+.panel form:focus-within {outline:2px solid #087c75}
+.panel input {min-width:0;flex:1;font:inherit;font-size:16px;border:none;background:transparent;color:#17394b;padding:5px;outline:0}
+@media(max-width:1320px){.trigger span {display:none}.trigger {padding:5px}}
+@media(max-width:500px){.panel header,.panel footer,.feed {padding:10px}.feed article {padding:10px}.chips button {font-size:12px;padding:4px 7px}.panel td,.panel th {font-size:12px}}
+@media(max-height:500px){dialog.panel {overflow:auto}.panel header,.panel footer,.feed {flex:none;max-height:none}}

@@ -76,7 +76,7 @@ if (phase === "draft") {
   assert.match(run("ip", "-4", "addr", "show", "port4"), /10\.48\.0\.1\/24/);
   assert.match(run("ip", "route"), /10\.99\.0\.0\/24 via 10\.48\.0\.2 dev port4/);
   assert.match(run("ip", "-4", "addr", "show", "vlan340"), /10\.34\.0\.1\/24/);
-  assert.match(run("nft", "list", "table", "inet", "hotelgw"), /tcp dport 9001 drop/);
+  assert.match(run("nft", "list", "table", "inet", "hotelgw"), /\btcp dport 9001 (?:counter packets [0-9]+ bytes [0-9]+ )?drop\b/);
   assert.match(readFileSync("/etc/systemd/network/10-port4.network", "utf8"), /PoolSize=11/);
   console.log("LAB second reboot restored management, DHCP config, VLAN, route, firewall and history");
 }

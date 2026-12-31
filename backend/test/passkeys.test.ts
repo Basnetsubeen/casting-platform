@@ -137,7 +137,11 @@ describe("passkeys", () => {
   it("an administrator's reset removes passkeys too", async () => {
     const h = await hub(), me = await h.enroll(), other = await h.enroll("ops");
     await h.add(me);
-    expect((await h.call("POST", `/api/users/${me.user.id}/mfa/reset`, undefined, other.token)).statusCode).toBe(204);
+    const reset = () => h.call("POST", `/api/users/${me.user.id}/mfa/reset`, undefined, other.token);
+    expect((await reset()).statusCode).toBe(403);
+    expect((await h.store.findByUsername("boss"))?.passkeys).toHaveLength(1);
+    await h.store.update(me.user.id, { role: "VIEWER" });
+    expect((await reset()).statusCode).toBe(204);
     expect(await h.store.findByUsername("boss")).toMatchObject({ passkeys: [], passkeyOnly: false });
     expect((await h.login()).mfa).toBe("setup");
   });

@@ -17,7 +17,7 @@ const KINDS: [NewNetwork["kind"], string, string][] = [
 ];
 /** Whether devices get their address here. Guests do unless it is switched off; elsewhere it takes a range as well. */
 export const hands = (n: Net) => isSocket(n) && n.role !== "PMS" && n.settings.dhcp !== false && (n.role === "HOTSPOT" || !!n.settings.pool);
-export const setDhcp = (d: Plan, id: string, on: boolean) => { const n = networksOf(d).find((v) => v.id === id)!, s = n.settings; if (!on) s.dhcp = false; else { delete s.dhcp; if (n.role !== "HOTSPOT") s.pool ??= defaultPool(s.subnet!); } };
+export const setDhcp = (d: Plan, id: string, on: boolean) => { const n = networksOf(d).find((v) => v.id === id)!, s = n.settings; delete s.relay; if (!on) s.dhcp = false; else { delete s.dhcp; if (n.role !== "HOTSPOT") s.pool ??= defaultPool(s.subnet!); } };
 const Part = ({ title, children }: { title: string; children: React.ReactNode }) => <fieldset className="cx-sub cx-plain span-2"><legend className="cx-subhead">{title}</legend><div className="form-grid">{children}</div></fieldset>;
 
 /** Everything about one network, on one screen, for a new one and for one that is there already. */
@@ -71,7 +71,7 @@ export default function NetworkForm({ edit, fresh, guest, areas, onSaved }: { ed
     </Part>
 
     {!inside && n.role !== "PMS" && <Part title="DHCP">
-      <Tick label="Give devices an address" checked={hands(n)} onChange={(on) => update((v) => setDhcp(v, n.id, on))} hint={hands(n) ? undefined : "Devices need a fixed address, or another DHCP server on this network."} />
+      <Tick label="Give devices an address" checked={hands(n)} onChange={(on) => update((v) => setDhcp(v, n.id, on))} hint={hands(n) ? undefined : s.relay ? "Another server gives them: " + s.relay.join(" and ") + "." : "Devices need a fixed address, or another DHCP server on this network."} />
       {hands(n) && n.role === "HOTSPOT" && <Tick label="Choose the range and lease time" checked={!!s.pool} onChange={(on) => { if (!on && (s.pool?.options || s.pool?.reserved) && !confirm("This also removes its options and reserved addresses.")) return; set((x) => { if (on) x.pool = guestPool(x.subnet!); else delete x.pool; }); }} hint={s.pool ? undefined : "Now guests get addresses from the whole network, for 4 hours."} />}
       {hands(n) && s.pool && <>
         <Text label="First address" mono value={s.pool.start} onChange={(v) => set((x) => { x.pool!.start = v.trim(); })} />

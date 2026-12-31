@@ -72,6 +72,7 @@ export default function Board() {
         {one.tablet && <tr style={{ cursor: "default" }}><td>iPad</td><td><StatusLabel status={quiet(one.tablet) ? "offline" : "online"} /></td></tr>}
         {!one.devices.length && !one.tablet && <tr style={{ cursor: "default" }}><td colSpan={2}>No devices in this room.</td></tr>}</tbody></table></div>
       <div className="cx-buttons" style={{ marginTop: 16 }}>
+        {can("system.view") && <Link className="btn btn-sm btn-primary" href={"/rooms/troubleshoot?room=" + encodeURIComponent(one.room)}>Guest troubleshooting ↗</Link>}
         <Link className="btn btn-sm" href={"/casting/troubleshoot?room=" + encodeURIComponent(one.room)}>Check casting</Link>
         <Link className="btn btn-sm" href={"/iptv/troubleshoot?room=" + encodeURIComponent(one.room)}>Check TV</Link>
         {can("guests.manage") && <><Link className="btn btn-sm" href="/rooms/orders">Orders</Link><Link className="btn btn-sm" href={"/rooms/messages?room=" + encodeURIComponent(one.room)}>Message guest</Link></>}

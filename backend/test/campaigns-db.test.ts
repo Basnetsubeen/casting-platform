@@ -54,6 +54,10 @@ describe.skipIf(!url)("campaigns on PostgreSQL", () => {
     for (const secret of [tag, "Ada", room.stayId, room.id]) expect(saved).not.toContain(secret);
     // A new guest in the same room counts again.
     await db.room.update({ where: { id: room.id }, data: { stayId: "next-" + tag } });
+    // The TV belongs to nobody until it has been wiped for the next guest.
+    await home(true);
+    expect((await row(id)).reached).toBe(1);
+    await db.roomTv.updateMany({ where: { roomId: room.id }, data: { resetId: null } });
     await home(true);
     expect((await row(id)).reached).toBe(2);
   });

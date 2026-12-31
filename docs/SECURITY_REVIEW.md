@@ -2,6 +2,29 @@
 
 Open [Security](http://localhost:3080/fleet#security) with a fleet administrator or IT technician account. The hub applies hotel, region, group and brand permissions. Viewers cannot use this page or request a review. Site names and counts are visible to authorized operators. The review records the operator, site, decision source and checklist identifiers in the hub audit log.
 
+## Automatic support suspension
+
+A fresh, authenticated hotel report of a suspicious process or missing default firewall protection triggers a hold for that hotel. Simulation, duplicate and stale samples, failed sign-ins alone and model suggestions cannot trigger a hold. The hub keeps collecting reports. It records the reason and number of revoked grants and cancelled jobs under `/fleet/security/hold`.
+
+- The hub revokes temporary VPN grants, excludes the site from the relay manifest, ends remote console access on its next check and blocks new support enrolment and password recovery approvals. Previously issued relay leases can last up to 60 seconds.
+- Queued fleet commands are cancelled. The hub blocks task pickup and new site actions, bulk publication and automatic repairs for that property. Check jobs already dispatched and any issued reset codes separately.
+- Guest services keep running under the hotel's current configuration. This response covers the fleet support channels. It does not isolate the physical network, disable local accounts or stop other policy and OS distribution channels.
+- In **Fleet → Security**, expand **Support suspended**. Preserve evidence and verify the appliance locally. A fleet administrator can release the hold with an incident ticket after a newer live sample reports normal firewall policy, zero suspicious processes and zero changed files. It must be within 90 seconds of the hub clock. A missing field keeps the hold in place. The release records the operator and ticket. Reissue grants separately.
+
+## Audit export
+
+Use **Fleet → Audit log → Export audit records**. Fleet administrators can download one UTC interval of at most 31 days and 10,000 events. The start is inclusive and end exclusive. Shorten an oversized interval. The hub records the operator, time range, row count and SHA-256 checksum. NDJSON contains one event per line, ordered by time and ID. Automated and manual exports use the same format. Only approved structured fields accompany events. Raw request targets and query strings are omitted. Operator names, ticket references and site identifiers can still identify people or properties. Restrict access to the files.
+
+**Optional collector.** Forwarding is off until the fleet host supplies all three values below. Only configure an authorised internal receiver.
+
+| Setting | Required value |
+|---|---|
+| `FLEET_AUDIT_URL` | HTTPS endpoint without embedded credentials, query or fragment |
+| `FLEET_AUDIT_TOKEN` | Dedicated bearer secret of 32–1024 printable non-space ASCII characters |
+| `FLEET_AUDIT_FROM` | Earliest eligible UTC timestamp, for example `2026-12-01T00:00:00Z` |
+
+The hub posts up to 500 events every 15 seconds and drains full batches more quickly. It refuses redirects. The receiver should deduplicate by event ID, verify the request's `X-Audit-SHA256` over the exact NDJSON bytes, persist the records and return a successful HTTP status with the matching header. A missing receipt keeps rows pending across restarts and retries with backoff up to five minutes. Audit log shows the oldest pending event. Delivery status is per event for one destination. Changing destination does not replay delivered events. Use manual export to backfill. A checksum is an integrity check. Independent retention and tamper-resistant storage remain the collector's responsibility.
+
 ## Protection layers
 
 No system is impossible to break into. These layers make an attack harder, limit how far it gets and tell staff early. Open **Security → Attack protection** in the hotel console to see blocked devices, the reasons and an **Unblock** button. It needs the network permission.

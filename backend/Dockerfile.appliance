@@ -1,19 +1,34 @@
+# Compile on the builder's CPU. Keep the target's npm dependencies and Prisma engines
+# on the appliance so the installed OS can migrate a site without internet access.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS compiler
+WORKDIR /app
+RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json ./
+ENV PRISMA_CLI_BINARY_TARGETS=debian-openssl-3.0.x CHECKPOINT_DISABLE=1
+RUN npm ci --no-audit --no-fund
+COPY prisma ./prisma
+RUN sed -i '/binaryTargets =/s/\["native".*/["debian-openssl-3.0.x"]/' prisma/schema.prisma && \
+    node node_modules/prisma/build/index.js generate && \
+    test -s node_modules/.prisma/client/libquery_engine-debian-openssl-3.0.x.so.node && \
+    test -x node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x
+COPY src ./src
+COPY tsconfig.json ./
+RUN npm run build
+
 FROM node:24-bookworm-slim
 WORKDIR /app
-
 RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
-
 COPY package.json package-lock.json ./
-RUN npm ci
-
+# Keep the migration CLI but leave compilers, test runners and npm downloads on the builder.
+RUN --mount=type=tmpfs,target=/root/.npm node --jitless /usr/local/lib/node_modules/npm/bin/npm-cli.js ci --no-audit --no-fund --ignore-scripts --omit=dev --omit=optional && test ! -d node_modules/ioredis && \
+    test -x node_modules/.bin/prisma && test ! -d node_modules/typescript && test ! -d node_modules/vitest
+COPY --from=compiler /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=compiler /app/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x ./node_modules/@prisma/engines/
+COPY --from=compiler /app/node_modules/.prisma/client/libquery_engine-debian-openssl-3.0.x.so.node ./node_modules/@prisma/engines/
+COPY --from=compiler /app/dist ./dist
 COPY prisma ./prisma
 COPY scripts ./scripts
 COPY data ./data
-COPY src ./src
-COPY tsconfig.json ./
-
-RUN npx prisma generate
-RUN npm run build
 ENV NODE_ENV=production CHECKPOINT_DISABLE=1
 EXPOSE 4000
 CMD ["sh","-c","./node_modules/.bin/prisma migrate deploy && exec node dist/index.js"]

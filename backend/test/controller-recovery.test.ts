@@ -169,6 +169,12 @@ it.skipIf(!url).each([false, true])(
       expect((await approve(site, { ...body, currentPassword: "wrong" })).statusCode).toBe(400);
       const review = (id: string) => approve(id, { ...body, currentPassword: reviewerPassword }, reviewerToken);
       expect((await review(other)).json()).toMatchObject({ reviewed: true });
+      // The two variants exercise cross-site rejection and a move away and back.
+      if (hybrid) {
+        expect((await review(site)).json().reviewed).toBe(true);
+        for (const region of ["Europe", "APAC"])
+          await db.fleetHotel.update({ where: { id: site }, data: { region } });
+      }
       expect((await approve(site)).statusCode).toBe(409);
       const wrongHotel = (await approve(other)).json().approval;
       expect((await complete({ username, challenge, approval: wrongHotel, newPassword })).statusCode).toBe(403);

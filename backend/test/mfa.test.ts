@@ -124,6 +124,9 @@ describe("hub sign-in with authenticator", () => {
     const reset = (token: string) =>
       app.inject({ method: "POST", url: `/api/users/${admin.id}/mfa/reset`, headers: bearer(token) });
     expect((await reset(boss.token)).statusCode).toBe(403);
+    expect((await reset(ops.token)).statusCode).toBe(403); // A fleet administrator needs independent review.
+    expect((await me(boss.token)).statusCode).toBe(200);
+    await app.users.update(admin.id, { role: "VIEWER" });
     expect((await reset(ops.token)).statusCode).toBe(204);
     expect((await me(boss.token)).statusCode).toBe(401);
     expect((await login("boss")).json().mfa).toBe("setup");

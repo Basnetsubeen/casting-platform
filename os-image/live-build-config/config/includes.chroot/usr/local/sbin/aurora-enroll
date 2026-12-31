@@ -1,0 +1,129 @@
+#!/usr/local/bin/node
+// Runs once on the active gateway. The existing reporter handles reconnects.
+import { createHash, randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { Writable } from 'node:stream';
+import { realpathSync, existsSync, readFileSync, openSync, writeFileSync, closeSync, fsyncSync, renameSync, unlinkSync } from "node:fs";
+import { request } from "node:https";
+import { createInterface } from "node:readline/promises";
+import { parseEnv } from "node:util";
+import { pathToFileURL } from "node:url";
+
+const root="/opt/casting-platform";
+const tls="/srv/casting/fleet-device";
+const read=file=>readFileSync(file,"utf8").trim();
+function requireValue(ok,message) { if (!ok) throw new Error(message); }
+
+export function target(origin,id,mac) {
+  const url=new URL(origin);
+  requireValue(url.protocol==="https:" && origin===url.origin && /^[a-z0-9][a-z0-9-]{1,62}$/.test(id)
+    && /^https:\/\/[a-z0-9.\-:\[\]]+$/.test(origin),"Use the trusted HTTPS reporting origin and hotel ID.");
+  requireValue(/^[a-f0-9][02468ace](:[a-f0-9]{2}){5}$/.test(mac) && mac!=="00:00:00:00:00:00","Check port 1.");
+  return origin+"/api/fleet/report/"+id+"/claim";
+}
+
+export function pair(url,mac,code,key,identity={}) {
+  const body=JSON.stringify({mac,keyHash:createHash("sha256").update(key).digest("hex")});
+  return new Promise((resolve,reject)=>{
+    const req=request(url,{
+      ...identity, method:"POST",minVersion:"TLSv1.3",ecdhCurve:"X25519MLKEM768",rejectUnauthorized:true,
+      agent:false,signal:AbortSignal.timeout(15000),
+      headers:{authorization:"Bearer "+code,"content-type":"application/json","content-length":Buffer.byteLength(body)}
+    },res=>{
+      const chunks=[];
+      let size=0;
+      res.on("error",reject).on("data",b=>{
+        size+=b.length;
+        if(size>4096) res.destroy(new Error("Invalid response"));
+        else chunks.push(b);
+      }).on("end",()=>{
+        if(res.statusCode!==200) return reject(new Error("Pairing refused"));
+        try {
+          const result=JSON.parse(Buffer.concat(chunks).toString());
+          requireValue(result.claimed===true && result.mac===mac && url.endsWith("/"+result.id+"/claim"),"Wrong hotel");
+          resolve();
+        } catch (e) { reject(e); }
+      });
+    });
+    req.on("error",reject);
+    req.end(body);
+  });
+}
+
+export function settings(text,origin,id,key,controller) {
+  const current=parseEnv(text);
+  requireValue(!current.FLEET_REPORT_KEY && !current.FLEET_HOTEL_ID && !current.FLEET_URL,
+    "Already configured. Review the existing identity before replacing this gateway.");
+  const updates={FLEET_URL:origin,FLEET_HOTEL_ID:id,FLEET_REPORT_KEY:key,FLEET_TLS_MODE:"require",
+    FLEET_REMOTE_ENABLED:controller?"1":"0",FLEET_CONSOLE_ENABLED:controller?"1":"0"};
+  const lines=text.split("\n").filter(line=>!Object.hasOwn(updates,/^\s*(?:export\s+)?(\w+)\s*=/.exec(line)?.[1] ?? ""));
+  const result=lines.join("\n")+"\n"+Object.entries(updates).map(([k,v])=>k+"="+v).join("\n")+"\n";
+  requireValue(Object.entries(updates).every(([k,v])=>parseEnv(result)[k]===v),"Check the gateway environment file.");
+  return result;
+}
+
+// Installed A/B roots link .env to the persistent, encrypted data partition.
+// Rename the file on that partition. Replacing the link would lose the
+// enrollment on slot change and fails entirely on read-only roots.
+export function environmentPath(directory=root,provisioned="/srv/casting/commission/platform.env") {
+  const path=directory+"/.env", file=realpathSync(path);
+  requireValue(file===path || file===provisioned,"Unexpected platform settings location.");
+  return file;
+}
+
+async function hiddenCode() {
+  const input=createInterface({input:process.stdin,terminal:true,
+    output:new Writable({write(_chunk,_encoding,done){done();}})});
+  const abort=new AbortController();
+  input.once("SIGINT",()=>abort.abort());
+  input.once("close",()=>abort.abort());
+  try {
+    process.stdout.write("One-time code (hidden): ");
+    return (await input.question("",{signal:abort.signal})).trim();
+  } finally {
+    input.close();
+    console.log();
+  }
+}
+
+async function run() {
+  const [origin,id,option,...extra]=process.argv.slice(2);
+  requireValue(process.getuid()===0 && process.stdin.isTTY && !extra.length && (!option || option==="--controller") && id,
+    "Run sudo aurora-enroll https://report.example hotel-id [--controller] at the appliance console.");
+  requireValue(!existsSync("/run/hotel-pair/standby"),"Enroll the active gateway only.");
+  const mac=read("/sys/class/net/port1/address"),url=target(origin,id,mac);
+  const file=environmentPath(), original=readFileSync(file,"utf8"), env=parseEnv(original);
+  const key=randomBytes(32).toString("hex");
+  const text=settings(original,origin,id,key,!!option);
+  const identity=env.FLEET_DEVICE_TLS_DIR ? {
+    ca:read(tls+"/server-ca.pem"),cert:read(tls+"/fullchain.pem"),key:read(tls+"/privkey.pem")
+  } : {};
+  console.log("Hotel",id,"·",origin,"· port 1",mac);
+  console.log(option?"Enable reporting, remote actions and controller access.":"Enable reporting only.");
+  console.log("Verify the destination. This will recreate the backend and may briefly interrupt service.");
+  const code=await hiddenCode();
+  requireValue(/^[a-f0-9]{48}$/.test(code),"Invalid code.");
+  const stage=file+".enrolling";
+  const fd=openSync(stage,"wx",0o600);
+  try {
+    try { writeFileSync(fd,text); fsyncSync(fd); } finally { closeSync(fd); }
+    requireValue(readFileSync(file,"utf8")===original && !existsSync("/run/hotel-pair/standby"),"Gateway changed.");
+    await pair(url,mac,code,key,identity);
+  } catch {
+    unlinkSync(stage);
+    throw new Error("Enrollment not confirmed. Check the hotel, reporting TLS and port 1, then issue a new code.");
+  }
+  requireValue(readFileSync(file,"utf8")===original && !existsSync("/run/hotel-pair/standby"),
+    "Gateway changed after pairing. Review the staged .enrolling file alongside the persistent platform settings before restarting.");
+  renameSync(stage,file);
+  const safe={PATH:"/usr/local/bin:/usr/bin:/bin",COMPOSE_HTTP_TIMEOUT:"300"};
+  try {
+    execFileSync("/usr/bin/docker-compose",["up","-d","--no-deps","backend"],{cwd:root,env:safe,stdio:"inherit"});
+  } catch {
+    throw new Error("Enrollment saved. Check the backend restart before retrying.");
+  }
+  console.log("Enrollment saved. Confirm the first report in Fleet.");
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+  run().catch(e=>{ console.error(e.message); process.exitCode=1; });

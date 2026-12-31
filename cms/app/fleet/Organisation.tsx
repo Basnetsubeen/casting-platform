@@ -1,3 +1,4 @@
+import { TransferReview, reviewMessage } from "./TransferReview";
 import { useMemo, useState } from "react";
 import { Building2, ChevronDown, ChevronRight, Globe2, Layers, Plus, Tag } from "lucide-react";
 import Drawer from "../components/Drawer";
@@ -11,7 +12,7 @@ const NEXT: Record<Kind, Kind> = { REGION: "CLIENT", CLIENT: "BRAND", BRAND: "GR
 const hotels = (n: number) => n.toLocaleString() + (n === 1 ? " hotel" : " hotels");
 
 type Draft = { unit?: Unit; parentId: string | null };
-function UnitEditor({ draft, index, call, close, saved }: { draft: Draft; index: Index; call: Client; close: () => void; saved: () => void }) {
+function UnitEditor({ draft, index, call, close, saved }: { draft: Draft; index: Index; call: Client; close: () => void; saved: (reviewed?: boolean) => void }) {
   const { unit } = draft;
   const [name, setName] = useState(unit?.name ?? ""), [parentId, setParent] = useState(draft.parentId);
   const [kind, setKind] = useState<Kind>(unit?.kind ?? (draft.parentId ? NEXT[index.unit(draft.parentId)!.kind] : "REGION"));
@@ -28,22 +29,25 @@ function UnitEditor({ draft, index, call, close, saved }: { draft: Draft; index:
   const blocked = parts ? "Move or delete what is inside it first." : inHere ? "Move its hotels somewhere else first."
     : unit?.accounts ? "It limits " + (unit.accounts === 1 ? "1 account" : unit.accounts + " accounts") + ". Change that under Users first." : "";
   return <Drawer title={unit ? unit.name : "Add to the organisation"} onClose={close}>
-    <form className="cx-stack" onSubmit={(e) => { e.preventDefault(); send(unit ? "/" + unit.id : "", { name, kind, parentId }); }}>
+    <form className="cx-stack" onSubmit={(e) => { e.preventDefault(); if (!unit) send("", { name, kind, parentId }); }}>
       <label className="field"><span>Type</span>
-        <select className="input" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+        <select disabled={busy} className="input" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
           {Object.entries(KINDS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>
       <label className="field"><span>Name</span>
-        <input className="input" autoFocus required maxLength={64} value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <input disabled={busy} className="input" autoFocus required maxLength={64} value={name} onChange={(e) => setName(e.target.value)} /></label>
       {!!ideas.length && <div className="cx-buttons" role="group" aria-label="Common regions">{ideas.map((r) => <button key={r} type="button" className="btn btn-sm" onClick={() => setName(r)}>{r}</button>)}</div>}
       <label className="field"><span>Inside</span>
-        <select className="input" value={parentId ?? ""} onChange={(e) => setParent(e.target.value || null)}>
+        <select disabled={busy} className="input" value={parentId ?? ""} onChange={(e) => setParent(e.target.value || null)}>
           <option value="">Top level</option>
           {index.places.filter(([id]) => !unit || !index.path(id).some((p) => p.id === unit.id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select></label>
       {unit && parentId !== unit.parentId && inHere > 0 && <p className="notice">Moving it changes who can see its {hotels(inHere)}. Accounts limited to the old place lose them, and accounts limited to the new place gain them.</p>}
       {unit && name.trim() !== unit.name && kind !== "GROUP" && <p className="cx-hint">Accounts limited to this part keep their access. Accounts limited by an older name filter don’t follow a new name.</p>}
       {error && <p className="notice notice-error" role="alert">{error}</p>}
-      <button className="btn btn-primary" disabled={busy || !name.trim()}>{busy ? "Saving…" : unit ? "Save" : "Add"}</button>
+      {unit ? <TransferReview key={JSON.stringify([name, kind, parentId])} path={"/portfolio/units/" + unit.id}
+        body={{ name, kind, parentId }} disabled={!name.trim()} call={call} label="Save changes" lock={setBusy}
+        busy={busy} done={(reviewed) => { saved(reviewed); close(); }} />
+        : <button className="btn btn-primary" disabled={busy || !name.trim()}>{busy ? "Saving…" : "Add"}</button>}
     </form>
     {unit && <section className="fo-delete">
       <h3 className="cx-subhead">Delete</h3>
@@ -94,26 +98,19 @@ export function Organisation({ call, tree, changed, showHotel }: { call: Client;
     for (const h of index.hotels(parent)) {
       if (needle && !hit(h.name, h.id)) continue;
       lines.push(<tr key={"h-" + h.id} data-picked={picked.has(h.id) || undefined}>
-        <td><div className="fo-name" style={indent}><input type="checkbox" aria-label={"Choose " + h.name} checked={picked.has(h.id)}
+        <td><div className="fo-name" style={indent}><input type="checkbox" disabled={busy} aria-label={"Choose " + h.name} checked={picked.has(h.id)}
           onChange={() => { const s = new Set(picked); if (!s.delete(h.id)) s.add(h.id); pick(s); }} />
           <button type="button" className="cx-open fo-hotel" title={h.id} onClick={() => showHotel(h.id)}>{h.name}</button></div></td>
         <td>Hotel</td><td /><td /><td /></tr>);
     }
   };
   walk(null, 0);
-  async function move() {
-    setBusy(true);
-    setNote(undefined);
-    try {
-      const ids = [...picked];
-      // The hub takes 500 hotels at a time.
-      for (let i = 0; i < ids.length; i += 500) await call("/portfolio/move", { hotels: ids.slice(i, i + 500), unitId: to }, AbortSignal.timeout(30000));
-      setNote({ text: "Moved " + hotels(ids.length) + "." });
-      pick(new Set());
-      setTo("");
-    } catch (e) { setNote({ text: (e as Error).message, bad: true }); }
+  const batch = [...picked].sort().slice(0, 500);
+  function moved(reviewed: boolean) {
+    setNote({ text: reviewed ? reviewMessage : "Processed " + hotels(batch.length) + "." });
+    pick(new Set([...picked].filter((id) => !batch.includes(id))));
+    if (batch.length === picked.size) setTo("");
     changed();
-    setBusy(false);
   }
   return <>{head}
     {note && <p className={"notice" + (note.bad ? " notice-error" : "")} role={note.bad ? "alert" : "status"}>{note.text}</p>}
@@ -121,14 +118,17 @@ export function Organisation({ call, tree, changed, showHotel }: { call: Client;
       <div className="panel-head"><input className="input" type="search" aria-label="Find a part or hotel" placeholder="Find a part or hotel" value={q} onChange={(e) => search(e.target.value)} />
         <span className="cx-hint">{hotels(tree.rows.length)} in {tree.units.length.toLocaleString()} {tree.units.length === 1 ? "part" : "parts"}</span></div>
       {picked.size > 0 && <div className="fo-move" role="group" aria-label="Move hotels"><strong>{hotels(picked.size)} chosen</strong>
-        <select className="input" aria-label="Move to" value={to} onChange={(e) => setTo(e.target.value)}><option value="">Move to…</option>{index.places.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
-        <button type="button" className="btn btn-primary" disabled={!to || busy} onClick={move}>{busy ? "Moving…" : "Move"}</button>
+        <select className="input" aria-label="Move to" disabled={busy} value={to} onChange={(e) => setTo(e.target.value)}><option value="">Move to…</option>{index.places.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
         <button type="button" className="btn" disabled={busy} onClick={() => pick(new Set())}>Clear</button>
-        <span className="cx-hint">This also changes which accounts can see them.</span></div>}
+        {picked.size > 500 && <span className="cx-hint">Reviewing the first 500 by hotel ID. Remaining hotels stay selected for the next review.</span>}
+        <TransferReview key={JSON.stringify([batch, to])} call={call} disabled={!to} busy={busy} lock={setBusy}
+          path="/portfolio/move" body={{ hotels: batch, unitId: to }} done={moved} label={"Move " + hotels(batch.length)} />
+      </div>}
       {lines.length ? <div className="table-wrap"><table className="dtable"><thead><tr><th>Name</th><th>Type</th><th>Hotels</th><th>Limited accounts</th><th><span className="fo-hide">Add</span></th></tr></thead><tbody>{lines}</tbody></table></div>
         : <div className="empty">{needle ? "Nothing matches." : "Add your first region, such as APAC or EMEA. Then add clients, brands and hotels inside it."}</div>}
     </section>
-    {draft && <UnitEditor key={draft.unit?.id ?? "new-" + draft.parentId} draft={draft} index={index} call={call} close={() => edit(undefined)} saved={() => {
+    {draft && <UnitEditor key={draft.unit?.id ?? "new-" + draft.parentId} draft={draft} index={index} call={call} close={() => edit(undefined)} saved={(reviewed) => {
+      setNote(reviewed ? { text: reviewMessage } : undefined);
       if (draft.parentId) setOpened(new Set([...open, draft.parentId]));
       changed();
     }} />}

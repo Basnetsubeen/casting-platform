@@ -1,3 +1,4 @@
+import { bindPlayback } from "../utils/liveUnlock";
 import { useSyncExternalStore } from "react";
 import { getToken, onPairingChange, roomFetch, type RoomCommand, type RoomState } from "./roomTv";
 
@@ -11,6 +12,16 @@ const listeners = new Set<() => void>();
 let seq = 0;
 let lastRoom: Pick<RoomState, "room" | "stay"> | null = null;
 let timer: number | undefined;
+// Permit short Wi-Fi gaps, but never leave messages, keys or live playback
+// visible indefinitely when the appliance cannot tell us about a checkout.
+let privacyTimer: number | undefined;
+const cancelPrivacyTimer = () => window.clearTimeout(privacyTimer);
+function hideStay() {
+  cancelPrivacyTimer();
+  if (!snap.state) return;
+  bindPlayback(null);
+  set({ generation: snap.generation + 1, state: null, clockOffsetMs: 0 });
+}
 let offPairing: (() => void) | undefined;
 
 const set = (next: Partial<Snapshot>) => { snap = { ...snap, ...next }; listeners.forEach((l) => l()); };
@@ -20,7 +31,9 @@ async function load() {
   try {
     const res = await roomFetch("/api/tv/room");
     if (!res.ok) {
+      if (mine === seq && res.status === 409) hideStay();
       if (mine === seq && [401, 403, 404].includes(res.status)) {
+        bindPlayback(null);
         set({ generation: snap.generation + (lastRoom ? 1 : 0), state: null, clockOffsetMs: 0 });
         lastRoom = null;
       }
@@ -29,7 +42,22 @@ async function load() {
     const next = (await res.json()) as RoomState;
     // A newer request started meanwhile (or the TV was forgotten): this answer is stale.
     if (mine !== seq || !getToken()) return;
-    const changed = lastRoom && (lastRoom.room !== next.room || lastRoom.stay !== next.stay);
+    cancelPrivacyTimer();
+    if (next.occupied) privacyTimer = window.setTimeout(hideStay, 60_000);
+    const reset = !!next.resetId && next.resetId !== snap.state?.resetId;
+    const changed = reset || (lastRoom && (lastRoom.room !== next.room || lastRoom.stay !== next.stay));
+    if (reset) bindPlayback(null);
+    if (!snap.state || !lastRoom || changed) bindPlayback(next.stay);
+    if (changed) {
+      const current = new URL(window.location.href);
+      if (current.searchParams.get("view") !== "meeting") {
+        const q = new URLSearchParams({ view: "tv", room: next.room });
+        const tv = current.searchParams.get("tv");
+        if (tv) q.set("tv", tv);
+        try { window.history.replaceState(null, "", "?" + q); }
+        catch { /* Restricted TV browsers must still clear the previous screen. */ }
+      }
+    }
     lastRoom = { room: next.room, stay: next.stay };
     set({ generation: snap.generation + (changed ? 1 : 0), state: next, clockOffsetMs: Date.parse(next.now) - Date.now() });
   } catch {
@@ -44,6 +72,8 @@ function sync() {
   window.clearInterval(timer);
   timer = undefined;
   seq++;
+  cancelPrivacyTimer();
+  if (token !== snap.token) bindPlayback(null);
   lastRoom = null;
   set({ generation: snap.generation + (token !== snap.token ? 1 : 0), token, state: null, clockOffsetMs: 0 });
   if (!token) return;
@@ -67,6 +97,7 @@ function subscribe(listener: () => void) {
   return () => {
     listeners.delete(listener);
     if (listeners.size) return;
+    cancelPrivacyTimer();
     window.removeEventListener("storage", sync);
     window.removeEventListener("online", refreshRoom);
     document.removeEventListener("visibilitychange", refreshRoom);

@@ -59,6 +59,18 @@ export function assignment(
     : none;
 }
 
+/** In-memory equivalent of the placement filters for viewers and technicians. */
+export function matchesPlacement(
+  u: Pick<UserRecord, "fleetUnits" | "fleetGroups" | "fleetSites" | "fleetBrands" | "fleetRegions">,
+  h: { id: string; siteGroup: string; brand: string | null; region: string; units?: string[] },
+) {
+  return (!u.fleetUnits.length || u.fleetUnits.some((v) => h.units?.includes(v))) &&
+    (!u.fleetGroups.length || u.fleetGroups.includes(h.siteGroup)) &&
+    (!u.fleetSites.length || u.fleetSites.includes(h.id)) &&
+    (!u.fleetBrands.length || (h.brand !== null && u.fleetBrands.includes(h.brand))) &&
+    (!u.fleetRegions.length || u.fleetRegions.includes(h.region));
+}
+
 // Keep the authorization predicate separate from the optional user-selected brand.
 // SQL counters, dropdowns, paginated results and direct detail reads use the same grants.
 export const branch = {
@@ -70,12 +82,19 @@ export const branch = {
 type Branch = { region?: string; group?: string; site?: string; unit?: string };
 export function visibility(user: UserRecord, selection: Branch = {}) {
   const groups = user.role === "ADMINISTRATOR" ? [] : user.fleetGroups;
-  const sites = user.role === "ADMINISTRATOR" ? [] : user.fleetSites;
+  const staff = user.role === "SITE_STAFF";
+  const sites = staff ? user.fleetHotels : user.role === "ADMINISTRATOR" ? [] : user.fleetSites;
   const brands = user.role === "VIEWER" || user.role === "IT_TECHNICIAN" ? user.fleetBrands : [];
   const regions = user.role === "VIEWER" || user.role === "IT_TECHNICIAN" ? user.fleetRegions : [];
   const units = user.role === "ADMINISTRATOR" ? [] : user.fleetUnits;
   const where: Prisma.FleetHotelWhereInput = {};
   const terms: Prisma.Sql[] = [];
+  // Other property roles have no hub scope. In particular an empty staff
+  // assignment cannot mean global access, even if a handler omits its role guard.
+  if (staff ? !sites.length : !["ADMINISTRATOR", "VIEWER", "IT_TECHNICIAN"].includes(user.role)) {
+    where.OR = [];
+    terms.push(Prisma.sql`FALSE`);
+  }
   if (brands.length) {
     where.brand = { in: brands };
     terms.push(Prisma.sql`brand IN (${Prisma.join(brands)})`);

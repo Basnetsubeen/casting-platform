@@ -12,7 +12,7 @@ describe.skipIf(!url)("scheduled casting tests on PostgreSQL", () => {
   const last = new Map<string, number>();
   const devices = ["1", "2", "3", "4", "5", "6", "7", "8"].map((n) => ({ id: "d" + n, room: "CT" + n, live: n !== "3", casting: n === "4" }));
   const call = async (method: string, path: string) => {
-    if (method === "GET") return { status: 200, body: { devices: devices.map((d) => ({ ...d, test: last.has(d.id) ? { at: last.get(d.id)! } : null })) } };
+    if (method === "GET") return { status: 200, body: { at:now, devices: devices.map((d) => ({ ...d, test: last.has(d.id) ? { at: last.get(d.id)! } : null })) } };
     const id = path.split("/").pop()!; ran.push(id); last.set(id, now);
     return { status: 200, body: fails ? { ok: false, step: fails } : { ok: true, step: null } };
   };
@@ -53,6 +53,24 @@ describe.skipIf(!url)("scheduled casting tests on PostgreSQL", () => {
     expect(ran).toHaveLength(8);
     now += 6 * DAY; await minutes(3);
     expect(ran).toHaveLength(12);
+  });
+  it("prioritises repeated drops, rechecking only eligible rooms in the approved window", async () => {
+    const plan = {on:true,from:660,to:900,every:30};
+    await put(plan);
+    now += DAY;
+    for (const d of devices.slice(0,5)) Object.assign(d,{days:[{cuts:0},{cuts:1},{cuts:2}]});
+    const get = async () => (await app.inject({url:"/api/ops/cast-tests",headers:it_})).json();
+    expect(await get()).toMatchObject({waiting:0,warnings:[{room:"CT5",reason:"Repeated casting drops"}]});
+    await put({...plan,proactive:true});
+    Object.assign(devices[4], {checkoutPending:true});
+    expect(await get()).toMatchObject({waiting:0,warnings:[]});
+    Object.assign(devices[4], {checkoutPending:false});
+    expect((await get()).waiting).toBe(1);
+    ran = [];
+    await minutes(3);
+    expect(ran).toEqual(["d5"]);
+    expect((await get()).warnings).toEqual([]);
+    await put(plan);
   });
   it("stops for the day when every room fails the same way", async () => {
     await put({ on: true, from: 660, to: 900, every: 1 });

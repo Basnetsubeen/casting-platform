@@ -17,7 +17,7 @@ import Said from "../Said";
 import { TYPE_LABEL, TILE_TYPES } from "../tv/types";
 
 type Campaign = { title: string; message: string; priority: string; isActive: boolean; startDate: string | null; endDate: string | null; days: number[]; fromMinute: number | null; toMinute: number | null; audience: string; audienceValues: string[]; tile: string | null; imageId: string | null; backgroundColor: string | null; textColor: string | null };
-type Row = Campaign & { id: string; state: "showing" | "waiting" | "ended" | "off"; aimed: number; reached: number; opened: number; hours: number[]; advice: string | null };
+type Row = Campaign & { id: string; updatedAt: string; screens: number; state: "showing" | "waiting" | "ended" | "off"; aimed: number; reached: number; opened: number; hours: number[]; advice: string | null };
 type Reply = { campaigns: Row[]; hidden: string[]; rooms: string[]; groups: { id: string; name: string }[]; staying: number; counting: number };
 const NEW: Campaign = { title: "", message: "", priority: "NORMAL", isActive: true, startDate: null, endDate: null, days: [], fromMinute: null, toMinute: null, audience: "all", audienceValues: [], tile: null, imageId: null, backgroundColor: null, textColor: null };
 const FIELDS = Object.keys(NEW) as (keyof Campaign)[];
@@ -34,15 +34,15 @@ const times = (c: Campaign) => [c.startDate && Date.parse(c.startDate) > Date.no
 /** TV and IPTV → Announcements and offers: who sees each one, when, and how many stays saw and opened it. Never which room. */
 export default function Campaigns() {
   const { token } = useCmsAuth(), { act, busy, version, said, clear } = useAct();
-  const reply = usePoll<Reply>("/api/ops/announcements?v=" + version, 30_000), [library, setLibrary] = useState<Library | null>(null), [one, setOne] = useState<(Campaign & { id?: string }) | null>(null);
+  const reply = usePoll<Reply>("/api/ops/announcements?v=" + version, 30_000), [library, setLibrary] = useState<Library | null>(null), [one, setOne] = useState<(Campaign & { id?: string; updatedAt?: string }) | null>(null);
   useEffect(() => { if (token) api<Library>(token, "/api/library").then(setLibrary, () => {}); }, [token]);
-  const open = (c: Campaign & { id?: string }) => { clear(); setOne(Object.fromEntries([...FIELDS, "id" as const].map((k) => [k, c[k]])) as Campaign & { id?: string }); };
+  const open = (c: Campaign & { id?: string; updatedAt?: string }) => { clear(); setOne(Object.fromEntries([...FIELDS, "id" as const, "updatedAt" as const].map((k) => [k, c[k]])) as Campaign & { id?: string; updatedAt?: string }); };
   const set = (patch: Partial<Campaign>) => setOne((v) => v && { ...v, ...patch });
   const list = reply?.campaigns ?? [], row = list.find((c) => c.id === one?.id), pictures = library?.items.filter((i) => i.uploaded && i.type === "IMAGE") ?? [], groups = reply?.groups ?? [];
   const aim = (c: Campaign) => c.audience === "rooms" ? `${c.audienceValues.length} ${c.audienceValues.length === 1 ? "room" : "rooms"}` : c.audience === "group" ? groups.find((g) => c.audienceValues.includes(g.id))?.name ?? "A group that was removed"
     : c.audience === "language" ? c.audienceValues.map((v) => names.of(v)).join(", ") : AUDIENCE.find(([k]) => k === c.audience)?.[1] ?? c.audience;
-  const save = async () => { const { id, ...body } = one!; if (await act(id ? "PUT" : "POST", "/api/announcements" + (id ? "/" + id : ""), body, "Saved. TVs show it within half a minute.")) setOne(null); };
-  const remove = async () => { if (confirm(`Remove “${one!.title}” and its figures?`) && await act("DELETE", "/api/announcements/" + one!.id, undefined, "Removed.")) setOne(null); };
+  const save = async () => { const { id, updatedAt: version, ...body } = one!; if (await act(id ? "PUT" : "POST", "/api/announcements" + (id ? "/" + id : ""), { ...body, version }, "Saved. TVs show it within half a minute.")) setOne(null); };
+  const remove = async () => { if (confirm(`Remove “${one!.title}” and its figures?`) && await act("DELETE", `/api/announcements/${one!.id}?version=${encodeURIComponent(one!.updatedAt!)}`, undefined, "Removed.")) setOne(null); };
   const flip = (key: "audienceValues", v: string, on: boolean) => set({ [key]: on ? [...one![key], v] : one![key].filter((x) => x !== v) });
   const image = pictures.find((p) => p.id === one?.imageId), most = Math.max(1, ...(row?.hours ?? []));
   const needs = one && ["rooms", "group", "language"].includes(one.audience) && !one.audienceValues.length, half = one && (one.fromMinute === null) !== (one.toMinute === null);
@@ -54,7 +54,7 @@ export default function Campaigns() {
       <Table head={["Title", "For", "When", "Status", "Seen by", "Opened"]} empty={reply === undefined ? "Loading…" : reply === null ? "Announcements can’t be read right now." : "Nothing yet. Tell guests about the restaurant, the spa or a late check-out."}>
         {list.map((c) => <tr key={c.id} onClick={() => open(c)}><td style={{ whiteSpace: "normal", minWidth: 220 }}><Open onClick={() => open(c)}>{c.title}</Open><small className="cx-hint">{c.message}</small>{c.advice && <small className="cx-hint cx-warn">{c.advice}</small>}</td>
           <td>{aim(c)}{c.audience !== "all" && <small className="cx-hint">{c.aimed} {c.aimed === 1 ? "room" : "rooms"} now</small>}</td><td style={{ whiteSpace: "normal", minWidth: 140 }}>{times(c)}</td>
-          <td><span className={"status " + STATE[c.state][1]}>{STATE[c.state][0]}</span></td><td>{c.reached.toLocaleString()} {c.reached === 1 ? "stay" : "stays"}</td><td>{c.tile ? c.opened.toLocaleString() + share(c.opened, c.reached) : <span className="muted">Nothing to open</span>}</td></tr>)}
+          <td><span className={"status " + STATE[c.state][1]}>{STATE[c.state][0]}</span></td><td>{c.reached.toLocaleString()} {c.reached === 1 ? "stay" : "stays"}{c.screens > 0 && <small className="cx-hint">On {c.screens.toLocaleString()} {c.screens === 1 ? "TV" : "TVs"} since the last change</small>}</td><td>{c.tile ? c.opened.toLocaleString() + share(c.opened, c.reached) : <span className="muted">Nothing to open</span>}</td></tr>)}
       </Table>
       {reply && list.length > 0 && <p className="cx-hint cx-pad">Each stay counts once. Counting works on TVs that were set up with a room code: {reply.counting} of the {reply.staying} occupied rooms have one. No room or guest is recorded.</p>}
     </Panel>

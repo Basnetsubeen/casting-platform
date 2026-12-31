@@ -2,6 +2,7 @@ import { castingSample, type Casting, type Measured } from "./casting.js";
 import type { Uptime } from "./uptime.js";
 import type { Causes } from "./causes.js";
 import type { Usage } from "./trends.js";
+import { readFileSync } from "node:fs";
 import { fleetAgent } from "./transport.js";
 import type { Gateway } from "./gateway.js";
 import { securitySample } from "../alerts/security.js";
@@ -9,10 +10,12 @@ import { projectDirectory } from "./directory.js";
 import { storeGrant } from "./licensing.js";
 import type { Repair } from "./commands.js";
 import { readRecovery } from "./recovery.js";
+import { readRoutes } from "./routing.js";
 import { StandardsClient } from "./standards-client.js";
 import { UpdateClient } from "./update-client.js";
 import type { StandardSettings } from "./standards.js";
 import { artIds, readWireless, type Wireless } from "./wireless.js";
+import { displayReport } from "../tv/delivery.js";
 import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
 import { runSite } from "./delegate.js";
@@ -21,6 +24,8 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { Agent, fetch } from "undici";
 import type { DeviceManagerTarget } from "../device-routes.js";
+import { monitorImages } from "../services.js";
+import { receiveWindows } from "./image-report.js";
 import { hotelId, report, type Observation, type Report } from "./report.js";
 
 export function reporterConfig(env: NodeJS.ProcessEnv) {
@@ -28,6 +33,7 @@ export function reporterConfig(env: NodeJS.ProcessEnv) {
   const { FLEET_REPORT_KEY: key, FLEET_HOTEL_ID: id } = env;
   const url = new URL(env.FLEET_URL ?? "");
   const mode = env.FLEET_TLS_MODE ?? "prefer";
+  if (env.FLEET_DEVICE_TLS_DIR && mode !== "require") throw Error("Appliance identity requires strict TLS");
   if ((mode !== "prefer" && mode !== "require") || (mode === "require" && url.protocol !== "https:"))
     throw Error("Invalid fleet TLS settings");
   if (
@@ -98,7 +104,7 @@ export function startReporter(
   healing?: { allowed: () => boolean; run: (service: Repair["service"]) => Promise<boolean> },
   outcomes?: () => Report["quality"],
   gateway?: () => Promise<Gateway | undefined>,
-  security?: (rules: Pick<StandardSettings, "threats" | "guests" | "hotel">) => Promise<boolean>,
+  security?: (rules: Omit<StandardSettings, "busy">) => Promise<boolean>,
   usage?: () => Usage | undefined,
   uptime?: () => Promise<Uptime | undefined>,
   causes?: () => Promise<Causes | undefined>,
@@ -113,7 +119,17 @@ export function startReporter(
   }
   if (!config) return;
   const { endpoint, key, mode } = config;
-  const transport = endpoint.startsWith("https:") ? fleetAgent(mode) : undefined;
+  const dir = process.env.FLEET_DEVICE_TLS_DIR;
+  let transport: Agent | undefined;
+  try {
+    if (dir) transport = fleetAgent(mode, readFileSync(dir + "/server-ca.pem"), {
+      cert: readFileSync(dir + "/fullchain.pem"), key: readFileSync(dir + "/privkey.pem"),
+    });
+    else if (endpoint.startsWith("https:")) transport = fleetAgent(mode);
+  } catch {
+    app.log.error("Fleet reporting disabled. Check TLS configuration and appliance certificates.");
+    return;
+  }
   const signatureHeaders: Record<string, string> = process.env.FLEET_LICENSE_MLDSA_PUBLIC_KEY
     ? { "x-fleet-signature": "pq1" } : {};
   const propertyId = process.env.FLEET_HOTEL_ID!;
@@ -172,6 +188,7 @@ export function startReporter(
       redirect: "error",
       signal: AbortSignal.timeout(ms),
       headers: {
+        ...(path === "/standards" && { "x-firewall-version": "1" }),
         ...(path === "/next" && console_ && { "x-console": "1" }), ...signatureHeaders, authorization: "Bearer " + key, "content-type": "application/json",
         ...(path === "/next" && process.env.FLEET_LICENSE_PIN && { "x-license-revision": String(receivedRevision) }),
       },
@@ -250,9 +267,10 @@ export function startReporter(
     return (inFlight = heartbeat());
   }
   // Older hubs reject unknown fields. Negotiate on the first successful report.
+  let includeProfiles=false, includeTimeouts = false, includeChecks = false, includeEngine = false, includeRuleCount = false, includeRelay = false;
   let includeRecovery = false,
     includeHistory = false, includeJourneys = false, includeQuality = false, includeSignals = false, includeCasting = false, allowRepair = false,
-    includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
+    includeImages = false, includeDisplays = false, includeRouting = false, includeSecurity = false, includeProtection = false, includeDirectory = false, includeAlerts = false, includeDetails = false, includeGateway = false, includeUsage = false, includeUptime = false, includeCauses = false;
   // Two weeks of counts barely move within a minute, so they are read every ten.
   let cast: Casting | undefined;
   async function casts() {
@@ -264,13 +282,18 @@ export function startReporter(
     return cast;
   }
   async function heartbeat() {
+    let trial = false;
     sending = true;
     try {
-      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked, wrong] = await Promise.all([
+      const [rooms, managed, recovery, alerts, directory, security, casting, arriving, gate, worked, wrong, images] = await Promise.all([
         db.room.findMany({
           select: {
             id: true,
             publication: true,
+            tvs: enabled && includeDisplays ? {
+              where: { tokenHash: { not: null } },
+              select: { lastSeen: true, resetId: true, pairedAt: true, landingRoomId: true, landingRevision: true, landingSeenAt: true },
+            } : false,
             roomNumber: true,
             isActive: true,
             tablet: { select: { lastSeen: true } },
@@ -291,22 +314,44 @@ export function startReporter(
         includeGateway ? gateway?.().catch(() => undefined) : undefined,
         includeUptime ? uptime?.().catch(() => undefined) : undefined,
         includeCauses ? causes?.().catch(() => undefined) : undefined,
+        includeImages ? monitorImages().catch(() => null) : undefined,
       ]);
       const sample = includeSignals ? signals?.() : undefined;
       const journeys=includeJourneys ? app.experience?.fleet(rooms.map(r=>({number:r.roomNumber,active:r.isActive}))) : undefined;
+      const history = includeHistory && journeys ? app.experience?.history?.(journeys.at) : undefined;
+      if (journeys && !includeProfiles) {
+        delete journeys.profile;
+        journeys.paths=journeys.paths.map(({holds,...rest})=>rest);
+      }
+      if (!includeTimeouts) {
+        // Do not mutate the monitor snapshot while negotiating with an older hub.
+        if (journeys) {
+          journeys.paths = journeys.paths.map(({timedOut,...rest})=>rest);
+          journeys.events = journeys.events.map(e => e.result === "timedOut" ? {...e, result:"unconfirmed"} : e);
+        }
+        if (history) history.rows = history.rows.map(({timedOut,...rest})=>rest);
+      }
+      const ruleCheck = gate?.ruleCheck === "partial" && !includeRuleCount ? "reload" : gate?.ruleCheck;
+      const routeReport=includeRouting && enabled ? await readRoutes().catch(()=>undefined) : undefined;
+      trial=!!routeReport?.pending?.central;
       const body: Report = {
         version: 1,
         captured: new Date().toISOString(),
         devices: managed,
         security,
-        gateway: gate,
+        gateway: !gate ? gate : { ...gate,
+          relayCheck: includeRelay ? gate.relayCheck : undefined,
+          wanCheck: includeChecks ? gate.wanCheck : undefined,
+          ruleCheck: includeChecks && (includeEngine || ["clock","stale","missing"].includes(ruleCheck ?? "")) ? ruleCheck : undefined,
+        },
         usage: includeUsage ? usage?.() : undefined,
         uptime: worked,
         causes: wrong,
+        images,
         directory,
         casting,
         journeys,
-        history: includeHistory && journeys ? app.experience?.history?.(journeys.at) : undefined,
+        history,
         quality: includeQuality ? outcomes?.() : undefined,
         signals: sample && allowRepair && enabled && healing?.allowed() ? {...sample,repair:true} : sample,
         ...(recovery ? { recovery } : {}),
@@ -316,12 +361,14 @@ export function startReporter(
         ...(enabled
           ? {
               configuration: {
+                routing: routeReport,
                 policy: await readPolicy(db),
                 // A legacy or invalid Wi-Fi setup must not interrupt device monitoring.
                 wifi: await readWireless(db).catch(() => {
                   app.log.warn("Wi-Fi configuration unavailable for fleet publishing.");
                   return undefined;
                 }),
+                ...(includeDisplays ? { displays: displayReport(rooms, Date.now()) } : {}),
                 publishing: rooms.filter((r) => r.isActive).map(mark),
                 channels: await db.iptvChannel.findMany({
                   orderBy: { number: "asc" },
@@ -358,26 +405,36 @@ export function startReporter(
         body: JSON.stringify(report.parse(body)),
       });
       await res.body?.cancel();
-      if (res.status === 400) includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
+      if (res.status === 400) includeImages = includeDisplays = includeProfiles = includeRouting = includeCauses = includeJourneys = includeSecurity = includeProtection = includeQuality = allowRepair = includeDirectory = includeRecovery = includeAlerts = includeSignals = includeCasting = includeDetails = includeGateway = includeUsage = includeUptime = false;
       if (res.status !== 204) throw Error();
+      includeImages = res.headers.get("x-fleet-images") === "1" && process.env.FLEET_SHARE_IMAGES !== "0";
+      receiveWindows(includeImages ? res.headers.get("x-fleet-patches") : null);
       await receiveLicense(res.headers.get("x-fleet-license"));
       await standards?.offered(res.headers.get("x-standards")).catch(() => app.log.warn("Head office's rules could not be saved. Trying again with the next report."));
       await updates?.offered(res.headers.get("x-updates")).catch(() => app.log.warn("The update service or the hub did not answer about updates. Trying again with the next report."));
       allowRepair = res.headers.get("x-fleet-repair") === "1";
       includeDirectory = process.env.FLEET_SHARE_DIRECTORY !== "0" && res.headers.get("x-fleet-directory") === "1";
       includeSecurity = res.headers.get("x-fleet-security") === "1";
+      includeRouting = res.headers.get("x-fleet-routing") === "1";
       includeGateway = res.headers.get("x-fleet-gateway") === "1";
       includeUsage = res.headers.get("x-fleet-usage") === "1";
       includeUptime = res.headers.get("x-fleet-uptime") === "1";
       includeCauses = res.headers.get("x-fleet-causes") === "1";
       includeProtection = res.headers.get("x-fleet-protection") === "1";
       includeJourneys = res.headers.get("x-fleet-journeys") === "1" && process.env.FLEET_SHARE_JOURNEYS !== "0";
+      includeRelay = res.headers.get("x-fleet-relay") === "1";
+      includeRuleCount = res.headers.get("x-fleet-rule-count") === "1";
+      includeEngine = res.headers.get("x-fleet-engine") === "1";
+      includeChecks = res.headers.get("x-fleet-checks") === "1";
+      includeProfiles=res.headers.get("x-fleet-profiles")==="1";
+      includeTimeouts = res.headers.get("x-fleet-timeouts") === "1";
       includeHistory = res.headers.get("x-fleet-history") === "1";
       includeCasting = res.headers.get("x-fleet-casting") === "1";
       includeQuality = res.headers.get("x-fleet-quality") === "1";
       includeSignals = res.headers.get("x-fleet-health") === "1";
       includeRecovery = res.headers.get("x-fleet-recovery") === "1";
       includeAlerts = res.headers.get("x-fleet-alerts") === "1";
+      includeDisplays = res.headers.get("x-fleet-displays") === "1";
       includeDetails = res.headers.get("x-fleet-details") === "1";
       if (failures) app.log.info("Fleet reporting restored");
       failures = 0;
@@ -386,7 +443,7 @@ export function startReporter(
       app.log.warn("Fleet heartbeat failed. Check connectivity, clock, inventory and enrollment.");
     } finally {
       sending = false;
-      const delay = Math.min(300000, 60000 * 2 ** Math.min(3, failures));
+      const delay = trial && !failures ? 10000 : Math.min(300000, 60000 * 2 ** Math.min(3, failures));
       if (!stopped) timer = setTimeout(send, delay * (0.9 + Math.random() * 0.2)).unref();
     }
   }

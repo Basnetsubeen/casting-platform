@@ -30,32 +30,60 @@ export function registerChannelCare(app: FastifyInstance, db: PrismaClient, heal
   const save = async (k: Kept) => { const payload = JSON.parse(JSON.stringify({ ...k, past: k.past.slice(0, 50) })); await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } }); };
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
-  const since = new Map<string, { dead: boolean; at: number }>();
+  const since = new Map<string, { dead: boolean; at: number; last:number; pair:string }>();
+  let unverified = 0;
   let held = false;
   const channels = (): Promise<Station[]> => db.iptvChannel.findMany({ where: { isActive: true }, orderBy: { number: "asc" }, select: { id: true, number: true, name: true, kind: true, source: true, backupSource: true } });
   const log = (k: Kept, title: string, decision: string, by = "Aurora", note = "", fixed?: true) => k.past.unshift({ id: `${title}/${now()}`, at: now(), by, product: "iptv", title, decision, note, fixed });
 
   const round = () => serial(async () => {
     const k = await load(db);
-    if (!k.on && !k.guard) { since.clear(); return; }
+    held = false;
+    unverified = 0;
+    if (!k.on) since.clear();
+    if (!k.on && !k.guard) return;
     // Without a probe that works and an interface that exists, silence says nothing about a channel.
     if (health.probeStale() || health.interfaceFound() !== true) { since.clear(); return; }
     const all = await channels(), before = JSON.stringify(k), dead: Station[] = [];
     if (k.on) {
       for (const c of all) {
         const v = health.view(c), gone = v.primary.status === "unhealthy" && (!v.backup || v.backup.status === "unhealthy"), works = v.primary.status === "healthy" || v.backup?.status === "healthy";
-        if (!gone && !works) { since.delete(c.id); continue; }
+        // Repeated reads of a frozen probe cannot prove an outage or a recovery.
+        // Both inputs must be down, but either one can prove service is back.
+        const times = [v.primary,v.backup].flatMap(h =>
+          h?.checkedAt && (gone || h.status === "healthy") ? [Date.parse(h.checkedAt)] : []);
+        const sample = gone ? Math.min(...times) : Math.max(...times);
+        if ((!gone && !works) || (gone && times.length !== (v.backup ? 2 : 1)) ||
+            !Number.isFinite(sample) || sample > now()+10000 || now()-sample > 90000) {
+          since.delete(c.id); unverified++; continue;
+        }
+        const pair = JSON.stringify([c.kind,c.source,c.backupSource]);
         const s = since.get(c.id);
-        if (!s || s.dead !== gone) since.set(c.id, { dead: gone, at: now() });
-        const lasted = now() - since.get(c.id)!.at;
+        if (!s || s.dead !== gone || s.pair !== pair || sample < s.last || sample-s.last > 150000)
+          since.set(c.id, { dead: gone, at: sample, last:sample, pair });
+        else s.last=sample;
+        const lasted = sample - since.get(c.id)!.at;
         if (gone && lasted >= DEAD && !k.hidden[c.id] && !(now() - (k.shown[c.id] ?? 0) < DAY)) dead.push(c);
         if (works && lasted >= ALIVE && k.hidden[c.id]) { delete k.hidden[c.id]; log(k, `${c.number} ${c.name}`, "Back on the TVs, the picture returned", undefined, undefined, true); }
       }
       const here = new Set(all.map((c) => c.id));
+      for (const id of since.keys()) if (!here.has(id)) since.delete(id);
       for (const id of Object.keys(k.hidden)) if (!here.has(id)) delete k.hidden[id];
       for (const [id, at] of Object.entries(k.shown)) if (!here.has(id) || now() - at >= DAY) delete k.shown[id];
-      const limit = Math.max(1, Math.floor(all.length * MOST));
-      held = Object.keys(k.hidden).length + dead.length > limit;
+      // A small radio lineup can disappear even when the overall threshold is safe.
+      const visible = new Map<string,number>();
+      for (const c of all) {
+        if (!visible.has(c.kind)) visible.set(c.kind,0);
+        if (!k.hidden[c.id]) visible.set(c.kind,visible.get(c.kind)!+1);
+      }
+      for (const c of all) if (!visible.get(c.kind) && k.hidden[c.id]) {
+        delete k.hidden[c.id];
+        log(k, c.name, "Restored after the lineup shrank");
+        visible.set(c.kind,1);
+      }
+      for (const c of dead) visible.set(c.kind,visible.get(c.kind)!-1);
+      held = dead.length>0 && (Object.keys(k.hidden).length + dead.length > Math.floor(all.length * MOST)
+        || [...visible.values()].some(n => n <= 0));
       if (!held) for (const c of dead) k.hidden[c.id] = { at: now() };
     }
     if (k.guard) {
@@ -79,7 +107,7 @@ export function registerChannelCare(app: FastifyInstance, db: PrismaClient, heal
   const may = { preHandler: requirePermission("content.manage") }, root = "/api/admin/iptv/care";
   app.get(root, may, async (_req, reply) => {
     const k = await load(db), all = await channels(), of = (id: string) => all.find((c) => c.id === id);
-    return reply.header("Cache-Control", "no-store").send({ on: k.on, guard: k.guard, held: k.on && held, learned: Object.keys(k.senders).length, sources: new Set(all.flatMap((c) => [c.source, ...(c.backupSource ? [c.backupSource] : [])])).size,
+    return reply.header("Cache-Control", "no-store").send({ on: k.on, guard: k.guard, held: k.on && held, unverified: k.on ? unverified : 0, learned: Object.keys(k.senders).length, sources: new Set(all.flatMap((c) => [c.source, ...(c.backupSource ? [c.backupSource] : [])])).size,
       hidden: Object.entries(k.hidden).flatMap(([id, h]) => { const c = of(id); return c ? [{ id, number: c.number, name: c.name, at: h.at }] : []; }) });
   });
   app.put(root, may, async (req, reply) => {
@@ -96,7 +124,7 @@ export function registerChannelCare(app: FastifyInstance, db: PrismaClient, heal
       const k = await load(db), all = await channels(), items: ReviewItem[] = [];
       if (k.on) for (const [id, h] of Object.entries(k.hidden)) {
         const c = all.find((x) => x.id === id);
-        if (c) items.push({ id: "dark/" + id, product: "iptv", at: h.at, level: "warning", title: `${c.number} ${c.name} is off the guest list`, detail: `No picture from ${c.backupSource ? "either of its sources" : "its source"}. It returns by itself once the picture does.`,
+        if (c) items.push({ id: "dark/" + id, product: "iptv", at: h.at, level: "warning", title: `${c.number} ${c.name} is off the guest list`, detail: `No signal from ${c.backupSource ? "either of its sources" : "its source"}. It returns after five minutes of verified reception.`,
           facts: [{ label: "Hidden for", value: span(now() - h.at) }, { label: "Backup source", value: c.backupSource ? "Also without a picture" : "None set" }],
           choices: [{ id: "show", label: "Show it anyway", does: "Guests see it in the list for a day, even without a picture." }], alert: "A TV channel has no picture and was taken off the guest list" });
       }

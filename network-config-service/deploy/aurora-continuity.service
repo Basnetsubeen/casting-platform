@@ -1,0 +1,24 @@
+[Unit]
+Description=Aurora dual-ISP session continuity
+After=network-config-service.service systemd-networkd.service
+ConditionPathExists=/etc/aurora-continuity/edge.env
+
+[Service]
+Type=simple
+RuntimeDirectory=aurora-continuity
+CPUWeight=300
+Nice=-5
+EnvironmentFile=/etc/aurora-continuity/edge.env
+ExecStart=/usr/bin/python3 /usr/local/sbin/aurora-continuity edge --watch $OPTIONS
+ExecStopPost=/usr/bin/python3 /usr/local/sbin/aurora-continuity down
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+
+[Install]
+WantedBy=multi-user.target

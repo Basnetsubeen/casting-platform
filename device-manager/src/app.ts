@@ -60,7 +60,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   const resolveId = (ref: string) => store.resolve(ref)?.id;
 
-  app.get("/health", async () => ({ ok: true, ...(options.equipment && { equipment: options.equipment.health() }) }));
+  app.get("/health", async () => ({ ok: true, ...(options.casting && { overdueStops: options.casting.overdueStops() }), ...(options.equipment && { equipment: options.equipment.health() }) }));
 
   app.get("/adapters", async () =>
     ADAPTERS.map((a) => ({ id: a.id, label: a.label })),

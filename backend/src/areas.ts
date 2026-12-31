@@ -3,7 +3,7 @@ import { z } from "zod";
 import { portalDesign, type PortalDesign } from "./wifi-schema.js";
 import type { WifiPlan } from "./wifi.js";
 
-export const AREA_KINDS = ["ROOMS", "MEETING", "PUBLIC", "STAFF", "OTHER"] as const;
+export const AREA_KINDS = ["PROPERTY", "ROOMS", "MEETING", "PUBLIC", "STAFF", "OTHER"] as const;
 const ipv4Number = (ip: string) => ip.split(".").reduce((n, v) => 256 * n + Number(v), 0);
 const cidr = z.string().trim().regex(/^[0-9.]{7,15}\/(?:[89]|[12]\d|3[0-2])$/, "Use addresses like 10.10.20.0/24").refine((v) => {
   const [ip, bits] = v.split("/");
@@ -77,6 +77,21 @@ export function areaFor<T extends { bindings: Binding[] }>(areas: T[], source: s
     if (Number(bits) > longest && value >= start && value < start + 2 ** (32 - Number(bits))) { best = area; longest = Number(bits); }
   }
   return best;
+}
+
+/** Property boundaries apply equally to the portal, Wi-Fi controller and reconciliation. */
+export function acceptsCode(area: Area | undefined, areaIds: string[]) {
+  if (area?.kind === "PROPERTY") return areaIds.length === 1 && areaIds[0] === area.id && area.methods.includes("code");
+  return !areaIds.length || (!!area && areaIds.includes(area.id));
+}
+
+export function propertyConflict(areas: Area[], data: AreaInput) {
+  return areas.find((a) => (a.kind === "PROPERTY" || data.kind === "PROPERTY") &&
+    a.bindings.some((b) => data.bindings.some((n) => {
+      const [left, l] = b.subnet.split("/"), [right, r] = n.subnet.split("/");
+      const size = 2 ** (32 - Math.min(Number(l), Number(r)));
+      return Math.floor(ipv4Number(left) / size) === Math.floor(ipv4Number(right) / size);
+    })));
 }
 
 /** Another area already using one of these ranges. */

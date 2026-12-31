@@ -16,8 +16,9 @@ const row = z
     slow: count,
     recovered: count,
     unconfirmed: count,
+    timedOut: count.optional(),
   })
-  .refine((r) => r.recovered <= r.confirmed && r.slow <= r.confirmed);
+  .refine((r) => (r.timedOut ?? 0) <= r.unconfirmed && r.recovered <= r.confirmed && r.slow <= r.confirmed);
 export const hourly = z.strictObject({
   run: z.uuid(),
   rows: z
@@ -33,18 +34,19 @@ export type Hourly = z.infer<typeof hourly>;
 export async function saveHours(tx: Prisma.TransactionClient, id: string, simulated: boolean, h: Hourly) {
   const values = h.rows.map(
     (r) => Prisma.sql`(${id},${simulated},${new Date(r.hour)},${r.service},${h.run}::uuid,
-     ${r.confirmed},${r.failed},${r.slow},${r.recovered},${r.unconfirmed})`,
+     ${r.confirmed},${r.failed},${r.slow},${r.recovered},${r.unconfirmed},${r.timedOut ?? null})`,
   );
   await tx.$executeRaw`INSERT INTO "JourneyHour" AS j
-    ("hotelId",simulated,hour,service,run,confirmed,failed,slow,recovered,unconfirmed)
+    ("hotelId",simulated,hour,service,run,confirmed,failed,slow,recovered,unconfirmed,"timedOut")
     VALUES ${Prisma.join(values)}
     ON CONFLICT ("hotelId",simulated,hour,service,run) DO UPDATE SET
     confirmed=excluded.confirmed,failed=excluded.failed,slow=excluded.slow,
-    recovered=excluded.recovered,unconfirmed=excluded.unconfirmed
+    recovered=excluded.recovered,unconfirmed=excluded.unconfirmed,"timedOut"=coalesce(excluded."timedOut",j."timedOut")
     WHERE excluded.confirmed>=j.confirmed AND excluded.failed>=j.failed AND excluded.slow>=j.slow
       AND excluded.recovered>=j.recovered AND excluded.unconfirmed>=j.unconfirmed
-      AND (excluded.confirmed,excluded.failed,excluded.slow,excluded.recovered,excluded.unconfirmed)
-        <> (j.confirmed,j.failed,j.slow,j.recovered,j.unconfirmed)`;
+      AND (excluded."timedOut" IS NULL OR j."timedOut" IS NULL OR excluded."timedOut">=j."timedOut")
+      AND (excluded."timedOut" IS DISTINCT FROM j."timedOut" OR (excluded.confirmed,excluded.failed,excluded.slow,excluded.recovered,excluded.unconfirmed)
+        <> (j.confirmed,j.failed,j.slow,j.recovered,j.unconfirmed))`;
 }
 export async function pruneHours(db: PrismaClient, now: number) {
   return db.$executeRaw`DELETE FROM "JourneyHour" WHERE ctid IN
@@ -61,9 +63,12 @@ function add(a: Counts, b: Counts) {
   a.recovered += b.recovered;
   a.unconfirmed += b.unconfirmed;
 }
-export function problem(p: Counts,cfg=defaultRules) {
+export function problem(p: Counts & {id?:string;timedOut?:number},cfg=defaultRules) {
   const total = p.failed + p.confirmed;
   if (p.failed >= cfg.minimumFailures && p.failed * 100 >= total*cfg.failurePercent) return "failures";
+  const expired=p.timedOut ?? 0;
+  const limit=p.id==="launch" ? cfg.launchTimeoutPercent : cfg.timeoutPercent;
+  if (expired>=cfg.minimumTimeouts && expired*100>=(total+expired)*limit) return "timeouts";
   if (p.confirmed >= cfg.minimumConfirmed && p.slow * 100 >= p.confirmed*cfg.slowPercent) return "slow";
 }
 export const historySearch = z.strictObject({
@@ -87,6 +92,8 @@ type Entry = Counts & {
   service: string;
   failures: number;
   slowHours: number;
+  timeouts: number;
+  lastTimeout: Date | null;
   lastFailed: Date | null;
   lastSlow: Date | null;
 };
@@ -144,7 +151,7 @@ export async function history(db: PrismaClient, user: UserRecord, input: Input, 
   const [entries, notices] = await Promise.all([
     db.$queryRaw<Entry[]>`WITH hours AS (
       SELECT "hotelId" AS id,simulated,hour,service,sum(confirmed) AS confirmed,
-         sum(failed) AS failed,sum(slow) AS slow,sum(recovered) AS recovered,sum(unconfirmed) AS unconfirmed
+         sum(failed) AS failed,sum(slow) AS slow,sum(recovered) AS recovered,sum(unconfirmed) AS unconfirmed, sum(coalesce("timedOut",0)) AS expired
       FROM "JourneyHour" WHERE "hotelId" IN (${ids}) AND hour>=${new Date(previous)} AND hour<${new Date(end)} ${path}
       GROUP BY "hotelId",simulated,hour,service
     ), bins AS (
@@ -152,12 +159,17 @@ export async function history(db: PrismaClient, user: UserRecord, input: Input, 
         (failed>=coalesce((settings->>'minimumFailures')::int,3)
           AND failed*100>=(confirmed+failed)*coalesce((settings->>'failurePercent')::int,5)) AS failing,
         (confirmed>=coalesce((settings->>'minimumConfirmed')::int,10)
-          AND slow*100>=confirmed*coalesce((settings->>'slowPercent')::int,25)) AS delayed
+          AND slow*100>=confirmed*coalesce((settings->>'slowPercent')::int,25)) AS delayed,
+        (expired>=coalesce((settings->>'minimumTimeouts')::int,3)
+          AND expired*100>=(confirmed+failed+expired)*CASE WHEN service='launch'
+            THEN coalesce((settings->>'launchTimeoutPercent')::int,80)
+            ELSE coalesce((settings->>'timeoutPercent')::int,25) END) AS silent
       FROM hours LEFT JOIN "HotelGuestPolicy" gp ON gp."hotelId"=hours.id
     )
     SELECT id,simulated,bucket AS hour,service,sum(confirmed)::float8 AS confirmed,sum(failed)::float8 AS failed,
       sum(slow)::float8 AS slow,sum(recovered)::float8 AS recovered,sum(unconfirmed)::float8 AS unconfirmed,
       count(*) FILTER(WHERE failing)::int AS failures, max(hour) FILTER(WHERE failing) AS "lastFailed",
+      count(*) FILTER(WHERE silent)::int AS timeouts, max(hour) FILTER(WHERE silent) AS "lastTimeout",
       count(*) FILTER(WHERE delayed)::int AS "slowHours", max(hour) FILTER(WHERE delayed) AS "lastSlow"
     FROM bins GROUP BY id,simulated,bucket,service`,
     db.$queryRaw<
@@ -190,6 +202,7 @@ export async function history(db: PrismaClient, user: UserRecord, input: Input, 
     for (const [issue, num, last] of [
       ["failures", e.failures, e.lastFailed],
       ["slow", e.slowHours, e.lastSlow],
+      ["timeouts",e.timeouts,e.lastTimeout],
     ] as const) {
       if (!last) continue;
       let found = item.issues.find((x) => x.service === e.service && x.problem === issue);

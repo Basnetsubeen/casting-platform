@@ -18,6 +18,34 @@ const config = {
 describe("room controls", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it("recovers from a delayed controller response with a second read and only one write",async()=>{
+    let now=0;
+    const x=new Experience(()=>now);
+    const ctl=roomControls(config,x);
+    const request=vi.fn(async (_:URL, options:RequestInit) =>
+      Response.json(options.method==="POST"?[]:{state:now>=45000?"on":"off",attributes:{}}));
+    vi.stubGlobal("fetch",request);
+    await ctl.send("201",{type:"light",name:"Ceiling",on:true},"stay");
+    for(now of [16000,25000,46000,55000]) await x.recoverSilent();
+    expect(request.mock.calls.map(([,o])=>o.method??"GET")).toEqual(["POST","GET","GET"]);
+    expect(x.evidence([{roomNumber:"201",stayId:"stay"}]).get("201")).toMatchObject([{result:"ok",retried:true}]);
+  });
+
+  it("rechecks a silent command without replaying the write", async () => {
+    let now=100;
+    const x=new Experience(()=>now);
+    const ctl=roomControls(config,x);
+    const request=vi.fn(async (_:URL, options:RequestInit) =>
+      Response.json(options.method==="POST"?[]:{state:"on",attributes:{}}));
+    vi.stubGlobal("fetch",request);
+    await ctl.send("201",{type:"light",name:"Ceiling",on:true});
+    now+=16000;
+    await x.recoverSilent(async()=>false);
+    expect(request.mock.calls.map(([,o])=>o.method??"GET")).toEqual(["POST","GET"]);
+    const stats=x.report({services:[],conditions:[],skipped:[],events:[],recovery:"active"});
+    expect(stats.paths.find(p=>p.id==="room")).toMatchObject({confirmed:1,recovered:1,pending:0});
+  });
+
   it("requires matching readback in the right room and only retries reads",async()=>{
     const x=new Experience();
     const ctl=roomControls(config,x);

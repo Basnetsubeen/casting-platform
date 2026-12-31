@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { expect, it } from "vitest";
 import { registerAudit } from "../src/audit.js";
+import { visibility } from "../src/fleet/access.js";
 import { registerFleet } from "../src/fleet/routes.js";
 import { registerUserRoutes } from "../src/user-routes.js";
 import { bearer, buildTestApp } from "./helpers.js";
@@ -76,6 +77,18 @@ it.skipIf(!url)("limits totals, brands, search, recovery counts and detail on ea
       forecastKeys: i === 0 ? [] : ["feeds"], rooms: 100, keyHash: randomUUID(), received: new Date(), recoveryStatus: i === 0 ? "verified" : "incident",
       inventory: { rooms: [], controls: [], devices: [], configuration: { private: true } },
     })) });
+    // Verify both SQL aggregates and Prisma reads under the same underlying tenant scope.
+    for (const permitted of [[ids[0]], []]) {
+      const user = { ...viewer.user, role: "SITE_STAFF" as const, fleetHotels: permitted };
+      for (const site of [undefined, ids[1]]) {
+        const scope = visibility(user, {site});
+        const expected = site ? [] : permitted;
+        expect(scope.restricted).toBe(true);
+        expect((await db.fleetHotel.findMany({where:scope.where,select:{id:true}})).map(h=>h.id)).toEqual(expected);
+        const rows = await db.$queryRaw<{id:string}[]>`SELECT id FROM "FleetHotel" ${scope.sql()}`;
+        expect(rows.map(h=>h.id)).toEqual(expected);
+      }
+    }
     const get = (url: string) => app.inject({ url, headers });
     const list = async (query = "") => (await get(hotels + "?" + query)).json();
     await assign([brand], [east]);

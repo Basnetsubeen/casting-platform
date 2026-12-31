@@ -1,10 +1,12 @@
 import { canChoose, t, tag } from "../i18n";
+import {useBannerReceipts} from "../guest/useBannerReceipts";
 import {getToken} from "../guest/roomTv";
 import {API_BASE} from "../utils/apiBase";
 import { mediaProgress } from "../utils/mediaProgress";
 import { useEffect, useRef, useState } from "react";
 import type { GuestExperience } from "../types/guest";
 import type { LandingPageData } from "../types/landing";
+import { useLandingReceipt } from "../guest/useLandingReceipt";
 import type { TvHome } from "../types/tvHome";
 import { fresh, unitMark, type LocalInfo } from "../types/localInfo";
 import { themeVars, tileHref } from "../utils/theme";
@@ -130,7 +132,7 @@ export function TvHomeView({
       ? [label, data.weatherDisplay.trim()].join(" ")
       : "";
 
-  const guestName = guestExperience ? data.guestName?.trim() : null;
+  const guestName = guestExperience?.guestDisplayName?.trim();
   const headline =
     home.landing?.title ||
     guestExperience?.personalizedWelcome ||
@@ -138,11 +140,13 @@ export function TvHomeView({
   const menusTile = home.tiles.find((t) => t.type === "menus");
   const logo = imageSrc(theme.logoUrl?.trim() || data.logoUrl);
   const showBrand = logo || !home.showWelcome || headline.trim() !== data.hotelName?.trim();
+  const bannerRef = useBannerReceipts(home.announcements,previewHour!=null);
   // An offer that runs all day must not keep the idle film or clock from coming on.
   const alerted = home.announcements.some((a) => /^(high|urgent)$/i.test(a.priority));
   const media = video ? "film:" + video : image ? "photo:" + image : null;
   const source = theme.idleClock || !media ? (home.showClock ? "clock" : null) : media;
   const show = useTvShowcase(media, source, theme.idleSeconds ?? 0, theme.motion !== false, alerted);
+  const delivery = useLandingReceipt(home.delivery, previewHour != null || show.active);
   const film = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const node = film.current;
@@ -164,6 +168,7 @@ export function TvHomeView({
 
   return (
     <div
+      ref={delivery}
       className="tv-shell panorama"
       style={{ ...themeVars(theme), "--focus-ink": focusInk(theme.colors.primary) } as React.CSSProperties}
       data-scene={skyline ? "skyline" : scene}
@@ -199,7 +204,7 @@ export function TvHomeView({
       </header>
 
       {home.announcements.length > 0 && (
-        <div className="tv-announcements" role="status">
+        <div ref={bannerRef} className="tv-announcements" role="status">
           {home.announcements.map((a) => {
             const opens = a.tile ? home.tiles.find((t) => t.type === a.tile) : undefined;
             const image = imageSrc(a.imageUrl);

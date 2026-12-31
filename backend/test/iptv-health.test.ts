@@ -348,3 +348,43 @@ it("accepts two full intervals of simultaneous black and silence only with a hea
   expect(await decision(3900,"black","present")).toBeUndefined();
   expect(await decision(4000,"black","silent",{...clear,lossPct:3,missing:15})).toBeUndefined();
 });
+
+it("sleeps between idle sweeps, wakes on first tune-in and stops after playback",async()=>{
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+  const targets={interfaceName:"eth1",sources:[P,B]};
+  const full=vi.fn(async()=>({interfaceFound:true,targetCount:2,results:{}}));
+  const h=new ProbeHealth({socketPath:"",loadTargets:async()=>targets,pushTargets:async()=>{},fetchResults:full});
+  const live=vi.spyOn(h as any,"call").mockResolvedValue({interfaceFound:true,targetCount:2,results:{}});
+  const ticks=vi.spyOn(h as any,"tick");
+  try{
+    h.start();h.start();
+    await vi.advanceTimersByTimeAsync(59999);
+    expect(full).toHaveBeenCalledTimes(6);
+    expect(ticks).toHaveBeenCalledTimes(6);
+    for(let i=0;i<700;i++) h.focus({source:P,backupSource:B});
+    await vi.advanceTimersByTimeAsync(60);
+    expect(live).toHaveBeenCalledTimes(1);
+    expect(live.mock.calls[0]).toEqual(["/focus",{method:"POST",body:[P,B]}]);
+    await vi.advanceTimersByTimeAsync(13000);
+    const end=live.mock.calls.length;
+    expect(end).toBeGreaterThanOrEqual(15);
+    await vi.advanceTimersByTimeAsync(11000);
+    expect(live).toHaveBeenCalledTimes(end);
+    h.stop();expect(vi.getTimerCount()).toBe(0);
+  }finally{h.stop();vi.useRealTimers();}
+});
+
+it("does not let a working focus endpoint mask missing lineup sweeps or stale sender identity",async()=>{
+  let now=T0;
+  const h=new ProbeHealth({socketPath:"",now:()=>now,fetchResults:async()=>({
+    interfaceFound:true,results:{[P]:{...reading("healthy",0),senders:["10.1.2.3"]}}
+  })});
+  await h.poll();expect(h.senders(P)).toEqual(["10.1.2.3"]);
+  now+=46000;
+  vi.spyOn(h as any,"call").mockResolvedValue({interfaceFound:true,results:{[P]:{status:"healthy",checkedAt:new Date(now).toISOString()}}});
+  await h.poll([P]);
+  expect(h.probeStale()).toBe(true);
+  expect(h.senders(P)).toEqual([]);
+  await h.poll();expect(h.probeStale()).toBe(false);
+});

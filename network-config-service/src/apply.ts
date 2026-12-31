@@ -24,12 +24,12 @@ function isOwnedNetworkdFile(filename: string): boolean {
 }
 
 export interface CommandRunner {
-  run(command: string, args: string[]): Promise<{ stdout: string; stderr: string }>;
+  run(command: string, args: string[], timeoutMs?: number): Promise<{ stdout: string; stderr: string }>;
 }
 
 export class SystemCommandRunner implements CommandRunner {
-  async run(command: string, args: string[]) {
-    return execFileAsync(command, args, {timeout:20000});
+  async run(command: string, args: string[], timeoutMs = 20000) {
+    return execFileAsync(command, args, {timeout: timeoutMs});
   }
 }
 

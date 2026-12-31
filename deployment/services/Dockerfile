@@ -1,10 +1,11 @@
-FROM node:24-bookworm-slim AS build
+# PMS runtime dependencies are pure JS. Build natively to keep npm out of emulation.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS build
 WORKDIR /pms
 COPY pms-service/package*.json ./
 RUN npm ci
 COPY pms-service/tsconfig.json ./
 COPY pms-service/src ./src
-RUN npm run build && npm prune --omit=dev
+RUN npm run build && npm prune --omit=dev && test -z "$(find node_modules -name '*.node' -print -quit)"
 
 FROM node:24-bookworm-slim AS common
 

@@ -150,10 +150,11 @@ export default function ServiceCatalog() {
                       </button>
                     </>
                   ) : (
-                    (row.enabled ? ["restart", "stop"] : ["start"]).map((action) => (
+                    ["start", "restart", "stop"].map((action) => (
                       <button
                         key={action}
-                        disabled={!!change || busy}
+                        disabled={!!change || busy || (action === "start" ? row.enabled : !row.enabled)}
+                        title={action === "start" && row.enabled ? "Already enabled" : undefined}
                         onClick={() => {
                           confirm({ id, action });
                           tell("");

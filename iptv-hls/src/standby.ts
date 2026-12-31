@@ -15,8 +15,10 @@ class Feed {
   ended = false;
   segments: Segment[] = [];
   retiring?: Promise<void>;
+  retired = false;
+  restartAfter?: number;
 
-  constructor(readonly dir: string, spawn: SpawnFn, args: string[]) {
+  constructor(readonly dir: string, readonly started: number, spawn: SpawnFn, args: string[]) {
     mkdirSync(dir, { recursive: true });
     this.proc = spawn(args);
     this.proc.stderr?.resume();
@@ -45,7 +47,10 @@ class Feed {
 
   stop(kill: (proc: Proc) => Promise<void>) {
     return this.retiring ??= (this.ended ? Promise.resolve() : kill(this.proc))
-      .then(() => rmSync(this.dir, { recursive: true, force: true }));
+      .then(() => {
+        rmSync(this.dir, { recursive: true, force: true });
+        this.retired = true;
+      });
   }
 }
 
@@ -59,6 +64,7 @@ export class Standby {
   // Viewers all read the same small playlist. Swap the snapshot only
   // after the atomic rename succeeds, including the discontinuity tag.
   get playlist() { return this.published; }
+  get warming() { return !this.ready && this.feeds.some(f => !f.ended && !f.retiring && f.latest); }
 
   private sequence = 0;
   private discontinuities = 0;
@@ -82,18 +88,57 @@ export class Standby {
     return true;
   }
 
-  constructor(private dir: string, now: number, spawn: SpawnFn,
-              args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>,
+  private switches = 0;
+  private restarts = 0;
+  private restartDelay = [3000, 3000];
+
+  protection(now: number) {
+    const other = this.feeds[Number(!this.onBackup)];
+    const standby = other.ended || other.retiring ? "recovering" :
+      other.latest && now - other.latest.at >= this.stallLimit(other) ? "stalled" :
+      other.segments.length >= 2 ? "ready" : "warming";
+    return { standby, switches: this.switches, restarts: this.restarts };
+  }
+
+  constructor(private dir: string, now: number, private spawn: SpawnFn,
+              private args: (i: number, dir: string) => string[], private kill: (proc: Proc) => Promise<void>,
               private arrival?: Arrival) {
     this.lastProgress = now;
     try {
       for (let i = 0; i < 2; i++) {
         const folder = path.join(dir, String(i));
-        this.feeds.push(new Feed(folder, spawn, args(i, folder)));
+        this.feeds.push(new Feed(folder, now, spawn, args(i, folder)));
       }
     } catch (err) {
       void this.stop();
       throw err;
+    }
+  }
+
+  // Restore redundancy after a stall or exit. Only start on an advancing
+  // active channel, after the previous process and private files are gone.
+  // The public hard links stay valid while the replacement starts at zero.
+  private recoverStandby(now: number, switched: boolean) {
+    const index = Number(!this.onBackup);
+    const other = this.feeds[index];
+    if (other.segments.length >= 3 && !other.retiring) this.restartDelay[index] = 3000;
+    const silent = other.latest ? now - other.latest.at >= Math.max(STALL_MS, this.stallLimit(other)) :
+      now - other.started >= START_MS;
+    if (!other.ended && !other.retiring && !switched && !silent) return;
+    other.restartAfter ??= now + (switched ? this.restartDelay[index] : Math.max(30000, this.restartDelay[index]));
+    if (!other.retiring) {
+      // Never reuse a directory after cleanup failed. The next explicit
+      // stop still surfaces the error to the owner of the pair.
+      void other.stop(this.kill).catch(() => {});
+    }
+    if (!other.retired || now < other.restartAfter) return;
+    this.restartDelay[index] = Math.min(120000, this.restartDelay[index] * 2);
+    try {
+      this.feeds[index] = new Feed(other.dir, now, this.spawn, this.args(index, other.dir));
+      this.restarts++;
+    } catch {
+      // A failed standby launch must never kill healthy playback.
+      other.restartAfter = now + this.restartDelay[index];
     }
   }
 
@@ -111,6 +156,7 @@ export class Standby {
     const [primary, backup] = this.feeds;
     for (const feed of this.feeds) feed.sample(now);
     let join = false;
+    let fault = false;
     // A quality preference is advisory. Keep publishing until a new segment
     // proves the alternate is advancing. Keep both workers for the return path.
     if (this.pending) {
@@ -124,8 +170,11 @@ export class Standby {
         this.pending = undefined;
       }
     }
-    if (this.onBackup && !primary.ended && !primary.retiring && primary.latest?.at === now &&
+    if (!join && this.onBackup && !primary.ended && !primary.retiring && primary.latest &&
+        primary.segments.length >= 2 && primary.latest.at > this.lastProgress + 400 &&
+        now - primary.latest.at < Math.max(2600, primary.latest.duration * 1300) && backup.latest?.at !== now &&
         (backup.ended || now - this.lastProgress >= this.stallLimit(backup))) {
+      fault = true;
       this.onBackup = false;
       this.cursor = primary.latest.number - 1;
       this.pending = undefined;
@@ -141,7 +190,12 @@ export class Standby {
       // apart. Allow that skew until the primary cadence is established.
       const behind = a ? now - a.at >= (primary.segments.length < 3 ? Math.max(3200, margin) : margin)
         : b && (now - backup.segments[0].at >= 2200 ||
-          (this.arrival?.silent() && now - b.at < 500));
+          (this.arrival?.silent() && now - b.at < 500) ||
+          // On hosts without an observer, a long GOP can already have
+          // consumed the entire warm-up budget by the second segment.
+          // Require two distinct arrival times and a fresh second segment.
+          (!this.arrival && now - primary.started >= 4000 &&
+            b.at - backup.segments[0].at >= 1500 && now - b.at < 500));
       if (b && backup.segments.length >= 2 && !backup.ended && now - b.at < Math.max(2600, b.duration * 1300) &&
           (!a || b.at > a.at + 400) && (primary.ended || behind)) {
         this.onBackup = true;
@@ -149,7 +203,8 @@ export class Standby {
         // Start at the first standby segment completed after the last primary.
         this.cursor = join && a ? (backup.segments.filter(s => s.at <= a.at + 400).at(-1)?.number ?? -1) : -1;
         this.closeArrival();
-        void primary.stop(this.kill);
+        fault = true;
+        this.pending = undefined;
       } else if ((primary.ended && backup.ended) || now - this.lastProgress >= (a ? STALL_MS : START_MS)) {
         return "cold";
       }
@@ -162,6 +217,7 @@ export class Standby {
     if (current.ended) return this.onBackup ? "failed" : this.ready ? "primary" : "starting";
     const fresh = current.segments.filter(s => s.number > this.cursor);
     if (fresh.length) {
+      if (join) this.switches++;
       for (const segment of fresh) {
         const gap = this.cursor !== -1 && segment.number !== this.cursor + 1;
         const number = this.sequence++;
@@ -177,6 +233,7 @@ export class Standby {
         this.lastProgress = now;
       }
       this.publish();
+      this.recoverStandby(now, fault);
     } else if (this.onBackup && now - this.lastProgress >= STALL_MS) return "failed";
     // Two short segments give a new player a cushion while keeping startup short.
     if (this.window.length >= 2 || (this.window[0]?.duration ?? 0) >= 3.5) this.ready = true;
@@ -186,7 +243,16 @@ export class Standby {
   private stallLimit(feed: Feed) {
     // Respect sparse keyframes and recent GOP variation, including after
     // a single short segment. One-second feeds get a shorter grace period.
-    return Math.max(1800, ...feed.segments.slice(-3).map(s => s.duration * 1600));
+    const recent = feed.segments.slice(-4);
+    const longest = Math.max(0, ...recent.map(s => s.duration * 1000));
+    // Only tighten the margin on a sustained, regular cadence. Batched
+    // writes, sparse keyframes and jitter keep the conservative limit.
+    if (recent.length === 4 && longest <= 2100 && recent.every((s, i) =>
+      Math.abs(s.duration * 1000 - longest) <= 100 &&
+      (!i || Math.abs(s.at - recent[i - 1].at - longest) <= 200))) {
+      return longest + 600;
+    }
+    return Math.max(1800, longest * 1.6);
   }
 
   private publish() {

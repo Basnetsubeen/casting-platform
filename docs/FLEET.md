@@ -2,7 +2,43 @@
 
 Run the central service once on its own infrastructure. Each hotel keeps its existing appliance, database and accounts. Reporting is off unless configured. A disconnected hub does not stop local room controls. Each hotel must opt in separately to remote actions. The appliance initiates all connections to the hub.
 
+Start with [gateway enrolment and remote support](GATEWAY_ENROLLMENT.md) and [Ask Aurora and scheduled reviews](ASK_AURORA.md).
+
 See [Guest service quality and OS release comparisons](SERVICE_QUALITY.md) for workflow measurements, trigger criteria and limits.
+
+## Fleet admin centre
+
+Open **Admin centre** at `/fleet#admin-centre` with a Fleet administrator account. It refreshes every minute. It uses Fleet reports and local identity records. It does not require a Microsoft tenant.
+
+* **Overview** scores active admin MFA enrolment (20), availability of at least two unlocked MFA administrators (10), measured sign-in checks below the incident thresholds (15), a default-deny firewall (20), clean process and file checks with no support hold (20), and verified recovery (15). Each control earns its weight multiplied by the fraction passing. The total rounds down. Site checks include enrolled, non-simulated hotels. Missing readings and heartbeats older than three minutes cannot earn credit. With no live sites there is no score. Use this operational indicator to prioritise checks. It does not certify regulatory compliance.
+* **Compliance** filters reports by hotel, region and status. A missing policy is unassigned. Without a current report, an enrolled iPad and reported defaults, an assigned hotel is unverified. Drift means different TV, radio or casting defaults, or an overdue percentage above the policy limit. Device faults and security observations appear separately. Check a hotel's reported defaults before requesting a correction. A correction cannot fix a tablet that is offline.
+* **Device policies** sets a baseline for all enrolled hotels or a branch of the organisation. The closest enabled ancestor wins. Retiring a policy restores inheritance. A policy approval changes the check only. Individual iPad media changes at a managed hotel require a separate reviewed correction. Published room overrides remain in place. TV and receiver firmware targets and network standards keep their own workflows.
+* **Approvals** records a reason, the proposed settings, the original settings, both identities and decision notes. Another active MFA administrator must decide within 30 minutes. The author can withdraw. The list shows up to 50 open requests followed by 25 recent decisions or expirations. Use Audit log for older actions. A correction waits up to 90 seconds for pickup and 120 seconds for acknowledgement. A changed hotel, policy, licence or administrator can prevent delivery. Check the next report before retrying an unconfirmed result.
+* A reviewed **support hold** cancels queued operations and revokes engineer VPN grants on the selected live site. Already claimed actions may complete. Release under Security requires a new verified clean report and an incident ticket. Simulated sites cannot receive manual holds.
+
+To undo an applied policy, submit the prior settings as another revision, then request corrections only for the hotels to revert. Before rolling back the Fleet software, drain or cancel pending device changes. Keep the additive tables for audit history. Older releases do not enforce these policies, so restrict direct edits while running an older release.
+
+## Device review and firmware coverage
+
+Open **Hotels → Devices**. Pick a location or type and search by hotel, room, device ID, model or version. The coverage bar counts all devices matching those filters. The numerator includes only devices with a reported version matching their configured target. Missing details, models without targets and unverified devices remain visible in the denominator. A revoked or silent hotel, an unavailable device manager or an unknown status prevents a match from being credited.
+
+Choose a coverage group to filter the list and its state counts. Select a row for the check time, hotel heartbeat, firmware details and suggested next steps. **Open room** takes you to the existing scoped controls. A device without a room links to its hotel. **Refresh** reads directly from PostgreSQL. The page polls every minute.
+
+Administrators can choose or clear a version under **Models and versions**. Review the scope before confirming. The target applies across the fleet for that model, including properties outside the current filters. This records a reporting expectation and writes the administrator, model, version or removal and outcome to the audit trail. It installs no firmware.
+
+### Local socket cache
+
+For a local single-host Fleet, set `LOCAL_FLEET_DIR` to an absolute private directory outside the repository. Run `sh deployment/monitoring/init-local-fleet-cache.sh` once. Keep both generated files private. The script refuses to overwrite existing credentials. Add `-f deployment/monitoring/local-fleet-redis.yml` after the Fleet Compose file when starting or stopping the stack. Start `fleet-cache` first. The installed localhost launcher already includes this configuration.
+
+The local Redis service has no network, no disk persistence, a 64 MiB eviction limit and an authenticated Unix socket. Only the API and cache mount its volume. The API can fall back to PostgreSQL while Redis reconnects. The socket configuration takes precedence over `FLEET_REDIS_URL`. To disable it, remove the socket override and recreate the API and any simulators sharing its network namespace. Keep database volumes in place. The local smoke check is `bash deployment/monitoring/check-local-fleet.sh`. It checks session, device and admin access gates, two migrations, the cache when enabled, simulator network attachment and fresh heartbeats for all three local sources.
+
+### Optional shared inventory cache
+
+Leave `FLEET_REDIS_URL` empty for a PostgreSQL-only Fleet. For a shared hub, supply an authenticated `rediss://` URL from the deployment secret store to each Fleet API replica. Use a private endpoint with a trusted certificate, a dedicated account and a bounded, evictable database. The client uses GET and SET with expiration plus connection setup. Only loopback development endpoints accept `redis://`. Inside Compose, localhost refers to the API container. Do not expose a public Redis port. The controller runtime omits this dependency.
+
+Only the read-only device listing uses this cache. Every request authenticates and resolves current hotel membership and reporting eligibility in PostgreSQL. A change in the visible hotel set, access revision, revocation, report freshness, manager status, summary counters or firmware target changes the lookup key. Device details can lag up to ten seconds at the API. An API replica shares simultaneous identical queries. Each encrypted entry is bound to its scope and expires even if an older value is returned. A missing, unavailable or slow Redis service falls back to PostgreSQL. Sessions, approvals, guest access, controls and live media stay outside the cache. Clearing the URL and restarting the API disables it without a migration.
+
+For integration tests use a dedicated loopback PostgreSQL database named `fleet_scope_test` and an isolated Redis instance. Supply their URLs as `FLEET_SCOPE_TEST_URL` and `FLEET_TEST_REDIS` in the backend test environment. Run `npx vitest run test/fleet-devices.test.ts test/inventory-cache.test.ts test/fleet-sessions.test.ts` after migrating the disposable database.
 
 ## Health scores and early warnings
 
@@ -97,14 +133,28 @@ Hotels send the eight worst parts and counts. Names of equipment are included, a
 FLEET_DB_PASSWORD=<unique URL-safe database password>
 FLEET_JWT_SECRET=<at least 32 random characters>
 FLEET_MFA_KEY=<a different value of at least 32 random characters>
-# Optional: Microsoft and Google sign-in (see below)
+# Optional work directories and Cloudflare Turnstile
 FLEET_PUBLIC_URL=https://fleet.example.com
 FLEET_OIDC_MICROSOFT_TENANT=
 FLEET_OIDC_MICROSOFT_CLIENT_ID=
 FLEET_OIDC_MICROSOFT_CLIENT_SECRET=
+FLEET_OIDC_MICROSOFT_OBJECT_IDS=
 FLEET_OIDC_GOOGLE_CLIENT_ID=
 FLEET_OIDC_GOOGLE_CLIENT_SECRET=
 FLEET_OIDC_GOOGLE_DOMAINS=
+FLEET_OIDC_JUMPCLOUD_REGION=US
+FLEET_OIDC_JUMPCLOUD_CLIENT_ID=
+FLEET_OIDC_JUMPCLOUD_CLIENT_SECRET=
+FLEET_OIDC_JUMPCLOUD_DOMAINS=
+FLEET_OIDC_JUMPCLOUD_SUBJECTS=
+FLEET_OIDC_CUSTOM_LABEL=
+FLEET_OIDC_CUSTOM_ISSUER=
+FLEET_OIDC_CUSTOM_CLIENT_ID=
+FLEET_OIDC_CUSTOM_CLIENT_SECRET=
+FLEET_OIDC_CUSTOM_DOMAINS=
+FLEET_OIDC_CUSTOM_SUBJECTS=
+FLEET_TURNSTILE_SITE_KEY=
+FLEET_TURNSTILE_SECRET_KEY=
 FLEET_ADMIN_USERNAME=admin
 FLEET_ADMIN_PASSWORD=<unique bootstrap password of at least 14 characters>
 ```
@@ -166,22 +216,34 @@ Hotel staff can sign in to the hub and see only their own hotels.
 - **How allowed devices get online.** The hotel's minute-by-minute Wi-Fi check lets each device through at its fixed IP address. A device without a fixed address uses the address it currently leases on the guest network, which needs the updated portal-service in a new appliance image. A device on the list takes its address ahead of a guest device.
 - Hotel consoles refuse the Site staff role. It exists on the hub only.
 
-### Microsoft and Google sign-in
+### Sign-in & SSO
 
-Staff can sign in with their work Microsoft or Google account. The authenticator code is still required afterwards.
+In Fleet, administrators can open **Security → Sign-in & SSO** at `/fleet#sign-in`. Select an integration to copy its registration value and download a blank configuration template. The status shows the API process's configuration. Validate authentication separately. Store keys only in the Fleet secret store or restricted environment file. Recreate the Fleet API after configuration changes.
 
-1. Set `FLEET_PUBLIC_URL` to the hub's HTTPS origin, for example `https://fleet.example.com`. Register `https://fleet.example.com/casting-api/api/auth/sso/callback` as the redirect URI with each provider.
-2. **Microsoft Entra ID:** register a web app in your tenant with the redirect URI above and create a client secret. Set `FLEET_OIDC_MICROSOFT_TENANT` (tenant ID or primary domain, never `common`), `FLEET_OIDC_MICROSOFT_CLIENT_ID` and `FLEET_OIDC_MICROSOFT_CLIENT_SECRET`. Only accounts in that tenant can sign in.
-3. **Google Workspace:** create an OAuth web client with the redirect URI above. Set `FLEET_OIDC_GOOGLE_CLIENT_ID`, `FLEET_OIDC_GOOGLE_CLIENT_SECRET` and `FLEET_OIDC_GOOGLE_DOMAINS` (comma-separated Workspace domains). Personal Gmail accounts and unverified emails are refused.
-4. Recreate the fleet API. Each configured provider shows a button on the sign-in page. A provider with any setting missing shows no button. A bad setting stops the hub at startup with a message.
+Set `FLEET_PUBLIC_URL` to the external HTTPS origin, for example `https://fleet.example.com`. Register `https://fleet.example.com/casting-api/api/auth/sso/callback` with each directory. Configure a confidential web application using authorization code flow, S256 PKCE, client secret POST and RS256 ID tokens. Enter the corresponding client ID and client secret from the template. Only configure providers you trust to authenticate assigned staff.
 
-Accounts:
+- [Microsoft Entra ID](https://learn.microsoft.com/entra/identity-platform/v2-protocols-oidc) supports Microsoft 365 employees. Use one tenant ID or tenant domain. For **new links** set `FLEET_OIDC_MICROSOFT_OBJECT_IDS` to a JSON map such as `{"alex@hotel.example":"11111111-2222-3333-4444-555555555555"}`. Copy the user object ID from that tenant. Fleet uses the [directory ID](https://learn.microsoft.com/entra/identity-platform/claims-validation) for the invitation. Previously linked subjects keep working.
+- [Google Workspace](https://developers.google.com/identity/openid-connect/openid-connect) requires a web OAuth client, verified email and an allowed Workspace domain in `FLEET_OIDC_GOOGLE_DOMAINS`. Personal Gmail is excluded.
+- [JumpCloud](https://jumpcloud.com/support/sso-with-oidc) supports US (default), EU and IN regions. Configure email and profile scopes, assign staff groups, and choose the matching region.
+- For one other OIDC directory, use the exact HTTPS issuer, including any trailing slash. Authorization, token and key endpoints must use that origin. Set a short display label.
+- For JumpCloud and custom directories list allowed email domains separated by commas. If the provider omits `email_verified: true`, set the corresponding `SUBJECTS` variable to a JSON map such as `{"alex@hotel.example":"provider-subject"}`. Obtain the subject from a trusted directory administrator. When present, a pin must always match. Domain approval alone never provisions staff.
 
-- Nobody can sign in through Microsoft or Google without a hub account. In **Users**, give the account a **Work email**. The first Microsoft or Google sign-in with that email links the account to the provider's permanent ID. After that, the ID decides, not the email.
-- An email can't link an account that is already linked. Changing an account's email removes the link, and the next sign-in with the new email links again.
-- Clear **Allow password sign-in** to make an account Microsoft or Google only. This needs a work email and at least one configured provider. A correct password then gets "Sign in with Microsoft or Google."
-- Disabled and locked accounts are refused. Sign-in attempts appear in the audit log.
-- A sign-in must finish in the browser that started it, within 10 minutes.
+Invite each work email through **Users**. Limit permissions and hotel access there. Use only trusted directories for each invited domain because the first eligible identity can claim the invitation. A linked account resolves by provider and permanent subject ID. Changing its email resets the link. A locked or disabled user cannot sign in. Complete sign-in in the original browser within ten minutes and finish Fleet MFA. Test a second administrator before clearing **Allow password sign-in**. Keep a tested emergency recovery procedure outside the console.
+
+### Turnstile and traffic limits
+
+Create a [managed widget](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/) restricted to the exact Fleet hostname. Set both Turnstile keys. Leaving both empty disables the integration. Allow the widget script and frame from `https://challenges.cloudflare.com` in any upstream content security policy and allow outbound HTTPS to Siteverify from the API. Avoid logging challenge headers, cookies, credentials, OIDC callback queries and responses.
+
+When enabled, password login and SSO start require a fresh check. [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) must confirm the hostname and `fleet_signin` action. An outage blocks new sign-ins including emergency passwords. For a controlled rollback, restore the previous secret set through the deployment console and recreate the Fleet API. Test with temporary accounts first. The widget is for staff sign-in only. Keep unattended hotel reporting and OIDC callbacks free of browser challenges.
+
+The API limits password, SSO and MFA traffic to 30 requests per identified source per minute, 600 total per minute, 32 concurrent requests and 16 KiB per request body. A single sign-in can involve several requests. Limits and counters are per process and reset at restart. Shared NAT addresses can reach the limit earlier. Existing password and MFA failure controls still apply. Inspect **Sign-in traffic** for rate limits, verification failures and outages.
+
+Place the staff hostname behind [upstream DDoS mitigation](https://developers.cloudflare.com/ddos-protection/) and a WAF. Restrict origin ingress to trusted proxies and replace client-supplied forwarding headers with the verified client address. Configure shared limits across replicas. Keep device reporting on its authenticated ingress. Test callback redirects, MFA, sign-in from office NAT and device reports before rollout.
+
+### Database checks
+
+Use Prisma query parameters for all external values. Keep dynamic SQL identifiers restricted to internal metric constants. The SQL regression suite checks for unsafe execution helpers, flags additions to reviewed raw fragments, and verifies bound report parameters. Review the data flow of every changed query and keep the runtime database role separate from migration privileges where provisioned. See [OWASP SQL injection prevention](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html).
+
 
 Design and later stages: [hub site access](superpowers/specs/2026-12-18-hub-site-access-design.md).
 
@@ -191,9 +253,9 @@ Deploy migration `20261218140000_fleet_directory` to both the hub and properties
 
 **Hotels → All hotels** opens with the tree beside it. Choose a region, client, brand or hotel to narrow the overview, server details, server logs, rooms, devices, iPads, alerts, local users and site logs. Choose **All hotels** to clear it. The tree holds only hotels the signed-in account may see. To move one hotel, open it and choose **Move hotel**. To move several, tick them under **Hotels → Organisation**. A move changes who can read that hotel’s existing records.
 
-In **Users**, create an **IT manager / technician** or **Viewer**. Select **Limit by region, group, brand or site**. For an Accor IT manager overseeing all Sofitel hotels choose group **Accor** and brand **Sofitel**. Leave region and site empty for all matching locations, or add APAC to narrow access. Verify the matching count before saving. Each populated list must match. Values within a list are alternatives, with up to 100 per level. Multiple levels are intersected, so selecting two groups and two brands allows every matching combination. For a precise set of exceptions select individual site IDs. A brand-only grant matches that name in every group. A grant follows added sites and changes to placement. Changes apply on the next request and to VPN access on relay refresh. Only administrators can edit placement, manage central accounts, view fleet-wide audit logs, issue VPN grants or publish changes.
+In **Users**, create an **IT manager / technician** or **Viewer**. Select **Limit by region, group, brand or site**. For a Harbour Group IT manager overseeing all Harbour Grand hotels choose group **Harbour Group** and brand **Harbour Grand**. Leave region and site empty for all matching locations, or add APAC to narrow access. Verify the matching count before saving. Each populated list must match. Values within a list are alternatives, with up to 100 per level. Multiple levels are intersected, so selecting two groups and two brands allows every matching combination. For a precise set of exceptions select individual site IDs. A brand-only grant matches that name in every group. A grant follows added sites and changes to placement. Changes apply on the next request and to VPN access on relay refresh. Only administrators can edit placement, manage central accounts, view fleet-wide audit logs, issue VPN grants or publish changes.
 
-The accounts API requires explicit `fleetAccess` whenever a Viewer or IT technician role is assigned. Use `{"mode":"all"}` or `{"mode":"limited","brands":["Sofitel"],"groups":["Accor"],"regions":[],"sites":[]}`. At least one selection is required for limited access. Password, name-only and active-state changes preserve current limits. Only administrators have unrestricted management. A site outside a grant returns 404. Branch filters on `GET /api/fleet/hotels` and `GET /api/fleet/hotels/portfolio/resources` can only narrow access. The tree endpoint `GET /api/fleet/hotels/portfolio/tree` returns placement and identity fields for allowed sites. Resource pages contain up to 50 rows. Other workspaces retain their own filters and always enforce account grants.
+The accounts API requires explicit `fleetAccess` whenever a Viewer or IT technician role is assigned. Use `{"mode":"all"}` or `{"mode":"limited","brands":["Harbour Grand"],"groups":["Harbour Group"],"regions":[],"sites":[]}`. At least one selection is required for limited access. Password, name-only and active-state changes preserve current limits. Only administrators have unrestricted management. A site outside a grant returns 404. Branch filters on `GET /api/fleet/hotels` and `GET /api/fleet/hotels/portfolio/resources` can only narrow access. The tree endpoint `GET /api/fleet/hotels/portfolio/tree` returns placement and identity fields for allowed sites. Resource pages contain up to 50 rows. Other workspaces retain their own filters and always enforce account grants.
 
 **Server logs** show up to 60 recent service health samples per appliance. Reporting gaps can reset the sample window. **Site logs** show the latest 100 local console audit events per site. These are structured checks and actions. Full system journals remain local. **Site users** displays up to 500 local console accounts per site in username order and indicates truncation. Management of local accounts stays on the appliance. These last two views are restricted to administrators and IT managers within scope. Viewers can read the operational checks.
 
@@ -206,6 +268,8 @@ Updated appliances send staff metadata after a successful capability handshake. 
 Migration `20261224200000_fleet_units` builds the first tree from the region, group and brand already stored.
 
 ### Standards
+
+See [fleet firewall control and guest isolation](FLEET_GATEWAY_CONTROL.md) for address groups, enforcement status, command-line rollback, DHCP relay and dynamic routing previews.
 
 **Hotels → Standards** sets rules once for the whole company, a region, a client or a brand: blocked apps, sites, file types and countries, safe search, threat blocking and busy hours. A lower level adds to the level above it and cannot loosen it. Hotels collect their rules with the next report and show them as set by the hub. A hotel that has not confirmed them shows as waiting. Hotels need this version and the `/standards` address above.
 
@@ -424,6 +488,59 @@ For recovered sites, filter **Awaiting acknowledgement** and check the last repo
 
 ## Security review
 
+See [two-person administrator changes](APPLIANCE_SECURITY.md#fleet-administrator-approval), [automatic support suspension](SECURITY_REVIEW.md#automatic-support-suspension) and [audit export](SECURITY_REVIEW.md#audit-export).
+
 **Threats, 24 hours** adds up what each hotel's traffic inspection found and blocked. Until 2026-12-26 the hub kept one five-minute reading in twelve, so older charts show too few. The monthly report leaves threats out for that reason.
 
 [Security](http://localhost:3080/fleet#security) lists reported access anomalies and missing measurements for the signed-in administrator or technician. [Security review and local incident triage](SECURITY_REVIEW.md) covers thresholds, optional local model setup and the boundary between advice and automatic service recovery.
+
+### Reviewing a hotel transfer
+
+Use **Fleet → Organisation** to select hotels and a destination, or edit a branch. **Preview access** shows the number of affected hotels and temporary engineer grants that will end. It counts gains and losses per viewer and technician. **Kept** highlights direct site assignments that remain effective, including site staff. Inactive accounts are included. Global administrators and unchanged inherited access are outside the list. Review direct assignments, local staff rights and reporting recipients separately with the new operator.
+
+1. Deploy the migration `20270103100000_transfer_boundary` and regenerate the Prisma client with the updated backend. Upgrade the fleet UI as well. Drain old hub processes before allowing transfers. Installing the migration does not retroactively revoke existing grants. Review prior handovers separately.
+2. For managed deployments set `FLEET_TRANSFER_REVIEW=1` on every hub instance. Configure the [two designated MFA operators](APPLIANCE_SECURITY.md) using `FLEET_RECOVERY_ADMIN_ID`, `FLEET_REVIEWER_ID` and their separate authenticator secrets. Either configured ID also activates the requirement. An incomplete setup blocks placement changes under this policy. Without the flag or either ID, a single administrator can apply a transfer and older clients can still submit directly.
+3. Have the reviewer select the intended change and choose **Record review**. The designated administrator independently selects the same change, checks the review ID and applies within five minutes. Only the second action moves hotels. Confirm up to 500 hotels per batch. A branch edit covers all its descendants. A change with no effective hotel placement difference needs no second approval.
+4. Check `/fleet/consent/transfer` and `/fleet/access/boundary` in the audit records. The review ID links the two decisions with the affected properties and ended peer serial numbers. Check the relay again after its last lease expires, up to 60 seconds. Issue fresh grants if needed. Ensure the former operator has no access through local credentials, shared reporting keys or other channels.
+
+For API clients send `review: "preview"` with the proposed POST to `/api/fleet/hotels/portfolio/move` or `/api/fleet/hotels/portfolio/units/:id`. Submit the returned full `fingerprint` in the `review` field with the same proposal. A reviewer receives `reviewed: true`. The hub recalculates the impact on submission. A conflict requires a fresh check. The older brand endpoint refuses changes under the two-person policy.
+
+The database advances the hotel's access revision on a placement or reporting identity change. In the same transaction it permanently revokes active temporary support grants and records the event, even on direct legacy writes. A return to the original placement cannot restore the old grant, console visit or unused SSH or controller-reset review. Already signed reset codes retain their original validity window. For a change of ownership also rotate reporting credentials and review the site's own VPN peer, outstanding jobs, scheduled mail and data retention before giving the new operator access.
+
+### Remote console access during a handover
+
+A console visit is tied to the actor's role and credential version and the original property's region, group, brand, unit ancestry and enrolment key. The hub checks access for assets as well as interactive commands, at pickup for queued work and before returning a response. An account lock, role change, expired licence, loss of reporting or site opt-out can end a visit. A request already dispatched may still run. Close visits and reconcile any changes at the hotel before handing it over. Check explicit site grants and historical data before transferring a property.
+
+The shared visibility filter constrains site staff to assigned hotels in both database reads and SQL summaries. An empty site staff assignment sees nothing. Existing route permissions still apply. For certificate-bound appliance reporting see [device identity setup](POST_QUANTUM.md#appliance-certificates-on-the-fleet-reporting-connection).
+
+### TV privacy after checkout
+
+When an enrolled screen owes a reset receipt, the room-state API returns a vacant screen with its reset request. It withholds the new stay, Wi-Fi details, messages, orders and other guest information and rejects guest commands from that screen. A screen that has confirmed its own reset may show guest services. Shared casting waits for every enrolled screen in the room to confirm. A subsequent checkout invalidates old receipts.
+
+If pairing remains unavailable, check the outstanding TV resets in casting diagnostics. Reconnect the affected screen, check its room assignment and verify a current receipt. A screen should be unenrolled only after staff physically remove or sanitise it. The receipt confirms the TV application's reset cycle. It cannot prove a third-party streaming app signed out or a physical receiver revoked its previous pairing.
+
+**TV upgrade impact.** Deploy the new TV client before enabling the backend changes. The guest welcome endpoint returns the PMS greeting only to a currently enrolled TV in the requested room on an eligible network. Other clients receive a generic greeting. Unenrolled legacy rooms can still retrieve a casting code using the existing network restrictions. Once a room has an enrolled TV, the code endpoint requires a matching TV token. An iPad receives the code through its separate authenticated room API. Do not put real guest names into shared CMS artwork, headlines or templates.
+
+### Continuous improvement
+
+See the [Improvement lab](IMPROVEMENT_LAB.md) for recurring guest failures, isolated virtual appliance tests and engineering review.
+
+### Browser sessions and rollout
+
+Apply the Fleet database migration `20270108100000_fleet_sessions` before starting the new API. Deploy the matching console and API together and drain all old API replicas. Older versions cannot enforce revocation. The change requires staff to sign in again. Never mix old and new replicas during normal operation. If reverting, invalidate issued tokens before bringing an older verifier back online.
+
+Use a dedicated HTTPS hostname for Fleet, set `FLEET_PUBLIC_URL` to that exact origin and use the same-origin `/casting-api` proxy. Preserve Origin, Cookie and Set-Cookie. Disable HTTP caching for authenticated traffic and redact cookies and authorization headers in proxies. Keep the JWT and MFA keys consistent across replicas and separate from hotel secrets. A missing origin setting is for loopback development only. Cookies are shared across ports on one hostname. Use separate hostnames for independent installations.
+
+After MFA the API issues a five-minute bearer JWT and a rotating Secure, HttpOnly, SameSite=Strict host cookie. The console keeps the bearer in memory. The server checks the user, credentials, privileges, factor and session on every protected staff request. Reuse of a rotated cookie revokes the session. The absolute lifetime is 12 hours including renewals. The browser uses Web Locks to serialize renewals across tabs. Use current browsers with Web Locks when opening multiple tabs. Without that API, simultaneous renewals can require a new login.
+
+Under **Security → Active sessions**, administrators can search and end staff sessions. Other users can see and end their own sessions. Last verified shows the last sign-in or renewal. The server denies the next request after revocation, including access through the linked hotel console. Open tabs check every 30 seconds while visible and on return. Work already dispatched to a hotel may finish. Session records expire independently of audit retention. Direct hotel logins, guest devices and gateway reports keep their own authentication.
+
+Remote console visits still use process-local routing. With multiple AWS replicas, keep the existing relay affinity requirements in mind. Shared PostgreSQL session checks do not move a live controller connection between workers.
+
+See the [OWASP session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [origin checks](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) and [token rotation guidance](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2).
+
+### Checking the local Fleet rollout
+
+Use [the active sessions page](http://localhost:3080/fleet#sessions) from the exact configured origin. On the Mac simulator installation, run `bash deployment/monitoring/check-local-fleet.sh` after two reporting cycles. This read-only check expects the local Docker Desktop context, the session migration and current reports from Perth, Sydney and the local controller. It exits unsuccessfully if any expected reporter is missing, stale or in the wrong network namespace.
+
+When replacing the local Fleet API, also recreate the Perth and Sydney simulator **workers** with the same Compose project, files and pinned images. Both use `network_mode: service:fleet-api`. A worker can appear running but still share the removed API container's network namespace. Keep the three databases and their volumes in place. A passing API health endpoint alone gives no assurance that each property is still connected.

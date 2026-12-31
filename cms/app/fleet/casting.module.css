@@ -20,3 +20,8 @@
 .apps {list-style:none;margin:10px 0;padding:0;display:grid;gap:7px}
 .apps li {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:center;font-variant-numeric:tabular-nums}
 @media(max-width:1000px){.panels {grid-template-columns:minmax(0,1fr)}}
+
+.plot li[data-zero=true] {border-bottom:3px solid #a1abc9}
+.plot li button {position:absolute;inset:0;width:100%;cursor:pointer;border:0;background:transparent;border-radius:5px;z-index:1}
+.plot li button[aria-pressed=true] {box-shadow:0 0 0 2px var(--accent);background:rgba(76,89,203,.1)}
+.plot li button:focus-visible ~ span {display:block}

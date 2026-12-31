@@ -205,8 +205,17 @@ describe("Enforcer.counters and lookup", () => {
     expect(await enforcer.counters()).toEqual([{ mac: A.mac, ip: A.ip, down: 5000, up: 700 }]);
   });
 
+  it("returns only current guest leases for isolation monitoring", async () => {
+    writeFileSync(path.join(dir, "leases"), [
+      "1 " + A.mac + " " + A.ip + " expired *",
+      "0 " + B.mac + " " + B.ip + " active *",
+      "0 " + A.mac + " 192.0.2.1 private *",
+    ].join("\n"));
+    expect(await enforcer.guestLeases()).toEqual([[B.ip, B.mac]]);
+  });
+
   it("finds a MAC in the leases file first, then the neighbour table", async () => {
-    writeFileSync(path.join(dir, "leases"), "1 aa:bb:cc:dd:ee:09 10.10.20.50 phone *\n");
+    writeFileSync(path.join(dir, "leases"), "0 aa:bb:cc:dd:ee:09 10.10.20.50 phone *\n");
     expect(await enforcer.lookup("10.10.20.50")).toBe("aa:bb:cc:dd:ee:09");
     runner.answers = [
       { prefix: "ip -j neigh show dev port2", stdout: JSON.stringify([{ dst: "10.10.20.60", lladdr: "aa:bb:cc:dd:ee:10", state: ["STALE"] }]) },
@@ -222,7 +231,7 @@ describe("Enforcer.counters and lookup", () => {
   });
 
   it("finds the guest-subnet IP a fixed device holds, never a management LAN one", async () => {
-    writeFileSync(path.join(dir, "leases"), "1 aa:bb:cc:dd:ee:20 10.10.20.80 printer *\n");
+    writeFileSync(path.join(dir, "leases"), "0 aa:bb:cc:dd:ee:20 10.10.20.80 printer *\n");
     expect(await enforcer.ipOf("aa:bb:cc:dd:ee:20")).toBe("10.10.20.80");
     runner.answers = [{ prefix: "ip -j neigh show", stdout: JSON.stringify([
       { dst: "10.10.40.21", lladdr: "aa:bb:cc:dd:ee:21", state: ["REACHABLE"] },
@@ -258,7 +267,7 @@ it("gates admissions on QoS and separates matching host numbers across guest por
 it("finds a fixed device on any guest network, by lease or neighbour table",async()=>{
   ports.push({interfaceName:"port4",role:"HOTSPOT",subnet:"172.20.0.0/24"} as (typeof ports)[number])
   await enforcer.start()
-  writeFileSync(path.join(dir,"leases"),"1 aa:bb:cc:dd:ee:30 172.20.0.80 printer *\n")
+  writeFileSync(path.join(dir,"leases"),"0 aa:bb:cc:dd:ee:30 172.20.0.80 printer *\n")
   expect(await enforcer.ipOf("aa:bb:cc:dd:ee:30")).toBe("172.20.0.80")
   runner.answers=[
     {prefix:"ip -j neigh show dev port4",stdout:JSON.stringify([

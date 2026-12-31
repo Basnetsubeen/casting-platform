@@ -32,6 +32,27 @@ describe("networks created on VLANs", () => {
     expect(file(c, "20-vlan120.network")).not.toContain("DHCPServer");
   });
 
+  it("bounds isolation checks on large properties and checks source and interface before established traffic", () => {
+    const tags = Array.from({length:48}, (_, i) => ({
+      ...conference, id:200+i, name:"Floor " + i, subnet:"10.80." + i + ".0/24",
+    }));
+    const c = plan(...tags);
+    expect(checkPlan(c)).toEqual([]);
+    const made = rules(c);
+    const forward = made.slice(made.indexOf("chain forward {"));
+    const early = forward.slice(0, forward.indexOf("ct state established,related accept;"));
+    expect(early.length).toBeLessThan(12);
+    expect(early.join()).toContain("iifname . ip saddr != @guest_prefix counter drop");
+    expect(early.join()).toContain("iifname . oifname != @guest_local counter drop");
+    const prefix = made.find(l => l.startsWith("set guest_prefix "))!;
+    const pairs = made.find(l => l.startsWith("set guest_local "))!;
+    for (const tag of tags) {
+      expect(prefix).toContain('"vlan' + tag.id + '" . ' + tag.subnet);
+      expect(pairs).toContain('"vlan' + tag.id + '" . "vlan' + tag.id + '"');
+    }
+    expect(pairs).not.toContain('"port2" . "vlan200"');
+  });
+
   it("never opens the TV apps or the channel multicast to a guest VLAN", () => {
     const made = rules(plan(conference)).filter((l) => l.includes('"vlan120"'));
     expect(made.join("\n")).not.toMatch(/IPTV|IGMP|TV ->/);
@@ -99,4 +120,17 @@ describe("DHCP settings", () => {
   it("refuses another DNS server for guests, because sign-in needs this gateway", () => {
     expect(checkPlan(plan({ ...conference, pool: { start: "10.20.0.20", end: "10.20.3.200", lease: 3600, dns: ["9.9.9.9"] } })).join()).toMatch(/Guest DNS/);
   });
+});
+
+it("relays guest DHCP only to fixed staff addresses and never in parallel with its own server", () => {
+  const c = plan({...conference, dhcp:false, relay:["10.10.40.9","10.10.40.10"]});
+  expect(checkPlan(c)).toEqual([]);
+  const vlan = c.ports.flatMap(p=>p.tags??[]).find(t=>t.id===120)!;
+  for (const ip of ["10.10.40.1","10.10.40.255","10.20.0.2","192.0.2.1"]) {
+    vlan.relay = [ip];
+    expect(checkPlan(c).join()).toMatch(/relay/);
+  }
+  vlan.relay = ["10.10.40.9"];
+  delete vlan.dhcp;
+  expect(checkPlan(c).join()).toMatch(/relay/);
 });

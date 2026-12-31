@@ -53,6 +53,12 @@ export function buildApp({ enforcer, access }: { enforcer: EnforcerLike; access?
 
   app.get("/counters", async () => ({ devices: await enforcer.counters() }));
 
+  app.get("/guest-leases", async (_, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (!enforcer.guestLeases) return reply.serviceUnavailable();
+    return { leases: await enforcer.guestLeases() };
+  });
+
   app.get("/lookup", async (req, reply) => {
     const { ip = "", mac: wanted } = req.query as { ip?: string; mac?: string };
     if (wanted !== undefined) {

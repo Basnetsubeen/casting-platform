@@ -114,8 +114,8 @@ export function registerRecoverySigner(app: FastifyInstance, db: PrismaClient, g
     const data = message(site, username, challenge);
     const result = await db.$transaction(async (tx) => {
       const [live] = await tx.$queryRaw<
-        { keyHash: string | null }[]
-      >`SELECT "keyHash" FROM "FleetHotel" WHERE id=${site} FOR UPDATE`;
+        { keyHash: string | null; accessRevision: number }[]
+      >`SELECT "keyHash", "accessRevision" FROM "FleetHotel" WHERE id=${site} AND "supportHeldAt" IS NULL FOR UPDATE`;
       if (!live?.keyHash || !expiry(challenge)) return "denied";
       const check = await consent(
         app,
@@ -123,7 +123,7 @@ export function registerRecoverySigner(app: FastifyInstance, db: PrismaClient, g
         actor,
         site,
         "recovery",
-        [username, challenge, ticket],
+        [username, challenge, ticket, live.accessRevision],
         live.keyHash,
         username + " " + ticket,
       );

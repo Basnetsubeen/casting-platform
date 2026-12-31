@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { LiveRouting } from "./LiveRouting";
 import { Plus } from "lucide-react";
 import { address, gatewayOf, isSocket, lineName, lines, nameOf, networksOf, routeRows, site, SUBNET, type LiveRoute, type Plan, type RouteRow } from "../../lib/gateway";
 import { usePoll } from "../console/bits";
@@ -43,6 +44,7 @@ function RouteList({ plan }: { plan: Plan }) {
           <td><span className={"status " + tone}>{text}</span></td></tr>; })}
       </Table>
     </Panel>
+    <LiveRouting plan={plan} />
     {r && <Editor title={r.name || (r.destination ? "Route to " + r.destination : "New static route")} edit={edit} onRemove={() => update((d) => { d.routes.splice(i, 1); })}>
       <Text label="Name" wide value={r.name ?? ""} placeholder="Head office" onChange={(v) => set((x) => { if (v) x.name = v; else delete x.name; })} />
       <Text label="Destination network" wide mono value={r.destination} placeholder="172.16.0.0/16" hint="The network behind the other router." onChange={(v) => set((x) => { x.destination = v.trim(); })} />

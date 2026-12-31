@@ -21,6 +21,52 @@ function Act({ title, on, busy, onToggle, when, does, limit, state, children, of
   </section>;
 }
 
+type Grants = {
+  total:number; pending:boolean;
+  items:{id:string; mac:string; network:string; subnet:string; by:string; at:number; until:number|null}[];
+};
+
+function Approvals({nameOf, revoke, busy}: {
+  nameOf:(network:string)=>string; revoke:(id:string)=>Promise<boolean>; busy:boolean;
+}) {
+  const [text,setText] = useState(""), [query,setQuery] = useState("");
+  const [offset,setOffset] = useState(0), [version,refresh] = useState(0);
+  return <>
+    <form className="cx-actions" onSubmit={e => {e.preventDefault(); setQuery(text.trim()); setOffset(0);}}>
+      <input className="input" aria-label="Search approved devices" maxLength={120}
+        value={text} onChange={e => setText(e.target.value)} placeholder="MAC, port, VLAN, subnet or approver" />
+      <button className="btn" type="submit">Search</button>
+      <button className="btn" type="button" onClick={() => {setText(""); setQuery(""); setOffset(0); refresh(v=>v+1);}}>Reset</button>
+    </form>
+    <GrantTable key={JSON.stringify([query,offset,version])} query={query} offset={offset} page={setOffset}
+      nameOf={nameOf} busy={busy} revoke={async id => {if (await revoke(id)) refresh(v=>v+1);}} />
+  </>;
+}
+
+function GrantTable({query, offset, page, nameOf, busy, revoke}: {
+  query:string; offset:number; page:(at:number)=>void; nameOf:(network:string)=>string; busy:boolean; revoke:(id:string)=>Promise<void>;
+}) {
+  const result = usePoll<Grants>("/api/security/approvals?q=" + encodeURIComponent(query) + "&offset=" + offset);
+  if (!result) return <p role="status">{result === null ? "Approvals unavailable. Check the appliance version and connection." : "Loading approvals…"}</p>;
+  return <>
+    {result.pending && <p role="alert" className="notice">Firewall update pending. Verify enforcement before relying on the change.</p>}
+    <Table head={["Device","Network","Approved by","Expires",""]} empty="No matching approvals.">
+      {result.items.map(g => <tr key={g.id} style={{cursor:"default"}}>
+        <td className="mono">{g.mac}</td><td>{nameOf(g.network)}<br/><small>{g.network} · {g.subnet}</small></td>
+        <td>{g.by}<br/><small>{time(g.at)}</small></td>
+        <td>{g.until === null ? "Until revoked" : time(g.until)}</td>
+        <td><button type="button" className="btn btn-sm" disabled={busy}
+          onClick={() => {if (confirm(`Revoke ${g.mac} on ${g.network}? The device will need approval to use this network again.`)) void revoke(g.id);}}>Revoke</button></td>
+      </tr>)}
+    </Table>
+    <div className="cx-actions">
+      <small>{result.total} approvals</small>
+      <button type="button" className="btn btn-sm" disabled={!offset} onClick={()=>page(offset-50)}>Previous</button>
+      <button type="button" className="btn btn-sm" disabled={offset+50>=result.total} onClick={()=>page(offset+50)}>Next</button>
+    </div>
+  </>;
+}
+
 function Security() {
   const { status, policy, error, failed, busy, now, nameOf, act, call } = useSecurity(), [never, setNever] = useState<string[] | null>(null);
   if (!status || !policy) return <Panel title="Security and gateway"><div className="empty">{error ? <p role="alert">{error}</p> : "Loading…"}</div></Panel>;
@@ -28,14 +74,14 @@ function Security() {
   if (!respond) return <Panel title="Security and gateway"><div className="empty">The security service on this server is older than this console. Update the server to use automatic holds.</div></Panel>;
   const close = (id: string, on: boolean) => {
     const name = nameOf(id);
-    if (on && !confirm(`Close ${name} to new devices? Everything connected now stays. Any other device gets nothing until someone allows it, including one that is switched off now.`)) return;
+    if (on && !confirm(`Close ${name} to new devices? Devices currently visible in this network’s neighbour table are approved automatically. Any other device gets nothing until someone allows it, including one that is switched off now.`)) return;
     void now((p) => ({ approve: on ? [...(p.approve ?? []), id] : (p.approve ?? []).filter((v) => v !== id) }));
   };
   return <>
     {failed && <p className="notice notice-error" role="alert">{failed}</p>}
     <Panel title="Security" note={status.applying ? "Applying changes…" : undefined}>
       <Act title="Cut off a device that attacks" on={policy.autoIsolate} busy={busy} onToggle={(autoIsolate) => void now(() => ({ autoIsolate }))}
-        when="A device talks to malware, scans the decoy, pretends to be the gateway, hands out addresses, attacks this console, guesses casting codes, or goes through several stages of an attack."
+        when="A device talks to malware, scans the decoy, pretends to be the gateway, hands out addresses, attacks this console, guesses casting codes, or goes through several stages of an attack. In blocking mode, two high-confidence alerts showing command and control followed by critical data loss or impact within ten minutes also trigger isolation."
         does="Cuts it off from the internet, every hotel network and this gateway." limit="10 devices an hour, and 3 for the same cause in a day. After that it only reports, because a wrong signature would hit many devices at once."
         state={status.paused ? <span className="status status-degraded">Stepped back on {time(status.paused.at)}. “{status.paused.reason}” was reported but not cut off.</span> : <>{status.isolated.length ? <Link href="/review">{status.isolated.length} cut off now</Link> : "Nothing is cut off now."}{policy.threats === "off" && " Malware isn’t looked for, because threat checks are off."}</>}>
         <div className="form-grid">
@@ -55,10 +101,15 @@ function Security() {
     <Panel title="Gateway">
       <section className="rv-act">
         <h3>Approve new devices</h3>
-        <dl><div><dt>When</dt><dd>A device this hotel never approved joins a network you choose here.</dd></div><div><dt>It does</dt><dd>Gives it nothing but an address until someone allows it.</dd></div><div><dt>It stops at</dt><dd>Guest Wi-Fi and the management network, which never wait. Someone who copies an approved device’s hardware address gets past this, so keep Wi-Fi passwords and locked ports too.</dd></div></dl>
+        <dl><div><dt>When</dt><dd>A device without approval for this network tries to join.</dd></div><div><dt>It does</dt><dd>Allows DHCP only. Open Review to grant one hour or ongoing access. Changing the network role or subnet removes access.</dd></div><div><dt>It stops at</dt><dd>Guest Wi-Fi and the management network, which never wait. Someone who copies an approved device’s hardware address gets past this, so keep Wi-Fi passwords and locked ports too.</dd></div></dl>
         {doors.length ? <div>{doors.map((n) => <Tick key={n.id} label={nameOf(n.id)} hint={n.subnet} checked={(policy.approve ?? []).includes(n.id)} onChange={(on) => close(n.id, on)} />)}</div> : <p className="cx-hint">There is no staff, TV or private network to close yet.</p>}
         {!!status.waiting?.length && <p className="rv-state"><Link href="/review">{status.waiting.length} waiting now</Link></p>}
       </section>
+      {!!policy.approve?.length && <section className="rv-act">
+        <h3>Approved devices</h3>
+        <p className="cx-hint">Each approval applies to one network. Revoking it leaves other networks unchanged.</p>
+        <Approvals nameOf={nameOf} busy={busy} revoke={id => act(() => call("/api/security/approvals/" + encodeURIComponent(id),"DELETE"))}/>
+      </section>}
       <Strangers />
       <Gaps />
       <Speeds />
@@ -118,7 +169,7 @@ function Casting() {
   const n = (s: string) => data?.cases.filter((c) => c.state === s).length ?? 0;
   return <><Said said={said} /><Panel title="Casting">
     <Act title="Repair a Chromecast that can’t cast" on={data?.on} busy={busy} onToggle={(on) => void act("PUT", "/api/ops/cast-care", { on }, on ? "Failed tests are now repaired where possible." : "Failed tests are only reported.")}
-      when="A casting test fails in an empty room." does="Restarts the Chromecast, waits four minutes and tests again. If it still fails, staff get a job and it waits under Review." limit="One restart in six hours for each device, 3 at a time, and never while a guest has the room."
+      when="A casting test fails in an empty room." does="Restarts the Chromecast, waits four minutes and tests again. If it still fails, staff get a job and it waits under Review." limit="One attempt per receiver in six hours and three per hotel in ten minutes. Paused during a WAN outage, missing gateway checks or an occupied room."
       state={<>{n("restarting")} being repaired, {n("staff")} waiting for staff.{tests?.on === false && <> Rooms aren’t tested by themselves yet. <Link href="/casting/quality">Choose the hours</Link></>}</>} />
   </Panel></>;
 }
@@ -133,14 +184,14 @@ function Rooms() {
   </Panel></>;
 }
 
-type Care = { on: boolean; guard: boolean; held: boolean; learned: number; sources: number; hidden: { id: string; number: number; name: string }[] };
+type Care = { on: boolean; guard: boolean; held: boolean; unverified?: number; learned: number; sources: number; hidden: { id: string; number: number; name: string }[] };
 function Television() {
   const { act, busy, version, said } = useAct(), data = usePoll<Care>("/api/admin/iptv/care?v=" + version, 30_000);
   const set = (change: Partial<Care>, done: string) => data && void act("PUT", "/api/admin/iptv/care", { on: data.on, guard: data.guard, ...change }, done);
   return <><Said said={said} /><Panel title="IPTV">
     <Act title="Take dead channels off the list" on={data?.on} busy={busy} onToggle={(on) => set({ on }, on ? "Dead channels now leave the guest list." : "Every channel is on the guest list.")}
-      when="A channel has had no picture for ten minutes, from its main source and its backup." does="Hides it from TVs, iPads and phones, and brings it back after five minutes with a picture." limit="30% of the channels. Above that the headend or the network has failed, so the list stays as it is."
-      state={data?.held ? <span className="status status-degraded">Too many channels are dark at once, so none are being hidden. Check the headend.</span> : data?.hidden.length ? `Hidden now: ${data.hidden.map((c) => `${c.number} ${c.name}`).join(", ")}` : "Nothing is hidden now."} />
+      when="Fresh checks confirm all sources have failed for ten minutes." does="Restores the channel after five minutes of verified reception." limit="Up to 30% of the lineup. The last TV or radio station stays visible."
+      state={data?.held ? <span className="status status-degraded">Lineup protected. Check the headend and backup feeds.</span> : data?.unverified ? <span className="status status-degraded">Waiting for fresh checks on {data.unverified} channels</span> : data?.hidden.length ? `Hidden now: ${data.hidden.map((c) => `${c.number} ${c.name}`).join(", ")}` : "Nothing is hidden now."} />
     <Act title="Accept only the hotel’s own TV signal" on={data?.guard} busy={busy} onToggle={(guard) => (!guard || confirm("Turn this on only while every channel shows the right picture. The device sending each channel now is remembered as yours.")) && set({ guard }, guard ? "Learning who sends each channel." : "Any sender is accepted.")}
       when="A second device sends a picture on one of your channels." does="Phones, Samsung and Android TVs keep playing the sender it knows, and you decide about the other one." limit="LG TVs that play the stream directly can’t be protected this way. A sender that forges the headend’s address isn’t noticed."
       state={data && `${data.learned} of ${data.sources} sources have a known sender.`} />

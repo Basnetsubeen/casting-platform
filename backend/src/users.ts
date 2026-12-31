@@ -6,6 +6,7 @@ import { permissionsFor, ROLE_LABEL, type Permission, type Role } from "./permis
 
 export type FleetScope = { fleetUnits: string[]; fleetSites: string[]; fleetGroups: string[]; fleetBrands: string[]; fleetRegions: string[]; fleetHotels: string[]; siteRights: string[] };
 export type UserRecord = FleetScope & {
+  privilegeRevision?: number;
   id: string;
   username: string;
   displayName: string;
@@ -22,7 +23,7 @@ export type UserRecord = FleetScope & {
   mfaRecovery: string[];
   passkeys: Passkey[];
   passkeyOnly: boolean;
-  /** Hub only: invites Microsoft or Google sign-in by email until the first sign-in links the provider's ID. */
+  /** Fleet uses the invited work email to associate an approved directory identity. */
   email: string | null;
   passwordLogin: boolean;
   ssoProvider: string | null;
@@ -50,6 +51,7 @@ export interface UserStore {
   findById(id: string): Promise<UserRecord | null>;
   findByUsername(username: string): Promise<UserRecord | null>;
   findByEmail(email: string): Promise<UserRecord | null>;
+  linkSso(id:string,email:string,provider:string,subject:string):Promise<UserRecord|null>;
   findBySso(provider: string, subject: string): Promise<UserRecord | null>;
   create(data: UserCreate): Promise<UserRecord>;
   /** With `was`, saves only while the passkeys are still those, so a sign-in can't bring back one removed at the same moment. */
@@ -147,6 +149,11 @@ export class MemoryUserStore implements UserStore {
   async findByEmail(email: string) {
     return this.users.find((u) => u.email === email) ?? null;
   }
+  async linkSso(id:string,email:string,provider:string,subject:string){
+    const user=this.users.find(u=>u.id===id && u.email===email && !u.ssoSubject && u.active && (!u.lockedUntil || +u.lockedUntil<=Date.now()));
+    if(!user||this.users.some(u=>u.ssoProvider===provider&&u.ssoSubject===subject))return null;
+    return this.update(id,{ssoProvider:provider,ssoSubject:subject});
+  }
   async findBySso(provider: string, subject: string) {
     return this.users.find((u) => u.ssoProvider === provider && u.ssoSubject === subject) ?? null;
   }
@@ -206,6 +213,18 @@ export class PrismaUserStore implements UserStore {
   }
   async findByEmail(email: string) {
     return (await this.db.user.findUnique({ where: { email } })) as unknown as UserRecord | null;
+  }
+  async linkSso(id:string,email:string,provider:string,subject:string){
+    try{
+      const linked=await this.db.user.updateMany({where:{id,email,active:true,ssoSubject:null,
+        OR:[{lockedUntil:null},{lockedUntil:{lte:new Date()}}]},data:{ssoProvider:provider,ssoSubject:subject}});
+      if(!linked.count)return null;
+      const user=await this.findBySso(provider,subject);
+      return user?.id===id?user:null;
+    }catch(error){
+      if((error as {code?:string}).code==="P2002")return null;
+      throw error;
+    }
   }
   async findBySso(provider: string, subject: string) {
     return (await this.db.user.findUnique({ where: { ssoProvider_ssoSubject: { ssoProvider: provider, ssoSubject: subject } } })) as unknown as UserRecord | null;

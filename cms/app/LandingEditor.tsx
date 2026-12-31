@@ -119,11 +119,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
       if (!res.ok) throw new Error("Failed to load");
       const data = (await res.json()) as LandingPayload;
       setLanding(data);
-      const map: Record<string, Instruction> = {};
-      for (const i of data.instructions) {
-        map[i.id] = { ...i };
-      }
-      setInstrEdits(map);
+      setInstrEdits({});
     } catch {
       setMessage("Could not load the casting page.");
     } finally {
@@ -141,6 +137,8 @@ export default function LandingEditor({ backendUrl, token }: Props) {
     setMessage(null);
     try {
       const body = {
+        instructionEdits: Object.values(instrEdits).map(({ id, title, description, iconType }) =>
+          ({ id, title, description, iconType: iconType || null })),
         hotelName: landing.hotelName,
         subtitle: landing.subtitle,
         welcomeTitle: landing.welcomeTitle,
@@ -179,30 +177,15 @@ export default function LandingEditor({ backendUrl, token }: Props) {
         return;
       }
 
-      for (const inst of landing.instructions) {
-        const edited = instrEdits[inst.id];
-        if (!edited) continue;
-        const patchRes = await fetch(
-          `${backendUrl}/api/landing-page/instructions/${inst.id}`,
-          {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              stepNumber: edited.stepNumber,
-              title: edited.title,
-              description: edited.description,
-              iconType: edited.iconType || null,
-              sortOrder: edited.stepNumber,
-            }),
-          },
-        );
-        if (!patchRes.ok) throw new Error("Instruction save failed");
+      const saved = await putRes.json() as LandingPayload;
+      if (!body.instructionEdits.every(edit => saved.instructions.some(row =>
+        row.id === edit.id && row.title === edit.title && row.description === edit.description &&
+        (row.iconType || null) === edit.iconType))) {
+        setMessage("Save failed to confirm all casting instructions. Check the controller version before retrying.");
+        return;
       }
-
-      await load();
+      setLanding(saved);
+      setInstrEdits({});
       setMessage("Saved. TVs show it within a minute.");
     } catch {
       setMessage("Save failed. Check your session and try again.");
@@ -229,7 +212,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
   };
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "24px" }}>
+    <fieldset disabled={saving} aria-busy={saving} style={{ margin: 0, border: 0, padding: 0, minWidth: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "24px" }}>
       <CastingPreview draft={{
         ...landing, guestName: null, pairingSiteHost: null,
         instructions: landing.instructions.map((inst) => {
@@ -460,6 +443,6 @@ export default function LandingEditor({ backendUrl, token }: Props) {
       </section>
 
       <div className="cx-savebar"><button type="button" className="btn btn-primary" onClick={save} disabled={saving}>{saving ? "Saving…" : "Save casting page"}</button></div>
-    </div>
+    </fieldset>
   );
 }

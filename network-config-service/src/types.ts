@@ -54,6 +54,7 @@ export interface VlanNetwork {
   signIn?: boolean;
   nat?: boolean;
   dhcp?: boolean;
+  relay?: string[];
 }
 
 export interface PortConfig {
@@ -93,6 +94,7 @@ export interface PortConfig {
   nat?: boolean;
   /** False hands out no addresses and keeps the range. */
   dhcp?: boolean;
+  relay?: string[];
 }
 
 /** One kind of traffic. `any` has no port. */
@@ -112,12 +114,13 @@ export interface PortsConfig {
   /** Several services under one name, for policies whose protocol is "group". */
   services?: { name: string; tcp?: string[]; udp?: string[]; ping?: boolean }[];
   schedules?: Schedule[];
+  dynamic?: import("./live-routing.js").Routing;
   /** `portId` is where the next router is: a port, or a VLAN network such as "vlan100". */
   routes?: { name?: string; off?: boolean; alternate?: string; portId: string; destination: string; gateway: string; metric: number }[];
   /** Opened on an internet port, or on one of its extra addresses, and sent to one device inside. */
-  forwards?: { name: string; off?: boolean; protocol: "tcp" | "udp"; port: number; portEnd?: number; to: string; toPort: number; until?: number; sources?: string[]; wan?: string; address?: string }[];
+  forwards?: { name: string; off?: boolean; protocol: "tcp" | "udp"; port: number; portEnd?: number; to: string; toPort: number; targetNetwork?: string; sourceList?: string; until?: number; sources?: string[]; wan?: string; address?: string }[];
   /** One device with a public address of its own, both ways. Only the ports listed answer from outside. */
-  mappings?: { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sources?: string[] }[];
+  mappings?: { name: string; wan: string; address: string; to: string; tcp?: string[]; udp?: string[]; sourceList?: string; sources?: string[] }[];
   /** First match wins. Networks are named by interface: port4 or vlan120. `until` is when it ends by itself. */
   rules?: (Omit<Service, "protocol"> & { protocol: Service["protocol"] | "group"; service?: string; when?: string; until?: number; log?: boolean; protection?: "inspect" | "skip"; name?: string; off?: boolean; from: string; to: string; sourceList?: string; destinationList?: string; action: "accept" | "drop" })[];
   /** Source NAT: a network that leaves with its own public address. */

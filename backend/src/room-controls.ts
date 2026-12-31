@@ -105,7 +105,8 @@ export function roomControls(env: NodeJS.ProcessEnv, experience?: Experience) {
   class ControllerBusy extends Error {}
   const waiting = new Set<() => void>();
   let active = 0, failures = 0, retryAt = 0;
-  async function read(id: string, signal: AbortSignal) {
+  async function read(id: string, signal: AbortSignal, recheck=false) {
+    const verify = experience?.readback(id);
     if (active >= 48) {
       if (waiting.size >= 4096) return;
       const acquired = await new Promise<boolean>(resolve => {
@@ -126,20 +127,20 @@ export function roomControls(env: NodeJS.ProcessEnv, experience?: Experience) {
     } else active++;
     try {
       if (signal.aborted || Date.now() < retryAt) return;
-      const verify = experience?.readback(id);
       const get = async () => telemetry.parse(await call("states/" + id, undefined, signal));
-      let data, retried=false;
+      let data, retried=recheck;
       try { data = await get(); }
       catch (error) {
-        if (!(error instanceof TypeError) || signal.aborted || !await experience?.retry("room",async () => {
+        if (recheck || !(error instanceof TypeError) || signal.aborted || !await experience?.retry("room",async () => {
           data = await get();
           return data.state !== "unavailable" && data.state !== "unknown";
         })) throw error;
         retried=true;
       }
       failures = 0;
-      if (data) verify?.(data.state,data.attributes,retried);
-      return data;
+      if (!data) return;
+      const matched=verify?.(data.state,data.attributes,retried);
+      return recheck && !matched ? undefined : data;
     } catch (error) {
       // A missing entity or malformed reading must not trip a property outage.
       if ((error instanceof ControllerBusy || error instanceof TypeError || signal.aborted) && ++failures >= 6) {
@@ -226,7 +227,7 @@ export function roomControls(env: NodeJS.ProcessEnv, experience?: Experience) {
             || n === String(tv.attributes.media_channel)) ?? (m.tuneByNumber ? tv.attributes.media_channel ?? tv.attributes.media_content_id : null)) || null },
       };
     },
-    async send(room: string, command: Command) {
+    async send(room: string, command: Command, stayId?:string) {
       const m = mappings.get(room);
       if (!m) return false;
       const [id, action, data] = service(m, command);
@@ -236,12 +237,13 @@ export function roomControls(env: NodeJS.ProcessEnv, experience?: Experience) {
         await call("services/" + id.split(".")[0] + "/" + action, { entity_id: id, ...data });
       } catch (error) {
         if (matches) {
-          experience?.begin("room",id,matches,room);
+          experience?.begin("room",id,matches,room,undefined,stayId);
           experience?.finish("room",id,false);
         }
         throw error;
       }
-      if (matches) experience?.begin("room",id,matches,room);
+      if (matches) experience?.begin("room",id,matches,room,
+        async()=>!!(await read(id,AbortSignal.timeout(3000),true)),stayId);
       return true;
     },
   };

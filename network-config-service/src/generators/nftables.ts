@@ -1,3 +1,4 @@
+import { paths, programs, uses, linksFor } from "../transit.js";
 import { behind, forwardTag, hostLists, hostSet, kinds, pairs, tagOf, type Rule } from "../objects.js";
 import { bridged, trunkDevice } from "../bonds.js";
 import { dotted, numberOf, range } from "../plan.js";
@@ -90,6 +91,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     ? inside.filter((n) => n.role === "HOTSPOT").map((n) => ({ interfaceName: n.id, subnet: n.subnet }))
     : [hotspotPort!];
   const wans = config.ports.filter((p) => p.role === "WAN");
+  const protectedNets = new Set((config.nat ?? []).filter(n => n.wan === "relay").map(n => n.from));
+  const exits = (id: string) => protectedNets.has(id) ? ["au-relay"] : wans.map(w => w.interfaceName);
   const lineOf = (f: { wan?: string }) => wans.find((w) => w.portId === f.wan)?.interfaceName ?? wanPort.interfaceName;
   /** Where a line rule ends. uplinks.ts refills these chains as the lines change. */
   const send = (s: { wan: string; only?: boolean }) =>
@@ -99,7 +102,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const bound = (s: { destinationList?: string; sites?: string[] }) => (s.destinationList ? " ip daddr " + list(s.destinationList) : s.sites ? " ip daddr @" + nameSet(s.sites) : "");
   const local = config.ports.find((p) => p.role === "MGMT")?.interfaceName;
 
-  const from = (f: { sources?: string[] }) => (f.sources ? ` ip saddr { ${f.sources.join(", ")} }` : "");
+  const from = (f: { sourceList?: string; sources?: string[] }) => f.sourceList ? " ip saddr " + list(f.sourceList) : (f.sources ? ` ip saddr { ${f.sources.join(", ")} }` : "");
   const behind = (address: string) =>
     inside.find((n) => {
       const { start, end } = range(n.subnet);
@@ -130,6 +133,17 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   // One address can't exhaust SSH or fill the connection table for everyone. Normal use stays far below both.
   lines.push("  set ssh_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
   lines.push("  set guest_sources { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }");
+  // On a floor-per-VLAN deployment the old cross product ran on *every*
+  // forwarded packet, including established sessions. Index the pairs once.
+  // Keep the same-interface case subject to the usual downstream policies.
+  const indexedGuests = managed && guests.length >= 4;
+  if (indexedGuests) {
+    const pairs = guests.map(g => '"' + g.interfaceName + '" . "' + g.interfaceName + '"');
+    const sources = guests.map(g => '"' + g.interfaceName + '" . ' + g.subnet);
+    lines.push(`  set guest_if { type ifname; elements = ${oneOf(guests)}; }`);
+    lines.push(`  set guest_local { type ifname . ifname; elements = { ${pairs.join(", ")} }; }`);
+    lines.push(`  set guest_prefix { type ifname . ipv4_addr; flags interval; elements = { ${sources.join(", ")} }; }`);
+  }
   // shortcut: applying new rules empties these, and they fill again as names are looked up, within five minutes. Keep them in a table of their own if that shows.
   for (const set of new Set((config.steering ?? []).flatMap((r) => (r.sites ? [nameSet(r.sites)] : [])))) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1d; size 65535; }`);
   if (managed) for (const { set } of hostLists(config)) lines.push(`  set ${set} { type ipv4_addr; flags timeout; timeout 1h; size 4096; }`, ...(config.ipv6 ? [`  set ${set}_six { type ipv6_addr; flags timeout; timeout 1h; size 4096; }`] : []));
@@ -164,16 +178,41 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   const dark = (way: string) => { if (managed) for (const n of inside) if (n.off) lines.push(`    ${way} "${n.id}" drop comment "Network is off";`); };
   dark("iifname");
   strangers();
-  if (managed)
+  if (indexedGuests) {
+    lines.push("    iifname @guest_if ip saddr 0.0.0.0 udp dport 67 accept;");
+    lines.push("    iifname @guest_if iifname . ip saddr != @guest_prefix counter drop;");
+  } else if (managed)
     for (const guest of guests) {
       lines.push(`    iifname "${guest.interfaceName}" ip saddr 0.0.0.0 udp dport 67 accept`);
       lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop`);
       // The portal keeps the first address for itself in its speed limits, wherever the gateway is.
       if (find(guest.interfaceName).gateway) lines.push(`    iifname "${guest.interfaceName}" ip saddr ${dotted(range(guest.subnet!).start + 1)} drop`);
     }
+  if (config.dynamic) {
+    const all=programs(config.dynamic);
+    const packets = {bgp:"tcp dport 179",ospf:"ip protocol 89",rip:"udp dport 520",eigrp:"ip protocol 88"};
+    for (const [i,{link,peer,key,port,local}] of paths(config.dynamic).entries()) {
+      if (key) {
+        lines.push('    iifname "'+config.dynamic.link+'" ip saddr '+key.endpoint+' udp dport '+port+' accept;');
+        lines.push('    udp dport '+port+' drop;');
+        lines.push('    iifname != "'+link+'" ip saddr '+peer+' drop;');
+        lines.push('    iifname != "'+link+'" ip daddr '+local+' drop;');
+      }
+      if(key && config.dynamic.bfd && all.some(row=>uses(row,i) && (row.protocol==="bgp"||row.protocol==="ospf")))
+        lines.push('    iifname "' + link + '" ip saddr ' + peer + ' ip daddr '+local+' ip ttl 255 udp dport 3784 accept;');
+      if (key && config.dynamic.bfdAdaptive && all.some(row => uses(row,i) && (row.protocol === "bgp" || row.protocol === "ospf")))
+        lines.push('    iifname "' + link + '" ip saddr ' + peer + ' ip daddr ' + local + ' icmp type echo-request limit rate 10/second accept;');
+      for (const row of all) if(uses(row,i))
+        lines.push('    iifname "' + link + '" ip saddr ' + peer + ' ' + packets[row.protocol] + ' accept;');
+    }
+    if(config.dynamic.bfd)lines.push('    iifname != "lo" udp dport { 3784, 3785, 4784 } drop;');
+    // No fallback to broad staff permissions for routing packets.
+    for(const row of all) lines.push('    iifname != "lo" '+packets[row.protocol]+' drop;');
+  }
   lines.push("    ct state established,related accept;");
   lines.push('    iifname "lo" accept;');
   if (six) lines.push("    meta nfproto ipv6 jump six_in;");
+  if (protectedNets.size) lines.push('    iifname { "au-path1", "au-path2" } ip saddr 10.254.246.6 ip daddr 10.254.246.5 udp dport 51903 accept;');
   // The addresses and ports of os-image/…/hotel-pair. Everything on the cable itself is encrypted.
   const spare = config.ports.find((p) => p.role === "PAIR")?.interfaceName;
   if (spare) lines.push('    iifname != "wg-pair" ip daddr 169.254.213.0/30 drop comment "Spare device: only over its own cable"');
@@ -259,8 +298,19 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const n of inside) if (n.internet) lines.push(`    iifname "${n.id}" ip saddr ${n.subnet} accept;`);
     lines.push("    drop;", "  }", "");
   }
+  const secure=config.dynamic?.peers ? paths(config.dynamic) : [];
+  const protect=()=>{
+    if (!secure.length) return;
+    const allowed='{ '+secure.map(n=>'"'+n.link+'"').join(', ')+' }';
+    lines.push('    ip daddr 10.254.250.0/27 oifname != '+allowed+' drop;');
+    for (const row of programs(config.dynamic!)) {
+      const permitted='{ '+linksFor(row).map(n=>'"'+n.link+'"').join(', ')+' }';
+      for (const prefix of row.imports) lines.push('    ip daddr '+prefix+' oifname != '+permitted+' drop;');
+    }
+  };
   lines.push("  chain forward {");
   lines.push("    type filter hook forward priority 0; policy drop;");
+  protect();
   dark("iifname");
   dark("oifname");
   strangers();
@@ -273,7 +323,11 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       lines.push(`    iifname "${n.id}" oifname ${oneOf(wans)} ${over(n.limit.upKbps)}`, `    iifname ${oneOf(wans)} oifname "${n.id}" ${over(n.limit.downKbps)}`);
     }
   lines.push('    iifname "wg-support" drop;', '    oifname "wg-support" drop;');
-  if (managed) {
+  if (indexedGuests) {
+    lines.push("    iifname @guest_if meta nfproto ipv6 drop;");
+    lines.push("    iifname @guest_if iifname . ip saddr != @guest_prefix counter drop;");
+    lines.push("    iifname @guest_if oifname @guest_if iifname . oifname != @guest_local counter drop;");
+  } else if (managed) {
     for (const guest of guests) {
       if (!sixOn(guest.interfaceName)) lines.push(`    iifname "${guest.interfaceName}" meta nfproto ipv6 drop;`);
       lines.push(`    iifname "${guest.interfaceName}" ip saddr != ${guest.subnet} drop;`);
@@ -282,6 +336,9 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
           lines.push(`    iifname "${guest.interfaceName}" oifname "${other.interfaceName}" drop;`);
     }
   }
+  // No direct ISP fallback, even for established sessions during relay maintenance.
+  for (const id of protectedNets)
+    lines.push(`    iifname "${id}" oifname ${oneOf(wans)} counter drop comment "Relay required";`);
   if (six) lines.push(`    iifname ${oneOf([...six.networks.map((n) => n.network), six.wan].map((interfaceName) => ({ interfaceName })))} meta nfproto ipv6 goto six;`);
   // Encryption leaves less room in each packet. Both ends hear the smaller size when they connect.
   if (config.tunnels?.length) for (const way of ["iifname", "oifname"]) lines.push(`    ${way} "ipsec*" tcp flags syn / syn,rst tcp option maxseg size set 1360;`);
@@ -319,10 +376,15 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     }
     for (const [i, rule] of (config.rules ?? []).entries()) {
       if (rule.off) continue;
+      // Only an explicit LAN-to-transit policy can reach learned networks.
+      if (config.dynamic && !rule.destinationList)
+        for (const p of pairs(config, rule)) if (p.to === config.dynamic.link && find(p.from)?.role === "LAN" && (rule.action === "drop" || config.dynamic.forwardFrom?.includes(p.from)))
+          for (const row of programs(config.dynamic)) for (const prefix of row.imports) for (const path of linksFor(row)) for (const service of matches(config, rule))
+            lines.push(`    iifname "${p.from}" oifname "${path.link}" ip saddr ${some(p.sources, rule.sourceList)} ip daddr ${prefix}${service}${verdict(i, rule).replace('"policy', '"routed policy')}`);
       const on = timed(rule) ? ` iifname @policy_${i}_on` : "";
       for (const p of pairs(config, rule)) for (const target of targets(p, rule.destinationList)) {
         // An internet policy covers every line.
-        for (const out of p.to ? [p.to] : wans.map((w) => w.interfaceName)) {
+        for (const out of p.to ? [p.to] : exits(p.from)) {
           const match = `    iifname "${p.from}" oifname "${out}" ip saddr ${some(p.sources, rule.sourceList)}${target}`;
           if (wide(rule)) lines.push(`${match}${on} meta l4proto { tcp, udp } add @policy_${i}_uses { meta l4proto . th dport };`, `${match}${on} meta l4proto != { tcp, udp } add @policy_${i}_other { meta l4proto };`);
           for (const service of matches(config, rule)) {
@@ -335,7 +397,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     for (const [i, f] of (config.forwards ?? []).entries())
       if (!f.off)
         lines.push(
-          `    iifname "${lineOf(f)}"${timed(f) ? ` iifname @forward_${i}_on` : ""} oifname "${behind(f.to)}"${from(f)} ip daddr ${f.to} ${portMatch({ ...f, port: f.toPort }).trim()} ct status dnat counter ct mark set ct mark or ${forwardTag(f)} accept comment "forward ${i}";`,
+          `    iifname "${lineOf(f)}"${timed(f) ? ` iifname @forward_${i}_on` : ""} oifname "${behind(f.to)}"${from(f)} ip daddr ${f.to} ${portMatch({ ...f, port: f.toPort }).trim()} ct status dnat counter ct mark set ct mark or ${forwardTag(config, f)} accept comment "forward ${i}";`,
         );
     for (const m of config.mappings ?? [])
       for (const [protocol, ports] of opened(m))
@@ -343,7 +405,7 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
     lines.push(...vpnRules(config, find));
     for (const n of inside)
       if (n.internet)
-        for (const wan of wans) lines.push(`    iifname "${n.id}" oifname "${wan.interfaceName}" ip saddr ${n.subnet} accept;`);
+        for (const out of exits(n.id)) lines.push(`    iifname "${n.id}" oifname "${out}" ip saddr ${n.subnet} accept;`);
   } else {
     lines.push(
       `    iifname "${corporatePort.interfaceName}" oifname "${wanPort.interfaceName}" accept comment "Corporate -> internet"`,
@@ -364,6 +426,8 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
       lines.push(`  chain ${chain} {`, `    ct mark set ${lineMark(wan)} meta mark set ${lineMark(wan)} accept;`, "  }", "");
     lines.push("  chain lines {", "    type filter hook prerouting priority -150; policy accept;");
     for (const wan of wans) lines.push(`    iifname "${wan.interfaceName}" ct state new ct mark set ${lineMark(wan.portId)};`);
+    for (const id of protectedNets)
+      lines.push(`    iifname "${id}" meta nfproto ipv4 meta mark set 0x08000000 accept;`);
     for (const s of config.steering ?? []) {
       lines.push(`    iifname "${s.from}" ct state new${bound(s)}${portMatch(s)} ${send(s)}`);
     }
@@ -391,10 +455,24 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   }
   lines.push("  chain output {");
   lines.push("    type filter hook output priority 0; policy accept;");
+  protect();
   lines.push("  }");
   lines.push("}");
   lines.push("");
   lines.push("table ip hotelgw_nat {");
+  // Block before Docker and DNAT, including packets for an existing translation.
+  // One that is switched off never closes a port that something else still uses.
+  const overlaps = (f: { port: number; portEnd?: number }, a: number, b = a) => a <= (f.portEnd ?? f.port) && b >= f.port;
+  const used = (f: NonNullable<PortsConfig["forwards"]>[number]) =>
+    config.forwards!.some((o) => !o.off && lineOf(o) === lineOf(f) && o.protocol === f.protocol && overlaps(f, o.port, o.portEnd)) ||
+    (config.mappings ?? []).some((m) => lineOf(m) === lineOf(f) && m[f.protocol]?.some((p) => { const [a, b] = p.split("-").map(Number); return overlaps(f, a, b); }));
+  const blocked = (config.forwards ?? []).filter((f) => f.off && !used(f));
+  if (blocked.length) {
+    lines.push("  chain blocked_vips {", "    type filter hook prerouting priority -120; policy accept;");
+    for (const f of blocked)
+      lines.push(`    iifname "${lineOf(f)}" ${f.address ? "ip daddr " + f.address : "fib daddr type local"}${portMatch(f)} counter drop;`);
+    lines.push("  }");
+  }
   if (config.forwards?.length || config.mappings?.length) {
     lines.push("  chain prerouting {");
     // Before Docker's own published ports, which use -100.
@@ -411,7 +489,12 @@ export function generateNftablesRuleset(config: PortsConfig, zones: ZoneConfig):
   lines.push("  chain postrouting {");
   lines.push("    type nat hook postrouting priority 100;");
   for (const m of config.mappings ?? []) lines.push(`    oifname "${m.wan}" ip saddr ${m.to} snat to ${m.address};`);
-  for (const n of config.nat ?? []) lines.push(`    oifname "${n.wan}" ip saddr ${find(n.from).subnet} snat to ${n.address};`);
+  for (const n of config.nat ?? []) {
+    // Explicit SNAT keeps the same conntrack translation when the egress NIC changes.
+    if (n.wan === "relay") continue; // The relay service translates only after it owns the tunnel.
+    const out = n.wan === "routed" ? oneOf(wans) : `"${n.wan}"`;
+    lines.push(`    oifname ${out} ip saddr ${find(n.from).subnet} snat to ${n.address};`);
+  }
   // These keep their own addresses. The provider's router has to know the way back.
   if (managed) for (const n of inside) if (!n.nat) for (const wan of wans) lines.push(`    oifname "${wan.interfaceName}" ip saddr ${n.subnet} accept;`);
   for (const wanPort of wans) lines.push(`    oifname "${wanPort.interfaceName}" masquerade;`);

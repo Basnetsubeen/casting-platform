@@ -208,10 +208,10 @@ describe("while it runs", () => {
     const u = new Uplinks({ run: async (cmd, args) => { const l = [cmd, ...args].join(" "); if (l.includes("six_line") && cmd === "nft" && l.includes("flush")) { ran.push(l); kept = l.includes("reject") ? "meta l4proto tcp reject with tcp reset" : ""; } return { stdout: l.includes("list chain inet hotelgw six_line") ? kept : "", stderr: "" }; } }, async () => [first, 5], 0);
     expect(checkPlan(c)).toEqual([]);
     for (let i = 0; i < 4; i++) await u.refresh(c);
-    expect(ran).toEqual(["nft flush chain inet hotelgw six_line; "]);
+    expect(ran).toEqual(["nft flush chain inet hotelgw six_line;"]);
     first = null;
     for (let i = 0; i < 4; i++) await u.refresh(c);
-    expect(ran.slice(1)).toEqual(["nft flush chain inet hotelgw six_line; add rule inet hotelgw six_line meta l4proto tcp reject with tcp reset; add rule inet hotelgw six_line reject with icmpv6 admin-prohibited"]);
+    expect(ran.slice(1)).toEqual(["nft flush chain inet hotelgw six_line; add rule inet hotelgw six_line meta l4proto tcp reject with tcp reset; add rule inet hotelgw six_line reject with icmpv6 admin-prohibited;"]);
     u.close();
   });
 });
