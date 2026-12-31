@@ -1,8 +1,10 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { uptime } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { buildApp } from "./app.js";
 import { Button, HOLDING } from "./button.js";
+import { Inside } from "./inside.js";
 import { connect, resolve } from "./internet.js";
 import type { Pair, Update } from "./health.js";
 import { StatusLight, frames } from "./lights.js";
@@ -38,13 +40,14 @@ async function main() {
     update: async () => (await ask(updateSocket, "GET", "/status", undefined, 1500)).body as Update });
   const update = (method: string, at: string, body?: unknown) => ask(updateSocket, method, at, body);
 
-  const app = buildApp(monitor, update);
+  const inside = new Inside(new SystemCommandRunner(), Date.now, uptime, (text) => monitor.note(text));
+  const app = buildApp(monitor, update, inside);
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
   await fs.rm(socketPath, { force: true });
   await app.listen({ path: socketPath });
   await fs.chmod(socketPath, 0o600);
   const others: ReturnType<typeof buildApp>[] = [];
-  if (tcpPort) { const tcp = buildApp(monitor, update); await tcp.listen({ port: tcpPort, host: "127.0.0.1" }); others.push(tcp); }
+  if (tcpPort) { const tcp = buildApp(monitor, update, inside); await tcp.listen({ port: tcpPort, host: "127.0.0.1" }); others.push(tcp); }
   if (pagePort) {
     const page = buildPage(monitor);
     // The light and the console port must keep working if something else took the page's port.

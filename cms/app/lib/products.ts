@@ -230,7 +230,7 @@ export const PRODUCTS: Product[] = [
       { label: "Users and access", pages: [
         { id: "users", label: "Users and roles", note: "Who can sign in, and what they can do.", perm: "users.manage", words: "staff account password permission" },
         { id: "audit", label: "Audit log", note: "Every change made in this console.", perm: "users.manage", words: "history" },
-        { id: "cli", label: "Command line", note: "Everything about devices, over SSH.", perm: SEE, words: "ssh hotelctl terminal" },
+        { id: "cli", label: "Command line", note: "Check, change and repair this device by typing.", perm: SEE, words: "cli shell console ssh hotelctl terminal logs processes restart service diagnose" },
       ] },
     ],
   },

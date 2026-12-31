@@ -64,6 +64,8 @@ export class Monitor {
 
   private file(path: string) { return fs.readFile(join(this.o.root, path), "utf8").then((t) => t.trim(), () => ""); }
   private async json<T>(path: string): Promise<T | null> { try { return JSON.parse(await this.file(path)) as T; } catch { return null; } }
+  /** Something staff did to this device, for its history. */
+  note(text: string) { this.log("action", text); }
   private log(kind: Entry["kind"], line: string) { this.saved.history = [{ at: this.o.now(), kind, text: line }, ...this.saved.history].slice(0, 300); }
 
   async start() {
@@ -328,8 +330,8 @@ export class Monitor {
     await this.tick();
   }
 
-  async restart(from: "console port" | "reset button" = "console port") {
-    this.log("action", from === "reset button" ? "Restarted with the reset button" : "Restarted from the console port");
+  async restart(from: "console port" | "reset button" | "staff console" = "console port") {
+    this.log("action", from === "reset button" ? "Restarted with the reset button" : "Restarted from the " + from);
     await this.save();
     const out = await this.o.runner.run("systemctl", ["reboot"]);
     if (out.code !== 0) throw new Refused("The device didn’t accept the restart.");

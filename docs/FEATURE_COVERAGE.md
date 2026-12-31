@@ -55,6 +55,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Picture of what a TV shows now | Partly. Android TVs only |
 | Device list with serial numbers | Have |
 | Warranty and end-of-support dates | Have, new. With a reminder 60 days before |
+| Command line in the browser: status, processes, logs, tests, settings, restarts | [Have](CONSOLE.md#command-line), new. Not a Linux shell |
 | Handover document of how a hotel was built | Have, new. Read from the live system |
 | Speed test from the TV itself | Have, new. From the hotel's server to the TV, started by staff on the TV |
 

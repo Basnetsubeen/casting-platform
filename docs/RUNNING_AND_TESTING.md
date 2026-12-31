@@ -200,7 +200,7 @@ The *Overview* home shows fleet health and what needs attention.
 
 **CLI:** `hotelctl` on the appliance (over SSH), same API: `hotelctl summary`, `hotelctl devices
 --status offline`, `hotelctl diag 321`, `hotelctl action 321 screenshot --out s.png`, and
-`hotelctl --help` for the rest. Every command takes `--json`.
+`hotelctl --help` for the rest. Every command takes `--json`. For the device itself, use the [command line in the console](CONSOLE.md#command-line).
 
 ### Running it locally
 

@@ -13,6 +13,8 @@ type Gateway = {
   state?: State; plan?: Plan; error: string; busy: boolean; locked: boolean; dirty: boolean;
   /** Changes a copy of the plan. Nothing reaches the network until it is reviewed and applied. */
   update: (change: (d: Plan) => void) => void;
+  /** Asks the gateway, and passes its refusal on. The pages use the bar below instead. */
+  act: (action: Action) => Promise<Preview | State>;
   replace: (plan: Plan) => void; load: () => Promise<void>; importFile: (file: File) => Promise<void>; openVersion: (id: string, name: string) => Promise<void>;
 };
 const Context = createContext<Gateway | null>(null);
@@ -70,27 +72,36 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
     setPreview(undefined); setFailed("");
   }, []);
 
-  async function send(action: Action) {
-    if (!token || !state) return;
-    if (action === "saveDraft" && draft && !confirm("Replace the draft saved by " + draft.actor + "?")) return;
-    if (action === "deleteDraft" && !confirm("Delete this saved draft? The network stays as it is.")) return;
+  const ask = async (action: Action) => {
+    if (!token || !state) throw Error("The network settings aren’t loaded.");
     turn.current++;
-    setBusy(true); setFailed("");
+    setBusy(true);
     try {
       const body = {
         action, base: state.base, plan: pending || action === "deleteDraft" ? undefined : plan, changeId: pending?.id,
         draftId: action === "saveDraft" || action === "deleteDraft" ? draft?.id : undefined,
       };
-      if (action === "preview") setPreview(await api<Preview>(token, GATEWAY, { method: "POST", body }));
-      else {
-        const next = await api<State>(token, GATEWAY, { method: "POST", body });
-        setState(next);
-        if (action === "saveDraft") setPlan(next.draft!.plan);
-        else if (action !== "deleteDraft" || same) setPlan(next.config);
-        setPreview(undefined); setNow(Date.now());
-      }
+      if (action === "preview") return await api<Preview>(token, GATEWAY, { method: "POST", body });
+      const next = await api<State>(token, GATEWAY, { method: "POST", body });
+      setState(next);
+      if (action === "saveDraft") setPlan(next.draft!.plan);
+      else if (action !== "deleteDraft" || same) setPlan(next.config);
+      setPreview(undefined); setNow(Date.now());
+      return next;
+    } finally { setBusy(false); }
+  };
+  const latest = useRef(ask);
+  useEffect(() => { latest.current = ask; });
+  const act = useCallback((action: Action) => latest.current(action), []);
+  async function send(action: Action) {
+    if (!token || !state) return;
+    if (action === "saveDraft" && draft && !confirm("Replace the draft saved by " + draft.actor + "?")) return;
+    if (action === "deleteDraft" && !confirm("Delete this saved draft? The network stays as it is.")) return;
+    setFailed("");
+    try {
+      const answer = await ask(action);
+      if (action === "preview") setPreview(answer as Preview);
     } catch (e) { setFailed((e as Error).message); }
-    finally { setBusy(false); }
   }
   // The gateway checks a file before it reaches the screen. It opens as edits, and nothing is applied.
   const open = useCallback(async (name: string, read: () => Promise<Plan | null>) => {
@@ -108,8 +119,8 @@ export default function GatewayProvider({ children }: { children: React.ReactNod
   const importFile = useCallback((file: File) => open(file.name, () => file.text().then(JSON.parse).catch(() => null)), [open]);
   const openVersion = useCallback((id: string, name: string) => open(name, async () => (await api<{ plan: Plan }>(token!, GATEWAY + "/version", { method: "POST", body: { id } })).plan), [open, token]);
 
-  const value = useMemo<Gateway>(() => ({ state, plan, error, busy, locked: busy || !!pending, dirty, update, replace, load, importFile, openVersion }),
-    [state, plan, error, busy, pending, dirty, update, replace, load, importFile, openVersion]);
+  const value = useMemo<Gateway>(() => ({ state, plan, error, busy, locked: busy || !!pending, dirty, update, act, replace, load, importFile, openVersion }),
+    [state, plan, error, busy, pending, dirty, update, act, replace, load, importFile, openVersion]);
   const left = pending ? Math.max(0, Math.ceil((pending.deadline - now) / 1000)) : 0;
   const ready = !!plan && plan.ports.length >= 3;
 

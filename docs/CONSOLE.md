@@ -15,7 +15,7 @@ There are two. The hotel console runs on the hotel's own appliance. The hub show
 | **Guest gateway** | [Meetings and events](#meetings-and-events), service areas, sign-in pages, plans, access codes, [Wi-Fi keys and device access](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room), room charges, promotions, guest devices, allowed devices, reports |
 | **Security** | Rating, policies, address lists, [incidents, threat lists](SECURITY_GATEWAY.md#incidents-lists-and-hidden-data), protection, countries and search, signatures, downloads, SSL inspection, live and stored traffic, NAT, apps and websites, SD-WAN, VPN, attacks on this server, log export |
 | **Network** | Live map, [spare device](SITE_CONTINUITY.md#a-spare-device), [switches and access points](#switches-and-access-points), connected devices, interfaces and IPs, line use and speed, [what fills up next](#what-fills-up-next), networks and VLANs, [containers](PROPERTY_NETWORK_AND_CASTING.md#networks-for-containers), DHCP, TV multicast, static routes, DNS, [guest test](PROPERTY_NETWORK_AND_CASTING.md#a-pretend-guest), test and capture, change history |
-| **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, command line |
+| **System** | Monthly report, [availability, scheduled reports](#availability-and-scheduled-reports), what happened, automations, service monitor, services, server, backups, front panel, property system, time and weather, alert email, users and roles, audit log, [command line](#command-line) |
 
 Addresses follow the menu, such as `/security/policies`. Old addresses such as `/admin`, `/management/monitor` and `/management?section=monitor` still work.
 
@@ -27,7 +27,7 @@ The first page says what is wrong and why, not only what is offline.
 - **The building.** One window for every room. Hold the pointer over a cause to light up its rooms.
 - **The last 24 hours.** Internet, guests, casting and faults on one line of time. Move along it to see the building at that moment. A time before the oldest kept event shows as not checked.
 - **Side panel.** Click a room, device or cause. A room shows the path from the internet to its TV, and where it breaks. **Check again** and **Restart** work from there. The address in the browser keeps the panel, so it can be sent to a colleague.
-- **Service lights and the bell** stay in the top bar on every page.
+- **Service lights, the [command line](#command-line) and the bell** stay in the top bar on every page.
 
 Each person sees only what their role may read. What could not be read is named, and never counted as healthy.
 
@@ -299,6 +299,29 @@ A TV names its own room, so packages decide what is offered. They are not a lock
 ### Adding a page
 
 Add one entry to `cms/app/lib/products.ts` and its component to `cms/app/components/console/ProductPage.tsx`. A new staff route that changes something also needs a plain name in `cms/app/lib/audit.ts`. A test fails without it.
+
+### Command line
+
+The terminal icon in the top bar, or **Ctrl+`**, opens a command line under any page. It stays open while you move between pages. It needs the network permission. **System → Users and access → Command line** lists every command.
+
+| To | Type |
+| --- | --- |
+| See what is wrong | `status`, `services`, `processes`, `lines`, `ports`, `history` |
+| Read a log, or watch it live | `logs portal-service 50 errors`, `logs backend follow` |
+| Test the way out | `ping example.com`, `lookup example.com`, `test`, `capture port2 20` |
+| Read settings | `show network rules`, `show network "Guest Wi-Fi"`, `show security` |
+| Change settings | `set network Offices entries 192.0.2.10`, `add network rules name=Printers from=port2 to=port5 protocol=tcp port=9100 action=accept`, `remove network rules Printers` |
+| Put them to work | `changes`, `apply`, then `keep` or `undo` |
+| Restart one service, or the device | `restart portal-service`, `restart device` (administrators only) |
+| Reach everything else | `api get wifi/plans`, `api patch wifi/plans/ID {"name":"Fast"}` |
+
+- **Same rules as the pages.** Each command uses the page's own request, so permissions, checks and the audit log are the same. Network edits show on the pages too, and undo themselves after two minutes unless you keep them.
+- **Tab** completes commands, services and settings. The up arrow brings back a command, and **Ctrl+C** stops one. Add `| match text` or `| not text` to see only some lines.
+- **Scripts.** Paste several lines at once. They stop at the first one that fails, so `apply` never runs without it.
+- **Restarts have limits.** A service can restart once a minute and five times an hour. The network, the firewall and the database can't be restarted alone, because the hotel would lose its network or its data.
+- **From the hub.** It works the same in a hotel's console that you opened from the hub.
+
+It isn't a Linux shell: it can't run other programs or open files. That way a stolen staff password can't take over the operating system. Engineers with an SSH key still have a full shell on the device.
 
 ## Hub
 

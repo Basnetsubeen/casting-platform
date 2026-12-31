@@ -551,6 +551,24 @@ done
 echo "==> Checking the real backend client reaches network-config-service over the bind-mounted socket (fetchPorts inside the backend container)"
 check_backend_to_daemon "initial"
 
+echo "==> Checking what the console's command line reads and restarts"
+CLI=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
+ask() { curl -s -m 40 --unix-socket /run/device-status/status.sock "$@"; }
+up() { ask http://x/services | grep -o "{\"id\":\"$1\"[^}]*}" | grep -q '"state":"running"'; }
+up backend && up portal-service && up nftables && up db && echo services
+P=$(ask http://x/processes); grep -q '"owner":"backend"' <<<"$P" && grep -q '"owner":"device-status"' <<<"$P" && grep -q '"place":"/"' <<<"$P" && echo processes
+n=0; for s in backend device-status kernel system; do ask "http://x/logs?service=$s&lines=5" | grep -q '"lines":\["' && n=$((n + 1)); done; [ $n = 4 ] && echo logs
+post() { ask -X POST -o /dev/null -w '%{http_code}' "http://x/services/$1/restart"; }
+[ "$(post nftables)$(post db)$(post nothing)" = 409409409 ] && echo refused
+old=$(systemctl show -p MainPID --value iptv-probe); box=$(docker inspect -f '{{.State.StartedAt}}' casting-platform_tv-landing_1)
+[ "$(post iptv-probe)$(post iptv-probe)$(post tv-landing)" = 200409200 ] && for i in $(seq 30); do sleep 2
+  new=$(systemctl show -p MainPID --value iptv-probe); [ "$new" != 0 ] && [ "$new" != "$old" ] && [ "$(docker inspect -f '{{.State.StartedAt}}' casting-platform_tv-landing_1)" != "$box" ] && up iptv-probe && up tv-landing && curl -sf -m 5 -o /dev/null http://localhost:5173/ && echo restarted && break
+done
+EOF
+)
+[ "$(echo $CLI)" = "services processes logs refused restarted" ] && echo "PASS: the command line sees services, processes and logs, restarts a service and a container, and leaves the firewall and database alone" \
+  || { echo "FAIL: the command line only reached '$(echo $CLI)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "for p in services processes 'logs?service=backend&lines=3' 'logs?service=kernel&lines=3'; do curl -s -m 40 --unix-socket /run/device-status/status.sock \"http://x/\$p\" | head -c 1500; echo; done; docker ps --format '{{.Names}} {{.Status}}'; journalctl -u device-status --no-pager -n 20" >&2 || true; exit 1; }
+
 echo "==> Checking container logs are rotated"
 LOGS=$(ssh "${SSH_OPTS[@]}" root@localhost "docker inspect -f '{{index .HostConfig.LogConfig.Config \"max-size\"}}' \$(docker ps -q) | sort -u" 2>/dev/null || true)
 [[ "$LOGS" == 10m ]] && echo "PASS: every container log is limited to 10 MB a file" \

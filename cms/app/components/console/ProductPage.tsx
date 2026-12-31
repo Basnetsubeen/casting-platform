@@ -134,7 +134,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "rooms/devices": page(devices, { view: "list" }),
   "rooms/setup": page(devices, { view: "setup" }),
   "rooms/activity": page(devices, { view: "activity" }),
-  "system/cli": page(devices, { view: "cli" }),
+  "system/cli": page(() => import("./CommandHelp")),
   "system/timeline": page(() => import("./Timeline")),
   "system/automations": page(() => import("./Automations")),
   "system/monitor": page(() => import("../ServiceMonitor")),

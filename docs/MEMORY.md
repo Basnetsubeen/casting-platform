@@ -170,6 +170,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2026-12-31: Added a command line to the console (`command-line`). It runs in the browser and uses the pages' own routes, so there is no second set of permissions or checks. A root shell was left out on purpose: one stolen password would own the operating system. New host routes give services, processes and logs, and restart one service.
 - 2026-12-31: Containers can join a gateway network chosen in the console (`container-networks`). They use a virtual port and macvlan instead of a Docker bridge, because the firewall lets Docker's own bridges through unfiltered. The suggested addresses for a new network no longer overlap a larger one.
 - 2026-12-31: Added backup internet over USB, fixed backups at hotels with a PPPoE line, and stopped network changes from restarting every internet line (`usb-backup`).
 - 2026-12-31: SSL inspection can use a certificate signed by the company's own authority, and Apple devices get one setup file for their certificate (`own-ca`). A company signs a request instead of uploading its key, because a stolen authority key would let anyone imitate any website to its computers. The issuer's name is copied byte for byte: devices compare bytes, not text.
