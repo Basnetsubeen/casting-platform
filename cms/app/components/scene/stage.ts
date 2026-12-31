@@ -165,7 +165,7 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
     if (level === 2) { c.tDepth.value = d; c.unproject.value.copy(camera.projectionMatrixInverse); c.project.value.copy(camera.projectionMatrix); run(corners, shade); }
     v.copy(sun.position).sub(sun.target.position).normalize().multiplyScalar(150).add(camera.position); const ahead = v.clone().sub(camera.position).normalize().dot(camera.getWorldDirection(new THREE.Vector3())); v.project(camera);
     u.light.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, Math.max(0, Math.min(1, ahead * 1.6 - 0.3)));
-    u.tColor.value = picture.texture; u.tDepth.value = d; u.toWorld.value.copy(now).invert(); u.before.value.copy(before); u.corners.value = level === 2 ? 0.85 : 0; u.blur.value = options.still || !level ? 0 : 0.7; u.glow.value = level ? 0.5 : 0;
+    u.tColor.value = picture.texture; u.tDepth.value = d; u.toWorld.value.copy(now).invert(); u.before.value.copy(before); u.corners.value = level === 2 ? 0.85 : 0; /* the same streak on a 60 and a 120 Hz screen */ u.blur.value = options.still || !level ? 0 : Math.min(2.4, 0.016 / delta); u.glow.value = level ? 0.5 : 0;
     u.exposure.value = grade.exposure; u.lift.value.set(...grade.lift); u.gain.value.set(...grade.gain); u.saturation.value = grade.saturation; u.shafts.value = level ? grade.shafts : 0;
     run(finish, null); before.copy(now);
     // Turning the camera may have asked for the next picture already. draw() never asks twice.
