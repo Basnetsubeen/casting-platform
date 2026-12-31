@@ -20,6 +20,9 @@ export function byFloor<T>(items: T[], room: (item: T) => string): { floor: numb
     }));
 }
 
+/** Floors from the ground up. Rooms without a floor come on top. */
+export const storeys = (rooms: string[]) => byFloor(rooms, (r) => r).map((f) => ({ rooms: f.rooms }));
+
 export type NewDevice = { roomNumber: string; kind: "tv" | "cast-dongle" | "stb" | "ipad"; mac?: string; serial?: string };
 const KINDS: [RegExp, NewDevice["kind"]][] = [
   [/^i-?pad$|^tablet$/i, "ipad"],

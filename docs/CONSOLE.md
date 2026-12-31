@@ -42,12 +42,14 @@ Each person sees only what their role may read. What could not be read is named,
 
 ### 3D views
 
-Two pages show live readings in 3D. Drag to turn, use the buttons to turn or move closer, and use **3D view** to go back to the plain view. The choice is kept in that browser.
+Many pages show live readings in 3D. Drag to turn, use the buttons to turn or move closer, and use **3D view** to go back to the plain view. The choice is kept in that browser.
 
-- **The hotel**, on the overview. A bright window is casting, and dots run to it from the roof. A sign marks each room that fails a check or gives no answer. Click a window to open the room. The sky follows the clock, and the time chosen on the day chart.
+- **The hotel**, on the overview, the Casting, TV and Rooms overviews, **Casting > Live**, **Quality and tests**, **Room board**, **Ready for guests** and **Housekeeping**. The colours above the picture say what they mean on that page. A bright window is casting, and dots run to it from the roof. A sign marks each room that fails a check or gives no answer. Click a window to open the room. The sky follows the clock, and the time chosen on the day chart.
 - **The device**, under **System > Ports, light and console**. It has the real ports, cables only where there is a link, and the status light with its real colour and blinking. Dots on a cable are measured traffic: no reading, no dots. Click a port for its details, then **Port settings** to change it.
+- **What flows through the device**, on **Network** (also for the time chosen under **Look back**), **Security**, **Guest gateway** and **Headend > Signals**. Lines or signals come in on the left, networks, service areas or channels go out on the right. Blue dots are measured traffic. On **Security**, red dots are threats blocked in the last 7 days, and they end at the device. Click a stand to open its page.
+- **Every hotel**, on the hub's overview: a tower for each hotel in a block for each region. A taller tower is a healthier hotel, and a low one has no reading. The roof has the colour of its state, and the worst 90 also have a sign. Click a tower to open the hotel.
 
-The pictures are drawn by the viewer's own computer, so they add no work to the hotel's device. The 3D code loads only when a view opens, and drawing stops when the view is out of sight. A slow computer gets a simpler picture by itself. Without 3D support the plain view is shown. With reduced motion switched on, nothing moves. A keyboard and a screen reader reach every room and port.
+The pictures are drawn by the viewer's own computer, so they add no work to the hotel's device. The 3D code loads only when a view opens, and drawing stops when the view is out of sight. A slow computer gets a simpler picture by itself. Without 3D support the plain view is shown. With reduced motion switched on, nothing moves. A keyboard and a screen reader reach everything that can be opened.
 
 ### Review
 

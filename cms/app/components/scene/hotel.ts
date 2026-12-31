@@ -67,19 +67,15 @@ export function hotelScene(host: HTMLElement, floors: { rooms: string[] }[], on:
   }); scene.add(stream.points); stream.points.renderOrder = 4;
 
   const stop = stage.tick((time) => { if (!casting.length) return false; stream.step(still ? 1 : time); (stream.points.material as THREE.ShaderMaterial).uniforms.scale.value = host.clientHeight * stage.renderer.getPixelRatio() * 1.6; return true; });
-  const canvas = stage.renderer.domElement; let press = { x: 0, y: 0 };
   const point = (i: number, at = { x: 0, y: 0 }) => {
-    if (i !== over) { over = i; ring.visible = i >= 0; canvas.style.cursor = i >= 0 ? "pointer" : "grab"; if (i >= 0) { const s = plan.spots[i]; ring.position.set(s.x + (s.side ? 0.1 : 0), s.y, s.z + (s.side ? 0 : 0.1)); ring.rotation.y = s.side ? Math.PI / 2 : 0; } stage.draw(); }
+    if (i !== over) { over = i; ring.visible = i >= 0; if (i >= 0) { const s = plan.spots[i]; ring.position.set(s.x + (s.side ? 0.1 : 0), s.y, s.z + (s.side ? 0 : 0.1)); ring.rotation.y = s.side ? Math.PI / 2 : 0; } stage.draw(); }
     on.over(i < 0 ? null : plan.spots[i].room, at);
   };
   // The wall is tested too, so a window can't be picked through the building.
-  const hit = (e: PointerEvent) => { const h = stage.pick(e, [pane, body]); return h?.object === pane ? h.instanceId! : -1; };
-  canvas.addEventListener("pointermove", (e) => { const b = host.getBoundingClientRect(); if (!e.buttons) point(hit(e), { x: e.clientX - b.left, y: e.clientY - b.top }); }); canvas.addEventListener("pointerleave", () => point(-1));
-  canvas.addEventListener("pointerdown", (e) => { press = { x: e.clientX, y: e.clientY }; });
-  canvas.addEventListener("pointerup", (e) => { if (e.button === 0 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) { const i = hit(e); if (i >= 0) on.open(plan.spots[i].room); } });
+  stage.hand((e) => { const h = stage.pick(e, [pane, body]); return h?.object === pane ? h.instanceId! : null; }, (i, at) => point(i ?? -1, at), (i) => on.open(plan.spots[i].room));
 
-  const c = stage.controls, far = Math.max(H * 1.55, (W + D * 0.6) * 1.08) + 3, aim = new THREE.Vector3(0, H * 0.45, 0), home = new THREE.Vector3(far * 0.47, H * 0.42 + 1.2, far * 0.9);
-  c.minPolarAngle = 0.75; c.maxPolarAngle = 1.53; c.minAzimuthAngle = -0.5; c.maxAzimuthAngle = 1.35; stage.look(home.clone().multiplyScalar(1.35).setY(H * 1.3 + 3), home, aim); scene.fog = new THREE.Fog(0x8aa0b4, far * 1.6, far * 7);
+  const c = stage.controls, far = Math.max(H * 1.95, (W + D * 0.6) * 1.08) + 3, aim = new THREE.Vector3(0, H * 0.45, 0), home = new THREE.Vector3(far * 0.47, H * 0.42 + 1.2, far * 0.9);
+  c.minPolarAngle = 0.75; c.maxPolarAngle = 1.53; c.minAzimuthAngle = -0.5; c.maxAzimuthAngle = 1.35; const steer = stage.steer(home.clone().multiplyScalar(1.35).setY(H * 1.3 + 3), home, aim); scene.fog = new THREE.Fog(0x8aa0b4, far * 1.6, far * 7);
 
   return {
     hour(hour: number) {
@@ -95,9 +91,7 @@ export function hotelScene(host: HTMLElement, floors: { rooms: string[] }[], on:
     },
     /** The room a keyboard is on. */
     point(room: string | null) { const i = plan.spots.findIndex((s) => s.room === room); point(i, i < 0 ? undefined : stage.spot(new THREE.Vector3(plan.spots[i].x, plan.spots[i].y, plan.spots[i].z))); },
-    turn(by: number) { const o = stage.camera.position.clone().sub(aim).applyAxisAngle(new THREE.Vector3(0, 1, 0), by).add(aim); stage.look(stage.camera.position.clone(), o, aim); },
-    zoom(by: number) { const o = stage.camera.position.clone().sub(aim).multiplyScalar(by); o.setLength(Math.min(far * 1.7, Math.max(far * 0.4, o.length()))); stage.look(stage.camera.position.clone(), o.add(aim), aim); },
-    home() { stage.look(stage.camera.position.clone(), home, aim); },
+    ...steer,
     end() { stop(); stage.end(); },
   };
 }

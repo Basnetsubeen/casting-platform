@@ -606,3 +606,17 @@ legend.cx-hint { margin-bottom: 10px; }
 #cl-input:focus, #cl-input:focus-visible { outline: 0; box-shadow: none; }
 @media (max-width: 1000px) { .cl { left: 0; } #cl-input { font-size: 16px; } }
 @media (max-width: 720px) { .cl header { flex-wrap: wrap; padding-left: 8px; } .cl header span { display: none; } .cl-tabs { margin-right: auto; } .cl header .cl-tabs button { padding: 0 8px; } }
+
+/* 3D views */
+.console .btn.view-3d[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, #fff); }
+.wall-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 20px; }
+.wall-top:empty { display: none; }
+.wall-top > button { margin-left: auto; }
+.wall-top ul { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.wall-top li { display: flex; align-items: center; gap: 6px; }
+.wall-top i { width: 14px; height: 14px; border: 1px solid #5b6876; border-radius: 3px; background: #33507d; }
+.wall-top i[data-state="on"] { background: #ffd37a; }
+.wall-top i[data-state="warn"] { background: #e8961e; }
+.wall-top i[data-state="bad"] { background: #c2261d; }
+.wall-top i[data-state="none"] { border-style: dashed; background: #16202e; }
+.wall-3d { display: grid; grid-template-rows: minmax(0, 1fr); height: clamp(380px, 56vh, 600px); }

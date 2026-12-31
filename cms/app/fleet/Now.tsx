@@ -4,6 +4,7 @@ import { timeAgo } from "../hooks/useDeviceManager";
 import { LEVEL, SURE, type Cause } from "../lib/live";
 import { usePoll } from "../components/console/bits";
 import { Mark } from "../components/console/Live";
+import { City3d, useSolid } from "../components/scene/View";
 import "../live.css";
 
 type FleetCause = Pick<Cause, "id" | "level" | "sure" | "title" | "since" | "explains"> & { first?: string; hotels: { id: string; name: string }[]; count: number };
@@ -28,7 +29,7 @@ function headline(d: Reply) {
 
 /** What is wrong in the chosen part of the organisation: the causes, and every hotel at a glance. */
 export function Now({ scope, show }: { /** "&unit=…&brand=…" */ scope: string; show: (hotel: string) => void }) {
-  const [expanded, expand] = useState<boolean>();
+  const [expanded, expand] = useState<boolean>(), { solid, lost, button } = useSolid("bd-mode");
   const data = usePoll<Reply>("/api/fleet/now" + scope.replace("&", "?"), 30_000), [open, setOpen] = useState(""), [over, setOver] = useState<FleetCause | null>(null);
   if (!data) return <p className={data === null ? "fl-warning" : "fl-note"} role={data === null ? "alert" : "status"}>{data === null ? "What is wrong across hotels can’t be read right now." : "Looking at every hotel…"}</p>;
   const lit = over ?? data.causes.find((c) => c.id === open), only = lit && new Set(lit.hotels.map((h) => h.id)), all = !lit || lit.count > lit.hotels.length;
@@ -46,13 +47,16 @@ export function Now({ scope, show }: { /** "&unit=…&brand=…" */ scope: strin
             <span className="hm-n">{c.count > 1 ? <><b>{c.count.toLocaleString("en")}</b> hotels</> : c.explains > 1 ? <><b>{c.explains}</b> problems</> : null}</span></button>
           {shown && <div className="nw-hotels">{c.hotels.map((h) => <button key={h.id} type="button" onClick={() => show(h.id)}>{h.name}</button>)}{c.count > c.hotels.length && <span>and {n(c.count - c.hotels.length, "more hotel")}</span>}</div>}</li>; })}</ol>}
         {data.causesTotal > data.causes.length && <p className="nw-more">The worst {data.causes.length} of {data.causesTotal.toLocaleString("en")}</p>}</section>
-      <section className="bd" aria-label="Every hotel" data-detail={detailed || undefined} data-many={(!detailed && data.hotels.length > 150) || undefined}>
+      <section className="bd" aria-label="Every hotel" data-detail={(detailed && !solid) || undefined} data-solid={solid || undefined} data-many={(!detailed && data.hotels.length > 150) || undefined}>
         <header><h3>Every hotel now</h3><ul aria-label="What the colours mean">{KEY.map((k) => { const { as, name, Shape } = LOOK[k]; return <li key={k}><i className="bd-key" data-state={as} aria-hidden>{Shape && <Shape size={10} strokeWidth={3} />}</i>{name}</li>; })}</ul>
-          {!!data.hotels.length && <button type="button" className="bd-mode" aria-pressed={detailed} onClick={() => expand(!detailed)}>Hotel details</button>}
+          {!!data.hotels.length && button}
+          {!!data.hotels.length && !solid && <button type="button" className="bd-mode" aria-pressed={detailed} onClick={() => expand(!detailed)}>Hotel details</button>}
         </header>
+        {solid && !!data.hotels.length ? <><p className="nw-more">A taller tower is a healthier hotel. A low one has no reading.</p><City3d open={show} lost={lost} regions={[...regions].map(([name, own]) => ({ name, hotels: own.map((h) => h.id).sort() }))}
+          towers={data.hotels.map((h) => ({ id: h.id, name: h.name, text: h.worst ?? LOOK[h.state].name, tone: LOOK[h.state].as as "ok", score: h.score, dim: !all && !only!.has(h.id) }))} /></> :
         <div className="nw-regions">{[...regions].map(([region, own]) => { const off = own.filter((h) => h.state === "bad" || h.state === "silent").length; return <div key={region}><h4>{region}<small>{off ? `${off} of ${own.length} in trouble` : n(own.length, "hotel")}</small></h4>
           <div className="nw-wall">{own.map((h) => { const { as, name, Shape } = LOOK[h.state]; return <button key={h.id} type="button" data-state={as} data-dim={(!all && !only!.has(h.id)) || undefined} title={`${h.name}: ${h.worst ?? name}`} aria-label={`${h.name}: ${name}${h.worst ? ", " + h.worst : ""}`} onClick={() => show(h.id)}>
-            {Shape && <Shape size={13} strokeWidth={2.6} aria-hidden />}<b>{h.name}</b><small>{h.score === null ? name : "Health " + h.score}</small>{detailed && (h.score !== null || (h.worst && h.worst !== name)) && <span>{h.worst ?? name}</span>}</button>; })}</div></div>; })}</div>
+            {Shape && <Shape size={13} strokeWidth={2.6} aria-hidden />}<b>{h.name}</b><small>{h.score === null ? name : "Health " + h.score}</small>{detailed && (h.score !== null || (h.worst && h.worst !== name)) && <span>{h.worst ?? name}</span>}</button>; })}</div></div>; })}</div>}
         {data.total > data.hotels.length && <p className="nw-more">The {data.hotels.length.toLocaleString("en")} that need you most, of {data.total.toLocaleString("en")}</p>}
       </section>
     </div>

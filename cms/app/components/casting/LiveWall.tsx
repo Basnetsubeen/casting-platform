@@ -3,6 +3,7 @@
 import { Hourglass, Cast, MonitorCheck, MonitorX, WifiLow, MapPinOff, RefreshCw } from "lucide-react";
 import { useFocusBar } from "../console/FocusBar";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { dm, type ActionResult } from "../../hooks/useDeviceManager";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
@@ -18,13 +19,16 @@ export const wallState = (d: LiveDevice): { state: WallState; text: string } =>
   d.checkoutOverdue ? {state:"bad", text:"Cleanup overdue"} :
   d.checkoutPending ? {state:"warn", text:"Cleaning up"} :
   d.live && d.app ? { state: "on", text: d.app.name } : d.live ? { state: "ok", text: "Ready" } : d.status === "offline" ? { state: "bad", text: "Offline" } : { state: "none", text: "Connecting" };
+export const WALL = { on: "Casting", ok: "Ready", warn: "Cleaning up", bad: "Offline", none: "Connecting" };
 export const lasted = (from: number, now: number) => { const m = Math.max(0, Math.round((now - from) / 60_000)); return m < 1 ? "less than a minute" : m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min"; };
+
+export const onWall = (d: LiveDevice) => ({ id: d.id, room: d.room ?? d.name, detail: d.room ? d.name : undefined, ...wallState(d) });
 
 /** Casting → Live: what every Chromecast shows right now. */
 export default function LiveWall() {
   const { token, can } = useCmsAuth();
   const [turn, again] = useState(0), data = usePoll<Live>("/api/dm/casting/live?n=" + turn, 5000);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(useSearchParams().get("device"));
   const all = data?.devices ?? [];
   const { bar, visible } = useFocusBar("receivers", all, "Room, receiver, group or app", d =>
     [d.room, d.name, d.group, d.live && d.app?.name || ""].join(" "), [
@@ -42,7 +46,7 @@ export default function LiveWall() {
       action={<button type="button" className="btn btn-sm" onClick={() => again(n => n + 1)}><RefreshCw size={15}/>Refresh</button>}>
       {bar}
       <div className="wf-reading"><span>Last sample {new Date(data.at).toLocaleTimeString()}</span><span>Weak signal below −75 dBm</span></div>
-      <RoomWall rooms={visible.map(({ row: d }) => ({ id: d.id, room: d.room ?? d.name, detail: d.room ? d.name : undefined, ...wallState(d) }))} open={setOpen} empty={all.length ? "No receiver matches." : "No Chromecasts yet. Add them under Find Chromecasts."} />
+      <RoomWall names={WALL} all={all.map(onWall)} rooms={visible.map(({ row }) => onWall(row))} open={setOpen} empty={all.length ? "No receiver matches." : "No Chromecasts yet. Add them under Find Chromecasts."} />
     </Panel>
     {one && <One key={one.id} d={one} at={data.at} token={token!} may={can("devices.control") && !one.checkoutPending && !one.checkoutOverdue} onClose={() => setOpen(null)} changed={() => again((n) => n + 1)} />}
   </>;

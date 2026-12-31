@@ -13,3 +13,4 @@
 @media (pointer: coarse) { .tools button { width: 44px; height: 44px; } }
 /* For a keyboard or a screen reader. The window in the picture shows where the focus is. */
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wide { display: grid; grid-template-rows: minmax(0, 1fr); height: clamp(380px, 56vh, 600px); }

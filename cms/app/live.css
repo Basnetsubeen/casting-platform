@@ -196,3 +196,4 @@
 /* the building in 3D */
 .bd[data-solid] > [class*="frame"] { flex: 1; min-height: 440px; }
 .console .op-rooms.bd[data-solid] .op-key i[data-state="cast"] { border-color: #ffd98a; background: #ffd37a; }
+.nw .bd[data-solid] .bd-key[data-state="ok"] { background: #7fd9ad; border-color: #7fd9ad; }

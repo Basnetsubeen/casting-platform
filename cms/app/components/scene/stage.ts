@@ -190,6 +190,29 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
     },
     /** Moves the camera there, or jumps when motion is switched off. */
     look(from: THREE.Vector3 | null, to: THREE.Vector3, at: THREE.Vector3) { controls.target.copy(at); if (from && !options.still) { camera.position.copy(from); glide = { from: from.clone(), to: to.clone(), t: 0 }; } else camera.position.copy(to); controls.update(); draw(); },
+    /** A sign standing on `place`. It keeps its size in screen pixels, so it can be read from any distance, and it isn't in the reflections. */
+    sign(material: THREE.SpriteMaterial, place: THREE.Vector3, wide: number, high: number) {
+      const sign = new THREE.Sprite(material); material.sizeAttenuation = false; sign.position.copy(place); sign.center.set(0.5, 0); sign.renderOrder = 6; scene.add(sign);
+      sign.onBeforeRender = (_, __, eye) => { const one = eye !== camera ? 0 : (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / Math.max(1, host.clientHeight); sign.scale.set(wide * one, high * one, 1); sign.updateMatrixWorld(); };
+      return sign;
+    },
+    /** The camera's place, and the buttons under the picture. It comes in from `from`. */
+    steer(from: THREE.Vector3, home: THREE.Vector3, aim: THREE.Vector3) {
+      const far = home.distanceTo(aim), at = () => camera.position.clone(), off = () => at().sub(aim); this.look(from, home, aim);
+      return {
+        turn: (by: number) => this.look(at(), off().applyAxisAngle(new THREE.Vector3(0, 1, 0), by).add(aim), aim),
+        zoom: (by: number) => { const o = off().multiplyScalar(by); this.look(at(), o.setLength(Math.min(far * 1.6, Math.max(far * 0.4, o.length()))).add(aim), aim); },
+        home: () => this.look(at(), home, aim),
+      };
+    },
+    /** Pointing and clicking. A drag turns the camera, so it never counts as a click. */
+    hand<T>(hit: (e: PointerEvent) => T | null, over: (it: T | null, at: { x: number; y: number }) => void, open: (it: T) => void) {
+      let press = { x: 0, y: 0 };
+      canvas.addEventListener("pointermove", (e) => { if (e.buttons) return; const it = hit(e), b = host.getBoundingClientRect(); canvas.style.cursor = it === null ? "grab" : "pointer"; over(it, { x: e.clientX - b.left, y: e.clientY - b.top }); });
+      canvas.addEventListener("pointerleave", () => over(null, { x: 0, y: 0 }));
+      canvas.addEventListener("pointerdown", (e) => { press = { x: e.clientX, y: e.clientY }; });
+      canvas.addEventListener("pointerup", (e) => { if (e.button === 0 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) { const it = hit(e); if (it !== null) open(it); } });
+    },
     pick(e: { clientX: number; clientY: number }, among: THREE.Object3D[]) { const b = canvas.getBoundingClientRect(); mouse.set(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2); ray.setFromCamera(mouse, camera); return ray.intersectObjects(among, false)[0] ?? null; },
     /** Where a point of the scene is inside the host, for a label. */
     spot(p: THREE.Vector3) { v.copy(p).project(camera); return { x: (v.x * 0.5 + 0.5) * host.clientWidth, y: (0.5 - v.y * 0.5) * host.clientHeight }; },

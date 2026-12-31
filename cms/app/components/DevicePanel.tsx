@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { UPDATE_STEP, type UpdateStep } from "../lib/updates";
-import { Device3d, use3d } from "./scene/View";
+import { Device3d, useSolid } from "./scene/View";
 import s from "./security.module.css";
 import d from "./device.module.css";
 
@@ -60,7 +60,7 @@ export default function DevicePanel({ token }: { token: string }) {
   const [error, setError] = useState("");
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState("");
-  const [wants, want] = use3d(), [broken, breaks] = useState(false), solid = wants === true && !broken;
+  const { solid, lost, button } = useSolid();
   const load = useCallback(() => api<Data>(token, "/api/appliance")
     .then((v) => { setData(v); setError(""); })
     .catch((e: Error) => setError(e.message)), [token]);
@@ -106,8 +106,8 @@ export default function DevicePanel({ token }: { token: string }) {
     <section className="panel">
       <div className="panel-head"><div><h2 className="panel-title">Ports</h2>
         <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>Choose a port for details. The numbers match the ports on the case.</div></div>
-        {!broken && wants !== null && !!fitted.length && <button type="button" className="btn btn-sm" aria-pressed={solid} onClick={() => want(!solid)}>3D view</button>}</div>
-      {solid && !!fitted.length && <div className={d.solid}><Device3d chosen={port?.id ?? null} pick={setChosen} lost={() => breaks(true)} lamp={{ colour: light.colour, signal: light.state === "locate" ? "fast" : light.signal }}
+        {!!fitted.length && button}</div>
+      {solid && !!fitted.length && <div className={d.solid}><Device3d chosen={port?.id ?? null} pick={setChosen} lost={lost} lamp={{ colour: light.colour, signal: light.state === "locate" ? "fast" : light.signal }}
         jacks={fitted.filter((p) => p.id !== "port8" && p.light !== "absent").map((p) => ({ id: p.id, name: ROLE[p.role] ?? p.role, state: p.light as "ok", usb: p.id === "port7", mbpsIn: p.mbpsIn, mbpsOut: p.mbpsOut }))} /></div>}
       <div className={d.sockets}>{fitted.map((p) => <button key={p.id} type="button" className={d.socket} data-light={p.light} aria-pressed={p.id === port?.id} onClick={() => setChosen(p.id)}>
         <span className={d.jack} aria-hidden><i /></span>

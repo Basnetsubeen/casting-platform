@@ -68,23 +68,17 @@ export function deviceScene(host: HTMLElement, jacks: Jack[], on: { over: (id: s
     for (const j of list) { const busy = (j.mbpsIn ?? 0) + (j.mbpsOut ?? 0) > 0; leds.get(j.id)?.forEach((m, i) => { const out = !still && ((j.state === "attention" && time % 1.2 > 0.6) || (i === 1 && busy && Math.sin(time * 31 + j.id.length * 9) > 0.55)); m.color.set(LED[out ? "off" : j.state]).multiplyScalar(j.state === "off" || out ? 1 : 2.6); }); }
     return true;
   });
-  const canvas = stage.renderer.domElement; let press = { x: 0, y: 0 };
-  const hit = (e: PointerEvent) => (stage.pick(e, hits)?.object.userData.id as string | undefined) ?? null;
-  canvas.addEventListener("pointermove", (e) => { if (e.buttons) return; const id = hit(e), b = host.getBoundingClientRect(); if (id !== over) { over = id; around(hover, id); canvas.style.cursor = id ? "pointer" : "grab"; stage.draw(); } on.over(id, { x: e.clientX - b.left, y: e.clientY - b.top }); });
-  canvas.addEventListener("pointerleave", () => { over = null; around(hover, null); on.over(null, { x: 0, y: 0 }); stage.draw(); }); canvas.addEventListener("pointerdown", (e) => { press = { x: e.clientX, y: e.clientY }; });
-  canvas.addEventListener("pointerup", (e) => { if (e.button === 0 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) { const id = hit(e); if (id) on.pick(id); } });
+  stage.hand((e) => (stage.pick(e, hits)?.object.userData.id as string | undefined) ?? null, (id, at) => { if (id !== over) { over = id; around(hover, id); stage.draw(); } on.over(id, at); }, on.pick);
 
   const c = stage.controls, aim = new THREE.Vector3(0, 0.62, 1.1), far = W * 1.18 + 2, home = new THREE.Vector3(-W * 0.14, far * 0.27 + 0.7, far * 0.93 + 0.9); c.minPolarAngle = 0.55; c.maxPolarAngle = 1.5; c.minAzimuthAngle = -1.15; c.maxAzimuthAngle = 1.15;
   stage.sun.target.position.set(0, 0, 1); stage.hour(17.2, false); stage.sun.intensity = 1.5; stage.sun.position.set(6, 9, 9); scene.environmentIntensity = 0.9; scene.background = new THREE.Color(0x111a24); scene.fog = new THREE.Fog(0x111a24, far * 1.1, far * 2.4);
-  stage.grade({ exposure: 1.02, lift: [0.004, 0.008, 0.018], gain: [0.97, 1, 1.06], saturation: 1.1, shafts: 0 }); stage.look(home.clone().multiplyScalar(1.3).setX(-W), home, aim); around(hover, null); around(frame, null); wire();
+  stage.grade({ exposure: 1.02, lift: [0.004, 0.008, 0.018], gain: [0.97, 1, 1.06], saturation: 1.1, shafts: 0 }); const steer = stage.steer(home.clone().multiplyScalar(1.3).setX(-W), home, aim); around(hover, null); around(frame, null); wire();
   return {
     update(next: Jack[], light: Lamp, chosen: string | null) {
       list = next.filter((j) => place.has(j.id)); lamp = light; around(frame, chosen); wire();
       flow = list.flatMap((j) => { const line = lines.get(j.id); if (!line) return []; const a = dots(j.mbpsIn), b = dots(j.mbpsOut); return [...Array.from({ length: a }, (_, i) => ({ line, back: true, i, n: a })), ...Array.from({ length: b }, (_, i) => ({ line, back: false, i, n: b }))]; }).slice(0, MOST); stage.draw();
     },
-    turn(by: number) { const o = stage.camera.position.clone().sub(aim).applyAxisAngle(new THREE.Vector3(0, 1, 0), by).add(aim); stage.look(stage.camera.position.clone(), o, aim); },
-    zoom(by: number) { const o = stage.camera.position.clone().sub(aim).multiplyScalar(by); o.setLength(Math.min(far * 1.6, Math.max(far * 0.4, o.length()))); stage.look(stage.camera.position.clone(), o.add(aim), aim); },
-    home() { stage.look(stage.camera.position.clone(), home, aim); },
+    ...steer,
     end() { stop(); stage.end(); },
   };
 }

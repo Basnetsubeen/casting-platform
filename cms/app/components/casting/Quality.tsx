@@ -1,5 +1,7 @@
 "use client";
 
+import RoomWall from "../console/RoomWall";
+import { toneOf } from "../scene/View";
 import { clock } from "../../lib/local-time";
 import { compareDrops } from "../../lib/media-review";
 import { TrendingUp, ArrowUpRight } from "lucide-react";
@@ -56,6 +58,8 @@ function ResetReceipts() {
 }
 
 /** Casting, Quality: how well casting works in each room, why, and a real test. */
+const onWall = (d: RoomQuality) => { const [cls, text] = grade(d.score); return { id: d.id, room: d.room ?? d.name, state: toneOf(cls), text: d.score === null ? text : `${text}, ${d.score} of 100` }; };
+
 export default function Quality() {
   const { can } = useCmsAuth(), { act, busy, version, said } = useAct();
   const data = usePoll<{ at: number; devices: RoomQuality[] }>("/api/dm/casting/quality?v=" + version, 15_000), plan = usePoll<Plan>("/api/ops/cast-tests?v=" + version, 30_000);
@@ -113,6 +117,7 @@ export default function Quality() {
     </Panel>}
     <Panel title="Rooms, worst first" note="Out of 100, from drops while guests cast, reply times and Wi-Fi over seven days, and the last test. A TV that is switched off never lowers it.">
       <div className="cx-tools"><div className="segmented" role="group" aria-label="Show">{SHOW.map(([k, label]) => <button key={k} type="button" className="btn btn-sm" aria-pressed={show === k} onClick={() => setShow(k)}>{label} {k === "all" ? all.length : all.filter((d) => grade(d.score)[1] === k).length}</button>)}</div></div>
+      {!!all.length && <RoomWall names={{ ok: "Works well", warn: "Needs a look", bad: "Works badly", none: "Not known" }} empty="" plain={null} open={setOpen} all={all.map(onWall)} rooms={shown.map(onWall)} />}
       <Table head={["Room", "Quality", "Why", "Cast this week", "Wi-Fi", "Last test"]} empty={data === undefined ? "Loading…" : data === null ? "The Chromecasts can’t be read right now." : all.length ? "No room matches." : "No Chromecasts yet."}>
         {shown.map((d) => { const [cls, text] = grade(d.score); return <tr key={d.id} onClick={() => setOpen(d.id)}>
           <td><Open onClick={() => setOpen(d.id)}>{d.room ?? d.name}</Open></td><td><span className={"status " + cls}>{text}{d.score !== null && `, ${d.score}`}</span></td>

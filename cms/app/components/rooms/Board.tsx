@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { inTrouble, usePoll } from "../console/bits";
+import RoomWall, { type WallRoom } from "../console/RoomWall";
 import { StatusLabel } from "../DevicesWorkspace";
 import Drawer from "../Drawer";
 import { Panel } from "../gateway/kit";
@@ -52,17 +53,19 @@ export default function Board() {
   const keep: Record<keyof typeof FILTERS, (r: Row) => boolean> = { all: () => true, occupied: (r) => r.occupied, trouble: (r) => !!r.tone, casting: (r) => r.casting > 0, asking: (r) => r.orders + r.requests > 0 };
   const shown = all.filter((r) => keep[show](r) && (!find.trim() || r.room.toLowerCase().includes(find.trim().toLowerCase())));
   const one = all.find((r) => r.room === open);
+  // Without the devices nobody knows whether a quiet room is fine.
+  const onWall = (r: Row): WallRoom => ({ id: r.room, room: r.room, state: r.tone ?? (r.casting ? "on" : devices ? "ok" : "none"), text: [r.occupied ? "Occupied" : "Vacant", ...r.lines.slice(0, 3)].join(", ") });
   return <>
     {devices === null && <p className="notice notice-error" role="alert">TVs and Chromecasts can’t be read right now, so this shows only what the rooms themselves report.</p>}
     <Panel title={plural(all.length, "room")} note={`${all.filter((r) => r.occupied).length} occupied. Updates by itself.`} action={<input className="input" type="search" aria-label="Find a room" placeholder="Find a room" value={find} onChange={(e) => setFind(e.target.value)} />}>
       <div className={"cx-pad " + s.filters} role="group" aria-label="Show">{(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((k) =>
         <button key={k} type="button" className={"btn btn-sm" + (show === k ? " btn-primary" : "")} aria-pressed={show === k} onClick={() => setShow(k)}>{FILTERS[k]} ({all.filter(keep[k]).length})</button>)}</div>
       {!shown.length && <div className="empty">{all.length ? "No room matches." : "No rooms yet. Add them under Guests and rooms."}</div>}
-      {byFloor(shown, (r) => r.room).map((f) => <div className={s.floor} key={f.label}><h3>{f.label}</h3><div className={s.grid}>{f.rooms.map((r) =>
+      {!!all.length && <RoomWall names={{ on: "Casting", ok: "Nothing waiting", warn: "Needs attention", bad: "Late order", none: "Not known" }} all={all.map(onWall)} rooms={shown.map(onWall)} open={setOpen} empty="" plain={byFloor(shown, (r) => r.room).map((f) => <div className={s.floor} key={f.label}><h3>{f.label}</h3><div className={s.grid}>{f.rooms.map((r) =>
         <button type="button" key={r.room} className={s.room} data-tone={r.tone} onClick={() => setOpen(r.room)}>
           <span className={s.head}><strong>{r.room}</strong><span>{r.occupied ? "Occupied" : "Vacant"}</span></span>
           <ul className={s.facts}>{r.lines.slice(0, 3).map((l) => <li key={l}>{l}</li>)}{r.lines.length > 3 && <li>{r.lines.length - 3} more</li>}</ul>
-        </button>)}</div></div>)}
+        </button>)}</div></div>)} />}
     </Panel>
     {one && <Drawer title={"Room " + one.room} onClose={() => setOpen(null)}>
       <p style={{ marginTop: 0 }}>{one.occupied ? "Occupied" + (one.leaves ? ", leaves " + new Date(one.leaves).toLocaleDateString([], { dateStyle: "medium" }) : "") : "Vacant"}.</p>

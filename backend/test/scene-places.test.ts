@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CELL, dots, hotelPlan, sunAt } from "../../cms/app/components/scene/places";
+import { CELL, cityPlan, dots, flowPlan, hotelPlan, sunAt } from "../../cms/app/components/scene/places";
 
 const rooms = (floor: number, n: number) => ({ rooms: Array.from({ length: n }, (_, i) => String(floor * 100 + i + 1)) });
 
@@ -30,5 +30,30 @@ describe("3D light and traffic", () => {
     expect(dots(0.1)).toBe(1);
     expect(dots(1000)).toBeGreaterThan(dots(10));
     expect(dots(1e9)).toBe(14);
+  });
+});
+
+/** The smallest distance between any two places. */
+const nearest = (at: { x: number; z: number }[]) => Math.min(...at.flatMap((a, i) => at.slice(i + 1).map((b) => Math.hypot(a.x - b.x, a.z - b.z))));
+
+describe("3D flow and city", () => {
+  it("keeps every line and network apart, and on its own side", () => {
+    for (const [l, r] of [[1, 1], [2, 7], [0, 24], [12, 0], [3, 95]]) {
+      const p = flowPlan(l, r), all = [...p.left, ...p.right];
+      expect(all).toHaveLength(l + r);
+      expect(p.left.every((n) => n.x < -2) && p.right.every((n) => n.x > 2)).toBe(true);
+      expect(all.every((n) => Math.abs(n.x) <= p.wide + 0.01 && Math.abs(n.z) <= p.reach)).toBe(true);
+      if (all.length > 1) expect(nearest(all)).toBeGreaterThan(1.2);
+    }
+  });
+  it("gives every hotel its own plot, whatever the size of its region", () => {
+    for (const sizes of [[1], [3, 1, 2], [40, 1, 9, 200], [0, 2]]) {
+      const p = cityPlan(sizes.map((n, r) => ({ hotels: Array.from({ length: n }, (_, i) => `${r}-${i}`) })));
+      expect(p.plots).toHaveLength(sizes.reduce((a, b) => a + b));
+      expect(p.areas).toHaveLength(sizes.length);
+      if (p.plots.length > 1) expect(nearest(p.plots)).toBeGreaterThan(1.5);
+      for (const h of p.plots) expect(Math.abs(h.x) <= p.width / 2 && Math.abs(h.z) <= p.depth / 2).toBe(true);
+    }
+    expect(cityPlan([]).plots).toEqual([]);
   });
 });
