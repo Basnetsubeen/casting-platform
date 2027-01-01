@@ -82,8 +82,8 @@ export function buildApp({ enforcer, access }: { enforcer: EnforcerLike; access?
       return access.read(after, wait);
     });
     app.post("/access/certificate", async (req, reply) => {
-      const parsed = account.pick({ name: true }).safeParse(req.body);
-      return parsed.success ? access.certify(parsed.data.name) : reply.badRequest("The name of a device is needed");
+      const parsed = account.pick({ name: true }).extend({ days: z.number().int().min(1).max(730).optional() }).safeParse(req.body);
+      return parsed.success ? access.certify(parsed.data.name, parsed.data.days) : reply.badRequest("The name of a device is needed");
     });
   }
 

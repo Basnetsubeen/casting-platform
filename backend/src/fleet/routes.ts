@@ -34,6 +34,7 @@ import { registerImprovements } from "./improvements.js";
 import { registerBrief } from "../operations-brief.js";
 import { changeKey, registerEnrollment } from "./enrollment.js";
 import { registerCopies } from "./copies.js";
+import type { StaffSignIns } from "./staff-devices.js";
 import { registerRemote } from "./remote.js";
 import { registerCauses } from "./causes.js";
 import { registerBatches } from "./batches.js";
@@ -128,7 +129,7 @@ function guard(write: boolean) {
   };
 }
 
-export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: DeviceTrust, cache?: InventoryCache) {
+export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: DeviceTrust, cache?: InventoryCache, devices?: StaffSignIns) {
   app.decorate("fleetDb", db);
   const read = { preHandler: guard(false) },
     manage = { preHandler: guard(true) };
@@ -270,6 +271,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
   registerStandards(app, db, guard(true), sender);
   registerReleases(app, db, guard(true), sender);
   registerCopies(app, db, guard(true), sender);
+  devices?.register(app, sender);
   registerAlertRules(app, db, guard(true));
   registerBatches(app, db, guard(true));
   registerRemote(app, db, { preHandler: guard(false) }, sender);

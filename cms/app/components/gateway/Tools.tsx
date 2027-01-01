@@ -13,6 +13,7 @@ import { GATEWAY, useGateway, useLive } from "./GatewayProvider";
 import { usePoll } from "../console/bits";
 import CableHealth from "./CableHealth";
 import LiveMap from "./LiveMap";
+import { saveFile } from "../../lib/save-file";
 import { Panel, Table, WithPlan } from "./kit";
 
 const label = (p: Port) => p.portId === APPS_PORT ? "Containers on this device" : (p.portId === USB_PORT ? "" : "Port ") + portNumber(p.portId) + ", " + (p.role === "WAN" ? lineName(p) : p.name || ROLES[p.role]);
@@ -36,14 +37,7 @@ export function Tools() {
 /** Management → Change history, with the settings file staff keep before a big change. */
 export function History() {
   const { state, locked, importFile, load, dirty } = useGateway();
-  const exportFile = () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(state!.config, null, 2)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "gateway-settings-" + new Date().toLocaleDateString("en-CA") + ".json";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const exportFile = () => saveFile("gateway-settings-" + new Date().toLocaleDateString("en-CA") + ".json", JSON.stringify(state!.config, null, 2), "application/json");
   return <WithPlan>{() => <>
     <Panel title="Settings file" note="Keep a copy before a big change, or move settings to another device." action={<div className="cx-buttons">
       <button type="button" className="btn btn-sm" onClick={exportFile}><Download size={15} /> Export</button>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { figures } from "../lib/report";
+import { saveFile } from "../lib/save-file";
 import Report from "./Report";
 
 /** Checked for contrast and colour blindness on white. The order never changes, so a line keeps its colour. */
@@ -36,9 +37,7 @@ export default function LineChart({ title, times, series, unit, max, height = 12
   /** Every reading, not only the ones the table shows. */
   const save = () => {
     const lines = [["Time (UTC)", ...series.map((s) => s.name + (unit ? ` (${unit})` : ""))], ...times.map((t, k) => [new Date(t).toISOString(), ...series.map((s) => s.values[k] ?? "")])];
-    const url = URL.createObjectURL(new Blob([lines.map((l) => l.join(",")).join("\r\n")], { type: "text/csv" }));
-    Object.assign(document.createElement("a"), { href: url, download: title.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".csv" }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveFile(title.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".csv", lines.map((l) => l.join(",")).join("\r\n"), "text/csv");
   };
   return <figure className="lc">
     <figcaption>{!quiet && <strong>{title}</strong>}<span className="lc-key">{series.map((s, n) => <span key={s.name}><i style={{ background: COLOURS[n] }} aria-hidden />{s.name} <b>{show(s.values[i])}</b></span>)}<span className="muted">{at === null ? "Latest" : stamp(times[i], span, true)}</span></span></figcaption>

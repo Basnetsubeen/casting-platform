@@ -14,9 +14,13 @@ import { Num, Open, Panel, Pick, Table, Text, Tick } from "../gateway/kit";
 import Said from "../Said";
 import type { Plan } from "./shared";
 import { localTime } from "../../lib/local-time";
+import { fromBase64, saveFile } from "../../lib/save-file";
+import StaffPhones from "./StaffPhones";
 
 type Client = { id?: string; name: string; address: string; unsigned: boolean; renew?: boolean };
-type Account = { id?: string; name: string; vlan: number | null; mac?: string | null; cert?: { until: number } | null; renew?: boolean };
+type Account = { id?: string; name: string; vlan: number | null; mac?: string | null; cert?: { until: number } | null; renew?: boolean;
+  /** The person who added it with a work account. */
+  who?: string };
 /** `apple` is missing on an older gateway. */
 type Certificate = { name: string; until: number; file: string; apple?: string; password: string };
 type Vlans = { guests: number | null; tvs: number | null; allowed: number | null; unknown: number | null };
@@ -40,11 +44,6 @@ const WHY: Record<string, string> = {
 const COLUMNS = ["When", "Device", "Asked by", "Answer", "Why"];
 
 const day = (at: number) => new Date(at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
-function download(name: string, type: string, bytes: BlobPart) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; a.click();
-  URL.revokeObjectURL(a.href);
-}
 
 /** Guest gateway, Wi-Fi keys and device access: a password for each room, and the right network for each device. */
 export default function AccessKeys() {
@@ -62,7 +61,8 @@ export default function AccessKeys() {
   const vlan = (label: string, of: keyof Vlans, none: string, hint?: string) => vlans.length
     ? <Pick label={label} value={s.vlans[of] === null ? "" : String(s.vlans[of])} none={none} options={vlans} hint={hint} onChange={(v) => set({ vlans: { ...s.vlans, [of]: v ? Number(v) : null } })} />
     : <Num label={label + " (VLAN)"} min={1} max={4094} value={s.vlans[of] ?? undefined} hint={hint ?? "Leave empty for: " + none.toLowerCase()} onChange={(v) => set({ vlans: { ...s.vlans, [of]: v || null } })} />;
-  const save = async (next: Settings, done: string) => {
+  // Without `accounts` the hotel keeps its list, so phones that staff add meanwhile stay.
+  const save = async (next: Omit<Settings, "accounts"> & { accounts?: Account[] }, done: string) => {
     const r = await act<{ settings: Settings; secrets: Record<string, string> }>("PUT", "/api/wifi/access", next, done);
     if (!r) return false;
     setDraft(null);
@@ -75,11 +75,11 @@ export default function AccessKeys() {
   const saveClient = async (client: Client | null) => {
     const clients = saved.clients.filter((_, i) => i !== one!.at);
     if (client) clients.splice(one!.at, 0, client);
-    if (await save({ ...saved, clients }, client ? "Saved." : "Removed.")) setOne(null);
+    if (await save({ ...saved, clients, accounts: undefined }, client ? "Saved." : "Removed.")) setOne(null);
   };
 
   const saveAccount = async (account: Account | null) => {
-    const accounts = saved.accounts.filter((_, i) => i !== who!.at);
+    const accounts = saved.accounts.filter((a) => !a.id || a.id !== who!.account.id);
     if (account) accounts.splice(who!.at, 0, account);
     if (await save({ ...saved, accounts }, account ? "Saved." : "Removed. It is out within an hour.")) setWho(null);
   };
@@ -95,7 +95,7 @@ export default function AccessKeys() {
     {saved.on && status === null && <p className="notice notice-error" role="alert">The gateway isn’t answering, so it is unknown whether phones can join with their own password.</p>}
     {saved.on && status && !status.listening && <p className="notice notice-error" role="alert">Device access isn’t running{status.error ? ": " + status.error : ""}. New phones can’t join with their own password.</p>}
     <Panel title="A Wi-Fi password for each room" note="A guest’s access code becomes their own Wi-Fi password. Their devices go online without a sign-in page, and the password stops working at check-out.">
-      <form onSubmit={(e) => { e.preventDefault(); void save(s, "Saved."); }}>
+      <form onSubmit={(e) => { e.preventDefault(); void save({ ...s, accounts: undefined }, "Saved."); }}>
         <fieldset className="cx-plain cx-pad" disabled={busy}><div className="form-grid">
           <Tick label="Answer access points and switches" checked={s.on} onChange={(on) => set({ on })} hint="New codes are made 12 characters long while this is on." />
           <Text label="Wi-Fi name" value={s.ssid} required={s.on} placeholder="Hotel Guest" onChange={(ssid) => set({ ssid })} hint="Exactly as on the access points, with capitals." />
@@ -129,7 +129,7 @@ export default function AccessKeys() {
       {signIn?.on && !signIn.up && <p className="notice notice-error cx-pad" role="alert">{signIn.error ?? "The sign-in is starting."}</p>}
       <Table head={["Name", "Signs in with", "Network", "Last sign-in"]} empty="None yet. Add one for each device or person.">
         {saved.accounts.map((a, at) => { const last = status?.answers.find((x) => x.account === a.id); return <tr key={a.id} onClick={() => setWho({ at, account: a })}>
-          <td><Open onClick={() => setWho({ at, account: a })}>{a.name}</Open>{a.mac && <small className="cx-hint mono">{a.mac}</small>}</td><td>{!a.cert ? "Password" : a.cert.until < Date.now() ? <span className="status status-offline">Certificate ended {day(a.cert.until)}</span> : "Certificate until " + day(a.cert.until)}</td><td>{a.vlan === null ? "The Wi-Fi’s or port’s own" : vlans.find(([id]) => id === String(a.vlan))?.[1] ?? "VLAN " + a.vlan}</td>
+          <td><Open onClick={() => setWho({ at, account: a })}>{a.name}</Open>{a.mac && <small className="cx-hint mono">{a.mac}</small>}{a.who && <small className="cx-hint">{a.who}</small>}</td><td>{!a.cert ? "Password" : a.cert.until < Date.now() ? <span className="status status-offline">Certificate ended {day(a.cert.until)}</span> : "Certificate until " + day(a.cert.until)}</td><td>{a.vlan === null ? "The Wi-Fi’s or port’s own" : vlans.find(([id]) => id === String(a.vlan))?.[1] ?? "VLAN " + a.vlan}</td>
           <td>{last ? localTime(last.at) : <span className="muted">None since the last restart</span>}</td></tr>; })}
       </Table>
       <div className="cx-hint cx-pad">
@@ -137,9 +137,10 @@ export default function AccessKeys() {
         <p>A certificate can’t be guessed, shared or typed into a fake page. Open a device above to make one.</p>
         {signIn?.ca && <><p>Install the hotel’s certificate on each device and enter <span className="mono">{signIn.server}</span> as the server name or domain. A device that skips this can be tricked into giving its password to a fake access point.</p>
           <p style={{ overflowWrap: "anywhere" }}>Fingerprint (SHA-256): <span className="mono">{signIn.print}</span></p>
-          <button type="button" className="btn btn-sm" onClick={() => download("hotel-sign-in.crt", "application/x-x509-ca-cert", signIn.ca!)}>Download the hotel’s certificate</button></>}
+          <button type="button" className="btn btn-sm" onClick={() => saveFile("hotel-sign-in.crt", signIn.ca!, "application/x-x509-ca-cert")}>Download the hotel’s certificate</button></>}
       </div>
     </Panel>
+    <StaffPhones vlans={vlans} ready={saved.on} />
     {saved.on && <Panel title="Latest answers" note="Why a device got in, or didn’t.">
       <Table head={COLUMNS} empty="Nobody has asked since the last restart.">
         {(status?.answers ?? []).slice(0, 100).map((a) => <tr key={a.n} style={{ cursor: "default" }}>
@@ -166,8 +167,9 @@ export default function AccessKeys() {
         {vlans.length ? <Pick label="Network" value={who.account.vlan === null ? "" : String(who.account.vlan)} none="The Wi-Fi’s or port’s own network" options={vlans} onChange={(v) => setWho({ ...who, account: { ...who.account, vlan: v ? Number(v) : null } })} />
           : <Num label="Network (VLAN)" min={1} max={4094} value={who.account.vlan ?? undefined} hint="Leave empty for the Wi-Fi’s or port’s own network" onChange={(v) => setWho({ ...who, account: { ...who.account, vlan: v || null } })} />}
         <Text label="MAC address" wide mono value={who.account.mac ?? ""} placeholder="02:00:00:00:00:41" hint="Optional. Lets this one device use the password as its own Wi-Fi password, with WPA2 or WPA3. Turn off private addresses on the device first." onChange={(mac) => setWho({ ...who, account: { ...who.account, mac: mac || null } })} />
-        {who.account.id && <Tick label="Make a new password" checked={!!who.account.renew} onChange={(renew) => setWho({ ...who, account: { ...who.account, renew } })} hint="The old one works for an hour at most." />}
-        {who.account.id && <div className="span-2"><button type="button" className="btn btn-sm" disabled={busy || !saved.on} onClick={() => void certify(who.account)}>{who.account.cert ? "Make a new certificate" : "Use a certificate instead"}</button>
+        {who.account.who && <p className="cx-hint span-2">Added by {who.account.who} with a work account. They renew it by signing in again.</p>}
+        {who.account.id && !who.account.who && <Tick label="Make a new password" checked={!!who.account.renew} onChange={(renew) => setWho({ ...who, account: { ...who.account, renew } })} hint="The old one works for an hour at most." />}
+        {who.account.id && !who.account.who && <div className="span-2"><button type="button" className="btn btn-sm" disabled={busy || !saved.on} onClick={() => void certify(who.account)}>{who.account.cert ? "Make a new certificate" : "Use a certificate instead"}</button>
           {who.account.cert && <> <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void saveAccount({ ...who.account, cert: null })}>Go back to the password</button></>}
           <small className="cx-hint">{who.account.cert ? `It has one until ${day(who.account.cert.until)}. Its password doesn’t sign it in.` : saved.on ? "For two years. Its password then no longer signs it in." : "Turn on “Answer access points and switches” first."}</small></div>}
       </div>
@@ -183,12 +185,12 @@ export default function AccessKeys() {
         <p><strong>iPhone, iPad or Mac</strong></p>
         <Text label="Enterprise Wi-Fi name (optional)" value={network} hint="As it is on the access points. The device then joins it by itself." onChange={setNetwork} />
         <p className="cx-hint">One file installs the device’s certificate and trust in the hotel’s, and asks for the password above. The device shows it as unsigned.</p>
-        <div className="cx-actions"><button type="button" className="btn" onClick={() => download(fresh.name + ".mobileconfig", "application/x-apple-aspen-config", appleProfile({ name: fresh.name, apple: fresh.apple! }, signIn.ca!, signIn.server, network.trim()))}>Download the Apple setup file</button></div>
+        <div className="cx-actions"><button type="button" className="btn" onClick={() => saveFile(fresh.name + ".mobileconfig", appleProfile({ name: fresh.name, apple: fresh.apple! }, signIn.ca!, signIn.server, network.trim()), "application/x-apple-aspen-config")}>Download the Apple setup file</button></div>
         <p><strong>Windows, Android and others</strong></p>
       </>}
       <div className="cx-actions"><span className="cx-grow" /><button type="button" className="btn" onClick={() => void navigator.clipboard?.writeText(fresh.password)}>Copy the password</button>
         <button type="button" className="btn" onClick={() => setFresh(null)}>Done</button>
-        <button type="button" className="btn btn-primary" onClick={() => download(fresh.name + ".p12", "application/x-pkcs12", Uint8Array.from(atob(fresh.file), (c) => c.charCodeAt(0)))}>Download the certificate</button></div>
+        <button type="button" className="btn btn-primary" onClick={() => saveFile(fresh.name + ".p12", fromBase64(fresh.file), "application/x-pkcs12")}>Download the certificate</button></div>
     </Drawer>}
     {secret && <Drawer title={secret.account ? "Password for this device" : "Secret for this equipment"} onClose={() => setSecret(null)}>
       <p>{secret.account ? <>Sign in as “{secret.name}” with this password. If you entered its MAC address, it is also the device’s own password for “{saved.ssid}”.</> : <>Enter this on “{secret.name}” as the RADIUS shared secret.</>} It is shown only now.</p>

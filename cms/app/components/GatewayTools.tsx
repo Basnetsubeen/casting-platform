@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
+import { fromBase64, saveFile } from "../lib/save-file";
 import s from "./gateway.module.css";
 
 type Tables = {
@@ -51,14 +52,10 @@ export default function GatewayTools({ token, ports }: { token: string; ports: {
       method: "POST",
       body: { portId, seconds, ...(address.trim() && { address: address.trim() }) },
     });
-    const bytes = Uint8Array.from(atob(dataBase64), (c) => c.charCodeAt(0));
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.tcpdump.pcap" }));
-    link.download = `${portId}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.pcap`;
-    link.click();
-    URL.revokeObjectURL(link.href);
+    const bytes = fromBase64(dataBase64), file = `${portId}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.pcap`;
+    saveFile(file, bytes, "application/vnd.tcpdump.pcap");
     // A recording file starts with 24 bytes that hold no traffic.
-    setSaved(bytes.length > 24 ? `Saved ${link.download}. Open it with Wireshark.` : "Nothing passed through this port. The saved file is empty.");
+    setSaved(bytes.length > 24 ? `Saved ${file}. Open it with Wireshark.` : "Nothing passed through this port. The saved file is empty.");
   };
   const problem = (tool: string) => error.tool === tool && <p role="alert" className={s.warn}>{error.text}</p>;
   const heard = tables?.neighbours.filter((n) => [n.address, n.mac, place(n.port)].some((v) => v.toLowerCase().includes(query.trim().toLowerCase())));

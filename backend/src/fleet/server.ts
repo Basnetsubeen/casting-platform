@@ -15,6 +15,7 @@ import { mfaKey } from "../mfa.js";
 import { providersFromEnv, publicOrigin } from "../oidc.js";
 import {registerSignInProtection,turnstileConfig} from "./sign-in-protection.js";
 import { registerSsoRoutes } from "../sso-routes.js";
+import { StaffSignIns } from "./staff-devices.js";
 import { registerAudit } from "../audit.js";
 import { inventoryCache, localInventoryCache } from "./inventory-cache.js";
 import { registerFleet } from "./routes.js";
@@ -45,12 +46,13 @@ const origin=providers.length||challenge||process.env.FLEET_PUBLIC_URL?publicOri
 registerSignInProtection(app,{providers,challenge,origin});
 registerSessions(app,prisma,origin);
 registerUserRoutes(app, { fleet: true, mfaKey: key, sso: providers.length > 0 });
-registerSsoRoutes(app, { providers, mfaKey: key, publicUrl:origin,siteKey:challenge?.siteKey });
+const devices = new StaffSignIns(providers, origin);
+registerSsoRoutes(app, { providers, mfaKey: key, publicUrl:origin,siteKey:challenge?.siteKey, devices });
 const trust = loadDeviceTrust(process.env);
 const cache = process.env.FLEET_LOCAL_SOCKET_CACHE === "1"
   ? await localInventoryCache(app, secret)
   : await inventoryCache(app, process.env.FLEET_REDIS_URL, secret);
-registerFleet(app, prisma, trust, cache);
+registerFleet(app, prisma, trust, cache, devices);
 registerSecond(app,prisma,key,origin);
 registerSite(app, prisma);
 registerMetrics(app, fleetMetrics(prisma), process.env.FLEET_SCRAPE_SHA256, "FLEET_SCRAPE_SHA256");

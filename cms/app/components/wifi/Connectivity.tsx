@@ -7,6 +7,7 @@ import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { Columns, Ranked } from "../charts";
 import { Table } from "../gateway/kit";
 import Report, { Chart } from "../Report";
+import { saveFile } from "../../lib/save-file";
 import s from "./connectivity.module.css";
 
 type Day = {
@@ -47,11 +48,7 @@ function download(rows: Day[]) {
     "UTC day,Terms sign-ins,Room sign-ins,Pass sign-ins,Shared sign-ins,Cast attempts,Rooms attempting cast,Attempts under 30s",
     ...rows.map((r) => fields.map((f) => r[f]).join(",")),
   ].join("\r\n");
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([body], { type: "text/csv" }));
-  link.download = "connectivity-" + rows[0].day + ".csv";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  saveFile("connectivity-" + rows[0].day + ".csv", body, "text/csv");
 }
 export default function Connectivity({ visit }: { visit: (page: string) => void }) {
   const { token, can } = useCmsAuth();

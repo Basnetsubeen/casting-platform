@@ -5,6 +5,8 @@ import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 export type RoomState = {
   express?: { amountCents: number; currency: string; state: "OPEN" | "PENDING" | "PAID" | "POSTED"; expiresAt: string; url: string | null };
   resetId?: string;
+  /** The hotel wants this TV in standby. Only while nobody is checked in. */
+  standby?: string;
   room: string;
   now: string;
   occupied: boolean;

@@ -230,6 +230,8 @@ Set `FLEET_PUBLIC_URL` to the external HTTPS origin, for example `https://fleet.
 
 Invite each work email through **Users**. Limit permissions and hotel access there. Use only trusted directories for each invited domain because the first eligible identity can claim the invitation. A linked account resolves by provider and permanent subject ID. Changing its email resets the link. A locked or disabled user cannot sign in. Complete sign-in in the original browser within ten minutes and finish Fleet MFA. Test a second administrator before clearing **Allow password sign-in**. Keep a tested emergency recovery procedure outside the console.
 
+The same sign-in lets staff [add their own phones](PROPERTY_NETWORK_AND_CASTING.md#staff-add-their-own-phones) to a hotel's Wi-Fi at `/device?site=<hotel>`, if the hotel allows it. They need no account on the hub and get none. Requests are kept in memory, so a restart of the hub asks people to start again. Run one hub process, or send each browser and hotel to the same one.
+
 ### Turnstile and traffic limits
 
 Create a [managed widget](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/) restricted to the exact Fleet hostname. Set both Turnstile keys. Leaving both empty disables the integration. Allow the widget script and frame from `https://challenges.cloudflare.com` in any upstream content security policy and allow outbound HTTPS to Siteverify from the API. Avoid logging challenge headers, cookies, credentials, OIDC callback queries and responses.

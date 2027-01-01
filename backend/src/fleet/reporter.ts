@@ -20,6 +20,7 @@ import { mark } from "./editions.js";
 import { execute, readPolicy } from "./execute.js";
 import { runSite } from "./delegate.js";
 import { HubConsole } from "./remote.js";
+import type { StaffDevices } from "../staff-devices.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { Agent, fetch } from "undici";
@@ -109,6 +110,7 @@ export function startReporter(
   uptime?: () => Promise<Uptime | undefined>,
   causes?: () => Promise<Causes | undefined>,
   update?: (offer?: object) => Promise<unknown>,
+  staff?: StaffDevices,
 ) {
   let config;
   try {
@@ -199,10 +201,12 @@ export function startReporter(
       throw Error("Control service unavailable");
     }
     if (path === "/next" && console_ && res.headers.get("x-console") === "1") hubConsole.start();
+    if (path === "/next" && res.headers.get("x-staff-device") === "1") void staff?.run().catch((error: unknown) => app.log.warn({ error }, "Staff sign-ins wait for the next check"));
     if (path === "/next") await receiveLicense(res.headers.get("x-fleet-license"));
     return res.status === 204 ? null : res.json();
   };
   const hubConsole = new HubConsole(app, request);
+  if (staff && enabled) staff.ask = (body) => request("/staff-device", body);
   // Head office's rules follow the same opt-in as every other change from the hub.
   const standards = enabled && app.wifi ? new StandardsClient({
     wifi: app.wifi,

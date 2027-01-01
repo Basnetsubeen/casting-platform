@@ -95,7 +95,7 @@ One list for everything the platform stopped or could not fix by itself. The men
 2. After five minutes, it tests casting on each device, three at a time, and puts an Android TV back to sleep if it was off.
 3. After half an hour, what still fails becomes one job for staff. Casting faults go to **Casting repairs** instead.
 
-- A test shows a picture on the TV for a few seconds. LG and Samsung TVs can't be switched off from here yet, so one that the test woke may stay on.
+- A test shows a picture on the TV for a few seconds. LG and Samsung TVs don't say whether they were off before, so one that the test woke may stay on.
 - It leaves a room alone as soon as the next guest is checked in.
 - It checks devices, not cleaning. The property system still decides when a room is sold.
 - It acts only on guests it saw leave. Rooms that were already empty are covered by the hours chosen under **Quality and tests**.
@@ -128,7 +128,7 @@ Each overview shows the last day beside its numbers, and a chart for up to a yea
 
 | When | Then |
 |---|---|
-| A threat, an unknown device, an internet line, a TV or Chromecast, a fault, a guest arriving, leaving, asking or ordering, failed sign-ins, or a changed setting | Cut the device off until someone decides or for a while, restart it, show a message on lobby screens, message guests, add a job for staff, switch the room's TVs off after check-out (Android TV only), or email the alert list |
+| A threat, an unknown device, an internet line, a TV or Chromecast, a fault, a guest arriving, leaving, asking or ordering, failed sign-ins, or a changed setting | Cut the device off until someone decides or for a while, restart it, show a message on lobby screens, message guests, add a job for staff, switch the room's TVs off after check-out (Android TVs, and Samsung hotel TVs whose app has Samsung's `systemcontrol` right), or email the alert list |
 
 - New ones start on trial. They write down what they would do and do nothing. **Try it on the last 7 days** shows what would have happened.
 - Each has a wait before repeating and an hourly limit. One device is restarted at most every six hours.

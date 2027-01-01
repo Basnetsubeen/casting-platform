@@ -398,7 +398,24 @@ For the hotel's own tills, office computers and staff phones. Each gets a name a
 - The gateway keeps no copy of the file. It can only be made at the hotel, not from the hub.
 - **iPhone, iPad and Mac** have a setup file of their own on the same screen. It installs the certificate and trust in the hotel's, and joins the Wi-Fi when you enter its name. The password is not in the file, and the device should ask for it. A new file replaces the old one on the device. The device shows the file as unsigned.
 
-Limits: accounts from Microsoft or Google can't be used, and certificates from another authority aren't accepted. The Apple setup file sets up Wi-Fi, not a wired sign-in on a Mac. Apple's own tools on a Mac read it, but it was not installed on a real iPhone, iPad or Mac, and the other file was not tried on a real device either. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
+#### Staff add their own phones
+
+Staff sign in with the company's Microsoft, Google, JumpCloud or other OpenID Connect account, and the phone gets a certificate of its own. Nobody at the hotel types a name or hands out a file.
+
+1. The hub needs [sign-in with that company](FLEET.md#sign-in--sso) and its public address. The hotel needs `FLEET_REMOTE_ENABLED=1`. No second callback address is registered.
+2. At the hotel, open **Guest gateway → Wi-Fi keys and device access → Staff add their own phones**. Check that the company shown is yours, and enter what your work addresses end in. You can also name single people, a network, the staff Wi-Fi's name, how many phones each person may add, and how long a certificate lasts (90 days to start with).
+3. Put up the QR code or send the link. It opens over mobile data or guest Wi-Fi. The person signs in, and within half a minute the page offers one file for Apple devices and one for Android and Windows, with a password shown once.
+
+- **The hotel decides, not the hub.** It checks the company's signature itself, against the company it agreed to when this was switched on. The signed answer names one hotel and one browser's key, and the certificate is sealed for that key. A stolen hub can't let anyone in, read a certificate or change these settings. It could stop phones from being added, and it sees who asked.
+- Signing in here gives no access to the hub.
+- Visitors in the company's directory stay out, because their address ends in something else.
+- When a certificate ends, the person opens the page again. Someone who left the company can't, so they are out by then at the latest. Remove their phones from the list to have them out within an hour.
+- If an address passes to a new person, the old person's phones must be removed first.
+- Each phone is in the list with the person's address, and the audit log says when it was added.
+
+Limits: it needs the hub and the internet while a phone is added, never to join. Many sign-ins at once wait their turn (20 for each hotel). Tried in a browser with a pretend company, not with a real Microsoft or Google account, and the files were not installed on a real phone.
+
+Limits of certificates: those from another authority aren't accepted. The Apple setup file sets up Wi-Fi, not a wired sign-in on a Mac. Apple's own tools on a Mac read it, but it was not installed on a real iPhone, iPad or Mac, and the other file was not tried on a real device either. `portal-service/test/sign-in.sh` signs in with a real client, not with real access points or switches.
 
 ## Wi-Fi welcome pages
 

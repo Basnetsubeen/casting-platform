@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FlaskConical, RefreshCw, GitPullRequest, ShieldCheck, ScanLine } from "lucide-react";
 import { api } from "../lib/api";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import { saveFile } from "../lib/save-file";
 import s from "./improvements.module.css";
 
 const states={review:"Awaiting review",queued:"Waiting for lab",testing:"Testing",failed:"Lab failed",approved:"Approved",rejected:"Rejected",expired:"Expired",superseded:"Superseded"};
@@ -49,21 +50,14 @@ type Proposal={
 };
 const root="/api/fleet/improvements";
 function PatchDetails({code}:{code:CodeReview}){
-  const download=(name:string,text:string)=>{
-    const link=document.createElement("a");
-    link.href=URL.createObjectURL(new Blob([text],{type:"text/plain"}));
-    link.download=name;
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(link.href),10000);
-  };
   const rollback=code.receipts[2];
   return <section className={s.patch}>
     <h3>Generated TypeScript · Gemma 3</h3>
     <small>Review {code.id.slice(0,12)} · Source {code.baseHash.slice(0,12)} → {code.sourceHash.slice(0,12)}</small>
     <pre tabIndex={0} aria-label="Source patch">{code.patch}</pre>
     <div className={s.actions}>
-      <button className="fl-btn" onClick={()=>download("candidate.patch",code.patch)}>Download patch</button>
-      <button className="fl-btn" onClick={()=>download("rollback.patch",code.rollback)}>Download rollback</button>
+      <button className="fl-btn" onClick={()=>saveFile("candidate.patch",code.patch,"text/plain")}>Download patch</button>
+      <button className="fl-btn" onClick={()=>saveFile("rollback.patch",code.rollback,"text/plain")}>Download rollback</button>
     </div>
     <h3>Rollback plan and rehearsal</h3>
     <p>The inverse patch restored the original source and build. The replay returned to {rollback.success}/24 with {rollback.calls} service calls.</p>

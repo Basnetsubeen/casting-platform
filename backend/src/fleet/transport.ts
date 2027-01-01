@@ -66,7 +66,7 @@ export function reportListener(app: FastifyInstance, cert: Buffer, key: Buffer, 
     handshakeTimeout: 10000, requestTimeout: 30000 }, (req, res) => {
     if (
       req.method !== "POST" ||
-      !/^\/api\/fleet\/report\/[a-z0-9][a-z0-9-]{1,62}(?:\/(?:claim|next|result|standards|update|copies|console|console\/answer))?$/.test(req.url || "")
+      !/^\/api\/fleet\/report\/[a-z0-9][a-z0-9-]{1,62}(?:\/(?:claim|next|result|standards|update|copies|staff-device|console|console\/answer))?$/.test(req.url || "")
     ) {
       res.writeHead(404, { connection: "close" }).end();
       return;

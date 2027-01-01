@@ -48,7 +48,7 @@ export const DEVICE_ROUTES = new Set([
   "GET /api/rooms/:roomNumber/pairing-code", "GET /api/rooms/:roomNumber/meeting", "GET /api/rooms/:roomNumber/guest-experience", "POST /api/pair",
   "GET /api/sessions/:guestSessionId", "GET /api/sessions/:guestSessionId/authorize-proxy", "POST /api/sessions/:guestSessionId/end", "POST /api/sessions/:guestSessionId/discovered",
   "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
-  "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "GET /api/tv/room/bill", "POST /api/tv/room/check-out", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch", "POST /api/tv/room/reset",
+  "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "GET /api/tv/room/bill", "POST /api/tv/room/standby", "POST /api/tv/room/check-out", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch", "POST /api/tv/room/reset",
   "POST /api/tv/landing-receipt", "POST /api/tv/announcement-receipt",
   "POST /api/tv/housekeeping/enter", "POST /api/tv/housekeeping", "GET /api/tv/phone", "GET /api/tv/speed", "POST /api/tv/speed",
   "GET /api/tv/films", "POST /api/tv/films/:id/watch", "PUT /api/tv/films/:id/position", "GET /api/tv/films/stream/:ticket",

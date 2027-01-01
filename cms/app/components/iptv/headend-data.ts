@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
 import { backendUrl } from "../../lib/cms-config";
+import { saveFile } from "../../lib/save-file";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 
 export type System = "DVBT" | "DVBT2" | "DVBC" | "DVBS" | "DVBS2";
@@ -76,7 +77,6 @@ export type Use = ReturnType<typeof useHeadend>;
 export async function download(token: string, file: string) {
   const res = await fetch(`${backendUrl}/api/admin/iptv/export/${file}`, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error("The file couldn’t be made. Try again.");
-  const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
-  a.href = url; a.download = file; a.click();
-  URL.revokeObjectURL(url);
+  const blob = await res.blob();
+  saveFile(file, blob, blob.type);
 }

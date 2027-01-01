@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Download, Plus } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { api } from "../../lib/api";
+import { saveFile } from "../../lib/save-file";
 import { address, bytes, freeVpnAddress, lines, nameOf, networksOf, portableProfile, rename, SUBNET, usedBy, type Net, type Vpn as VpnPlan } from "../../lib/gateway";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import Drawer from "../Drawer";
@@ -98,12 +99,7 @@ function AddPerson({ vpn, nets, onClose }: { vpn: VpnPlan; nets: Net[]; onClose:
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
-  const save = () => {
-    const url = URL.createObjectURL(new Blob([profile], { type: "text/plain" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = "hotel-vpn-" + name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".conf"; a.click();
-    URL.revokeObjectURL(url);
-  };
+  const save = () => saveFile("hotel-vpn-" + name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".conf", profile, "text/plain");
   const finish = () => { if (confirm("Has the profile been saved? It can’t be shown again.")) onClose(); };
   if (profile) return <Drawer title={"Profile for " + name.trim()} onClose={finish}>
     <p>Open the WireGuard app on their phone and scan this, or save the file for a computer.</p>

@@ -1,4 +1,5 @@
 import { bindPlayback } from "../utils/liveUnlock";
+import { canSleep, sleep } from "../utils/standby";
 import { useSyncExternalStore } from "react";
 import { getToken, onPairingChange, roomFetch, type RoomCommand, type RoomState } from "./roomTv";
 
@@ -29,7 +30,7 @@ const set = (next: Partial<Snapshot>) => { snap = { ...snap, ...next }; listener
 async function load() {
   const mine = ++seq;
   try {
-    const res = await roomFetch("/api/tv/room");
+    const res = await roomFetch("/api/tv/room" + (canSleep() ? "?standby=1" : ""));
     if (!res.ok) {
       if (mine === seq && res.status === 409) hideStay();
       if (mine === seq && [401, 403, 404].includes(res.status)) {
@@ -60,6 +61,7 @@ async function load() {
     }
     lastRoom = { room: next.room, stay: next.stay };
     set({ generation: snap.generation + (changed ? 1 : 0), state: next, clockOffsetMs: Date.parse(next.now) - Date.now() });
+    if (next.standby && !next.occupied) void sleep(next.standby);
   } catch {
     // Keep the last state through network blips.
   }

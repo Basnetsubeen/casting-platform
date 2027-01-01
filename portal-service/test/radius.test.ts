@@ -199,6 +199,8 @@ describe("signing in with a name", () => {
   it("makes a certificate for one device, and accepts only the newest one of each device that is listed", async () => {
     const own = await identity(null), a = await certify(own, "till-1"), b = await certify(own, "till-1");
     expect(a.serial).toMatch(/^4[0-9a-f]{29}$/);
+    // A phone somebody added themselves gets a shorter one.
+    expect((await certify(own, "anna-1", 30)).until).toBeLessThan(Date.now() + 31 * 86_400_000);
     expect(b.serial).not.toBe(a.serial);
     expect(Buffer.from(a.file, "base64")[0]).toBe(0x30);
     expect(Buffer.from(a.apple, "base64")[0]).toBe(0x30);

@@ -86,3 +86,26 @@ it("hides private content and clears the PIN during a prolonged outage, then res
   await advance(20000);
   expect(screen.getByText("screen: 1")).toBeTruthy();
 });
+
+it("sends a Samsung TV of an empty room to standby once, and says whether it went", async () => {
+  const off = vi.fn(), said: unknown[] = [], asked: string[] = [];
+  let order: string | undefined = "o1", occupied = true;
+  vi.stubGlobal("webapis", { remotepower: { powerOff: off } });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { said.push(JSON.parse(String(init.body))); return new Response(null, { status: 204 }); }
+    asked.push(url);
+    return new Response(JSON.stringify({ room: "204", now: new Date().toISOString(), occupied, stay: occupied ? "s1" : null, standby: order, options: [], messages: [], wakeUp: null, survey: null, requests: [] }));
+  }));
+  render(<Reader name="a" />);
+  const poll = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await poll(0);
+  expect(asked[0]).toContain("/api/tv/room?standby=1");
+  expect(off).not.toHaveBeenCalled();
+  occupied = false;
+  await poll(20_000); await poll(20_000);
+  expect(off).toHaveBeenCalledTimes(1);
+  expect(said).toEqual([{ id: "o1", ok: true }]);
+  order = "o2"; off.mockImplementation(() => { throw new Error("no right"); });
+  await poll(20_000);
+  expect(said.at(-1)).toEqual({ id: "o2", ok: false });
+});

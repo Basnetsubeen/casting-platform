@@ -19,7 +19,9 @@ export type Provider = {
 };
 type Env = Record<string, string | undefined>;
 type Meta = { issuer: string; authorization_endpoint: string; token_endpoint: string; jwks_uri: string };
-export type Claims = { sub: string; email: string | null };
+export type Claims = { sub: string; email: string | null;
+  /** The name a Microsoft account signs in with. Its owner can't change it, their company can, so it never links an account. */
+  login?: string };
 export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
 const MULTI_TENANT = new Set(["common", "organizations", "consumers"]);
@@ -159,7 +161,7 @@ export class OidcClient {
   }
 
   /** Swaps the code for an ID token and returns its checked claims. */
-  async exchange(o: { code: string; verifier: string; redirectUri: string; nonce: string }, now = Date.now()): Promise<Claims> {
+  async exchange(o: { code: string; verifier: string; redirectUri: string; nonce: string }, now = Date.now()): Promise<Claims & { token: string }> {
     const body = new URLSearchParams({
       grant_type: "authorization_code",
       code: o.code,
@@ -174,7 +176,7 @@ export class OidcClient {
       body,
     });
     if (typeof tokens.id_token !== "string") throw Error(`${this.provider.label} returned no ID token`);
-    return this.verifyIdToken(tokens.id_token, o.nonce, now);
+    return { ...await this.verifyIdToken(tokens.id_token, o.nonce, now), token: tokens.id_token };
   }
 
   async verifyIdToken(token: string, nonce: string, now = Date.now()): Promise<Claims> {
@@ -204,7 +206,7 @@ export class OidcClient {
         throw Error("Unexpected Microsoft tenant");
       // Existing links resolve by sub. For new invitations use only a pre-approved directory object ID.
       const email=typeof c.oid==="string"?this.provider.invitations?.get(c.oid):undefined;
-      return {sub:c.sub,email:email??null};
+      return {sub:c.sub,email:email??null,...(typeof c.preferred_username==="string"&&{login:c.preferred_username.trim().toLowerCase()})};
     }
     if (this.provider.id === "google") {
       if (typeof c.email!=="string" || c.email_verified !== true) throw Error("Google email is not verified");

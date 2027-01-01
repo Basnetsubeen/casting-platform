@@ -3,17 +3,12 @@
 import { useState } from "react";
 import { Panel, Table } from "../gateway/kit";
 import s from "../security.module.css";
+import { saveFile } from "../../lib/save-file";
 import { Check, Choice, Frame, siteNames, time, useSecurity } from "./useSecurity";
 
 const still = { cursor: "default" } as const;
 const STATE = { off: ["", "Off"], starting: ["status-degraded", "Starting"], running: ["status-online", "Opening connections"], down: ["status-offline", "Stopped"] } as const;
 const WHY: Record<string, string> = { refused: "The device refused the hotel certificate", bad_certificate: "The website’s own certificate is wrong", unreachable: "The website didn’t answer" };
-
-function saveFile(name: string, text: string, type = "application/x-x509-ca-cert") {
-  const url = URL.createObjectURL(new Blob([text], { type })), a = document.createElement("a");
-  a.href = url; a.download = name; a.click();
-  URL.revokeObjectURL(url);
-}
 
 /** Security → SSL inspection. */
 export default function Ssl() {
@@ -23,7 +18,7 @@ export default function Ssl() {
     const flip = (list: string[], id: string, on: boolean) => on ? [...list, id] : list.filter((v) => v !== id);
     const may = status.networks.filter((n) => n.mayOpen), closed = status.networks.filter((n) => !n.mayOpen);
     const sum = (action: string) => Object.values(live.counts).reduce((n, c) => n + (c[action] ?? 0), 0);
-    const save = () => act(async () => saveFile("hotel-certificate.crt", (await call<{ pem: string }>("/api/security/certificate")).pem));
+    const save = () => act(async () => saveFile("hotel-certificate.crt", (await call<{ pem: string }>("/api/security/certificate")).pem, "application/x-x509-ca-cert"));
     const own = status.certificate?.signedBy;
     const ask = () => act(async () => saveFile("hotel-request.csr", (await call<{ csr: string }>("/api/security/certificate/request", "POST")).csr, "application/pkcs10"));
     const upload = async (input: HTMLInputElement) => { const file = input.files?.[0]; if (!file) return; const pem = await file.text(); input.value = ""; await act(() => call("/api/security/certificate", "PUT", { pem })); };
