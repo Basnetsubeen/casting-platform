@@ -5,7 +5,7 @@ Updated 2027-01-01. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 ## Waiting to merge
 
 - [ ] `gaps-8` (on `gaps-7`, not merged): [downloaded programs known by their fingerprint](SECURITY_GATEWAY.md#downloaded-programs), and an offer to block apps a network never uses. No migration. Needs a new appliance image
-- [ ] `gaps-7` (on `gaps-6`, not merged): [staff add their own phones with a work account](PROPERTY_NETWORK_AND_CASTING.md#staff-add-their-own-phones), and standby for Samsung hotel TVs in empty rooms. No migration. Needs a new appliance image. Update the hub first
+- [ ] `gaps-7` (PR #61, not merged): [staff add their own phones with a work account](PROPERTY_NETWORK_AND_CASTING.md#staff-add-their-own-phones), and standby for Samsung hotel TVs in empty rooms. No migration. Needs a new appliance image. Update the hub first
 - [ ] `gaps-6` (PR #60, not merged): [secrets of its own for each gateway, SSH keys signed for one hotel](AURORA_COMMAND.md#what-each-gateway-gets-for-itself), a warning for the first administrator password, [every hotel in Grafana](MONITORING.md#every-hotel-in-grafana), and a limit on how long the hub keeps its own audit log. No migration. Needs a new appliance image. Update the hub first
 - [ ] `aurora-command` (PR #59, not merged): [one command to install, update, back up and restore a gateway](AURORA_COMMAND.md), copies in your own S3 bucket, and a limit on how long guest and staff records are kept. Hub and hotel migration `20270114090000_backup_copies`. Needs a new appliance image. Update the hub first
 - [x] `shared-helpers` (PR #58, merged): repeated helpers merged, and an index for guest sessions. One migration

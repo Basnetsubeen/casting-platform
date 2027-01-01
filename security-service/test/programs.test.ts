@@ -66,6 +66,14 @@ test("staff block a program, and allow one that a list blocks", async () => {
   await expect(inspector.decideProgram(C, "block", "Sam")).rejects.toThrow(/no longer listed/);
 });
 
+test("every stopped download is reported, also two right after each other", async () => {
+  await set(on); await came(A); await inspector.decideProgram(A, "block", "Sam"); await inspector.idle();
+  const stop = (filename: string) => came(A, { alert: { action: "blocked", signature_id: PROGRAM_SID + 1, signature: "Blocked program", category: "" } }, { filename });
+  await stop("/setup.exe"); await stop("/holiday.jpg");
+  expect(inspector.events().threats.map((t) => t.title).sort()).toEqual(["Blocked program: holiday.jpg", "Blocked program: setup.exe"]);
+  expect(inspector.programs()[0].count).toBe(3);
+});
+
 test("says so when a list names a program that is already here", async () => {
   feed = B + "\n";
   await set(list("watch")); await vi.waitFor(() => expect(inspector.status().lists[0].hashes).toBe(1)); await came(A);

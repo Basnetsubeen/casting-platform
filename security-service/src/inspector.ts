@@ -922,8 +922,8 @@ export class Inspector {
   }
   private async downloaded(f: { filename: string; sha256: string; size: number }, at: Network, ip: string, host: string | null, remote: string, stopped: boolean) {
     const now = this.opts.now(), mac = await this.macOf(ip), old = this.state.programs.find((p) => p.sha256 === f.sha256);
-    // The name and the content each have a rule, so one download can be reported twice.
-    const again = old && old.device.ip === ip && now - old.last < 5_000, seen = { last: now, network: at.id, device: { ip, mac }, host };
+    // The name and the content each have a rule, so one download can be reported twice. A stopped one has a single rule.
+    const again = !stopped && old && old.device.ip === ip && now - old.last < 5_000, seen = { last: now, network: at.id, device: { ip, mac }, host };
     if (old) Object.assign(old, seen, { count: old.count + (again ? 0 : 1) });
     else {
       // What staff decided about stays. Of the rest, the oldest makes room.
@@ -931,8 +931,8 @@ export class Inspector {
       while (keep.length >= MAX_PROGRAMS) keep.splice(keep.map((p) => !p.decision).lastIndexOf(true), 1);
       this.state.programs = [{ sha256: f.sha256, name: f.filename || "No name", size: f.size, at: now, count: 1, decision: null, ...seen }, ...keep];
     }
-    if (stopped && !again) this.record({ sid: STOPPED_SID, title: "Blocked program: " + (f.filename || "No name"), category: "Programs", severity: "Major", blocked: true, outgoing: true, device: { ip, mac }, remote, port: null, ...(host ? { host } : {}) });
-    else if (!stopped) this.lookBack();
+    if (stopped) this.record({ sid: STOPPED_SID, title: "Blocked program: " + (f.filename || "No name"), category: "Programs", severity: "Major", blocked: true, outgoing: true, device: { ip, mac }, remote, port: null, ...(host ? { host } : {}) });
+    else this.lookBack();
   }
   /** A list can name a program days after it came in. */
   private lookBack() {
