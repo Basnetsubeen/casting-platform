@@ -213,6 +213,32 @@ An access point or Chromecast that hangs takes no orders. If its switch powers i
 - Power always goes back on. If the switch stops answering at that moment, this device keeps trying and says so.
 - If the wrong socket goes dark, the option switches itself off. That means the switch numbers its sockets in an unusual way.
 
+### Wi-Fi radio
+
+**Network → Equipment and Wi-Fi → Wi-Fi radio** reads the hotel's own Wi-Fi controller, Cisco Meraki or UniFi, every five minutes.
+
+- **Channels in use** draws each band with the access points on it, how full each channel is, and how many neighbours use it. Choose a bar to see its access points.
+- **What to look at** names channels that were full for two hours or more in a day, channels on 2.4 GHz that disturb two others, and access points that don't answer.
+- **Access points that aren't yours** lists those that copy the hotel's Wi-Fi name or are on a hotel cable. Each raises an alert and can start an automation, such as an email. Harmless neighbours are only counted, because a network's name can be a person's. This needs Meraki.
+
+| | Cisco Meraki | UniFi 10.1 or newer |
+| --- | --- | --- |
+| Channel and width | Yes | Yes |
+| How full the air is | Measured | Judged by the share of traffic sent again |
+| Access points that aren't yours | Yes | No, UniFi doesn't pass them on |
+| Change a channel | Yes, if you allow it | No, UniFi doesn't let other systems |
+
+To connect one, press **Connect a controller** and enter an API key. A read-only account is enough to read. For UniFi, compare the certificate shown with the one in UniFi first. The key goes only to that certificate. It is stored on this device and never shown again.
+
+**Trying another channel.** Tick **Allow channel changes from this console** first. Only channels the hotel already uses are offered, because which ones are allowed depends on the country.
+
+- The phones on that access point reconnect, which takes a few seconds.
+- After 15 minutes the new channel is kept, or the old one comes back: when the access point stays away, or the air is more than 10 points fuller.
+- Without a measurement it waits up to 45 minutes, then keeps the channel and says that nobody could measure it.
+- An access point changes at most once in 30 minutes, and ten at a time.
+
+Limits: tried with pretend controllers made from the makers' published pages, **not with real access points**. Those pages were read on 2 January 2027. `[VERIFY]` with a real Meraki account that an access point on an automatic channel reports no channel of its own. Otherwise **Put back** sets it to a fixed one.
+
 ### Service areas
 
 An area is part of the hotel with its own guest Wi-Fi: rooms, a conference floor or the lobby. Under **Guest gateway → Service areas**, give it networks, a sign-in page, plans and ways to sign in. A code made for one area does not work in another. Design as many sign-in pages as you need under **Sign-in pages**, with a live preview.
@@ -363,7 +389,7 @@ It can do anything on the device: run, stop and restart programs, edit files, in
 - **An update replaces the system.** Programs you installed may have to be installed again.
 - **Copy** with Ctrl+Shift+C or Cmd+C, or Ctrl+C while text is selected.
 - **The audit log** shows who opened and closed a shell, and when. It doesn't show what was typed, because that can include passwords.
-- **Not from the hub.** The shell opens only in the hotel's own console. One stolen hub account would otherwise control every hotel's operating system.
+- **From the hub** it needs a switch at the hotel and a code each time. See [A hotel's command line from the hub](FLEET.md#a-hotels-command-line-from-the-hub).
 
 An administrator's sign-in is now worth as much as the root key of the device. Give the role to few people, and keep **Known browsers** on so a stolen password needs approval. To remove the shell from a device, run `systemctl mask --now os-shell` in it.
 

@@ -1,10 +1,11 @@
 # Tasks
 
-Updated 2027-01-01. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2027-01-02. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-- [ ] `scene-physics` (not merged): a jointed lamp on the device (inverse kinematics), sparks with weight (particle simulation), light in the air with real shadows, blur for each moving thing, the ACES film curve and light scattering under the status light's cover, all in the [3D views](CONSOLE.md#3d-views). No migration, no new package
+- [ ] `gaps-9` (not merged): the [Wi-Fi radio page](CONSOLE.md#wi-fi-radio) for Meraki and UniFi, and [a hotel's command line from the hub](FLEET.md#a-hotels-command-line-from-the-hub) for administrators. No migration, no new package. Needs a new appliance image. Update the hub first
+- [x] `scene-physics` (PR #63, merged): a jointed lamp on the device (inverse kinematics), sparks with weight (particle simulation), light in the air with real shadows, blur for each moving thing, the ACES film curve and light scattering under the status light's cover, all in the [3D views](CONSOLE.md#3d-views). No migration, no new package
 - [x] `gaps-8` (PR #62, merged): [downloaded programs known by their fingerprint](SECURITY_GATEWAY.md#downloaded-programs), and an offer to block apps a network never uses. No migration. Needs a new appliance image
 - [x] `gaps-7` (PR #61, merged): [staff add their own phones with a work account](PROPERTY_NETWORK_AND_CASTING.md#staff-add-their-own-phones), and standby for Samsung hotel TVs in empty rooms. No migration. Needs a new appliance image. Update the hub first
 - [x] `gaps-6` (PR #60, merged): [secrets of its own for each gateway, SSH keys signed for one hotel](AURORA_COMMAND.md#what-each-gateway-gets-for-itself), a warning for the first administrator password, [every hotel in Grafana](MONITORING.md#every-hotel-in-grafana), and a limit on how long the hub keeps its own audit log. No migration. Needs a new appliance image. Update the hub first
@@ -45,6 +46,8 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Connect one real Meraki and one real UniFi controller and compare the channels with the maker's own page. Then try a channel on one Meraki access point at a quiet hour, and put it back
+- [ ] Open a real hotel's command line from the hub over its usual line. Then run `aurora hub-shell off` there and see it refused
 - [ ] Make the company's recovery key, store it in two places, and restore one hotel from the real bucket onto a spare gateway before you rely on it
 - [ ] Check how long each country wants Wi-Fi records kept, and set it under **System → Audit log**
 - [ ] Bridge an unused port onto a VLAN of the real switch port. See a laptop on it get an address, and the TVs on the same trunk stay up

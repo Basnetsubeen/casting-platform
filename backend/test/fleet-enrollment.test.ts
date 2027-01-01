@@ -77,9 +77,10 @@ it.skipIf(!url)("pairs a port once over the appliance TLS listener and accepts t
       assert.ok(lstatSync(".env").isSymbolicLink());
       assert.equal(readFileSync(".env","utf8"),"after");
       const {origin,key,code,mac}=process.env;
-      const text=settings("OTHER=keep\\nFLEET_REPORT_KEY=\\n",origin,"aa",key,true);
+      const text=settings("OTHER=keep\\nFLEET_SHELL_ENABLED=1\\nFLEET_REPORT_KEY=\\n",origin,"aa",key,true);
       assert.match(text,/OTHER=keep/);
       assert.match(text,/FLEET_CONSOLE_ENABLED=1/);
+      assert.match(text,/FLEET_SHELL_ENABLED=0/);
       assert.throws(()=>settings(text,origin,"aa",key,false));
       assert.throws(()=>target("http://bad.invalid","aa",mac));
       await pair(target(origin,"aa",mac),mac,code,key,{ca:readFileSync("cert")});

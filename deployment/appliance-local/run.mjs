@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import tls from "node:tls";
 import { crc32, deflateSync } from "node:zlib";
 import mdns from "./device-manager/node_modules/multicast-dns/index.js";
+import { Air } from "./device-manager/dist/air.js";
 import { buildApp as deviceApp } from "./device-manager/dist/app.js";
 import { CastLive, dayOf } from "./device-manager/dist/cast-live.js";
 import { CastQuality } from "./device-manager/dist/cast-quality.js";
@@ -18,6 +19,7 @@ import { Monitor as DeviceMonitor } from "./device-manager/dist/monitor.js";
 import { Setup, readGuestNetworks } from "./device-manager/dist/setup.js";
 import { DeviceStore } from "./device-manager/dist/store.js";
 import { pretendSwitches } from "./switches.mjs";
+import { pretendWifi, WIFI_KEY, WIFI_PLACE } from "./wifi.mjs";
 import { buildApp as statusApp } from "./device-status/dist/app.js";
 import { Monitor as PanelMonitor } from "./device-status/dist/monitor.js";
 import { ask } from "./device-status/dist/request.js";
@@ -164,7 +166,11 @@ const equipment = new Equipment(join(STATE, "equipment.json"), { open: switches.
 await equipment.load();
 const places = new Places(join(STATE, "places.json"), store, devices, equipment);
 await places.load();
-await listen(deviceApp({ store, monitor: devices, setup, casting, equipment, places }), "device-manager");
+const air = new Air(join(STATE, "air.json"), { meraki: await pretendWifi() });
+await air.load();
+if (!existsSync(join(STATE, "air.json"))) await air.set({ kind: "meraki", key: WIFI_KEY, place: WIFI_PLACE, changes: true });
+await listen(deviceApp({ store, monitor: devices, setup, casting, equipment, places, air }), "device-manager");
+air.start();
 equipment.start();
 places.start();
 // The gateway simulator may still be starting, and no password is sent before the guest networks are known.

@@ -664,3 +664,22 @@ html:has(dialog.rp[open]) { overflow: hidden; }
 .ch-ranked.ch-bars i { display: block; }
 .ch-bars b[data-bad] { background: #a3211a; }
 .cx-days > * { grid-column: auto; }
+
+/* Wi-Fi radio: one column for each channel, one bar for each channel in use. */
+.wa-band { margin: 0 0 22px; }
+.wa-band:last-child { margin-bottom: 0; }
+.wa-band figcaption { margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+.wa-scroll { overflow-x: auto; padding-bottom: 4px; }
+.wa-grid { display: grid; gap: 5px 2px; min-width: max-content; }
+.wa-ch { padding-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.wa-ch[data-gap] { border-left: 1px dashed #b6bfd4; }
+.wa-block { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 4px; overflow: hidden; border: 1px solid #9fb4e6; border-radius: 5px; background: #e3ebfb; color: #173b94; font: 13px var(--font-sans); font-variant-numeric: tabular-nums; cursor: pointer; }
+.wa-block[data-tone="warn"] { border-color: #e0b06d; background: #fdf0db; color: #744000; }
+.wa-block[data-tone="bad"] { border: 2px solid #b3261e; background: #fbe4e2; color: #8c1d18; }
+.wa-block[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink); }
+.wa-near { color: #5c5f72; font-size: 12px; text-align: center; background: #eceef4; border-radius: 4px; line-height: 20px; }
+.wa-cell { display: inline-flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; }
+.wa-cell small { margin-left: 6px; color: var(--muted); font-size: 12.5px; }
+.wa-move { display: flex; align-items: flex-end; gap: 10px; margin-top: 12px; }
+.wa-move .field { flex: 1; margin: 0; }
+.wa-allow { margin-top: 16px; }

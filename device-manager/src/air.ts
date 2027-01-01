@@ -241,7 +241,7 @@ export class Air {
     const shown = (s: Stranger) => s.copies || s.plugged, points = r?.points ?? [], change = !!login?.changes;
     return {
       controller: login ? { kind: login.kind, place: login.place.name, ...(login.kind === "unifi" && { address: login.address, port: login.port }), changes: change, can: CAN[login.kind], at: this.at || null, problem: this.problem } : null,
-      points: points.map((p) => ({ ...p, radios: p.radios.map((x) => ({ ...x, options: change ? options(r!, p.id, x.band) : [], full: (hours[`${p.id}|${x.band}`] ?? []).filter(([h, v]) => h > now - 24 && v >= (x.busy === null ? AGAIN : FULL)).length })) })),
+      points: points.map((p) => ({ ...p, radios: p.radios.map((x) => ({ ...x, /** The 20 MHz steps it takes, lowest first. */ covers: x.channel === null ? [] : spans(x.band, x.channel, x.width), options: change ? options(r!, p.id, x.band) : [], full: (hours[`${p.id}|${x.band}`] ?? []).filter(([h, v]) => h > now - 24 && v >= (x.busy === null ? AGAIN : FULL)).length })) })),
       // A neighbour's network name can be a person's. Only what concerns the hotel is named.
       strangers: r?.strangers ? { others: r.strangers.filter((s) => !shown(s)).length, channels: r.strangers.filter((s) => !shown(s)).flatMap((s) => s.channels), list: r.strangers.filter(shown).map(({ bssids: _b, ...s }) => ({ ...s, known: mine({ ...s, bssids: _b }) })) } : null,
       findings: r && !this.silent ? findings({ points, strangers: r.strangers && this.unknown() }, hours) : [],

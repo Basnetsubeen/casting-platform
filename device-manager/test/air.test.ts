@@ -104,7 +104,7 @@ describe("a Meraki network", () => {
     await add();
     const v = air.view();
     expect(v.controller).toMatchObject({ kind: "meraki", place: "Harbour hotel", changes: true, can: { change: true, strangers: true } });
-    expect(v.points.map((p) => [p.name, p.online, p.phones, p.radios[0]])).toEqual([["Floor 1", true, 31, { band: "5", channel: 36, width: 20, power: 17, busy: 85, other: 2, retries: null, options: [149], full: 1 }], ["Floor 2", true, null, { band: "5", channel: 149, width: 20, power: 17, busy: 11, other: 1, retries: null, options: [36], full: 0 }]]);
+    expect(v.points.map((p) => [p.name, p.online, p.phones, p.radios[0]])).toEqual([["Floor 1", true, 31, { band: "5", channel: 36, width: 20, power: 17, busy: 85, other: 2, retries: null, covers: [36], options: [149], full: 1 }], ["Floor 2", true, null, { band: "5", channel: 149, width: 20, power: 17, busy: 11, other: 1, retries: null, covers: [149], options: [36], full: 0 }]]);
     expect(v.strangers).toMatchObject({ others: 1, list: [{ name: "hotel guest", copies: true, near: ["Floor 1", "Floor 2"] }] });
     expect(JSON.stringify(v)).not.toContain("My phone");
     expect(JSON.stringify(v)).not.toContain(KEY);

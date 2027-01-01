@@ -66,6 +66,16 @@ export function equipmentWarning(e?: z.infer<typeof equipmentHealth>): string | 
   return [e.offline && e.offline + of + "stopped answering.", e.faults && e.faults + (e.offline ? " " : of) + fault(e.faults)].filter(Boolean).join(" ") + " Open Network, Switches and access points.";
 }
 
+const airHealth = z.object({ copies: z.number(), plugged: z.number(), off: z.number(), unread: z.boolean() });
+/** Counts only, like the switches. */
+export function airWarning(a?: z.infer<typeof airHealth>): string | undefined {
+  if (!a) return;
+  const some = (n: number, one: string, more: string) => n > 0 && `${n} ${n === 1 ? one : more}.`;
+  const said = [some(a.copies, "access point that isn’t yours uses the hotel’s Wi-Fi name", "access points that aren’t yours use the hotel’s Wi-Fi name"), some(a.plugged, "unknown access point is on a hotel cable", "unknown access points are on a hotel cable"),
+    some(a.off, "access point doesn’t answer its controller", "access points don’t answer their controller"), a.unread && "The Wi-Fi controller can’t be read."].filter(Boolean);
+  return said.length ? said.join(" ") + " Open Network, Wi-Fi radio." : undefined;
+}
+
 type Endpoint = { name: string; socket?: string; url?: string; path: string };
 const streaming = z.object({
   running: z.number(), encoderReason: z.string().optional(),
@@ -76,7 +86,7 @@ const checks: Record<string, z.ZodTypeAny> = {
   "network-config-service": gateway,
   "casting-proxy": z.object({ ok: z.literal(true) }),
   // Absent from an older device manager.
-  "device-manager": z.object({ ok: z.literal(true), equipment: equipmentHealth.optional(), overdueStops: z.number().int().nonnegative().optional() }),
+  "device-manager": z.object({ ok: z.literal(true), equipment: equipmentHealth.optional(), air: airHealth.optional(), overdueStops: z.number().int().nonnegative().optional() }),
   "portal-service": z.object({ ready: z.boolean() }),
   "pms-service": z.object({ state: z.enum(["off", "connecting", "connected", "error"]) }),
   "security-service": z.object({ state: z.enum(["off", "starting", "running", "down"]), error: z.string().nullable(),
@@ -140,7 +150,8 @@ async function inspect(e: Endpoint, poll: Poll): Promise<Reading> {
         own.slice(0, 3).map(p => p.what + ".").join(" ") + (own.length > 3 ? ` ${own.length - 3} more.` : "") + " Open Configuration, Device and ports.");
     }
     if (e.name === "device-manager") {
-      const warning = equipmentWarning((parsed.data as { equipment?: z.infer<typeof equipmentHealth> }).equipment);
+      const { equipment, air } = parsed.data as { equipment?: z.infer<typeof equipmentHealth>; air?: z.infer<typeof airHealth> };
+      const warning = [equipmentWarning(equipment), airWarning(air)].filter(Boolean).join(" ");
       const overdue = (parsed.data as { overdueStops?: number }).overdueStops;
       if (overdue) return row("warning", [warning, overdue + " Cast stop(s) unconfirmed after checkout. Open Casting, Quality and tests."].filter(Boolean).join(" "));
       if (warning) return row("warning", warning);

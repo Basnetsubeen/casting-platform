@@ -271,7 +271,7 @@ export class HubConsole {
   }
   private async run(j: Job): Promise<Answer> {
     const say = (status: number, message: string): Answer => ({ id: j.id, status, type: "application/json", body: Buffer.from(JSON.stringify({ message })).toString("base64") });
-    if (isShell(j.path) && !this.shell) return say(403, "This hotel doesn't let the hub open its command line. Someone there can allow it with: aurora hub-shell on");
+    if (isShell(j.path) && !this.shell) return say(403, "This hotel doesn't let the hub open its command line. Someone there can allow it by typing “aurora hub-shell on” on the device.");
     if (!mayCross(j.method, j.path, this.shell)) return say(403, "This can only be done at the hotel.");
     const by = ("hub:" + j.actor).slice(0, 80), jti = randomUUID();
     if (!this.visits.has(j.visit)) {

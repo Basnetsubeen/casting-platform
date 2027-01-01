@@ -8,7 +8,7 @@ export const PRODUCT = { security: "Security", gateway: "Internet", tv: "TV", ca
 export type ProductId = keyof typeof PRODUCT;
 /** Everything that can set off an automation, in the order staff read it. */
 export const KINDS = {
-  threat: "A threat is found", "device.unknown": "An unknown device joins a hotel network", "line.down": "An internet line stops", "line.up": "An internet line works again",
+  threat: "A threat is found", "device.unknown": "An unknown device joins a hotel network", "wifi.stranger": "An access point copies the hotel’s Wi-Fi, or is on a hotel cable", "line.down": "An internet line stops", "line.up": "An internet line works again",
   "equipment.down": "A switch or access point stops answering", "equipment.up": "A switch or access point comes back", "equipment.restarted": "A switch or access point restarts",
   "device.offline": "A TV or Chromecast goes offline", "device.online": "A TV or Chromecast comes back", "device.action": "Someone controls a TV or Chromecast", "casting.failed": "A casting test fails", alert: "A fault starts", "alert.cleared": "A fault ends",
   "guest.arrived": "A guest checks in", "guest.left": "A guest checks out", "guest.request": "A guest asks for something", "guest.order": "A guest orders", "signin.failed": "A console sign-in fails", change: "Staff change a setting",
@@ -35,6 +35,7 @@ export function gather(events: HotelEvent[]): HotelEvent[] {
 export function hrefFor(e: Pick<HotelEvent, "kind" | "product" | "device">): string {
   if (e.kind === "threat") return "/security/threats";
   if (e.kind === "device.unknown") return "/network/connected";
+  if (e.kind === "wifi.stranger") return "/network/wifi";
   if (e.kind === "line.down" || e.kind === "line.up") return "/network/lines";
   if (e.kind.startsWith("equipment.")) return "/network/equipment" + (e.device?.id ? "?id=" + encodeURIComponent(e.device.id) : "");
   if (e.kind === "casting.failed") return "/casting/quality";
@@ -72,6 +73,7 @@ export const RECIPES: { rule: Rule; note: string }[] = [
   { note: "Security and network", rule: rule("Hold unknown devices", { kind: "device.unknown" }, [{ do: "isolate", minutes: null }, { do: "email" }]) },
   { note: "Casting and rooms", rule: rule("Look after offline Chromecasts", { kind: "device.offline" }, [{ do: "restart" }, { do: "task", title: "Check the Chromecast or TV" }], { cooldown: 720, perHour: 20 }) },
   { note: "Casting and rooms", rule: rule("Repair Chromecasts that fail their test", { kind: "casting.failed" }, [{ do: "restart" }, { do: "task", title: "Try casting in this room, and check the Chromecast" }], { cooldown: 720, perHour: 10 }) },
+  { note: "Security and Wi-Fi", rule: rule("Warn about copied Wi-Fi names", { kind: "wifi.stranger" }, [{ do: "email" }]) },
   { note: "Network and Wi-Fi", rule: rule("Restart access points that stop answering", { kind: "equipment.down" }, [{ do: "restart" }, { do: "email" }], { cooldown: 360, perHour: 6 }) },
   { note: "Internet and lobby screens", rule: rule("Tell guests when the internet is down", { kind: "line.down" }, [{ do: "screen", text: "Our internet connection has a fault. We are working on it.", minutes: 30 }, { do: "email" }]) },
   { note: "Property system and TV", rule: rule("Welcome guests on their TV", { kind: "guest.arrived" }, [{ do: "message", title: "Welcome", body: "Welcome {guest}. Scan the code on this TV to play your own films and music.", rooms: "event" }], { perHour: 60 }) },
