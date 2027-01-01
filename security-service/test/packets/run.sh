@@ -124,7 +124,8 @@ dot() { ip netns exec guest timeout 2 bash -c 'echo > /dev/tcp/198.51.100.9/853'
 ip netns exec net python3 -m http.server 853 >/dev/null 2>&1 & sleep 1
 want "before: encrypted DNS gets out" "$(dot)" open
 want "before: search has its ordinary address" "$(ask 10.10.20.1 www.google.com)" 198.51.100.9
-fence() { api PUT /policy "$1" >/dev/null; for _ in $(seq 200); do [ "$(get /status 'd["applying"]')" = False ] && return; sleep .5; done; echo "FAIL never finished: $(get /status 'd["error"]')"; FAILED=1; }
+# The first country waits for a large download, which the service gives ten minutes.
+fence() { api PUT /policy "$1" >/dev/null; for _ in $(seq 1240); do [ "$(get /status 'd["applying"]')" = False ] && return; sleep .5; done; echo "FAIL never finished: $(get /status 'd["error"]')"; FAILED=1; }
 # 8.8.8.0/24 is registered in the US and belongs to a DNS service; the test internet pretends to be it, and 1.0.0.1 (AU).
 ip -n net addr add 8.8.8.8/32 dev e0; ip -n net addr add 1.0.0.1/32 dev e0; ip route add 8.8.8.8 via 198.51.100.9; ip route add 1.0.0.1 via 198.51.100.9
 S=$(date +%s); fence '{"countries":["US"]}'; echo "NOTE first country in force after $(( $(date +%s) - S )) s, $(nft list set inet hotelgw_security countries | grep -oE '[0-9.]+-[0-9.]+' | wc -l) ranges"
