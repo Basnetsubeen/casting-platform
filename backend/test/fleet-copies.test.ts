@@ -146,10 +146,12 @@ it.skipIf(!url)("copies a hotel's backup outside it and brings it back to a new 
     // What tells an empty gateway from one that holds a hotel, asked of the real tables.
     const used = /USED_SQL = """\n([\s\S]*?);\n"""/.exec(readFileSync(resolve("../os-image/live-build-config/config/includes.chroot/usr/local/sbin/casting-backup"), "utf8"))![1];
     const holds = async () => Object.values((await db.$queryRawUnsafe<Record<string, boolean>[]>(used))[0])[0];
-    await db.user.deleteMany(); await db.siteConfig.deleteMany();
+    await db.user.deleteMany(); await db.siteConfig.deleteMany({ where: { id: { not: "default" } } });
     await db.user.create({ data: { username: "admin", displayName: "Administrator", passwordHash: "x", role: "ADMINISTRATOR" } });
+    // The migrations put an empty row there, so the row alone is not a hotel.
+    expect((await db.siteConfig.findUniqueOrThrow({ where: { id: "default" } })).payload).toEqual({});
     expect(await holds()).toBe(false);
-    await db.siteConfig.create({ data: { id: "default", payload: {} } });
+    await db.siteConfig.update({ where: { id: "default" }, data: { payload: { hotspot: {} } } });
     expect(await holds()).toBe(true);
 
     const now = gateway("copy-aa", fresh), next = join(dir, "new"), part = join(next, copy.sha256 + ".restore");
@@ -183,7 +185,7 @@ it.skipIf(!url)("copies a hotel's backup outside it and brings it back to a new 
     for (const k of Object.keys(process.env)) if (k.startsWith("FLEET_BACKUP_") && !(k in before)) delete process.env[k];
     await db.fleetHotel.deleteMany({ where: { id: { in: ids } } });
     await db.auditEvent.deleteMany({ where: { target: { contains: "copy-" } } });
-    await db.user.deleteMany(); await db.siteConfig.deleteMany();
+    await db.user.deleteMany(); await db.siteConfig.updateMany({ data: { payload: {} } });
     await app.close(); await db.$disconnect(); rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
