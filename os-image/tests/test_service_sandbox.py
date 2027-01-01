@@ -59,7 +59,7 @@ class ServiceSandbox(unittest.TestCase):
         base = ROOT / "os-image/live-build-config/config"
         units = base / "includes.chroot/etc/systemd/system"
         for name in [*(f"{s}.service" for s in SERVICES if s != "device-status"), "hotel-multicast.service", "strongswan.service", "frr.service", "casting-platform.service",
-                     "casting-backup.service", "casting-backup.timer", "casting-monitor.service", "casting-monitor.timer"]:
+                     "casting-backup.service", "casting-backup.timer", "aurora-copy.service", "aurora-copy.timer", "casting-monitor.service", "casting-monitor.timer"]:
             with self.subTest(unit=name):
                 lines = (units / f"{name}.d/hotel-pair.conf").read_text().splitlines()
                 self.assertIn("ConditionPathExists=!/run/hotel-pair/standby", lines)

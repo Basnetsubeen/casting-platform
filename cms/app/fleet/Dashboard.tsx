@@ -32,6 +32,7 @@ import { SiteAccess, MyVpn } from "./SiteAccess";
 import { Improvements } from "./Improvements";
 import { Automation } from "./Automation";
 import { FleetHealth, HotelHealth, Score, serviceFilterName, type HealthTotals, type HealthReport } from "./Health";
+import { HotelCopies, LateCopies } from "./Copies";
 import { RecoveryBadge, RecoveryDetail, RecoveryFilters, recoveryLabels, type Recovery, type RecoveryCounts, type RecoveryStatus } from "./Recovery";
 import { AlertsDetail, type HotelAlert } from "./Alerts";
 import { BrandFilter, brandParams, type Brand } from "./BrandFilter";
@@ -919,6 +920,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
                 </p>
                 {summary.scored !== undefined && <FleetHealth summary={summary as HealthTotals} filter={filter} choose={key => drillInto("", key)} />}
                 <RecoveryFilters counts={summary} current={filter} select={(key) => drillInto("", key)} />
+                {admin && !demo && <LateCopies show={show} />}
               </>
             )}
             {!error && admin && hotel?.staffRights &&
@@ -926,6 +928,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
             {!error && hotel?.inventory?.alerts && <AlertsDetail alerts={hotel.inventory.alerts} live={live(hotel)} />}
             {!error && hotel && "recoveryStatus" in hotel &&
               <RecoveryDetail status={hotel.recoveryStatus} report={hotel.inventory?.recovery} live={live(hotel)} />}
+            {!error && admin && !demo && hotel && <HotelCopies key={"copies " + hotel.id} id={hotel.id} />}
             {!error &&
               hotel &&
               (admin || demo ? (

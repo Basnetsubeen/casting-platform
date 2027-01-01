@@ -49,7 +49,7 @@ export function GatewayAccess({id,call,admin,waiting}:{id:string;call:Client;adm
         const r=await call(base+"/disconnect",{}) as unknown as {closed:number};
         say("Controller sessions ended · "+r.closed);
       } else {
-        const {code,...info}=await call(base+"/enrollment",action==="issue"?{mac}:{cancel:true}) as unknown as Pair & {code?:string};
+        const {code,...info}=await call(base+"/enrollment",action==="issue"?{mac,replace:!waiting}:{cancel:true}) as unknown as Pair & {code?:string};
         setSecret(code ?? "");setPair(info);
         if (!code) ref.current?.close();
       }
@@ -58,7 +58,8 @@ export function GatewayAccess({id,call,admin,waiting}:{id:string;call:Client;adm
     finally {lock(false);}
   }
   const command=/^https:\/\/[a-z0-9.\-:\[\]]+$/.test(host) ?
-    "sudo aurora-enroll "+host+" "+id+(remote?" --controller":"") : "";
+    "sudo aurora "+(waiting?"install ":"restore ")+id+" --hub "+host+(remote?" --controller":"") : "";
+  const title=waiting?"Connect gateway":"Replace gateway";
   const message=error && <p role="alert" className="fl-warning">{error}</p>;
   return <section className={"fl-panel "+styles.box} aria-label="Gateway connection">
     <div className="fl-flex">
@@ -70,9 +71,9 @@ export function GatewayAccess({id,call,admin,waiting}:{id:string;call:Client;adm
         </div>
       </div>
       <div className="fl-actions">
-        {admin && waiting && <button className="fl-btn" onClick={()=>{
-          setMac(pair?.mac ?? ""); fail(""); setHost(""); enable(false); setOpen(true); ref.current?.showModal();
-        }}><Cable size={16}/>Connect gateway</button>}
+        {admin && <button className="fl-btn" onClick={()=>{
+          setMac(waiting ? pair?.mac ?? "" : ""); fail(""); setHost(""); enable(false); setOpen(true); ref.current?.showModal();
+        }}><Cable size={16}/>{title}</button>}
         {ready && <a className="fl-btn fl-primary" href={"/fleet/open?hotel="+id} target="_blank" rel="opener">Open controller</a>}
         {admin && !!status?.active && <button className="fl-btn" disabled={busy} onClick={()=>void submit("disconnect")}>End sessions ({status.active})</button>}
       </div>
@@ -81,17 +82,17 @@ export function GatewayAccess({id,call,admin,waiting}:{id:string;call:Client;adm
     {notice && <div role="status">{notice}</div>}
     {!open && message}
     <dialog className={"fl-dialog "+styles.dialog} ref={ref} onClose={()=>{setOpen(false);setSecret("");fail("");}} onCancel={e=>{if(busy)e.preventDefault();}}>
-      <header className="fl-flex"><h2>Connect gateway</h2>
+      <header className="fl-flex"><h2>{title}</h2>
         <button className="fl-btn" disabled={busy} aria-label="Close" onClick={()=>ref.current?.close()}><X size={16}/></button></header>
-      <p>Hotel <b>{id}</b> · Pair the active appliance. Its standby inherits the site settings.</p>
+      <p>Hotel <b>{id}</b> · {waiting?"Pair the active appliance. Its standby inherits the site settings.":"For a new gateway, or one after a factory reset. It gets this hotel’s newest backup. The old gateway keeps reporting until the code is used, and then stops."}</p>
       {secret ? <>
         <strong>1 · Run at the onsite Aurora console</strong>
         <pre>{command}</pre>
         <strong>2 · Enter this code at the hidden prompt</strong>
         <pre>{secret}</pre>
-        <p>Shown once · expires {pair?.expires && time(pair.expires)}. Keep this window private. After the backend restarts, check for the first report here.</p>
+        <p>Shown once · expires {pair?.expires && time(pair.expires)}. Keep this window private. {waiting?"After the backend restarts":"Have your company’s recovery key ready. After the gateway restarts"}, check for the first report here.</p>
       </> : <form onSubmit={e=>{e.preventDefault();void submit("issue");}}>
-        <label>Port 1 MAC address<input required placeholder="02:00:00:00:00:01" value={mac} onChange={e=>setMac(e.target.value)} maxLength={17}/></label>
+        <label>{waiting?"Port 1 MAC address":"Port 1 MAC address of the new gateway"}<input required placeholder="02:00:00:00:00:01" value={mac} onChange={e=>setMac(e.target.value)} maxLength={17}/></label>
         <label>Fleet reporting origin<input required type="url" placeholder="https://report.example.com" autoComplete="off" value={host} onChange={e=>setHost(e.target.value.trim().replace(/\/$/,""))}/></label>
         <p>Use the trusted HTTPS listener reachable from this hotel, without a path. The code expires in 15 minutes.</p>
         <label className={styles.consent}><input type="checkbox" checked={remote} onChange={e=>enable(e.target.checked)}/> Include remote actions and controller access with onsite approval</label>

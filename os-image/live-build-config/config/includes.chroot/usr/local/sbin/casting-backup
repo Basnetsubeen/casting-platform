@@ -65,6 +65,11 @@ SELECT NOT EXISTS (
   WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
 );
 """
+# A new device fills its database with empty tables and one administrator when it first starts. Anything beyond that is a hotel.
+USED_SQL = """
+SELECT (SELECT count(*) FROM "User") > 1 OR EXISTS (SELECT FROM "SiteConfig" WHERE id = 'default') OR EXISTS (SELECT FROM "RoomTv")
+  OR EXISTS (SELECT FROM "WifiSession") OR EXISTS (SELECT FROM "MediaGallery" WHERE uploaded);
+"""
 DB_SHELL = 'export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=5; exec "$0" -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"'
 BACKEND_SETTINGS = """
 const url = new URL(process.env.DATABASE_URL);
@@ -558,9 +563,14 @@ def read_confirmed_target(args, defaults):
     if not path.exists():
         return None
     previous = path.read_bytes()
-    if json.loads(previous) != defaults:
+    if not args.unused and json.loads(previous) != defaults:
         raise BackupError("Restore requires a fresh gateway configuration")
     return previous
+
+
+def refuse_used(_args, compose, _stage=None):
+    if compose.sql(EMPTY_SQL) != "t" and compose.sql(USED_SQL) != "f":
+        raise BackupError("This device already has a hotel on it. Do a factory reset first")
 
 
 def restore(args, compose, stage):
@@ -581,14 +591,18 @@ def restore(args, compose, stage):
     else:
         raise BackupError("The target database did not become ready")
     compose.verify_target(fresh=True)
-    if compose.sql(EMPTY_SQL) != "t":
+    empty = compose.sql(EMPTY_SQL) == "t"
+    if not empty and not args.unused:
         raise BackupError("The target database is not empty")
+    refuse_used(args, compose)
     if int(compose.sql("SELECT current_setting('server_version_num')::int / 10000")) < manifest["postgres_major"]:
         raise BackupError("The target PostgreSQL major version is older than the backup")
     if compose.media_entries():
         raise BackupError("The target media volume is not empty")
     with (stage / "database.dump").open("rb") as source:
         run(compose.exec("db", "pg_restore", "--list"), stdin=source, stdout=subprocess.DEVNULL)
+    if not empty:
+        compose.sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
 
     # The backend and gateway service stay quiescent throughout. Commit PostgreSQL last.
     gateway_touched, settings_before = False, {}
@@ -642,9 +656,11 @@ def main():
     backup = actions.add_parser("create")
     backup.add_argument("--record-archive", action="store_true", help=argparse.SUPPRESS)
     backup.add_argument("--config", type=Path)
+    actions.add_parser("check", help="Fails when this device already holds a hotel")
     restore_cmd = actions.add_parser("restore")
     restore_cmd.add_argument("archive", type=Path)
     restore_cmd.add_argument("--identity", required=True, type=Path)
+    restore_cmd.add_argument("--unused", action="store_true", help="Accept a device that has started but never held a hotel. Its network settings are replaced")
     restore_cmd.add_argument("--staged-gateway", action="store_true", help="Validate an offline gateway root instead of checking the host service")
     args = parser.parse_args()
     if args.action == "create" and args.config is None:
@@ -656,7 +672,7 @@ def main():
     try:
         with locked(args.state_dir), tempfile.TemporaryDirectory(dir=args.state_dir, prefix=args.action + "-") as stage:
             compose = Compose(args)
-            (create if args.action == "create" else restore)(args, compose, Path(stage))
+            {"create": create, "restore": restore, "check": refuse_used}[args.action](args, compose, Path(stage))
     except (BackupError, OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError) as error:
         print(f"Casting {args.action} failed: {error}", file=sys.stderr)
         return 1

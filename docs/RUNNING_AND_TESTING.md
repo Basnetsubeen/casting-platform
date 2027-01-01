@@ -498,6 +498,8 @@ Still open, in rough priority order:
 
 The appliance installs and enables `casting-backup.timer`. It runs daily at 02:15 appliance local time with a delay of up to 15 minutes. It catches up after a missed run. The backup uses the bundled PostgreSQL database, completed media from the same database snapshot, and the last confirmed gateway port configuration. Provisioning secrets and keys, external IPTV media, and uploads still in progress need separate handling. [PostgreSQL backup snapshots](https://www.postgresql.org/docs/16/app-pgdump.html#APP-PGDUMP-OPTIONS) · [systemd timers](https://www.freedesktop.org/software/systemd/man/256/systemd.timer.html)
 
+The [`aurora` command](AURORA_COMMAND.md) does all of this for gateways that report to a hub. The steps below are for a gateway on its own.
+
 ### Enable scheduled backups
 
 1. Generate an age identity with `age-keygen -o appliance-recovery.agekey` on a trusted recovery machine. Escrow the identity securely and record its public recipient. The source appliance only needs the public recipient.

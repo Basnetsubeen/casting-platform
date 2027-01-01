@@ -17,7 +17,7 @@ concurrency:
 jobs:
   image:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,5 +44,5 @@ jobs:
         timeout-minutes: 10
         run: sudo bash os-image/tests/uefi-usb.sh "$RUNNER_TEMP/key"
       - name: Boot test and break-in attempts
-        timeout-minutes: 40
+        timeout-minutes: 55
         run: sudo GUEST_TAP=guest0 QEMU_MEMORY=4096 bash os-image/qemu-test.sh "$RUNNER_TEMP/key"

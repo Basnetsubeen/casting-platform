@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import { describeChange } from "../lib/audit";
 import { perDay, tally } from "../lib/report";
 import { Columns, Ranked } from "./charts";
+import RecordKeeping from "./RecordKeeping";
 import Report, { Chart } from "./Report";
 
 type AuditRow = { id: string; at: string; username: string; method: string; route: string; target: string | null; status: number };
@@ -72,6 +73,8 @@ export default function AuditPanel({ fleet = false }: { fleet?: boolean }) {
   const result = (r: AuditRow) => (r.status < 400 ? "OK" : r.route === "/api/auth/login" ? "Refused" : `Failed (${r.status})`);
   const stamp = (at: string) => new Date(at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   return (
+    <>
+    {!fleet && <RecordKeeping />}
     <section className="panel">
       <div className="panel-head">
         <div>
@@ -124,5 +127,6 @@ export default function AuditPanel({ fleet = false }: { fleet?: boolean }) {
         {!rows && !error && <div className="empty">Loading…</div>}
       </div>
     </section>
+    </>
   );
 }

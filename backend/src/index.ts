@@ -54,6 +54,7 @@ import { registerOsShell } from "./os-shell.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
 import { registerCastCare } from "./cast-care.js";
 import { registerCastTests } from "./cast-tests.js";
+import { registerRecordKeeping } from "./record-keeping.js";
 import { registerRoomReady } from "./room-ready.js";
 import { registerRouterCare, type Servers } from "./router-care.js";
 import { busyLevels, dayOf, lineSpeed, pastLine, registerCapacity, type Reading as Fill } from "./capacity.js";
@@ -685,6 +686,8 @@ const tvsToSleep = async (room: string) => tvsOff(room, await askDevices<RoomDev
 const ringAlarms = alarmTvs(prisma, async (room) => tvsOn(room, await askDevices<RoomDevice[]>("devices"), tellTv("wake")), (m) => app.log.warn(m));
 setInterval(() => { ringAlarms().catch((err) => app.log.error(err, "Could not look for alarms that ring soon")); }, 10_000).unref();
 type Box = { id: string; name: string; platform: string; castBuiltIn?: boolean; roomNumber?: string; state: { status: string; lastSeen?: string; nowPlaying?: unknown; power?: string | null } };
+const clearRecords = registerRecordKeeping(app, prisma);
+setInterval(() => { clearRecords().catch((err) => app.log.error(err, "Could not clear old records")); }, 3_600_000).unref();
 const roomReady = registerRoomReady(app, prisma, {
   async facts() {
     const now = new Date();

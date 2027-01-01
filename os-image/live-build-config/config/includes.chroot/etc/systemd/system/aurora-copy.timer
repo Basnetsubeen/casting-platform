@@ -1,0 +1,10 @@
+[Unit]
+Description=Tries again to copy a backup that has not left the hotel
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

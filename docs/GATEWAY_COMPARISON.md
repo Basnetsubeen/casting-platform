@@ -32,6 +32,7 @@ Checked on 2026-12-23 against recordings of a Meraki dashboard, [Meraki's docume
 | PPPoE, and a 4G or 5G router as backup | Not checked | Not checked | [Yes](PROPERTY_NETWORK_AND_CASTING.md#automatic-wan-selection). Tried with a simulated provider, not a real one |
 | Restart and factory reset button, console, management port | Yes | Partly | Yes |
 | Works without the cloud | Partly | Yes | Yes |
+| A broken gateway’s settings on a new one | Not checked | Not checked | [Yes, with one command](AURORA_COMMAND.md), with guests, rooms and media. Tried in an emulator, not on real hardware |
 
 ## Many sites
 

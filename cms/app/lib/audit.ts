@@ -3,6 +3,7 @@ const text = (v: string) => { try { return decodeURIComponent(v); } catch { retu
 
 // First match wins. A sentence starting with "+" gets the verb for its method.
 const NAMES: [RegExp, string][] = [
+  [/^\/ops\/record-keeping$/, "Changed how long records are kept"], [/^Cleared (.+)$/, "Cleared $1"],
   [/^\/ops\/ask$/, "Asked a question about the hotel"],
   [/^\/os-shell$/, "Opened a root shell"], [/^\/os-shell\/[^/]+$/, "Closed a root shell"], [/^\/os-shell\//, "Typed in a root shell"],
   [/^\/ops\/automations\/preview$/, "Tried an automation on the last week"], [/^\/ops\/automations/, "+ an automation"],
@@ -21,6 +22,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/fleet\/hotels\/portfolio\/units\/[^/]+\/delete$/, "Deleted a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/units\/[^/]+$/, "Renamed or moved a part of the organisation"],
   [/^\/fleet\/hotels\/portfolio\/units$/, "Added a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/move$/, "Moved hotels in the organisation"],
   [/^\/hub-console$/, "Opened this controller from the hub"], [/^\/fleet\/hotels\/([^/]+)\/console$/, "Opened the controller of $1"],
+  [/^\/fleet\/hotels\/([^/]+)\/enrollment\/issue$/, "Made a pairing code for the gateway of $1"], [/^\/fleet\/hotels\/([^/]+)\/enrollment\/cancel$/, "Cancelled the gateway pairing code of $1"],
   [/^\/fleet\/hotels\/([^/]+)\/rotate$/, "Replaced the reporting key of $1"], [/^\/fleet\/hotels\/([^/]+)\/revoke$/, "Revoked the reporting key of $1"],
   [/^\/fleet\/hotels\/([^/]+)\/brand$/, "Changed where $1 belongs"], [/^\/fleet\/hotels$/, "Registered a hotel"],
   [/^\/meeting-rooms\/([^/]+)$/, "Changed whether $1 is a meeting room"], [/^\/admin\/films/, "+ a film"], [/^\/phones$/, "Changed the phone call settings"], [/^\/phones\/rooms\/([^/]+)$/, "Changed the phone of room $1"], [/^\/ops\/orders\/[^/]+\/print$/, "Printed a room order again"], [/^\/ops\/orders\//, "Moved a room order on"], [/^\/ops\/kitchen-printers\/test$/, "Printed a test in the kitchen"], [/^\/ops\/kitchen-printers$/, "Changed the kitchen printers"], [/^\/ops\/till\/test$/, "Sent a test to the till"], [/^\/ops\/till$/, "Changed the till connection"], [/^\/ops\/minibar\/([^/]+)\/refilled$/, "Refilled the minibar in $1"], [/^\/ops\/minibar$/, "Recorded minibar items"], [/^\/ops\/check-outs\//, "Settled a check-out from the TV"], [/^\/ops\/stay-messages/, "+ an automatic guest message"], [/^\/ops\/assets/, "+ equipment in the warranty list"], [/^\/ops\/message-templates/, "+ a message template"], [/^\/ops\/guest-groups\/[^/]+\/message/, "Messaged a guest group"], [/^\/ops\/guest-groups\/[^/]+\/pictures$/, "Chose pictures for a guest group"], [/^\/ops\/guest-groups/, "+ a guest group"], [/^\/ops\/housekeeping\/([^/]+)$/, "Changed the cleaning of room $1"], [/^\/ops\/housekeepers/, "+ a housekeeper"],

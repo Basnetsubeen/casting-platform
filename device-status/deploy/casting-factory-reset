@@ -3,6 +3,8 @@
 # Stays: the system itself, its commissioning keys and passwords, and the encrypted backups.
 set -euo pipefail
 root=${1:-}
+# The emptied device still belongs to its hotel. Its next backup is empty too, and must not become the hotel's newest copy.
+[[ ! -d $root/var/lib/casting-backup ]] || touch "$root/var/lib/casting-backup/awaiting-restore"
 # device-status comes last. It holds the request, so an erase cut short by a power loss runs again.
 for dir in /var/lib/docker /etc/network-config-service /var/lib/portal-service /var/lib/pms-service \
   /var/lib/device-manager /var/lib/security-service /var/lib/headend-service /var/lib/hotel-pair /var/lib/hotel-update /var/lib/casting-monitor /var/lib/device-status; do
