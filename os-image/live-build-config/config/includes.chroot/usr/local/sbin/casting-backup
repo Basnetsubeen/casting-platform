@@ -65,9 +65,9 @@ SELECT NOT EXISTS (
   WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
 );
 """
-# A new device fills its database with empty tables and one administrator when it first starts. Anything beyond that is a hotel.
+# A new device fills its database with empty tables, empty settings and one administrator when it first starts. Anything beyond that is a hotel.
 USED_SQL = """
-SELECT (SELECT count(*) FROM "User") > 1 OR EXISTS (SELECT FROM "SiteConfig" WHERE id = 'default') OR EXISTS (SELECT FROM "RoomTv")
+SELECT (SELECT count(*) FROM "User") > 1 OR EXISTS (SELECT FROM "SiteConfig" WHERE id = 'default' AND payload <> '{}') OR EXISTS (SELECT FROM "RoomTv")
   OR EXISTS (SELECT FROM "WifiSession") OR EXISTS (SELECT FROM "MediaGallery" WHERE uploaded);
 """
 DB_SHELL = 'export PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=5; exec "$0" -w -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"'
