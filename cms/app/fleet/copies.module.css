@@ -2,3 +2,7 @@
 .copies > p { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 24px 18px; }
 .copies > p svg { flex: none; }
 .copies > div + p { padding-top: 14px; }
+.copies + .copies { margin-top: 16px; }
+.copies > .text { display: block; }
+.copies > pre { margin: 0 24px 16px; padding: 12px 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.text code { overflow-wrap: anywhere; }

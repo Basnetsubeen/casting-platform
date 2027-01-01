@@ -1,0 +1,29 @@
+#!/bin/bash
+# Signs keys the way a company does, and tries them on this system's own SSH settings. Needs root on a test system.
+# It starts a second SSH server on the loopback, and removes what it made.
+set -euo pipefail
+S=/var/lib/casting-backup
+[[ $# = 1 && $1 = --disposable && ! -e $S/ssh-authority.pub ]]
+umask 077
+mkdir -p /run/sshd "$S"
+W=$(mktemp -d /run/ssh-authority.XXXXXX); cd "$W"
+trap 'kill "$(cat "$W/pid")" 2>/dev/null || true; rm -f "$S/ssh-authority.pub" "$S/ssh-hotel"; rm -r "$W"' EXIT
+for key in company other engineer; do ssh-keygen -q -t ed25519 -N '' -f "$key"; done
+sign() { rm -f engineer-cert.pub; ssh-keygen -q -s "$1" -I "test engineer" -n "$2" -V "$3" engineer.pub 2>/dev/null; }
+probe() { ssh -nT -F /dev/null -i engineer -p 2244 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 echo in 2>/dev/null || echo refused; }
+expect() { local got; got=$(probe); [[ $got = "$2" ]] || { echo "FAIL: $1: $got"; cat log; exit 1; }; echo "PASS: $1"; }
+adopt() { node -e '
+  const { adoptSsh } = require("/usr/local/sbin/aurora");
+  adoptSsh(require("fs").readFileSync(process.argv[1], "utf8").trim(), "hotel-1", async () => true).then(console.log, (e) => { console.error(e); process.exit(1); });' "$1"; }
+/usr/sbin/sshd -E "$W/log" -o PidFile="$W/pid" -o LogLevel=VERBOSE -o ListenAddress=127.0.0.1:2244 -p 2244
+for _ in $(seq 20); do [[ -s pid ]] && break; sleep 0.2; done
+sign company hotel-1 +1h
+expect "without an authority a signed key is refused" refused
+adopt company.pub
+expect "a key signed for this hotel opens it" in
+grep -q 'ID "\?test engineer' log && echo "PASS: the log names the engineer" || { echo "FAIL: no name in the log"; cat log; exit 1; }
+sign company hotel-2 +1h; expect "a key signed for another hotel is refused" refused
+sign company "hotel-2,hotel-1" +1h; expect "a key signed for two hotels opens this one" in
+sign company hotel-1 -2h:-1h; expect "a key whose time is over is refused" refused
+sign other hotel-1 +1h; expect "a key signed by someone else is refused" refused
+rm -f engineer-cert.pub; expect "a key nobody signed is refused" refused

@@ -154,6 +154,40 @@ Metrics include the last committed sample time, watchdog mode, service state and
 
 Run `sh verify.sh` from `deployment/monitoring` to exercise the rules locally with Docker. The rules use elapsed time independently of the console's observation counts. Configure notification routing and deduplication in your own Alertmanager before enabling paging. Installing the platform alone does not provision an external collector or send these alerts.
 
+## Every hotel in Grafana
+
+Hotels only connect outwards, so a collector can't read them one by one. The hub can hand over what they report instead.
+
+1. Make a random credential for the hub the same way as above, and set its hash as `FLEET_SCRAPE_SHA256` on the hub. Restart the hub.
+2. Give the collector a private HTTPS route to the hub's `/metrics`, and add a job:
+
+```yaml
+scrape_configs:
+  - job_name: aurora-fleet
+    scrape_interval: 30s
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/aurora-hub.token
+    static_configs:
+      - targets: [hub.example.invalid]
+```
+
+3. In Grafana choose **Dashboards → New → Import** and load [grafana-fleet.json](../deployment/monitoring/grafana-fleet.json). Choose your Prometheus when it asks.
+
+The dashboard shows hotels online and offline, health, services with a problem, device faults, open guest requests and overdue backup copies, by region and brand.
+
+| Reading | Meaning |
+| --- | --- |
+| `aurora_hotel_up` | 1 when the hotel reported in the last three minutes |
+| `aurora_hotel_health_score` | 0 to 100 |
+| `aurora_hotel_devices`, `_faults`, `_rooms`, `_tablets`, `_overdue`, `_requests` | Counts from the last report |
+| `aurora_hotel_service_problem` | 1 for each service that is down, degraded or not checked. The `state` label says which |
+| `aurora_hotel_newest_copy_timestamp_seconds` | When the newest copy outside the hotel was made |
+| `aurora_hotel_info` | The hotel's name, region and brand, to join with the rest |
+
+When a hotel goes offline its counts stop, so old numbers never look current. Hotel names, regions and brands are in these readings. Guests, rooms and addresses are not. Requests within ten seconds share one look at the database.
+
 ## Automatic programme guides
 
 1. In **TV and IPTV → TV and radio channels**, give each TV and radio channel the matching XMLTV guide ID.

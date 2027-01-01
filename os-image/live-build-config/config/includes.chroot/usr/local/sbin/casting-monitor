@@ -337,7 +337,7 @@ WATCHED = ("etc/passwd", "etc/shadow", "etc/group", "etc/sudoers", "etc/sudoers.
            "etc/pam.d/*", "etc/ssh/sshd_config", "etc/ssh/sshd_config.d/*", "root/.ssh/authorized_keys",
            "home/*/.ssh/authorized_keys", "root/.profile", "root/.bashrc", "etc/profile.d/*", "etc/crontab",
            "etc/cron.*/*", "var/spool/cron/crontabs/*", "etc/systemd/system/**/*", "etc/docker/daemon.json",
-           "opt/casting-platform/docker-compose*.yml")
+           "opt/casting-platform/docker-compose*.yml", "var/lib/casting-backup/ssh-*")
 
 
 def fingerprints(base=Path("/")):
@@ -347,6 +347,13 @@ def fingerprints(base=Path("/")):
             if path.is_file():  # follows links, so a redirected link shows up as new content
                 found[str(path.relative_to(base))] = hashlib.sha256(path.read_bytes()).hexdigest()
     return found
+
+
+def record(store, files):
+    temporary = store.with_suffix(".new")
+    temporary.write_text(json.dumps(files))
+    temporary.chmod(0o600)
+    os.replace(temporary, store)
 
 
 def changed_files(key, uptime, hold, store, base=Path("/"), accept=False):
@@ -362,10 +369,7 @@ def changed_files(key, uptime, hold, store, base=Path("/"), accept=False):
     if accept or hold or not saved or saved.get("key") != key or not saved.get("settled"):
         fresh = {"key": key, "settled": accept or uptime >= 600, "files": now}
         if fresh != saved:
-            temporary = store.with_suffix(".new")
-            temporary.write_text(json.dumps(fresh))
-            temporary.chmod(0o600)
-            os.replace(temporary, store)
+            record(store, fresh)
         return []
     if uptime < 300:
         return None
@@ -485,6 +489,21 @@ def main():
             save(data)
 
 
+def accept_only(names, store, base=Path("/")):
+    """Approves these files and no others, so a planned change never hides one that wasn't."""
+    try:
+        saved = json.loads(store.read_text())
+        approved = dict(saved["files"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return  # the first record is still to come, and takes everything as it is
+    now = fingerprints(base)
+    for name in names:
+        approved.pop(name, None)
+        if name in now:
+            approved[name] = now[name]
+    record(store, {**saved, "files": approved})
+
+
 def accept():
     status = resources(Path("/proc/cmdline").read_text(), False)
     changed_files([status["release"], status["slot"]], 0, False, ROOT / "integrity.json", accept=True)
@@ -492,4 +511,7 @@ def accept():
 
 
 if __name__ == "__main__":
-    accept() if sys.argv[1:] == ["accept"] else main()
+    if sys.argv[1:2] == ["accept"] and len(sys.argv) > 2:
+        accept_only(sys.argv[2:], ROOT / "integrity.json")
+    else:
+        accept() if sys.argv[1:] == ["accept"] else main()

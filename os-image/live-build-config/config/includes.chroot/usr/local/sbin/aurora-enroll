@@ -54,16 +54,21 @@ export async function pair(url,mac,code,key,identity={}) {
   requireValue(answer.claimed===true && answer.mac===mac && url.endsWith("/"+answer.id+"/claim"),"Wrong hotel");
 }
 
+/** The platform settings with these ones replaced. */
+export function withSettings(text,updates) {
+  const lines=text.split("\n").filter(line=>!Object.hasOwn(updates,/^\s*(?:export\s+)?(\w+)\s*=/.exec(line)?.[1] ?? ""));
+  const result=lines.join("\n").trimEnd()+"\n"+Object.entries(updates).map(([k,v])=>k+"="+v).join("\n")+"\n";
+  requireValue(Object.entries(updates).every(([k,v])=>parseEnv(result)[k]===v),"Check the gateway environment file.");
+  return result;
+}
+
 export function settings(text,origin,id,key,controller,move=false) {
   const current=parseEnv(text);
   requireValue(move || !current.FLEET_REPORT_KEY && !current.FLEET_HOTEL_ID && !current.FLEET_URL,
     "Already configured. Review the existing identity before replacing this gateway.");
   const updates={FLEET_URL:origin,FLEET_HOTEL_ID:id,FLEET_REPORT_KEY:key,FLEET_TLS_MODE:"require",
     FLEET_REMOTE_ENABLED:controller?"1":"0",FLEET_CONSOLE_ENABLED:controller?"1":"0"};
-  const lines=text.split("\n").filter(line=>!Object.hasOwn(updates,/^\s*(?:export\s+)?(\w+)\s*=/.exec(line)?.[1] ?? ""));
-  const result=lines.join("\n")+"\n"+Object.entries(updates).map(([k,v])=>k+"="+v).join("\n")+"\n";
-  requireValue(Object.entries(updates).every(([k,v])=>parseEnv(result)[k]===v),"Check the gateway environment file.");
-  return result;
+  return withSettings(text,updates);
 }
 
 // Installed A/B roots link .env to the persistent, encrypted data partition.

@@ -709,6 +709,18 @@ reboot_and_wait_for_new_boot() {
   exit 1
 }
 
+echo "==> Checking that this gateway has secrets of its own, and opens to keys signed for its hotel"
+OWN=$(ssh "${SSH_OPTS[@]}" root@localhost 'bash -s' <<'EOF' 2>/dev/null || true
+set -a; . /opt/casting-platform/.env; set +a
+[ "$AURORA_OWN_SECRETS" = 1 ] && [ ${#JWT_SECRET} = 64 ] && [ ${#PROXY_SHARED_SECRET} = 64 ] && [ ${#POSTGRES_PASSWORD} = 64 ] && [[ $DATABASE_URL = *":$POSTGRES_PASSWORD@db:"* ]] && echo own
+[ "$(stat -c %a:%u /opt/casting-platform/.env)" = 600:0 ] && echo private
+cd /opt/casting-platform && [ "$(docker-compose exec -T backend node dist/set-first-password.js </dev/null)" = first ] && echo first
+EOF
+)
+[ "$(echo $OWN)" = "own private first" ] && echo "PASS: the gateway made its own secrets before its database, and notices the password from the image" \
+  || { echo "FAIL: own secrets only reached '$(echo $OWN)'" >&2; ssh "${SSH_OPTS[@]}" root@localhost "systemctl status aurora-own-secrets casting-platform --no-pager -l | tail -30" >&2 || true; exit 1; }
+ssh "${SSH_OPTS[@]}" root@localhost 'bash -s -- --disposable' < "$(dirname "$0")/tests/ssh-authority" || { echo "FAIL: signed SSH keys" >&2; exit 1; }
+
 echo "==> Checking persistence: writing a marker, rebooting, confirming it survives"
 ssh "${SSH_OPTS[@]}" root@localhost "echo persisted-ok > /root/persistence-marker"
 reboot_and_wait_for_new_boot

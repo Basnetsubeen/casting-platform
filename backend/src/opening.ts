@@ -12,7 +12,7 @@ export interface OpeningFacts {
   lines: { name: string; measured: boolean }[] | null; plans: number | null; rooms: RoomFacts[] | null;
   channels: { on: number; off: string[]; unchecked: number } | null; email: boolean | null;
   backup: { lastSuccessAt: string | null; failing: boolean; verified: boolean } | null;
-  weakKey: boolean; admins: number | null; /** When the emergency message was last shown. Undefined when unknown. */ drill: Date | null | undefined;
+  weakKey: boolean; firstPassword: boolean | null; admins: number | null; /** When the emergency message was last shown. Undefined when unknown. */ drill: Date | null | undefined;
 }
 /** `bad` stops the opening. `part` works, and would be better finished. `unused` is something this hotel doesn't have. */
 export type OpeningState = "good" | "part" | "bad" | "unknown" | "unused";
@@ -66,6 +66,7 @@ export function opening(f: OpeningFacts) {
   const guard = service("security-service");
   add(a, "threats", "Threat protection", "/security/threats", "Turn on threat protection and choose what to block.", !f.services ? unread : !guard || (guard.state === "unknown" && guard.detail !== "Starting") ? ["part", "Off"] : [guard.state === "up" ? "good" : guard.state === "down" ? "bad" : guard.state === "warning" ? "part" : "unknown", guard.state === "up" ? "Running" : guard.detail]);
   add(a, "key", "Sign-in key", "/security/attacks", "Set a new random JWT_SECRET of at least 32 characters on the server.", f.weakKey ? ["bad", "Missing or too short"] : ["good", "Strong"]);
+  add(a, "password", "First password", "/system/users", "Change the first administrator’s password. Every system made from the same image has it.", f.firstPassword === null ? unread : f.firstPassword ? ["bad", "Still the one the system came with"] : ["good", "Changed"]);
   add(a, "admins", "A second administrator", "/system/users", "Give one more person this role, so nobody is locked out when the first one is away.", f.admins === null ? unread : f.admins > 1 ? ["good", many(f.admins, "administrator")] : ["part", "Only one person"]);
   add(a, "drill", "Emergency message tried", "/rooms/emergency", "Start a drill, and check that it shows on TVs and iPads.", f.drill === undefined ? unread : f.drill ? ["good", "Last shown " + f.drill.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })] : ["part", "Never shown"]);
 
@@ -76,21 +77,22 @@ export function opening(f: OpeningFacts) {
 
 export interface OpeningSources {
   services: () => { stale: boolean; services: Reading[] }; gateway: (path?: string) => Promise<unknown>; rooms: () => Promise<RoomFacts[]>; health: ChannelHealth;
-  weakKey: () => boolean; backup: () => Promise<OpeningFacts["backup"]>;
+  weakKey: () => boolean; firstPassword: () => Promise<boolean>; backup: () => Promise<OpeningFacts["backup"]>;
 }
 export function registerOpening(app: FastifyInstance, db: PrismaClient, from: OpeningSources, clock = Date.now) {
   const quiet = <T,>(work: Promise<T>): Promise<T | null> => work.catch((error) => { app.log.debug({ error }, "a source of the opening check did not answer"); return null; });
   async function facts(): Promise<OpeningFacts> {
     const monitor = from.services();
-    const [gateway, lines, plans, rooms, channels, mail, backup, admins, drill] = await Promise.all([
+    const [gateway, lines, plans, rooms, channels, mail, backup, admins, drill, firstPassword] = await Promise.all([
       quiet(from.gateway() as Promise<{ pending?: unknown; config: { ports: { portId: string; role: string; name?: string }[] } }>), quiet(from.gateway("/lines") as Promise<{ lines: { id: string; tests: { down: number | null }[] }[] }>),
       quiet(db.wifiPlan.count({ where: { active: true } })), quiet(from.rooms()), quiet(db.iptvChannel.findMany({ where: { isActive: true }, orderBy: { number: "asc" }, select: { id: true, name: true, kind: true, source: true, backupSource: true } })),
       quiet(db.siteConfig.findUnique({ where: { id: "alerts" } }).then((r) => (r?.payload ?? {}) as { host?: string; from?: string; recipients?: string[] })), quiet(from.backup()),
       quiet(db.user.count({ where: { active: true, role: "ADMINISTRATOR" } })), db.auditEvent.findFirst({ where: { route: "/api/ops/emergency", method: "POST", status: { lt: 300 } }, orderBy: { at: "desc" }, select: { at: true } }).catch(() => undefined),
+      quiet(from.firstPassword()),
     ]);
     const stale = from.health.probeStale(), seen = channels?.map((c) => { const v = from.health.view(c); return { name: c.name, up: !stale && [v.primary, v.backup].some((s) => s?.status === "healthy"), off: !stale && v.primary.status === "unhealthy" && (!v.backup || v.backup.status === "unhealthy") }; });
     return {
-      now: clock(), services: monitor.stale || !monitor.services.length ? null : monitor.services, pending: gateway && !!gateway.pending, plans, rooms, admins, backup, weakKey: from.weakKey(), drill: drill === undefined ? undefined : drill?.at ?? null,
+      now: clock(), services: monitor.stale || !monitor.services.length ? null : monitor.services, pending: gateway && !!gateway.pending, plans, rooms, admins, backup, weakKey: from.weakKey(), firstPassword, drill: drill === undefined ? undefined : drill?.at ?? null,
       lines: gateway && lines && gateway.config.ports.filter((p) => p.role === "WAN").map((p) => ({ name: p.name || "Internet (port " + p.portId.replace("port", "") + ")", measured: !!lines.lines.find((l) => l.id === p.portId)?.tests.some((t) => t.down !== null) })),
       channels: seen ? { on: seen.length, off: seen.filter((s) => s.off).map((s) => s.name), unchecked: seen.filter((s) => !s.off && !s.up).length } : null, email: mail && !!(mail.host && mail.from && mail.recipients?.length),
     };

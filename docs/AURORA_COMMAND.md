@@ -4,7 +4,7 @@ Every gateway has one command, `aurora`. Run it as root on the gateway's own scr
 
 | Command | What it does |
 | --- | --- |
-| `aurora status` | Shows the hotel, whether the hub can be reached, the system release, and the last backup |
+| `aurora status` | Shows the hotel, whether the hub can be reached, the system release, the last backup, and whether the secrets are its own |
 | `aurora install SITE-ID` | Connects a new gateway to your company's hub and turns on nightly backups |
 | `aurora update` | Shows the release your hub chose, and restarts into it when you agree |
 | `aurora backup` | Backs up now and copies it outside the hotel |
@@ -37,7 +37,35 @@ The hub keeps the newest 7 copies, then one a week for 5 weeks and one a month f
 2. Run the command on the gateway and enter the code.
 3. Compare the recovery key's short name on the gateway with the one under **Backups outside this hotel** in the hub.
 
+4. If you use an SSH authority, agree to it. See [Let engineers in with SSH](#let-engineers-in-with-ssh).
+5. Choose a new administrator password, or press Enter to get one. It is shown once.
+
 It is safe to run `aurora install` again. If your company changes its recovery key, run it again and agree to the new key. Older copies still need the old one.
+
+## What each gateway gets for itself
+
+Gateways made from one USB image start with the same secrets. On its first start, before its database is made, a gateway replaces them with its own: the one that signs sign-ins, the one between its services, and the database password. An installed server has its own from the start, because its settings are made for one hotel.
+
+The first administrator password stays as it was until someone changes it, because you need it to sign in. `aurora install` offers that. **Security rating** and **Ready to open** both warn while it is still in use.
+
+A gateway that was already running before this release gets its own signing secrets on the next start, so staff sign in once more. Its database keeps its password, which only its own services can use.
+
+## Let engineers in with SSH
+
+One shared SSH key opens every hotel, and it can't be taken back from one person. Sign each engineer's own key instead, for one hotel and a few hours.
+
+1. Make your company's SSH authority on a computer that is not the hub: `ssh-keygen -t ed25519 -f aurora-ssh`. Give it a strong passphrase. Whoever has this file can sign keys for every hotel.
+2. Set the line in `aurora-ssh.pub` as `FLEET_SSH_AUTHORITY` on the hub and restart it. The hub never has the other half.
+3. On each gateway run `aurora install SITE-ID` again. Compare the name it shows with the one on the hotel's page in the hub, and agree. It then offers to remove the shared key. Check that a signed key works first, and keep the gateway's screen within reach.
+4. To let someone in, sign their public key. The hub shows this command on the hotel's page:
+
+```sh
+ssh-keygen -s aurora-ssh -I "engineer name" -n SITE-ID -V +8h id_ed25519.pub
+```
+
+They connect as usual with `ssh root@gateway`. The key opens that hotel only and stops by itself. The gateway writes the name into its log at each sign-in: `journalctl -u ssh`.
+
+Only a person at the gateway can agree to an authority, so someone who takes over the hub can't let themselves in. If the company changes its authority, `aurora update` asks again. A spare device copies what its partner trusts. When it takes over, the service monitor shows the new files once for you to approve. To stop using an authority, delete `ssh-authority.pub` and `ssh-hotel` in `/var/lib/casting-backup`.
 
 ## A gateway broke, or was reset
 
@@ -72,4 +100,4 @@ The hub's first page lists hotels without a recent copy. On the gateway:
 
 ## Tested
 
-The copy and restore ran against a real S3 server (Versity) on a laptop, and the signatures match Amazon's published example. The device test backs up, resets and restores an emulated gateway. It was not tried with Amazon S3 itself or on real hardware.
+The copy and restore ran against a real S3 server (Versity) on a laptop, and the signatures match Amazon's published example. The device test backs up, resets and restores an emulated gateway. It was not tried with Amazon S3 itself or on real hardware. Signed SSH keys were tried on a real SSH server: a key for another hotel, one past its time and one from another authority were all refused.

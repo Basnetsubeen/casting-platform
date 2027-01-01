@@ -43,6 +43,7 @@ import { registerAudit } from "./audit.js";
 import { registerUserRoutes } from "./user-routes.js";
 import { ensureBootstrapAdmin, PrismaUserStore } from "./users.js";
 import { registerAssets } from "./assets.js";
+import { stillFirst } from "./first-password.js";
 import { registerKnownDevices } from "./known-devices.js";
 import { gatewayOrder, registerNetworkRoutes } from "./network-routes.js";
 import { registerChangeWatch, type ChangeHands, type GuestReport } from "./change-watch.js";
@@ -659,8 +660,9 @@ const backupState = async () => {
   const checked = (await readHistory(path).catch(() => [])).some((b) => b.verification?.status === "succeeded" && now - Date.parse(b.verification.finishedAt ?? b.verification.requestedAt) < 30 * 86_400_000);
   return { lastSuccessAt: s.configured ? s.lastSuccessAt : null, failing: s.lastAttempt?.outcome === "failed" || s.alerts.length > 0, verified: checked };
 };
+const firstPassword = async () => !!(await stillFirst(app.users));
 const rating = registerRating(app, prisma, {
-  gateway: askGateway, security: () => askSecurity("/status"), devices: () => askDevices("devices"), weakKey: () => weakKey, firewall: async () => (await securitySample(prisma, Date.now())).firewall,
+  gateway: askGateway, security: () => askSecurity("/status"), devices: () => askDevices("devices"), weakKey: () => weakKey, firstPassword, firewall: async () => (await securitySample(prisma, Date.now())).firewall,
   backup: backupState,
 });
 const hotelEvents = registerEvents(app, prisma, { security: askSecurity, gateway: askGateway, lines: () => askGateway("/lines") as Promise<{ lines: { id: string; day: (number | null)[][] }[] }>, devices: () => askDevices("devices"), deviceEvents: () => askDevices("events?limit=2000"), equipment: () => askDevices("equipment/events") });
@@ -712,7 +714,7 @@ const roomReady = registerRoomReady(app, prisma, {
   off: tvsToSleep,
   ask: async (roomNumber, title) => { const room = await prisma.room.findUnique({ where: { roomNumber } }); if (room) await prisma.roomRequest.create({ data: { roomId: room.id, title, source: "automation" } }); },
 });
-registerOpening(app, prisma, { services: monitor.readings, gateway: askGateway, rooms: roomReady.facts, health: iptvHealth, weakKey: () => weakKey, backup: backupState });
+registerOpening(app, prisma, { services: monitor.readings, gateway: askGateway, rooms: roomReady.facts, health: iptvHealth, weakKey: () => weakKey, firstPassword, backup: backupState });
 const automation = registerAutomation(app, prisma, hotelEvents, {
   isolate: async (mac, minutes, name) => { await answered(hostSecurity.call("/isolate", "POST", { mac, minutes, automation: name })); },
   restart: (id) => restartDevice(id),

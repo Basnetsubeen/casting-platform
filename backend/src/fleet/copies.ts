@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -30,6 +30,15 @@ export function copySettings(env: NodeJS.ProcessEnv): CopySettings | null {
   return { bucket: { url: v.FLEET_BACKUP_BUCKET, region: v.FLEET_BACKUP_REGION, key: v.FLEET_BACKUP_KEY, secret: v.FLEET_BACKUP_SECRET }, recipient: v.FLEET_BACKUP_RECIPIENT, days: v.FLEET_BACKUP_DAYS };
 }
 
+/** The public half of the company's SSH authority. The hub only passes it on, and each gateway asks a person before it trusts it. */
+export function sshAuthority(line?: string) {
+  if (!line) return null;
+  const [, key] = /^((?:sk-)?(?:ssh|ecdsa)-[a-z0-9@.-]+ [A-Za-z0-9+/]{40,}={0,2})(?: [^\r\n]*)?$/.exec(line.trim()) ?? [];
+  if (!key) throw Error("Set FLEET_SSH_AUTHORITY to the one line in the authority's .pub file.");
+  return key;
+}
+const sshName = (key: string | null) => key && "SHA256:" + createHash("sha256").update(Buffer.from(key.split(" ")[1], "base64")).digest("base64").replace(/=+$/, "");
+
 /** The copies to keep: the newest 7, the newest of each of 5 weeks, and the newest of each of 12 months. */
 export function kept(rows: { id: string; taken: Date }[]) {
   const sorted = [...rows].sort((a, b) => +b.taken - +a.taken), ids = new Set(sorted.slice(0, 7).map((r) => r.id));
@@ -56,7 +65,7 @@ const out = <T extends { size: bigint }>(row: T) => ({ ...row, size: Number(row.
 /** How the two sides name a recovery key without sending it. */
 export const keyName = (recipient: string) => sha256(recipient).slice(0, 16);
 
-export function registerCopies(app: FastifyInstance, db: PrismaClient, manage: Check, sender: Check, settings = copySettings(process.env)) {
+export function registerCopies(app: FastifyInstance, db: PrismaClient, manage: Check, sender: Check, settings = copySettings(process.env), ssh = sshAuthority(process.env.FLEET_SSH_AUTHORITY)) {
   const ready = (hotelId: string) => db.fleetCopy.findMany({ where: { hotelId, upload: null }, orderBy: { taken: "desc" }, select: shown });
   /** Drops an upload that never finished. Its pieces cost money until the bucket is told. */
   async function drop(row: { id: string; object: string; upload: string | null }) {
@@ -76,9 +85,9 @@ export function registerCopies(app: FastifyInstance, db: PrismaClient, manage: C
   app.post("/api/fleet/report/:id/copies", { onRequest: sender }, async (req, reply) => {
     const sent = wish.safeParse(req.body), hotelId = site(req);
     if (!sent.success) return reply.badRequest("Invalid backup request.");
-    if (!settings) return { on: false };
+    if (!settings) return { on: false, ssh };
     const { bucket } = settings, w = sent.data;
-    if (w.do === "settings") return { on: true, recipient: settings.recipient, days: settings.days };
+    if (w.do === "settings") return { on: true, recipient: settings.recipient, days: settings.days, ssh };
     if (w.do === "list") return { on: true, copies: (await ready(hotelId)).map(out) };
     if (w.do === "start") {
       const taken = new Date(w.taken);
@@ -126,7 +135,7 @@ export function registerCopies(app: FastifyInstance, db: PrismaClient, manage: C
   });
 
   app.get("/api/fleet/hotels/:id/copies", { preHandler: manage }, async (req) =>
-    settings ? { on: true, days: settings.days, key: keyName(settings.recipient), copies: (await ready(site(req))).map(({ sha256: _, ...r }) => out(r)) } : { on: false });
+    settings ? { on: true, ssh: sshName(ssh), days: settings.days, key: keyName(settings.recipient), copies: (await ready(site(req))).map(({ sha256: _, ...r }) => out(r)) } : { on: false, ssh: sshName(ssh) });
   /** Hotels whose newest copy is older than it should be, or that have none. */
   app.get("/api/fleet/hotels/portfolio/copies", { preHandler: manage }, async () => {
     if (!settings) return { on: false };

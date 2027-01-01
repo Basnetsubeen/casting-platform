@@ -49,6 +49,17 @@ class ChangedFiles(unittest.TestCase):
         self.assertEqual(self.check(), [])
         self.assertEqual(self.store.stat().st_mode & 0o777, 0o600)
 
+    def test_approving_one_file_leaves_another_change_in_the_list(self):
+        watch.accept_only(["root/.ssh/authorized_keys"], self.store, self.base)
+        self.assertFalse(self.store.exists())
+        self.check()
+        self.write("root/.ssh/authorized_keys", "")
+        self.write("var/lib/casting-backup/ssh-authority.pub", "company")
+        self.write("etc/passwd", "root\nintruder")
+        watch.accept_only(["root/.ssh/authorized_keys", "var/lib/casting-backup/ssh-authority.pub"], self.store, self.base)
+        self.assertEqual(self.check(), ["etc/passwd"])
+        self.assertEqual(self.store.stat().st_mode & 0o777, 0o600)
+
     def test_an_update_or_planned_maintenance_approves_the_new_files(self):
         self.check()
         self.write("etc/passwd", "root\nnew")

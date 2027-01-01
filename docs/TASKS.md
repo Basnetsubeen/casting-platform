@@ -4,8 +4,9 @@ Updated 2027-01-01. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
+- [ ] `gaps-6` (on `aurora-command`, not merged): [secrets of its own for each gateway, SSH keys signed for one hotel](AURORA_COMMAND.md#what-each-gateway-gets-for-itself), a warning for the first administrator password, [every hotel in Grafana](MONITORING.md#every-hotel-in-grafana), and a limit on how long the hub keeps its own audit log. No migration. Needs a new appliance image. Update the hub first
 - [ ] `aurora-command` (not merged): [one command to install, update, back up and restore a gateway](AURORA_COMMAND.md), copies in your own S3 bucket, and a limit on how long guest and staff records are kept. Hub and hotel migration `20270114090000_backup_copies`. Needs a new appliance image. Update the hub first
-- [ ] `shared-helpers` (PR #58, open): repeated helpers merged, and an index for guest sessions. One migration
+- [x] `shared-helpers` (PR #58, merged): repeated helpers merged, and an index for guest sessions. One migration
 - [x] `gaps-5` (PR #57, merged): socket timetables, OSPF stub areas, charts in emailed reports and phone calls on the iPad. Needs a new appliance image
 - [x] `gaps-2` (PR #54, merged): [IPv6 on a PPPoE line](PROPERTY_NETWORK_AND_CASTING.md#ipv6), [routes that block and more addresses on a network](PROPERTY_NETWORK_AND_CASTING.md#routes), the [network, globe and organisation in 3D](CONSOLE.md#3d-views) with each hotel's real place and weather, [alarms that switch the TV on](GUEST_SERVICES.md#alarms-that-switch-the-tv-on), [phone calls by code](GUEST_SERVICES.md#phone-calls), and the usual Linux tools in the [root shell](CONSOLE.md#system-shell). No migration. Needs a new appliance image. Update the hub first. Still to try: a real 3CX or 8x8 account, an alarm on real TVs, a provider with IPv6 over PPPoE
 - [x] `joined` (merged with PR #53): brings in the second line of work, `adaptive-bfd` (58 commits: live routing with OSPF, BGP and BFD, reviewed container images, room turnover, fleet sessions and transfers, image monitoring, troubleshooting). 12 more migrations. Migrate the hub first. Needs a new appliance image
@@ -221,7 +222,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 - [ ] Deploy [monitoring rules](MONITORING.md) to a test collector and verify Alertmanager delivery
 - [ ] Grafana fleet dashboard
 - [ ] Serial and HDMI console
-- [ ] Per-box SSH keys and secrets for a fleet
+- [x] Per-box SSH keys and secrets for a fleet (`gaps-6`)
 - [ ] Certify appliance hardware. Candidates are in [HARDWARE.md](HARDWARE.md)
 
 ## Housekeeping
