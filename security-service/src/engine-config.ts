@@ -9,7 +9,7 @@ export const EVENTS_SOCKET_DEFAULT = "/run/security-engine/events.sock";
 /** `between` is set while a policy has traffic between hotel networks inspected: most signatures only look at what comes from outside, so then every network counts as outside too.
  * Settings for the inspection engine (Suricata). Only alerts and counters leave it, never content. The name a device looked up comes along only while threats are checked (dns-watch.ts). */
 export function engineConfig(networks: Network[], policy: Policy, dir = ENGINE_DIR_DEFAULT, socket = EVENTS_SOCKET_DEFAULT, between = false): string {
-  const pass = policy.onFailure === "continue", opens = networks.some((n) => n.inner);
+  const pass = policy.onFailure === "continue", full = policy.depth === "full" || policy.programs.length > 0, opens = networks.some((n) => n.inner);
   return `%YAML 1.1
 ---
 vars:
@@ -63,7 +63,7 @@ outputs:
             payload: no
             packet: no
             metadata:
-              app-layer: ${policy.threats !== "off" || policy.lists.length > 0 || policy.own.length > 0}
+              app-layer: ${policy.threats !== "off" || policy.lists.length > 0 || policy.own.length > 0 || policy.programs.length > 0}
               flow: false
               rule:
                 metadata: true
@@ -107,7 +107,7 @@ app-layer:
           request-body-limit: 100 KiB
           # Read each part of a download before it goes on, not after most of it has arrived.
           http-body-inline: yes
-          response-body-limit: ${policy.depth === "full" ? "10 MiB" : "100 KiB"}
+          response-body-limit: ${policy.programs.length ? 0 : full ? "10 MiB" : "100 KiB"}
     http2: { enabled: yes }
     ftp: { enabled: yes }
     smtp: { enabled: yes }
@@ -148,12 +148,12 @@ stream:
   memcap: 128 MiB
   checksum-validation: yes
   inline: yes
-  bypass: ${policy.depth === "full" ? "no" : "yes"}
+  bypass: ${full ? "no" : "yes"}
   midstream: true
   midstream-policy: pass-flow
   reassembly:
     memcap: 256 MiB
-    depth: ${policy.depth === "full" ? 0 : "1 MiB"}
+    depth: ${full ? 0 : "1 MiB"}
 flow:
   memcap: 128 MiB
   hash-size: 65536

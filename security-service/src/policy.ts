@@ -57,6 +57,8 @@ export const policySchema = z.strictObject({
   }).prefault({}),
   /** File types that can't be downloaded on each network. */
   files: z.record(z.string().regex(/^[a-z0-9]{1,15}$/), z.array(z.enum(FILE_IDS)).max(FILE_IDS.length)).default({}),
+  /** Hotel networks where every downloaded program is known by its fingerprint. Whole downloads are read then. */
+  programs: z.array(z.string().regex(/^[a-z0-9]{1,15}$/)).max(64).default([]),
   /** start: the first megabyte of each connection, where nearly every threat shows. full: all of it, for more processor time. */
   depth: z.enum(["start", "full"]).default("start"),
   /** Counts what each network uses, by app. */
@@ -88,7 +90,7 @@ export const DEFAULT_POLICY: Policy = policySchema.parse({});
 
 /** True when anything needs the engine. A blocking list with nothing on it does not. */
 export const inspects = (p: Policy, ids: string[]) =>
-  p.threats !== "off" || p.traffic || p.lists.length > 0 || p.own.length > 0 || ids.some((id) => p.files[id]?.length) || ids.some((id) => p.tls.networks.includes(id)) || ids.some((id) => p.networks[id] && p.networks[id].apps.length + p.networks[id].sites.length + (p.networks[id].categories?.length ?? 0) > 0);
+  p.threats !== "off" || p.traffic || p.lists.length > 0 || p.own.length > 0 || ids.some((id) => p.files[id]?.length || p.programs.includes(id)) || ids.some((id) => p.tls.networks.includes(id)) || ids.some((id) => p.networks[id] && p.networks[id].apps.length + p.networks[id].sites.length + (p.networks[id].categories?.length ?? 0) > 0);
 
 const RANK = { off: 0, watch: 1, block: 2 }, YOUTUBE = ["off", "moderate", "strict"] as const;
 /** What head office blocks on one kind of network. Apps and files this version doesn't know yet are skipped, not refused. */

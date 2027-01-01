@@ -13,20 +13,23 @@ export const FILE_TYPES: { id: string; name: string; note: string; starts?: stri
 export const FILE_IDS = FILE_TYPES.map((f) => f.id) as [string, ...string[]];
 export const FILE_SID = 8_900_000;
 
+/** How the engine knows a file of this type. It can't read file names in HTTP/2. */
+export function startsOf(type: (typeof FILE_TYPES)[number], proto: string): string[] {
+  // Two bytes start many harmless things too, so a Windows program must also carry its inner header.
+  return [...(type.starts ?? []).map((s) => `file.data; content:"${s}"; startswith;${s === "MZ" ? ' content:"PE|00 00|"; within:1024;' : ""}`),
+    // Opened connections only use HTTP/2 when a device speaks nothing else.
+    ...(type.names?.length && proto !== "http2" ? [`file.name; pcre:"/\\.(?:${type.names.join("|")})(?:$|[?\\x3b])/i";`] : [])];
+}
+
 /** Engine rules that stop chosen downloads. They read plain web and file transfers, and HTTPS where it is opened. */
 export function fileRules(policy: Policy, networks: Network[]): string {
   const lines: string[] = [];
   for (const [position, net] of networks.entries())
     for (const type of FILE_TYPES.filter((f) => policy.files[net.id]?.includes(f.id))) {
       const home = homeOf(net);
-      const matches = [...(type.starts ?? []).map((s) => `file.data; content:"${s}"; startswith;`), ...(type.names?.length ? [`file.name; pcre:"/\\.(?:${type.names.join("|")})(?:$|[?\\x3b])/i";`] : [])];
-      // Two bytes start many harmless things too, so a Windows program must also carry its inner header.
       for (const proto of ["http", "http2", "ftp-data"])
-        for (const [i, match] of matches.entries()) {
-          // The engine can't read file names in HTTP/2. Opened connections only use it when a device speaks nothing else.
-          if (proto === "http2" && match.startsWith("file.name")) continue;
-          lines.push(`drop ${proto} any any -> ${home} any (msg:"File control"; flow:established,to_client; ${match.replace('content:"MZ"; startswith;', 'content:"MZ"; startswith; content:"PE|00 00|"; within:1024;')} threshold:type limit, track by_dst, count 1, seconds 10; metadata:file ${type.id}, net ${net.id}; sid:${FILE_SID + position * 1000 + FILE_TYPES.indexOf(type) * 50 + ["http", "http2", "ftp-data"].indexOf(proto) * 16 + i}; rev:1;)`);
-        }
+        for (const [i, match] of startsOf(type, proto).entries())
+          lines.push(`drop ${proto} any any -> ${home} any (msg:"File control"; flow:established,to_client; ${match} threshold:type limit, track by_dst, count 1, seconds 10; metadata:file ${type.id}, net ${net.id}; sid:${FILE_SID + position * 1000 + FILE_TYPES.indexOf(type) * 50 + ["http", "http2", "ftp-data"].indexOf(proto) * 16 + i}; rev:1;)`);
     }
   return lines.join("\n") + (lines.length ? "\n" : "");
 }

@@ -4,10 +4,11 @@ from aioquic.asyncio import serve
 from aioquic.quic.configuration import QuicConfiguration
 BIG = b"x" * 3_000_000
 PROGRAM = b"MZ" + b"\0" * 126 + b"PE\0\0" + b"x" * 20_000
+LARGE = PROGRAM + b"y" * 30_000_000
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_GET(self):
-        body = BIG if self.path == "/big" else PROGRAM if self.path in ("/setup.exe", "/holiday.jpg") else b"uid=0(root) gid=0(root) groups=0(root)\n" if self.path == "/id" else b"ok"
+        body = BIG if self.path == "/big" else LARGE if self.path == "/large.exe" else PROGRAM if self.path in ("/setup.exe", "/holiday.jpg") else b"uid=0(root) gid=0(root) groups=0(root)\n" if self.path == "/id" else b"ok"
         self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *a): pass
 class S(socketserver.ThreadingTCPServer):

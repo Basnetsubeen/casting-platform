@@ -8,6 +8,7 @@ import { APP_IDS, CATALOG, WEB_IDS } from "./catalog.js";
 import { DnsWatch } from "./dns-watch.js";
 import { engineConfig, EVENTS_SOCKET_DEFAULT } from "./engine-config.js";
 import { FILE_SID, FILE_TYPES, fileRules } from "./files.js";
+import { PROGRAM_SID, programFiles, programRules, type Program } from "./programs.js";
 import { Habits } from "./habits.js";
 import { approvable, holdable, Holds, admission, newcomer, matches, type Ban, type Decided, type Decision, type Hold } from "./holds.js";
 import { incidentsOf, stageOf, type Case } from "./incidents.js";
@@ -33,7 +34,7 @@ const REPORT_GAP = 35_000, START_LIMIT = 90_000;
 /** ET Open has carried tens of thousands of rules for years. Far fewer means a broken download. */
 const MIN_RULES = 5_000;
 /** Not a signature: a device called an address nothing uses. Outside the engine's own numbers. */
-export const DECOY_SID = 1_000_001, FLOOD_SID = 1_000_002, RANDOM_SID = 1_000_003, TUNNEL_SID = 1_000_004, LISTED_SID = 1_000_005, CLAIM_SID = 1_000_010, GIVER_SID = 1_000_011, ROUTER_SID = 1_000_016;
+export const DECOY_SID = 1_000_001, FLOOD_SID = 1_000_002, RANDOM_SID = 1_000_003, TUNNEL_SID = 1_000_004, LISTED_SID = 1_000_005, CLAIM_SID = 1_000_010, GIVER_SID = 1_000_011, ROUTER_SID = 1_000_016, STOPPED_SID = 1_000_017, KNOWN_SID = 1_000_018;
 /** What the hotel's own system tells us about a device that attacks it. */
 export const TOLD = {
   probe: { sid: 1_000_012, title: "Searched the hotel system for weak spots", severity: "Major", tactic: "Discovery", technique: "T1595" },
@@ -53,6 +54,7 @@ export interface Threat {
   tactic?: string; technique?: string;
 }
 const label = z.array(z.string().max(100)).optional();
+const MAX_PROGRAMS = 1_000, KEEP_PROGRAMS = 90 * DAY;
 const address = z.union([z.ipv4(), z.ipv6()]);
 const alertEvent = z.object({
   direction: z.string().max(20).optional(), src_ip: address, src_port: z.number().int().optional(), dest_ip: address, dest_port: z.number().int().optional(), proto: z.string().max(12).optional(),
@@ -62,8 +64,10 @@ const alertEvent = z.object({
   }),
   dns: z.object({ queries: z.array(z.object({ rrname: z.string().max(300) })).optional() }).optional().catch(undefined),
   tls: z.object({ sni: z.string().max(300).optional() }).optional().catch(undefined), http: z.object({ hostname: z.string().max(300).optional() }).optional().catch(undefined),
+  // Only files that arrived whole have a fingerprint worth keeping.
+  files: z.array(z.object({ filename: z.string().default("").transform((f) => f.split(/[?;]/)[0].split(/[\\/]/).at(-1)!.slice(0, 120)), sha256: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().min(0), state: z.literal("CLOSED"), gaps: z.literal(false) }).nullable().catch(null)).optional().catch(undefined),
 });
-const dropEvent = alertEvent.omit({ alert: true, dns: true, tls: true, http: true });
+const dropEvent = alertEvent.omit({ alert: true, dns: true, tls: true, http: true, files: true });
 const statsEvent = z.object({ stats: z.object({
   decoder: z.object({ pkts: z.number(), bytes: z.number() }),
   ips: z.object({ blocked: z.number() }).optional(),
@@ -92,6 +96,7 @@ const saved = z.object({
   held: z.array(z.object({ name: z.string(), until: z.number() })).catch(() => []).default([]),
   /** Incidents staff have closed, by the number of their first event. */
   cases: z.record(z.string(), z.custom<Case>()).catch(() => ({})).default({}),
+  programs: z.array(z.custom<Program>()).catch(() => []).default([]),
   tls: openerState,
   traffic: trafficState,
   rules: z.object({ count: z.number(), blocking: z.number().default(0), updated: z.number().nullable(), error: z.string().nullable() }).catch(() => ({ count: 0, blocking: 0, updated: null, error: null })),
@@ -248,15 +253,15 @@ export class Inspector {
     const { policy } = this;
     const live = this.file("engine"), check = this.file("check");
     const threats = policy.threats === "off" ? "" : await this.buildThreats(policy.threats);
-    const lists = Object.fromEntries(policy.lists.map((l) => [l.id, this.lists.of(l)])), held = this.state.held.map((h) => h.name).sort();
+    const lists = Object.fromEntries(policy.lists.map((l) => [l.id, this.lists.of(l)])), held = this.state.held.map((h) => h.name).sort(), programs = this.blockedPrograms();
     // The rules name these tables, so a changed table is always a changed rule file too.
-    for (const [name, content] of Object.entries(listFiles(policy, held, lists)))
+    for (const [name, content] of Object.entries({ ...listFiles(policy, held, lists), ...programFiles(policy, this.networks, programs) }))
       for (const dir of [check, live]) if ((await fs.readFile(path.join(dir, name), "utf8").catch(() => null)) !== content) await fs.writeFile(path.join(dir, name), content);
     const next = {
       "suricata.yaml": engineConfig(this.networks, policy, live, this.opts.socket ?? EVENTS_SOCKET_DEFAULT, this.between),
       "apps.rules": appRules(policy, this.networks, lists, held),
       "threats.rules": threats,
-      "files.rules": fileRules(policy, this.networks),
+      "files.rules": fileRules(policy, this.networks) + programRules(policy, this.networks, programs),
       "own.rules": ownRules(policy.own),
       env: `QUEUES=0:${this.queues - 1}\n`,
     };
@@ -585,6 +590,7 @@ export class Inspector {
     // Checked here and again each time the settings are applied, in case a network later becomes a guest network.
     const closed = this.networks.filter((n) => parsed.data.tls.networks.includes(n.id) && !mayOpen(n));
     if (closed.length) throw new Invalid("SSL inspection is only for staff and private networks of /16 or smaller. Guest and TV networks are never opened.");
+    if (this.networks.some((n) => parsed.data.programs.includes(n.id) && !mayOpen(n))) throw new Invalid("Programs are only followed on staff and private networks of /16 or smaller. What guests download is nobody’s business.");
     for (const [id, ip] of Object.entries(parsed.data.decoys)) await this.checkDecoy(id, ip);
     if (parsed.data.own.length && JSON.stringify(parsed.data.own) !== JSON.stringify(this.state.policy.own)) await this.tryOwn(parsed.data.own);
     const doors = this.networks.filter((n) => parsed.data.approve.includes(n.id) && !this.state.policy.approve.includes(n.id));
@@ -666,7 +672,7 @@ export class Inspector {
     // Traffic is measured by country too, but nobody waits for that list.
     if (this.policy.traffic && !this.policy.countries.length && this.countries.due) void this.countries.refresh();
     if (this.policy.countries.length && this.countries.due && (await this.countries.refresh())) await this.serial(() => this.apply());
-    if (this.lists.due(this.policy.lists).length && (await this.lists.refresh(this.policy.lists))) await this.serial(() => this.apply());
+    if (this.lists.due(this.policy.lists).length && (await this.lists.refresh(this.policy.lists))) { this.lookBack(); await this.serial(() => this.apply()); }
     const now = this.opts.now();
     if (this.state.held.some((h) => h.until <= now)) { this.state.held = this.state.held.filter((h) => h.until > now); await this.changed(); }
     if (this.policy.threats !== "off" && now - (this.state.rules.updated ?? 0) > DAY && now - this.lastTry > HOUR) await this.updateRules();
@@ -839,7 +845,7 @@ export class Inspector {
       return;
     }
     [src_ip, dest_ip] = [await this.whose(src_ip), await this.whose(dest_ip)];
-    if (alert.signature_id >= LOOKUP_SID && alert.signature_id < FILE_SID) {
+    if (alert.signature_id >= LOOKUP_SID && alert.signature_id < PROGRAM_SID) {
       for (const { rrname } of parsed.data.dns?.queries ?? []) await this.lookedFor(src_ip, rrname);
       return;
     }
@@ -849,6 +855,11 @@ export class Inspector {
       // A list may be about anything, so what a guest looked for isn't kept.
       const name = mayOpen(at) ? parsed.data.dns?.queries?.[0]?.rrname ?? parsed.data.tls?.sni ?? parsed.data.http?.hostname : undefined;
       this.record({ sid: LISTED_SID, title: `Asked for a name on “${list.name}”`, category: "List", severity: "Major", blocked: list.action === "block", outgoing: true, device: { ip: src_ip, mac: await this.macOf(src_ip) }, remote: dest_ip, port: dest_port ?? null, ...(name ? { host: name } : {}) });
+      return;
+    }
+    if (alert.signature_id >= PROGRAM_SID && alert.signature_id < FILE_SID) {
+      const at = this.networks.find((n) => belongs(dest_ip, n));
+      if (at && mayOpen(at)) for (const f of parsed.data.files ?? []) if (f) await this.downloaded(f, at, dest_ip, host ?? parsed.data.http?.hostname ?? null, src_ip, alert.action === "blocked");
       return;
     }
     const file = alert.signature_id >= FILE_SID && alert.signature_id < SEEN_SID ? FILE_TYPES.find((f) => f.id === alert.metadata?.file?.[0]) : undefined;
@@ -897,6 +908,45 @@ export class Inspector {
     else if (outgoing && mac) this.weigh(mac, outgoing);
     await this.act();
   }
+  /** Fingerprints the engine stops: from staff and from lists that block, except those staff allowed. */
+  private blockedPrograms() {
+    const said = (what: "ok" | "block") => this.state.programs.filter((p) => p.decision?.what === what).map((p) => p.sha256), allowed = new Set(said("ok"));
+    return [...new Set([...said("block"), ...this.policy.lists.filter((l) => l.action === "block").flatMap((l) => this.lists.of(l).hashes)])].filter((h) => !allowed.has(h)).sort();
+  }
+  private async downloaded(f: { filename: string; sha256: string; size: number }, at: Network, ip: string, host: string | null, remote: string, stopped: boolean) {
+    const now = this.opts.now(), mac = await this.macOf(ip), old = this.state.programs.find((p) => p.sha256 === f.sha256);
+    // The name and the content each have a rule, so one download can be reported twice.
+    const again = old && old.device.ip === ip && now - old.last < 5_000, seen = { last: now, network: at.id, device: { ip, mac }, host };
+    if (old) Object.assign(old, seen, { count: old.count + (again ? 0 : 1) });
+    else {
+      // What staff decided about stays. Of the rest, the oldest makes room.
+      const keep = this.state.programs.filter((p) => p.decision || now - p.last < KEEP_PROGRAMS);
+      while (keep.length >= MAX_PROGRAMS) keep.splice(keep.map((p) => !p.decision).lastIndexOf(true), 1);
+      this.state.programs = [{ sha256: f.sha256, name: f.filename || "No name", size: f.size, at: now, count: 1, decision: null, ...seen }, ...keep];
+    }
+    if (stopped && !again) this.record({ sid: STOPPED_SID, title: "Blocked program: " + (f.filename || "No name"), category: "Programs", severity: "Major", blocked: true, outgoing: true, device: { ip, mac }, remote, port: null, ...(host ? { host } : {}) });
+    else if (!stopped) this.lookBack();
+  }
+  /** A list can name a program days after it came in. */
+  private lookBack() {
+    const open = this.state.programs.filter((p) => !p.told && !p.decision);
+    for (const l of open.length ? this.policy.lists : []) {
+      const named = new Set(this.lists.of(l).hashes);
+      for (const p of open) if (!p.told && named.has(p.sha256))
+        p.told = this.record({ sid: KNOWN_SID, title: `Downloaded a program on “${l.name}”: ${p.name}`, category: "Programs", severity: "Critical", blocked: false, outgoing: true, device: p.device, remote: p.host ?? "Unknown", port: null, technique: "T1204", ...(p.host ? { host: p.host } : {}) }) || undefined;
+    }
+  }
+  programs() {
+    const blocked = new Set(this.blockedPrograms()), lists = this.policy.lists.map((l) => [l.name, new Set(this.lists.of(l).hashes)] as const);
+    return this.state.programs.map(({ told, ...p }) => ({ ...p, blocked: blocked.has(p.sha256), list: lists.find(([, has]) => has.has(p.sha256))?.[0] ?? null }));
+  }
+  async decideProgram(sha256: string, what: "ok" | "block" | null, by: string) {
+    const p = this.state.programs.find((v) => v.sha256 === sha256), before = this.blockedPrograms().join();
+    if (!p) throw new NotFound("That program is no longer listed.");
+    p.decision = what && { what, by, at: this.opts.now() };
+    if (this.blockedPrograms().join() !== before) await this.changed(); else await this.save();
+  }
+
   /** A lookup the engine found unusual. One proves nothing, so most are forgotten within minutes. */
   private async lookedFor(ip: string, name: string) {
     const hit = this.lookups.seen(ip, name);

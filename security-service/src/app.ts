@@ -47,6 +47,13 @@ export function buildApp(inspector: Inspector): FastifyInstance {
     return inspector.incidents();
   });
   app.delete("/held/:name", async (req) => { await inspector.letGo((req.params as { name: string }).name); return status(); });
+  app.get("/programs", async () => inspector.programs());
+  app.put("/programs/:sha256", async (req) => {
+    const b = z.strictObject({ decision: z.enum(["ok", "block"]).nullable(), by: z.string().trim().min(1).max(120) }).safeParse(req.body), { sha256 } = req.params as { sha256: string };
+    if (!b.success || !/^[0-9a-f]{64}$/.test(sha256)) throw new Invalid("Choose a program and what to do with it.");
+    await inspector.decideProgram(sha256, b.data.decision, b.data.by);
+    return inspector.programs();
+  });
   app.get("/habits", async () => inspector.habitsOf());
   app.delete("/habits/:mac", async (req) => { await inspector.forgetHabits((req.params as { mac: string }).mac.toLowerCase()); return { ok: true }; });
   app.get("/traffic", async () => inspector.traffic());
