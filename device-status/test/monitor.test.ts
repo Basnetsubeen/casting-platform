@@ -83,6 +83,14 @@ describe("device monitor", () => {
     }
   });
 
+  test("notes a planned stop that comes while it is still starting", async () => {
+    const saved = async () => (JSON.parse(await readFile(join(root, "state/state.json"), "utf8")) as { alive: unknown }).alive;
+    await put("proc/sys/kernel/random/boot_id", "one\n");
+    m = make();
+    await Promise.all([m.start(), m.goodbye()]);
+    expect(await saved()).toMatchObject({ boot: "one", asked: true });
+  });
+
   test("remembers which ports had a cable, across a restart, and keeps a timeline", async () => {
     m = make();
     await link("port3", false);
