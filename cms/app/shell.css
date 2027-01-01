@@ -593,6 +593,22 @@ legend.cx-hint { margin-bottom: 10px; }
 .cl-os { flex: 1; min-height: 0; padding: 8px 4px 8px 14px; }
 .cl-os > div { height: 100%; }
 .cl :focus-visible { outline-color: #adcaff; }
+/* By id, because these sit inside a page and would take the looks of its white forms. */
+#cl .cl-ask { flex: 1; display: block; min-height: 0; margin: 0; overflow: auto; padding: 22px 24px; border: 0; border-radius: 0; background: none; font-family: inherit; font-size: 14px; line-height: 1.5; }
+#cl .cl-ask h2 { margin: 0 0 4px; color: #fff; font-size: 17px; font-weight: 600; }
+#cl .cl-ask p { max-width: 62ch; margin: 0 0 14px; color: #c3cfe6; }
+#cl .cl-ask p[data-tone="bad"] { margin-top: 12px; color: #ffaaa3; }
+#cl .cl-ask label { display: block; margin-bottom: 6px; white-space: normal; }
+#cl .cl-ask > div { display: flex; flex-wrap: wrap; gap: 10px; }
+#cl .cl-ask input { width: min(420px, 100%); height: 42px; padding: 0 12px; border: 1px solid #5c75a8; border-radius: 6px; background: #16233f; color: #fff; font: inherit; font-size: 16px; }
+#cl .cl-ask #cl-code { width: 9.5em; font-size: 20px; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
+#cl .cl-ask > div button { min-height: 42px; padding: 0 18px; border: 0; border-radius: 6px; background: #d3e1ff; color: #10203f; font: inherit; font-weight: 600; cursor: pointer; }
+#cl .cl-ask > div button:disabled { opacity: 0.55; cursor: default; }
+#cl .cl-ask ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 14px 0; padding: 0; list-style: none; }
+#cl .cl-ask li button { display: grid; width: 100%; min-height: 52px; padding: 7px 12px; border: 1px solid #34486f; border-radius: 6px; background: #16233f; color: #fff; font: inherit; text-align: left; cursor: pointer; }
+#cl .cl-ask :focus-visible { outline: 2px solid #adcaff; outline-offset: 1px; box-shadow: none; }
+#cl .cl-ask li button:hover { border-color: #adcaff; }
+#cl .cl-ask li small { color: #b3c1de; font-size: 12.5px; }
 .cl-log { flex: 1; min-height: 0; overflow: auto; padding: 10px 16px; }
 .cl-log pre, .cl form { font: 13px/1.55 var(--font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace); }
 .cl-log pre { margin: 0; white-space: pre; }

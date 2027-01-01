@@ -4,6 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { z } from "zod";
 import type { UserRecord } from "../users.js";
+import { AttemptLimiter } from "../attempt-limiter.js";
 import { credentialVersion, relayTokens } from "../auth.js";
 import { hotelId, visibility } from "./access.js";
 
@@ -11,18 +12,19 @@ import { hotelId, visibility } from "./access.js";
  * Managing one hotel's controller from the hub. The hotel dials out and holds a request open while someone is connected,
  * so nothing at the hotel listens on the internet. Off until the hotel itself sets FLEET_CONSOLE_ENABLED=1.
  */
-const IDLE = 10 * 60_000, LONGEST = 8 * 3600_000, HOLD = 25_000, ANSWER = 112_000, SEEN = 60_000, MAX_BODY = 9 * 1024 * 1024, MAX_ANSWER = 24 * 1024 * 1024, MAX_WAITING = 200;
+const IDLE = 10 * 60_000, LONGEST = 8 * 3600_000, HOLD = 25_000, ANSWER = 112_000, SEEN = 60_000, SHELL_QUIET = 30 * 60_000, MAX_BODY = 9 * 1024 * 1024, MAX_ANSWER = 24 * 1024 * 1024, MAX_WAITING = 200;
 
 const PICTURE = /^\/(api\/portal\/assets|media\/files)\/[\w-]+$/;
 // Accounts and sign-ins stay with the hotel, so a stolen hub account can't leave itself a way in. Guests' and devices' own routes aren't for staff.
-// A root shell stays at the hotel: one hub account would otherwise own the operating system of every hotel.
-const NEVER = [/^\S+ \/api\/os-shell(\/|$)/, /^(?!GET ).* \/api\/users(\/|$)/, /^\S+ \/api\/auth\/(?!me$)/, /^POST \/api\/ops\/review\/staff$/, /^POST \/api\/wifi\/access\/accounts\/[^/]+\/certificate$/, /^(?!GET )\S+ \/api\/wifi\/access\/staff$/, /^\S+ \/api\/(fleet|site)(\/|$)/, /^POST \/api\/(portal|pair|tablet|tv\/(launch|pair|room)|screen|pms\/webhook)(\/|$)/];
+const NEVER = [/^(?!GET ).* \/api\/users(\/|$)/, /^\S+ \/api\/auth\/(?!me$)/, /^POST \/api\/ops\/review\/staff$/, /^POST \/api\/wifi\/access\/accounts\/[^/]+\/certificate$/, /^(?!GET )\S+ \/api\/wifi\/access\/staff$/, /^\S+ \/api\/(fleet|site)(\/|$)/, /^POST \/api\/(portal|pair|tablet|tv\/(launch|pair|room)|screen|pms\/webhook)(\/|$)/];
+/** The router decodes addresses before it matches them, so the checks have to look at the same text. */
+const pathOf = (url: string) => { try { return decodeURIComponent(url.split("?")[0]); } catch { return ""; } };
+/** A root shell on the hotel's device. One stolen hub account would otherwise own every hotel, so it needs a fresh code here and the hotel's own switch there. */
+const isShell = (url: string) => /^\/api\/os-shell(\/|$)/.test(pathOf(url));
 /** Checked on both sides: by the hub, and again by the hotel, which doesn't have to trust the hub. */
-export function mayCross(method: string, url: string): boolean {
-  const raw = url.split("?")[0];
-  let path: string;
-  // The router decodes addresses before it matches them, so the check has to look at the same text.
-  try { path = decodeURIComponent(raw); } catch { return false; }
+export function mayCross(method: string, url: string, shell = false): boolean {
+  const path = pathOf(url);
+  if (!path || (!shell && isShell(url))) return false;
   if (/[\\\0]|\/\/|\/\.\.?(\/|$)/.test(path) || !/^\/(api|media\/files)\//.test(path)) return false;
   return !NEVER.some((no) => no.test(method + " " + path));
 }
@@ -36,7 +38,7 @@ const binding = { id:true, name:true, units:true, region:true, siteGroup:true, b
 function boundary(site: { units:string[]; region:string; siteGroup:string; brand:string | null; keyHash:string | null; accessRevision:number }) {
   return JSON.stringify([site.units,site.region,site.siteGroup,site.brand,site.keyHash,site.accessRevision]);
 }
-type Visit = { id: string; sid?: string; version:string; boundary:string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number };
+type Visit = { id: string; sid?: string; version:string; boundary:string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number; /** When this person last proved who they are for a root shell, or last typed in it. */ shell?: number };
 
 /** Links a hotel made up can't run anything in the hub's page. */
 const harmless = (_key: string, v: unknown) => (typeof v === "string" && /^(javascript:|vbscript:|data:(text\/(html|xml)|application\/|image\/svg))/i.test(v.replace(/[\0-\x20]/g, "")) ? "" : v);
@@ -46,7 +48,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
   // shortcut: visits live in this process, so a hub restart ends them. Share them if the hub ever runs as more than one.
   const visits = new Map<string, Visit>(), seen = new Map<string, { at: number; allows: boolean; hash:string }>();
   const queue = new Map<string, Job[]>(), wake = new Map<string, () => void>(), waiting = new Map<string, { hotel: string; visit:Visit; done: (a: Answer | null) => void }>();
-  const started = Date.now();
+  const started = Date.now(), guesses = new AttemptLimiter(5, 15 * 60_000);
   const live = (id: string) => {
     const v = visits.get(id), now = Date.now();
     if (v && (now - v.last > IDLE || now - v.opened > LONGEST)) { visits.delete(id); return undefined; }
@@ -139,6 +141,19 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     return { session: id, hotel: hotel.name };
   });
 
+  app.post("/api/fleet/hotels/:id/shell", read, async (req, reply) => {
+    const me = req.account!, asked = z.object({ session: z.string().max(64), code: z.string().trim().regex(/^\d{6}$/) }).safeParse(req.body);
+    if (me.role !== "ADMINISTRATOR") return reply.forbidden("Only administrators can open a hotel's command line.");
+    if (!asked.success) return reply.badRequest("Enter the six digits from your authenticator app.");
+    const v = live(asked.data.session);
+    if (!v || v.hotel !== site(req) || v.actorId !== me.id || v.sid !== req.staffSessionId || !await permitted(v, me)) return ended(reply);
+    if (!app.provesCode) return reply.conflict("The hub has to ask for a code at sign-in first. Set FLEET_MFA_KEY on it.");
+    if (guesses.blocked(me.id)) return reply.tooManyRequests("Too many wrong codes. Try again in 15 minutes.");
+    if (!await app.provesCode(me, asked.data.code)) { guesses.fail(me.id); return reply.badRequest("That code didn't work. Wait for the next one and try again."); }
+    v.shell = Date.now();
+    return reply.code(204).send();
+  });
+
   app.register(async (r) => {
     // Files and JSON go through as they came. The hotel's own routes check them.
     r.removeAllContentTypeParsers();
@@ -147,7 +162,11 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
       const v = live((req.params as { session: string }).session), url = req.url.slice(req.url.indexOf("/", "/api/fleet/remote/".length));
       if (!v || (req.account && (req.account.id !== v.actorId || req.staffSessionId!==v.sid))) return ended(reply);
       req.auditTarget = `/api/fleet/hotels/${v.hotel}/console${url.replace(/^\/api/, "").split("?")[0]}`;
-      if (!mayCross(req.method, url)) return reply.forbidden("This can only be done at the hotel.");
+      if (!mayCross(req.method, url, true)) return reply.forbidden("This can only be done at the hotel.");
+      if (isShell(url)) {
+        if (!v.shell || Date.now() - v.shell > SHELL_QUIET) return reply.preconditionRequired("Enter a new code from your authenticator app to use the command line.");
+        if (req.method === "POST") v.shell = Date.now();
+      }
       if (!await permitted(v, req.account)) return ended(reply);
       const list = queue.get(v.hotel) ?? [];
       if (list.length >= MAX_WAITING) return reply.code(503).send({ message: "The hotel is not keeping up. Try again in a moment." });
@@ -225,7 +244,9 @@ export class HubConsole {
   private closed = false;
   private visits = new Set<string>();
   private active = 0;
-  constructor(private readonly app: FastifyInstance, private readonly ask: (path: string, body: object, ms: number) => Promise<unknown>) {}
+  constructor(private readonly app: FastifyInstance, private readonly ask: (path: string, body: object, ms: number) => Promise<unknown>,
+    /** The hotel's own switch for root shells opened from the hub. */
+    private readonly shell = process.env.FLEET_SHELL_ENABLED === "1") {}
   close() { this.closed = true; }
   start() {
     if (this.on || this.closed) return;
@@ -237,9 +258,11 @@ export class HubConsole {
           if (!jobs.success) throw Error("Unknown request from the hub");
           for (const j of jobs.data) {
             // Six at a time, like a browser, so a page of requests can't crowd out the hotel's own staff.
-            while (this.active >= 6) await new Promise((r) => setTimeout(r, 10));
-            this.active++;
-            void this.run(j).then((a) => this.ask("/console/answer", a, 60_000)).catch(() => this.app.log.warn("An answer did not reach the hub.")).finally(() => this.active--);
+            // A shell waits up to ten seconds for something to show, so it doesn't take one of the six.
+            const counts = isShell(j.path) ? 0 : 1;
+            while (counts && this.active >= 6) await new Promise((r) => setTimeout(r, 10));
+            this.active += counts;
+            void this.run(j).then((a) => this.ask("/console/answer", a, 60_000)).catch(() => this.app.log.warn("An answer did not reach the hub.")).finally(() => { this.active -= counts; });
           }
         }
       } catch { /* nobody is connected, or the hub is away: the five-second check starts this again */ }
@@ -248,7 +271,8 @@ export class HubConsole {
   }
   private async run(j: Job): Promise<Answer> {
     const say = (status: number, message: string): Answer => ({ id: j.id, status, type: "application/json", body: Buffer.from(JSON.stringify({ message })).toString("base64") });
-    if (!mayCross(j.method, j.path)) return say(403, "This can only be done at the hotel.");
+    if (isShell(j.path) && !this.shell) return say(403, "This hotel doesn't let the hub open its command line. Someone there can allow it with: aurora hub-shell on");
+    if (!mayCross(j.method, j.path, this.shell)) return say(403, "This can only be done at the hotel.");
     const by = ("hub:" + j.actor).slice(0, 80), jti = randomUUID();
     if (!this.visits.has(j.visit)) {
       if (this.visits.size > 500) this.visits.clear();

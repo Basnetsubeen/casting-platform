@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Cable, MonitorCheck, ShieldCheck, X } from "lucide-react";
+import { Cable, MonitorCheck, ShieldCheck, SquareTerminal, X } from "lucide-react";
+import { toggleCommandLine } from "../components/console/Dock";
 import type { Client } from "./Dashboard";
 import styles from "./gatewayAccess.module.css";
 
@@ -74,6 +75,7 @@ export function GatewayAccess({id,call,admin,waiting}:{id:string;call:Client;adm
         {admin && <button className="fl-btn" onClick={()=>{
           setMac(waiting ? pair?.mac ?? "" : ""); fail(""); setHost(""); enable(false); setOpen(true); ref.current?.showModal();
         }}><Cable size={16}/>{title}</button>}
+        {admin && ready && <button className="fl-btn" onClick={()=>toggleCommandLine(id)}><SquareTerminal size={16}/>Command line</button>}
         {ready && <a className="fl-btn fl-primary" href={"/fleet/open?hotel="+id} target="_blank" rel="opener">Open controller</a>}
         {admin && !!status?.active && <button className="fl-btn" disabled={busy} onClick={()=>void submit("disconnect")}>End sessions ({status.active})</button>}
       </div>

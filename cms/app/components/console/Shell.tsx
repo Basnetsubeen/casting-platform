@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, SquareTerminal } from "lucide-react";
+import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -16,7 +16,7 @@ import { Navigation, PageIcon } from "./Navigation";
 import Workflow, { tasks } from "./Workflow";
 import Shortcuts from "./Shortcuts";
 import Ask from "./Ask";
-import { TOGGLE } from "./CommandLine";
+import { CommandButton } from "./Dock";
 import OperationsAssistant from "../OperationsAssistant";
 import { LiveProvider } from "./Live";
 import LookPanel from "./Look";
@@ -113,7 +113,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <Link href="/" className="cx-brand"><Building2 size={26} aria-hidden /><span><strong>{propertyName}</strong><small>{remote ? "Managed from the hub" : "Controller " + appVersion}</small></span></Link>
       <Suspense><Ask /></Suspense>
       <Services />
-      <div className="cx-meta">{can("system.view") && <OperationsAssistant/>}<Clock />{can("network.manage") && <button type="button" className="cl-open" aria-label="Command line" title="Command line (Ctrl+`)" onClick={() => window.dispatchEvent(new Event(TOGGLE))}><SquareTerminal size={20} aria-hidden /></button>}<Suspense><Bell watch={token && can("system.view") ? token : null} waiting={waiting} /></Suspense><AccountMenu /></div>
+      <div className="cx-meta">{can("system.view") && <OperationsAssistant/>}<Clock />{can("network.manage") && <CommandButton />}<Suspense><Bell watch={token && can("system.view") ? token : null} waiting={waiting} /></Suspense><AccountMenu /></div>
     </header>
     <div className="cx-body">
       <label className="cx-choose">Page
