@@ -6,6 +6,7 @@ Last updated: 2027-01-01
 
 ## Current state
 
+- Branch `gaps-8` (on `gaps-7`), no migration. Downloaded programs: `security-service/src/programs.ts` makes the rules, and the engine puts the SHA-256 in the alert because the rule has `filesha256`. That needs whole downloads, so `engine-config.ts` lifts its limits while `programs` is set. `GET /api/security/used-apps` says what a network used in 30 days.
 - Branch `gaps-7` (on `gaps-6`), no migration. Staff phones: `backend/src/staff-devices.ts` is the hotel's side and `backend/src/fleet/staff-devices.ts` the hub's. They reuse the hub's one sign-in callback. `who` on an account in `device-access` is the person, and is never sent to the gateway. Samsung standby: `guest-services/tv-standby.ts` leaves an order that the TV's page picks up. Files the console gives a person go through `cms/app/lib/save-file.ts`.
 - Branch `gaps-6` (on `aurora-command`), no migration. `aurora-own-secrets.service` runs before the platform and skips servers whose `.env` is a link (made for one hotel). The sign-in settings for SSH name two files in `/var/lib/casting-backup` that exist only after someone agreed. `casting-monitor accept FILE…` approves only those files. The hub's `/metrics` is `backend/src/fleet/metrics.ts`, and both it and the hotel's use `registerMetrics`.
 - Branch `aurora-command` (on PR #58, which is merged). `aurora` in `/usr/local/sbin` shares its pairing and requests with `aurora-enroll`. The hub signs S3 links itself (`backend/src/fleet/bucket.ts`), and `copies.ts` has one route for everything a gateway does with its copies. New report routes must be in the pattern in `fleet/transport.ts`, or the public listener answers 404. `record-keeping.ts` clears old sessions and audit records. The hub clears its own with `FLEET_AUDIT_DAYS`.
@@ -84,6 +85,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- Rule numbers in `security-service` decide how an alert is read, by range. A new range must not fall inside another one in `onEvent`.
 - Automations run one after another and skip what is older than a few minutes. An action that waits for a slow device would make the answer to a threat late or lost, so leave an order and return.
 - The console's root shell runs through the backend. A command that stops the backend must do it with `systemd-run`, or it ends halfway with the shell.
 - `docker-compose exec` reads the keyboard even with `-T`. A command that asks a question afterwards must start it without (`stdio: ["ignore", …]`), or an answer typed early is lost and it waits forever.
@@ -192,6 +194,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2027-01-01: Programs are followed by fingerprint instead of in a sandbox (`gaps-8`). Running unknown files on the hotel's gateway would be a risk of its own, and sending them outside would share the hotel's files.
 - 2027-01-01: The hotel checks a staff member's Microsoft or Google sign-in itself, although they sign in at the hub (`gaps-7`). Those companies answer only one fixed public address, but a stolen hub must not be able to let people into a hotel.
 - 2027-01-01: Engineers get SSH keys signed for one hotel and a few hours (`gaps-6`). The hub only passes on the public half, and a person at the gateway has to agree, so a stolen hub can't open a gateway.
 - 2027-01-01: Copies of backups go to the company's bucket through links from the hub (`aurora-command`). The bucket's key never reaches a hotel, and the hub never has the key that opens a backup, so neither one is enough to read a hotel's data.

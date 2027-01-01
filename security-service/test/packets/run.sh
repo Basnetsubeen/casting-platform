@@ -265,6 +265,24 @@ want "that signature can be found by its number" "$(api GET "/signatures?q=$(ech
 policy "{\"threats\":\"block\",\"depth\":\"full\",\"categories\":{\"malware\":\"watch\"},\"signatures\":{$(for s in $SID; do printf '"%s":"block",' $s; done | sed 's/,$//')}}"
 want "one signature set to block still does" "$(page guest "http://$EVIL/")" 000
 
+# Programs by their fingerprint. 30 MB is more than the engine reads of other files.
+policy '{"programs":["port5"],"tls":{"networks":["port5"]}}'; api GET /certificate | python3 -c "import json,sys; print(json.load(sys.stdin)['pem'])" > /tmp/hotel.pem
+print() { python3 -c "import hashlib; p=b'MZ'+b'\0'*126+b'PE\0\0'+b'x'*20000; print(hashlib.sha256(p+b'y'*$1).hexdigest())"; }
+SMALL=$(print 0); LARGE=$(print 30000000)
+want "programs: one inside HTTPS still arrives" "$(got office https://www.example.org/setup.exe y)" 20132
+want "programs: and a large one" "$(got office http://www.example.org/large.exe)" 30020132
+got guest http://www.example.org/setup.exe >/dev/null; got office http://www.example.org/big >/dev/null; sleep 2
+want "programs: known by fingerprint, name, size and website, once each" "$(get /programs "sorted((p['name'], p['sha256'] in ('$SMALL', '$LARGE'), p['size'], p['host'], p['count']) for p in d)")" "[('large.exe', True, 30020132, 'www.example.org', 1), ('setup.exe', True, 20132, 'www.example.org', 1)]"
+api PUT /programs/$SMALL '{"decision":"block","by":"test"}' >/dev/null; settle running
+less() { [ "$1" -lt "$2" ] && echo yes || echo "no, $1 bytes"; }
+want "programs: a blocked one never arrives whole" "$(less "$(got office https://www.example.org/setup.exe y)" 20132)" yes
+want "programs: nor over HTTP under another name" "$(less "$(got office http://www.example.org/holiday.jpg)" 20132)" yes
+want "programs: others still do" "$(got office http://www.example.org/large.exe)" 30020132
+want "programs: other files too" "$(got office https://www.example.org/big y)" 3000000
+sleep 1; want "programs: staff are told" "$(get /events "sorted({t['title'] for t in d['threats'] if t['category'] == 'Programs'})")" "['Blocked program: holiday.jpg', 'Blocked program: setup.exe']"
+api PUT /programs/$SMALL '{"decision":"ok","by":"test"}' >/dev/null; settle running
+want "programs: allowed again" "$(got office https://www.example.org/setup.exe y)" 20132
+
 elif [ "$1" = tls ]; then
 # An office device that trusts the hotel's certificate, and says who signed what it got.
 api GET /status >/dev/null

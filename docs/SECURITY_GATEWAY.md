@@ -26,6 +26,7 @@ App control and threat blocking for every network that reaches the internet thro
 | Your own signatures | Up to 200 written by staff or pasted from an advisory, in Suricata's format. The engine tests each one before it is saved |
 | Device behaviour | Learns for a week what each hotel-owned device usually does, then reports a large upload, a new service or country, or a device that calls many others |
 | Downloads | Stops chosen file types on each network: programs, scripts, Office files with macros, archives, disk images, Android apps |
+| Downloaded programs | Knows every program and script by its fingerprint on hotel-owned networks. See [below](#downloaded-programs) |
 | Live traffic | What each network uses now and over the last week, by app |
 | Log export | Sends threats, alerts and staff changes to the hotel's own log server as JSON or CEF, over TLS, TCP or UDP |
 | If inspection stops | Internet continues, which is the default, or stops |
@@ -54,10 +55,24 @@ A port range always goes to the same ports on the device.
 - **The staff VPN and links to other hotels** can be either side of a policy, so staff who connect from outside reach only what a policy allows.
 - **Protection** on an allow policy is **Look for threats in it**, also between two hotel networks, or **Don't inspect**. Looking for threats needs threat protection to be on and uses the server's processor. **Don't inspect** doesn't undo SSL inspection for websites that are already opened.
 
+## Downloaded programs
+
+**Security → Threat protection → Downloads → Programs people downloaded** lists each program and script that arrived on the staff and private networks you choose: its name, size, website, device and SHA-256 fingerprint. The file itself is never kept.
+
+- **Block** stops that exact file on those networks from then on, whatever it is called. The last part never arrives, so the download fails. A device that already has the file keeps it.
+- **Threat lists** can hold fingerprints as well as names, one on each line. A list set to **Block** stops what it names. When a list names a program that came in days ago, staff get a critical event with the device that has it.
+- **Allow** lets through a file that a list blocks by mistake.
+- **Look up** opens VirusTotal in your browser with the fingerprint only.
+
+It is off at first. Whole downloads are read while it is on, which needs more processor time. Programs on encrypted websites are seen only where SSL inspection is on. Programs inside a zip file, from a USB stick or by email aren't seen. The list keeps 1,000 programs, and those nobody decided about for 90 days. Guests' downloads are never followed.
+
+This is not a sandbox: nothing is opened or run to see what it does.
+
 ## Rating, review and stored traffic
 
 - **Security rating** scores 18 checks out of 100 and lists what to fix first, with the points each fix adds. What can't be read is left out and shown as not known. With less than half known there is no score. The hub shows each hotel's newest score and the average over time under **Security**.
 - **Firewall policies** marks policies that never apply, repeat another, open too much or that nobody has used for 30 days. It remembers use across restarts and network changes, and counts only the time it could watch. **Switch off** does what it says. **Limit to these** replaces a policy that opens everything with one for each service used in the last weeks, after at least 14 days and for up to eight services. Both change the draft only, and neither ever opens more than before. Unused policies that block are never offered. **Which policy decides?** answers for any two networks and a service, before saving.
+- **Apps and websites → Apps nobody uses here** offers to block the apps a staff or private network has not used for 30 days, such as remote control and VPN apps. It needs traffic measuring and at least 14 days of it. It changes the draft only.
 - **Traffic → Explore** keeps traffic by hour, app, country and network for 90 days, and by device on the hotel's own networks. Guest devices are never stored. Choose any row to narrow the rest down. It needs traffic measuring to be on.
 
 ## How it works
@@ -166,7 +181,7 @@ From public documentation only. No vendor firmware was taken apart.
 - No product blocks every risk. This does not replace protection software on staff computers, such as Microsoft Defender, or a central log system such as Microsoft Sentinel. **Log export** can feed one. Delivery to a real TLS log server has not been tried.
 - Traffic between devices on the same network does not cross the gateway, so it is not seen.
 - Apps change their names. The lists in `security-service/src/catalog.ts` and `library.ts` need upkeep. A category covers known names only, so a new or rare website may not be in one.
-- There is no cloud sandbox that opens unknown files, no connection scoring and no protection program on staff computers. Leading firewalls sell these as cloud services.
+- There is no sandbox that opens unknown files, no connection scoring and no protection program on staff computers. Leading firewalls sell these as cloud services.
 - New rules apply to new connections. A video that is already playing continues.
 - The daily rule download is protected by HTTPS, not by a separate signature.
 

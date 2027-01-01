@@ -22,7 +22,7 @@ type Lists = Record<string, ListData>;
 /** The engine reads one name a line, written in base64. */
 const encoded = (names: string[]) => names.map((n) => Buffer.from(n).toString("base64")).join("\n") + "\n";
 /** A changed list gets a new name, so the engine never goes on with the old table. */
-const setOf = (id: string, names: string[]) => `${id}-${createHash("sha256").update(names.join()).digest("hex").slice(0, 8)}`;
+export const setOf = (id: string, names: string[]) => `${id}-${createHash("sha256").update(names.join()).digest("hex").slice(0, 8)}`;
 /** Matches a name on the list, and everything under a name someone registered. One table look-up, however long the list. */
 const listed = (field: string, set: string, but = "") => ["", " domain;"].map((part) => `${but && `${field};${but} `}${field}; to_lowercase;${part} dataset:isset,${set},type string,load ${set}.lst,hashsize 4096;`);
 

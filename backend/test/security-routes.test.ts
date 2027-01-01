@@ -37,7 +37,7 @@ describe("security routes", () => {
     const { token } = await tokenFor("FRONT_DESK");
     for (const [method, url] of [["GET", "/api/security"], ["PUT", "/api/security/policy"], ["POST", "/api/security/rules/update"],
       ["POST", "/api/security/isolate"], ["DELETE", "/api/security/isolate/02:00:00:00:00:01"],
-      ["GET", "/api/security/approvals"], ["DELETE", "/api/security/approvals/test"], ["GET", "/api/security/incidents"], ["PUT", "/api/security/incidents/1"], ["DELETE", "/api/security/held/a.example"]] as const) {
+      ["GET", "/api/security/approvals"], ["DELETE", "/api/security/approvals/test"], ["GET", "/api/security/incidents"], ["PUT", "/api/security/incidents/1"], ["DELETE", "/api/security/held/a.example"], ["GET", "/api/security/programs"], ["PUT", "/api/security/programs/aa"]] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(401);
       expect((await app.inject({ method, url, headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(403);
     }
