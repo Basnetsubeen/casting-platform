@@ -83,7 +83,7 @@ export function hotelScene(host: HTMLElement, floors: { rooms: string[] }[], on:
       const { night, low } = stage.hour(when, true, weather.cloud), grey = weather.cloud ?? 0, dusk = night ? 0 : low * (1 - grey); (scene.fog as THREE.Fog).color.set(night ? 0x0c1220 : new THREE.Color(0.36 + dusk * 0.4, 0.46 - dusk * 0.02, 0.62 - dusk * 0.26).lerp(new THREE.Color(0.42, 0.45, 0.49), grey));
       if (wet) { scene.remove(wet.mesh); wet.end(); wet = null; } if (weather.fall) { wet = falling(weather.fall, weather.much, reach * 5, H * 2.2 + 4); scene.add(wet.mesh); }
       lamp.intensity = night ? 16 : 3 + dusk * 9; (lobby.material as THREE.MeshStandardMaterial).emissiveIntensity = night ? 1.5 : 0.25 + dusk;
-      stage.grade({ exposure: night ? 1.25 : 0.78 + dusk * 0.12, lift: night ? [0.004, 0.008, 0.024] : [0.006, 0.006, 0.014], gain: night ? [0.95, 1, 1.09] : [1.04 + dusk * 0.03, 1, 0.95], saturation: 1.08, shafts: (night ? 0.04 : 0.2 + dusk * 0.22) * (1 - grey) });
+      stage.grade({ exposure: night ? 1.25 : 0.78 + dusk * 0.12, lift: night ? [0.004, 0.008, 0.024] : [0.006, 0.006, 0.014], gain: night ? [0.95, 1, 1.09] : [1.04 + dusk * 0.03, 1, 0.95], saturation: 1.08, shafts: (night ? 0.03 : 0.05 + dusk * 0.07) * (1 - grey) });
     },
     rooms(list: Room[]) {
       rooms = new Map(list.map((r) => [r.room, r])); casting = plan.spots.filter((s) => { const r = rooms.get(s.room); return r?.state === "cast" && !r.dim; }); for (const p of [...pins.children]) pins.remove(p);

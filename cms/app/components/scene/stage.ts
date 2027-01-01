@@ -11,14 +11,28 @@ type Grade = { exposure: number; lift: [number, number, number]; gain: [number, 
 
 const SCREEN = "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
 
-/** Darkens corners where little light gets in, worked out from the depth picture. */
-const CORNERS = /* glsl */ `
-varying vec2 vUv; uniform sampler2D tDepth; uniform mat4 unproject, project; uniform float radius;
+/** Worked out from the depth picture at half size. Red: corners where little light gets in. Green: light in the air between the eye and what it sees, with the real shadows cut out of it. */
+const ROOM = /* glsl */ `
+varying vec2 vUv; uniform sampler2D tDepth; uniform highp sampler2DShadow tShadow; uniform mat4 unproject, project, toWorld, toLight; uniform vec3 eye, from, way, middle; uniform vec2 cone; uniform float radius, wide, air;
 vec3 at(vec2 uv) { vec4 p = unproject * vec4(vec3(uv, texture2D(tDepth, uv).r) * 2.0 - 1.0, 1.0); return p.xyz / p.w; }
+float lit(float depth, float grain) {
+  vec4 w = toWorld * vec4(vec3(vUv, depth) * 2.0 - 1.0, 1.0); vec3 ray = w.xyz / w.w - eye; float end = length(ray); ray /= end;
+  // Only the ball of air around the light's subject is looked through.
+  float b = dot(ray, middle - eye), c = b * b - dot(middle - eye, middle - eye) + wide * wide; if (c <= 0.0) return 0.0;
+  float start = max(0.0, b - sqrt(c)), part = (min(end, b + sqrt(c)) - start) / 24.0, sum = 0.0; if (part <= 0.0) return 0.0;
+  for (int i = 0; i < 24; i++) {
+    vec3 p = eye + ray * (start + part * (float(i) + grain)), d = p - from; vec4 s = toLight * vec4(p, 1.0); s.xyz /= s.w; float far = length(d), rim = length(p - middle) / wide;
+    float shine = cone.x > 0.0 ? smoothstep(cone.x, cone.y, dot(d / far, way)) / (0.4 + far * far) * 6.0 : 1.0;
+    if (shine > 0.0) sum += texture(tShadow, s.xyz) * shine * (1.0 - rim * rim);
+  }
+  // Dust sends most light onwards, so air is brightest when we look towards the light.
+  float ahead = dot(ray, way), toward = 0.64 / pow(1.36 + 1.2 * ahead, 1.5); return sum * part / wide * (0.35 + toward);
+}
 void main() {
-  if (texture2D(tDepth, vUv).r >= 1.0) { gl_FragColor = vec4(1.0); return; }
+  float depth = texture2D(tDepth, vUv).r, grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), haze = air > 0.0 ? lit(depth, grain) * air : 0.0;
+  if (depth >= 1.0 || radius == 0.0) { gl_FragColor = vec4(1.0, haze, 0.0, 1.0); return; }
   vec3 p = at(vUv), n = normalize(cross(dFdx(p), dFdy(p)));
-  float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853, dark = 0.0;
+  float turn = grain * 6.2831853, dark = 0.0;
   for (int i = 0; i < 12; i++) {
     float f = (float(i) + 0.5) / 12.0, a = turn + float(i) * 2.3999632, z = 1.0 - f;
     vec3 d = vec3(cos(a) * sqrt(1.0 - z * z), sin(a) * sqrt(1.0 - z * z), z);
@@ -28,48 +42,56 @@ void main() {
     float found = at(uv).z;
     dark += step(s.z + radius * 0.02, found) * smoothstep(0.0, 1.0, radius / abs(p.z - found));
   }
-  gl_FragColor = vec4(vec3(1.0 - dark / 12.0), 1.0);
+  gl_FragColor = vec4(1.0 - dark / 12.0, haze, 0.0, 1.0);
 }`;
 
-/** Motion blur, light shafts, glow and the colour grade, in one pass over the finished picture. */
+/** How far each moving thing went since the last picture. */
+const MOVED = { vertexShader: "uniform mat4 was; varying vec4 vNow, vWas; void main() { vNow = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); vWas = was * vec4(position, 1.0); gl_Position = vNow; }",
+  fragmentShader: "uniform sampler2D tDepth; uniform vec2 texel; varying vec4 vNow, vWas; void main() { if (texture2D(tDepth, gl_FragCoord.xy * texel * 2.0).r < gl_FragCoord.z - 0.0008) discard; gl_FragColor = vec4((vNow.xy / vNow.w - vWas.xy / vWas.w) * 0.5, 0.0, 1.0); }" };
+
+/** Motion blur, lit air, glow, the ACES film curve and the colour grade, in one pass over the finished picture. */
 const FINISH = /* glsl */ `
-varying vec2 vUv; uniform sampler2D tColor, tDepth, tCorners; uniform mat4 toWorld, before; uniform vec3 light, lift, gain; uniform vec2 texel;
-uniform float corners, blur, exposure, saturation, shafts, glow;
+varying vec2 vUv; uniform sampler2D tColor, tDepth, tRoom, tMoved; uniform mat4 toWorld, before; uniform vec3 haze, lift, gain; uniform vec2 texel;
+uniform float corners, blur, moved, exposure, saturation, glow;
+#include <tonemapping_pars_fragment>
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-vec3 film(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
   float depth = texture2D(tDepth, vUv).r;
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 c = texture2D(tColor, vUv).rgb;
   if (blur > 0.0) {
     vec4 w = toWorld * vec4(vec3(vUv, depth) * 2.0 - 1.0, 1.0), q = before * vec4(w.xyz / w.w, 1.0);
-    vec2 v = (vUv - (q.xy / q.w * 0.5 + 0.5)) * blur; float far = length(v); v *= min(1.0, 0.035 / max(far, 0.00001));
+    vec2 v = vUv - (q.xy / q.w * 0.5 + 0.5);
+    // A smaller copy of the picture reaches past the edge of a moving thing, so the edge is blurred too.
+    if (moved > 0.0) { vec4 m = textureLod(tMoved, vUv, 2.5); v = mix(v, m.xy / max(m.a, 0.01), smoothstep(0.03, 0.25, m.a)); }
+    v *= blur; float far = length(v); v *= min(1.0, 0.035 / max(far, 0.00001));
     if (far > texel.x) { for (int i = 1; i < 9; i++) c += texture2D(tColor, vUv - v * ((float(i) + grain - 0.5) / 8.0 - 0.5)).rgb; c /= 9.0; }
   }
-  if (corners > 0.0) {
-    float o = 0.0; for (int x = -1; x < 2; x++) for (int y = -1; y < 2; y++) o += texture2D(tCorners, vUv + vec2(float(x), float(y)) * texel * 2.5).r;
-    c *= mix(1.0, o / 9.0, corners);
-  }
+  vec2 room = vec2(0.0); if (corners + haze.r > 0.0) for (int x = -1; x < 2; x++) for (int y = -1; y < 2; y++) room += texture2D(tRoom, vUv + vec2(float(x), float(y)) * texel * 2.5).rg / 9.0;
+  if (corners > 0.0) c *= mix(1.0, room.r, corners);
   if (glow > 0.0) {
     vec3 g = vec3(0.0); vec2 o = texel * 6.0;
     for (int i = 0; i < 4; i++) { vec2 d = vec2(i < 2 ? 1.0 : -1.0, mod(float(i), 2.0) < 0.5 ? 1.0 : -1.0); g += textureLod(tColor, vUv + d * o, 3.0).rgb + textureLod(tColor, vUv + d * o * 3.0, 4.5).rgb; }
     g /= 8.0; c += max(g - 0.75, 0.0) * glow;
   }
-  if (shafts * light.z > 0.001) {
-    vec2 s = (light.xy - vUv) * 0.92 / 28.0, uv = vUv + s * grain; float sum = 0.0, fade = 1.0;
-    for (int i = 0; i < 28; i++) { if (texture2D(tDepth, uv).r >= 1.0) sum += min(luma(textureLod(tColor, uv, 1.0).rgb), 5.0) * fade; fade *= 0.955; uv += s; }
-    c += vec3(1.0, 0.82, 0.58) * sum / 28.0 * shafts * light.z;
-  }
-  c = film(c * exposure); c = mix(vec3(luma(c)), c, saturation); c = pow(max(c * gain + lift * (1.0 - c), 0.0), vec3(1.0));
+  c += haze * room.g;
+  // ACES alone turns bright colours white. Ours say what state a thing is in, so most of the hue is kept.
+  c *= exposure; vec3 curve = ACESFilmicToneMapping(c); c = mix(curve, min(c * luma(curve) / max(luma(c), 0.0001), 1.0), 0.65); c = mix(vec3(luma(c)), c, saturation); c = pow(max(c * gain + lift * (1.0 - c), 0.0), vec3(1.0));
   c *= 1.0 - 0.32 * smoothstep(0.35, 0.95, length(vUv - 0.5) * 1.15);
   gl_FragColor = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)) + (grain - 0.5) / 255.0, 1.0);
 }`;
 
-/** Lets light through a thin thing, such as a leaf or a plastic cover: bright on the far side of the light, soft at the edge of the shadow. */
-export function translucent<M extends THREE.MeshStandardMaterial>(material: M, colour: THREE.ColorRepresentation, strength = 1): M {
+const SMALLER = { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter } as const;
+
+/** Lets light through a thin thing, such as a leaf or a plastic cover: bright on the far side of the light, soft at the edge of the shadow. `inside` is for a cover with a lamp in its middle: how far light spreads under the surface before half of it is lost. */
+export function translucent<M extends THREE.MeshStandardMaterial>(material: M, colour: THREE.ColorRepresentation, strength = 1, inside = 0): M {
   const through = { value: new THREE.Color(colour).multiplyScalar(strength) };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.through = through;
+    // Subsurface scattering (Burley's two-part profile): each colour spreads its own way, so the middle is nearly white and the edge keeps the colour.
+    if (inside) shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform mat4 modelViewMatrix;").replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+      { vec3 lamp = modelViewMatrix[3].xyz, ray = -normalize(vViewPosition); float off = length(cross(ray, lamp)); vec3 spread = ${inside.toFixed(3)} * (0.45 + emissive / max(0.001, max(emissive.r, max(emissive.g, emissive.b))));
+        vec3 s = off / spread; totalEmissiveRadiance = (emissive + 0.12 * max(emissive.r, max(emissive.g, emissive.b)) * exp(-3.0 * s)) * (exp(-s) + exp(-s / 3.0)) * 0.9; }`);
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 through;").replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
       #if NUM_DIR_LIGHTS > 0
       { vec3 L = directionalLights[0].direction; float back = pow(saturate(dot(normalize(vViewPosition), -normalize(L + normal * 0.35))), 3.0) * 1.6 + saturate(0.55 - dot(normal, L) * 0.55) * 0.3;
@@ -95,7 +117,7 @@ export function particles(count: number, colour: THREE.ColorRepresentation, plac
   shape.setAttribute("position", new THREE.BufferAttribute(where, 3)); shape.setAttribute("size", new THREE.BufferAttribute(size, 1));
   const points = new THREE.Points(shape, new THREE.ShaderMaterial({
     uniforms: { colour: { value: new THREE.Color(colour) }, scale: { value: 500 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: "attribute float size; uniform float scale; void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * scale / -p.z; gl_Position = projectionMatrix * p; }",
+    vertexShader: "attribute float size; uniform float scale; void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * scale / -p.z; gl_Position = size > 0.0 ? projectionMatrix * p : vec4(0.0, 0.0, 2.0, 1.0); }",
     fragmentShader: "uniform vec3 colour; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(colour * (exp(-d * d * 5.0) * 3.0), 1.0); }",
   }));
   points.frustumCulled = false;
@@ -133,11 +155,12 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
   const wrap = new THREE.PMREMGenerator(renderer);
 
   let level: Level = (window.devicePixelRatio > 1.4 || (navigator.hardwareConcurrency ?? 4) > 4) ? 2 : 1, mirror: Reflector | null = null, sky: THREE.Texture | null = null, around: THREE.WebGLRenderTarget | null = null;
-  const target = () => { const t = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: level === 2 ? 4 : level === 1 ? 2 : 0, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); t.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType); return t; };
-  let picture = target(); const shade = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  const target = () => { const t = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: level === 2 ? 4 : level === 1 ? 2 : 0, ...SMALLER }); t.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType); return t; };
+  let picture = target(); const room = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, type: THREE.HalfFloatType }), went = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, ...SMALLER }); renderer.setClearAlpha(0);
   const pass = (fragmentShader: string, uniforms: Record<string, unknown>) => new THREE.ShaderMaterial({ vertexShader: SCREEN, fragmentShader, depthTest: false, depthWrite: false, uniforms: Object.fromEntries(Object.entries(uniforms).map(([k, value]) => [k, { value }])) });
-  const corners = pass(CORNERS, { tDepth: null, unproject: new THREE.Matrix4(), project: new THREE.Matrix4(), radius: options.corner });
-  const finish = pass(FINISH, { tColor: null, tDepth: null, tCorners: shade.texture, toWorld: new THREE.Matrix4(), before: new THREE.Matrix4(), light: new THREE.Vector3(), lift: new THREE.Vector3(), gain: new THREE.Vector3(1, 1, 1), texel: new THREE.Vector2(), corners: 0, blur: 0, exposure: 1, saturation: 1, shafts: 0, glow: 0.5 });
+  const inRoom = pass(ROOM, { tDepth: null, tShadow: null, unproject: new THREE.Matrix4(), project: new THREE.Matrix4(), toWorld: new THREE.Matrix4(), toLight: new THREE.Matrix4(), eye: new THREE.Vector3(), from: new THREE.Vector3(), way: new THREE.Vector3(), middle: new THREE.Vector3(), cone: new THREE.Vector2(), radius: 0, wide: 1, air: 0 });
+  const movers = new THREE.Scene(), pairs: { of: THREE.Mesh; twin: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; was: THREE.Matrix4 }[] = []; movers.matrixWorldAutoUpdate = false;
+  const finish = pass(FINISH, { tColor: null, tDepth: null, tRoom: room.texture, tMoved: went.texture, toWorld: new THREE.Matrix4(), before: new THREE.Matrix4(), haze: new THREE.Vector3(), lift: new THREE.Vector3(), gain: new THREE.Vector3(1, 1, 1), texel: new THREE.Vector2(), corners: 0, blur: 0, moved: 0, exposure: 1, saturation: 1, glow: 0.5 });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), flat = new THREE.Scene(), eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); quad.frustumCulled = false; flat.add(quad);
   const run = (m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) => { quad.material = m; renderer.setRenderTarget(to); renderer.render(flat, eye); };
 
@@ -158,10 +181,10 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
   reflect();
 
   let waiting = 0, seen = true, moving = false, gone = false, last = 0, slow: number[] = [], drawn = 0, glide: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
-  const ticks = new Set<(time: number, delta: number) => boolean | void>(), before = new THREE.Matrix4(), now = new THREE.Matrix4(), v = new THREE.Vector3(); let grade: Grade = { exposure: 1, lift: [0, 0, 0], gain: [1, 1, 1], saturation: 1, shafts: 0 };
+  const ticks = new Set<(time: number, delta: number) => boolean | void>(), before = new THREE.Matrix4(), now = new THREE.Matrix4(), v = new THREE.Vector3(); let grade: Grade = { exposure: 1, lift: [0, 0, 0], gain: [1, 1, 1], saturation: 1, shafts: 0 }, air: { light: THREE.DirectionalLight | THREE.SpotLight; wide: number } = { light: sun, wide: options.shadow * 1.3 };
   function size() {
     const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight), ratio = Math.min(window.devicePixelRatio, level === 2 ? 2 : level === 1 ? 1.25 : 1);
-    renderer.setPixelRatio(ratio); renderer.setSize(w, h); picture.setSize(Math.round(w * ratio), Math.round(h * ratio)); shade.setSize(Math.round(w * ratio / 2), Math.round(h * ratio / 2));
+    renderer.setPixelRatio(ratio); renderer.setSize(w, h); picture.setSize(Math.round(w * ratio), Math.round(h * ratio)); for (const t of [room, went]) t.setSize(Math.round(w * ratio / 2), Math.round(h * ratio / 2));
     finish.uniforms.texel.value.set(1 / (w * ratio), 1 / (h * ratio)); camera.aspect = w / h; camera.fov = 2 * THREE.MathUtils.RAD2DEG * Math.atan(Math.tan(options.fov / 2 * THREE.MathUtils.DEG2RAD) * Math.max(1, options.wide / camera.aspect)); camera.updateProjectionMatrix(); last = 0; draw();
   }
   function lower() { if (!level) return; level = (level - 1) as Level; picture.depthTexture?.dispose(); picture.dispose(); picture = target(); reflect(); size(); }
@@ -177,12 +200,16 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
     moving = controls.update(delta); let more = false; for (const t of ticks) more = !!t(at / 1000, delta) || more;
     camera.updateMatrixWorld(); now.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); if (fresh || !turning) before.copy(now);
     renderer.setRenderTarget(picture); renderer.render(scene, camera);
-    const u = finish.uniforms, c = corners.uniforms, d = picture.depthTexture;
-    if (level === 2) { c.tDepth.value = d; c.unproject.value.copy(camera.projectionMatrixInverse); c.project.value.copy(camera.projectionMatrix); run(corners, shade); }
-    v.copy(sun.position).sub(sun.target.position).normalize().multiplyScalar(150).add(camera.position); const ahead = v.clone().sub(camera.position).normalize().dot(camera.getWorldDirection(new THREE.Vector3())); v.project(camera);
-    u.light.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, Math.max(0, Math.min(1, ahead * 1.6 - 0.3)));
-    u.tColor.value = picture.texture; u.tDepth.value = d; u.toWorld.value.copy(now).invert(); u.before.value.copy(before); u.corners.value = level === 2 ? 0.85 : 0; /* the same streak on a 60 and a 120 Hz screen */ u.blur.value = options.still || !level ? 0 : Math.min(2.4, 0.016 / delta); u.glow.value = level ? 0.5 : 0;
-    u.exposure.value = grade.exposure; u.lift.value.set(...grade.lift); u.gain.value.set(...grade.gain); u.saturation.value = grade.saturation; u.shafts.value = level ? grade.shafts : 0;
+    const u = finish.uniforms, c = inRoom.uniforms, d = picture.depthTexture, { light, wide } = air, lit = level && light.shadow.map ? grade.shafts : 0, blur = !options.still && level > 0;
+    if (level === 2 || lit) {
+      c.tDepth.value = d; c.unproject.value.copy(camera.projectionMatrixInverse); c.project.value.copy(camera.projectionMatrix); c.toWorld.value.copy(now).invert(); c.eye.value.copy(camera.position); c.radius.value = level === 2 ? options.corner : 0; c.air.value = lit;
+      c.tShadow.value = light.shadow.map?.depthTexture ?? null; c.toLight.value.copy(light.shadow.matrix); c.from.value.copy(light.position); c.way.value.copy(light.target.position).sub(light.position).normalize(); c.middle.value.copy(light.target.position); c.wide.value = wide;
+      if (light instanceof THREE.SpotLight) c.cone.value.set(Math.cos(light.angle), Math.cos(light.angle * (1 - light.penumbra))); run(inRoom, room);
+    }
+    let any = false; for (const p of pairs) { const m = p.twin.material.uniforms; m.was.value.multiplyMatrices(before, p.was); m.tDepth.value = d; m.texel.value = u.texel.value; any ||= !p.was.equals(p.of.matrixWorld); p.twin.matrixWorld.copy(p.of.matrixWorld); p.was.copy(p.of.matrixWorld); }
+    any &&= blur && !fresh; if (any) { renderer.setRenderTarget(went); renderer.render(movers, camera); }
+    u.tColor.value = picture.texture; u.tDepth.value = d; u.toWorld.value.copy(now).invert(); u.before.value.copy(before); u.corners.value = level === 2 ? 0.85 : 0; /* the same streak on a 60 and a 120 Hz screen */ u.blur.value = blur ? Math.min(2.4, 0.016 / delta) : 0; u.moved.value = any ? 1 : 0; u.glow.value = level ? 0.5 : 0;
+    u.exposure.value = grade.exposure; u.lift.value.set(...grade.lift); u.gain.value.set(...grade.gain); u.saturation.value = grade.saturation; u.haze.value.set(light.color.r, light.color.g, light.color.b).multiplyScalar(lit ? 1 : 0);
     run(finish, null); before.copy(now);
     // Turning the camera may have asked for the next picture already. draw() never asks twice.
     if ((more && !options.still) || moving || glide) draw(); else if (!waiting) last = 0;
@@ -199,6 +226,10 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
     scene, camera, controls, renderer, sun, draw, lower, level: () => level, still: options.still,
     /** Called for every picture. Return true to keep going. */
     tick(work: (time: number, delta: number) => boolean | void) { ticks.add(work); draw(); return () => { ticks.delete(work); }; },
+    /** The light that is seen in the air, instead of the sun. `wide` is how far around its target. */
+    air(light: THREE.SpotLight, wide: number) { air = { light, wide }; },
+    /** Things that move by themselves are blurred by their own speed. */
+    moves(...list: THREE.Mesh[]) { for (const of of list) { const twin = new THREE.Mesh(of.geometry, new THREE.ShaderMaterial({ ...MOVED, uniforms: { was: { value: new THREE.Matrix4() }, tDepth: { value: null }, texel: { value: null } } })); twin.frustumCulled = twin.matrixAutoUpdate = twin.matrixWorldAutoUpdate = false; movers.add(twin); pairs.push({ of, twin, was: new THREE.Matrix4() }); } },
     grade(g: Partial<Grade>) { grade = { ...grade, ...g }; draw(); },
     /** Sky, sun and reflections for an hour of the day, or for where the sun really is. `cloud` is 0 to 1, or null when it isn't known. */
     hour(when: number | Sun, backdrop = true, cloud: number | null = null) {
@@ -237,7 +268,7 @@ export function createStage(host: HTMLElement, options: { still: boolean; fov: n
     end() {
       gone = true; cancelAnimationFrame(waiting); box.disconnect(); view.disconnect(); document.removeEventListener("visibilitychange", wake); controls.dispose(); mirror?.dispose();
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); for (const x of m.material ? [m.material].flat() : []) { for (const t of Object.values(x)) if ((t as THREE.Texture)?.isTexture) (t as THREE.Texture).dispose(); x.dispose(); } });
-      sky?.dispose(); around?.dispose(); wrap.dispose(); picture.depthTexture?.dispose(); picture.dispose(); shade.dispose(); corners.dispose(); finish.dispose(); quad.geometry.dispose(); renderer.dispose(); renderer.forceContextLoss(); canvas.remove();
+      sky?.dispose(); around?.dispose(); wrap.dispose(); picture.depthTexture?.dispose(); picture.dispose(); room.dispose(); went.dispose(); inRoom.dispose(); for (const p of pairs) p.twin.material.dispose(); finish.dispose(); quad.geometry.dispose(); renderer.dispose(); renderer.forceContextLoss(); canvas.remove();
     },
   };
 }

@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { reach, spring, type P } from "./motion";
 import { dots } from "./places";
-import { beam, createStage, particles, translucent } from "./stage";
+import { createStage, particles, translucent } from "./stage";
 import { brushed, drawn, tiled } from "./textures";
 
 export type Jack = { id: string; /** What is printed over it. */ name: string; state: "ok" | "attention" | "lost" | "off"; usb?: boolean; mbpsIn?: number | null; mbpsOut?: number | null };
@@ -35,22 +36,33 @@ export function deviceScene(host: HTMLElement, jacks: Jack[], on: { over: (id: s
     const label = new THREE.Mesh(new THREE.PlaneGeometry(1.27, 0.38), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: drawn(480, 144, (c) => { c.fillStyle = "#0c131be0"; c.beginPath(); c.roundRect(6, 4, 468, 136, 18); c.fill(); c.fillStyle = "#f3f7fa"; c.textAlign = "center"; c.font = "700 66px system-ui, sans-serif"; c.fillText(j.usb ? "USB" : j.id.replace("port", ""), 240, 58, 460); c.fillStyle = "#e2eaf1"; c.font = "600 50px system-ui, sans-serif"; c.fillText(j.name, 240, 124, 470); }) })); label.position.set(p.x, y0 + 1.2, D / 2 + 0.018); scene.add(label); }
   if (pins.length) own(mergeGeometries(pins)!, gold, false);
   // Status light under a milky cover, the pinhole for reset, the console socket.
-  const lx = W / 2 - 0.62, dome = translucent(new THREE.MeshStandardMaterial({ color: 0xf2f4f5, roughness: 0.42, emissive: 0x000000 }), 0xffffff, 0.9), cover = own(new THREE.SphereGeometry(0.2, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), dome, false); cover.rotation.x = Math.PI / 2; cover.scale.set(1, 0.55, 1); cover.position.set(lx, y0 + 1.02, D / 2 + 0.01);
+  const lx = W / 2 - 0.62, dome = translucent(new THREE.MeshStandardMaterial({ color: 0xf2f4f5, roughness: 0.42, emissive: 0x000000 }), 0xffffff, 0.9, 0.09), cover = own(new THREE.SphereGeometry(0.2, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), dome, false); cover.rotation.x = Math.PI / 2; cover.scale.set(1, 0.55, 1); cover.position.set(lx, y0 + 1.02, D / 2 + 0.01);
   const collar = own(new THREE.TorusGeometry(0.215, 0.022, 12, 48), steel, false); collar.position.set(lx, y0 + 1.02, D / 2 + 0.012); const halo = new THREE.PointLight(0xffffff, 0, 3.4, 2); halo.position.set(lx, y0 + 1.02, D / 2 + 0.42); scene.add(halo);
   const hole = own(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 20), black, false); hole.rotation.x = Math.PI / 2; hole.position.set(lx + 0.18, y0 + 0.36, D / 2 + 0.01); const serial = own(new THREE.BoxGeometry(0.36, 0.13, 0.02), black, false); serial.position.set(lx - 0.28, y0 + 0.36, D / 2 + 0.01);
   const small = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.2), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: drawn(440, 80, (c) => { c.fillStyle = "#0c131be0"; c.beginPath(); c.roundRect(4, 4, 432, 72, 14); c.fill(); c.fillStyle = "#e2eaf1"; c.font = "600 42px system-ui, sans-serif"; c.textAlign = "center"; c.fillText("Console", 108, 54); c.fillText("Reset", 292, 54); }) })); small.position.set(lx - 0.01, y0 + 0.57, D / 2 + 0.018); scene.add(small);
 
   // Bench, lamp and dust in its light.
   const bench = own(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: 0x3a434e, metalness: 0.2, ...tiled(brushed(), 14, 14), normalScale: new THREE.Vector2(0.12, 0.12) }), false); bench.rotation.x = -Math.PI / 2;
-  const cone = beam(11, 5.4, 0xbfd4ff, 0.2); cone.position.set(-2.4, 9.6, 1.4); cone.rotation.z = 0.16; scene.add(cone);
   const dust = particles(70, 0x9fb6d8, (i, t, v) => { const a = i * 2.39996, k = Math.sqrt((i + 0.5) / 70) * 3; v.set(-1.4 + Math.cos(a + t * 0.03) * k, 0.5 + ((i * 0.618 * 6 + t * 0.07) % 6), 1.4 + Math.sin(a + t * 0.03) * k); return 0.022; }); scene.add(dust.points);
-  const key = new THREE.SpotLight(0xdfe9ff, 620, 30, 0.62, 0.8, 2); key.position.set(-2.4, 9.6, 4.6); key.target.position.set(0, 0.4, 0.6); scene.add(key, key.target);
+  const key = new THREE.SpotLight(0xdfe9ff, 380, 30, 0.62, 0.8, 2); key.position.set(-2.4, 9.6, 4.6); key.target.position.set(0, 0.4, 0.6); scene.add(key, key.target);
+  // A work lamp on a jointed arm. It shines on the port someone points at or chose, and otherwise on the first one with a problem.
+  const reachOut = Math.hypot(W / 2, D + 1.2) + 0.5, post = y0 + H + 0.95, rest: P[] = [[0, post, -D / 2 + 0.4], [-reachOut * 0.42, post, -D / 2 + 0.4 + reachOut * 0.3], [0, post, -D / 2 + 0.4 + reachOut * 0.94]];
+  const stem = own(new THREE.CylinderGeometry(0.05, 0.05, 0.95, 16), steel); stem.position.set(0, post - 0.475, -D / 2 + 0.4); const foot = own(new THREE.CylinderGeometry(0.3, 0.34, 0.07, 32), black); foot.position.set(0, y0 + H + 0.035, -D / 2 + 0.4);
+  const bars = [0, 1].map((i) => own(new THREE.CylinderGeometry(0.038, 0.038, new THREE.Vector3(...rest[i]).distanceTo(new THREE.Vector3(...rest[i + 1])), 12), steel)), joints = [0, 1, 2].map(() => own(new THREE.SphereGeometry(0.085, 20, 14), black));
+  const bell = own(new THREE.LatheGeometry([[0.05, 0.3], [0.12, 0.28], [0.17, 0.16], [0.34, -0.1], [0.32, -0.1], [0.15, 0.14], [0.02, 0.2]].map(([x, y]) => new THREE.Vector2(x, y)), 40), black), bulb = own(new THREE.SphereGeometry(0.1, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.4, 3.4) }), false);
+  const work = new THREE.SpotLight(0xffe2b8, 46, 9, 0.5, 0.7, 2); work.castShadow = true; work.shadow.mapSize.set(1024, 1024); work.shadow.camera.near = 0.45; work.shadow.bias = -0.002; scene.add(work, work.target); stage.air(work, 3.2); stage.moves(...bars, ...joints, bell, bulb);
+  const held: number[] = [], speed = [0, 0, 0, 0, 0], a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+  function light(id: string | null, delta: number) {
+    const p = (id && place.get(id)) || { x: 0, y: py }, to = [p.x, post, D / 2 + 1.5, p.x, y0 + p.y]; if (still || !held.length) held.splice(0, 5, ...to); else spring(held, speed, to, delta);
+    const arm = reach(rest, [held[0], held[1], held[2]]); arm.forEach((j, i) => joints[i].position.set(...j)); bars.forEach((b, i) => { a3.set(...arm[i]); b3.set(...arm[i + 1]); b.position.lerpVectors(a3, b3, 0.5); b.quaternion.setFromUnitVectors(UP, b3.sub(a3).normalize()); });
+    work.target.position.set(held[3], held[4], D / 2); a3.set(...arm[2]); b3.copy(a3).sub(work.target.position).normalize(); bell.quaternion.setFromUnitVectors(UP, b3); bell.position.copy(a3).addScaledVector(b3, -0.3); bulb.position.copy(a3).addScaledVector(b3, -0.28); work.position.copy(bulb.position);
+  }
   const frame = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 1.7, 3.2) })), hover = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.6, 1.7) })); scene.add(frame, hover);
   const around = (m: THREE.Mesh, id: string | null) => { const p = id ? place.get(id) : null; m.visible = !!p; if (!p) return; m.geometry.dispose(); const w = p.w + 0.12, h = p.h + 0.12, t = 0.03; m.geometry = mergeGeometries([[0, h / 2, w + t, t], [0, -h / 2, w + t, t], [-w / 2, 0, t, h], [w / 2, 0, t, h]].map(([x, y, a, b]) => { const g = new THREE.BoxGeometry(a, b, 0.03); g.translate(p.x + x, y0 + p.y + y, D / 2 + 0.02); return g; }))!; };
 
   // A cable for every port with a link.
   const cables = new THREE.Group(); scene.add(cables); const sheath = [0x2c6bd6, 0xe9edf0, 0xf0b429, 0x3aa76d, 0x8f63d2, 0xd6603c].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.45 }));
-  let list = jacks, lamp: Lamp = { colour: "off", signal: "" }, flow: { line: THREE.CatmullRomCurve3; back: boolean; i: number; n: number }[] = [], over: string | null = null, wired = "";
+  let list = jacks, lamp: Lamp = { colour: "off", signal: "" }, flow: { line: THREE.CatmullRomCurve3; back: boolean; i: number; n: number }[] = [], over: string | null = null, picked: string | null = null, wired = "";
   function wire() {
     const now = list.filter((j) => j.state === "ok" || j.state === "attention"), ids = now.map((j) => j.id).join(); if (ids === wired) return; wired = ids;
     for (const m of [...cables.children] as THREE.Mesh[]) { m.geometry.dispose(); cables.remove(m); } lines.clear();
@@ -60,7 +72,8 @@ export function deviceScene(host: HTMLElement, jacks: Jack[], on: { over: (id: s
   }
   const MOST = 190, moving = particles(MOST, 0x8fd0ff, (i, t, v) => { const f = flow[i]; if (!f) return 0; const s = (t * 0.16 + f.i / f.n) % 1, k = f.back ? 1 - s : s; f.line.getPointAt(0.02 + k * 0.8, v); v.y += 0.085; return 0.12 * Math.min(1, k * 14, (1 - k) * 5); }); moving.points.renderOrder = 4; scene.add(moving.points);
 
-  const stop = stage.tick((time) => {
+  const stop = stage.tick((time, delta) => {
+    light(over ?? picked ?? list.find((j) => j.state === "lost" || j.state === "attention")?.id ?? null, delta);
     const t = still ? 0 : time, scale = host.clientHeight * stage.renderer.getPixelRatio() * 2; for (const p of [moving, dust]) (p.points.material as THREE.ShaderMaterial).uniforms.scale.value = scale; moving.step(t); dust.step(t);
     const lit = still || shines(lamp.signal, time), colour = LAMP[lamp.colour] ?? LAMP.white; dome.emissive.set(colour).multiplyScalar(lit ? 1.5 : 0.04); halo.color.set(colour); halo.intensity = lit && lamp.colour !== "off" ? 5 : 0;
     for (const j of list) { const busy = (j.mbpsIn ?? 0) + (j.mbpsOut ?? 0) > 0; leds.get(j.id)?.forEach((m, i) => { const out = !still && ((j.state === "attention" && time % 1.2 > 0.6) || (i === 1 && busy && Math.sin(time * 31 + j.id.length * 9) > 0.55)); m.color.set(LED[out ? "off" : j.state]).multiplyScalar(j.state === "off" || out ? 1 : 2.6); }); }
@@ -70,10 +83,10 @@ export function deviceScene(host: HTMLElement, jacks: Jack[], on: { over: (id: s
 
   const c = stage.controls, aim = new THREE.Vector3(0, 0.62, 1.1), far = W * 1.18 + 2, home = new THREE.Vector3(-W * 0.14, far * 0.27 + 0.7, far * 0.93 + 0.9); c.minPolarAngle = 0.55; c.maxPolarAngle = 1.5; c.minAzimuthAngle = -1.15; c.maxAzimuthAngle = 1.15;
   stage.sun.target.position.set(0, 0, 1); stage.hour(17.2, false); stage.sun.intensity = 1.5; stage.sun.position.set(6, 9, 9); scene.environmentIntensity = 0.9; scene.background = new THREE.Color(0x111a24); scene.fog = new THREE.Fog(0x111a24, far * 1.1, far * 2.4);
-  stage.grade({ exposure: 1.02, lift: [0.004, 0.008, 0.018], gain: [0.97, 1, 1.06], saturation: 1.1, shafts: 0 }); const steer = stage.steer(home.clone().multiplyScalar(1.3).setX(-W), home, aim); around(hover, null); around(frame, null); wire();
+  stage.grade({ exposure: 1.02, lift: [0.004, 0.008, 0.018], gain: [0.97, 1, 1.06], saturation: 1.1, shafts: 0.5 }); const steer = stage.steer(home.clone().multiplyScalar(1.3).setX(-W), home, aim); around(hover, null); around(frame, null); wire();
   return {
-    update(next: Jack[], light: Lamp, chosen: string | null) {
-      list = next.filter((j) => place.has(j.id)); lamp = light; around(frame, chosen); wire();
+    update(next: Jack[], lit: Lamp, chosen: string | null) {
+      list = next.filter((j) => place.has(j.id)); lamp = lit; picked = chosen; around(frame, chosen); wire();
       flow = list.flatMap((j) => { const line = lines.get(j.id); if (!line) return []; const a = dots(j.mbpsIn), b = dots(j.mbpsOut); return [...Array.from({ length: a }, (_, i) => ({ line, back: true, i, n: a })), ...Array.from({ length: b }, (_, i) => ({ line, back: false, i, n: b }))]; }).slice(0, MOST); stage.draw();
     },
     ...steer,
