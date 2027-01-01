@@ -1047,6 +1047,28 @@ model GatewayEnrollment {
   issuedBy  String
   expires   DateTime
   claimed   DateTime?
+  /// The new gateway takes over from one that already reports.
+  replace   Boolean @default(false)
+}
+
+/// A hotel's encrypted backup in the company's bucket.
+model FleetCopy {
+  id      String   @id
+  hotelId String
+  hotel   FleetHotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  sha256  String
+  size    BigInt
+  /// When the hotel made the backup.
+  taken   DateTime
+  /// Short name of the recovery key that opens it.
+  key     String
+  release String?
+  object  String
+  /// Set while its pieces still arrive.
+  upload  String?
+  created DateTime @default(now())
+  @@unique([hotelId, sha256])
+  @@index([hotelId, taken])
 }
 
 model FleetImageSnapshot {
@@ -1086,6 +1108,7 @@ model FleetHotel {
   patches FleetPatch[]
   improvements FleetImprovement[]
   enrollment GatewayEnrollment?
+  copies FleetCopy[]
   supportHeldAt DateTime?
   supportHoldReason String?
   supportEvidenceAt DateTime?

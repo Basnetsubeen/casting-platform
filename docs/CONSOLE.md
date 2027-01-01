@@ -150,7 +150,7 @@ Every report you can download or print has charts. **Report with charts** opens 
 - **Network → Network assets**: equipment by type, state, model, software and place.
 - **Guest gateway → Sign-in activity**: sign-ins and casting attempts by day.
 - **System → Reports → Availability**: time down and days below the target for each part.
-- **Audit log**: records by day, person, action and result, for what the filters show.
+- **Audit log**: records by day, person, action and result, for what the filters show. The same page sets **how long records are kept**: guest sign-ins, requests and messages for a year and staff changes for two, unless you choose otherwise. Older ones are deleted once a day.
 - **Ask Aurora**: each figure over the day or week you asked about.
 - **Show as a table** under any line chart: that chart, with its average, highest and lowest.
 

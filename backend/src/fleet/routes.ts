@@ -32,7 +32,8 @@ import type { DeviceTrust } from "./transport.js";
 import { branch, visibility } from "./access.js";
 import { registerImprovements } from "./improvements.js";
 import { registerBrief } from "../operations-brief.js";
-import { registerEnrollment } from "./enrollment.js";
+import { changeKey, registerEnrollment } from "./enrollment.js";
+import { registerCopies } from "./copies.js";
 import { registerRemote } from "./remote.js";
 import { registerCauses } from "./causes.js";
 import { registerBatches } from "./batches.js";
@@ -202,20 +203,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
       const id = site(req);
       const key = action === "rotate" ? randomBytes(32).toString("hex") : null;
       const changed = await db.$transaction(async (tx) => {
-        await setActor(tx, req.account!.username);
-        const updated = await tx.fleetHotel.updateMany({
-          where: { id },
-          data: { keyHash: key && hash(key), received: null, ...clearHealth, healthReport: Prisma.DbNull },
-        });
-        await tx.$executeRaw`UPDATE "GuestDelivery" SET state='cancelled',updated=now() AT TIME ZONE 'UTC' WHERE "hotelId"=${id} AND state='pending'`;
+        const updated = await changeKey(tx, id, key && hash(key), req.account!.username);
         if(action==="revoke") await tx.supportPeer.updateMany({where:{hotelId:id,revoked:false},
           data:{revoked:true,site:null}});
-        const interrupted=await tx.fleetIncident.updateMany({
-          where:{hotelId:id,service:reportingService,closed:null},
-          data:{closed:new Date(),slot:null,status:"Enrollment changed"},
-        });
-        if(interrupted.count) await record(tx,"Enrollment changed",id+" · "+reportingService,200,req.account!.username);
-        await expire(tx, id, true);
         return updated;
       });
       if (!changed.count) return reply.notFound("Hotel not found.");
@@ -279,6 +269,7 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
   registerTasks(app, db, guard(true), sender);
   registerStandards(app, db, guard(true), sender);
   registerReleases(app, db, guard(true), sender);
+  registerCopies(app, db, guard(true), sender);
   registerAlertRules(app, db, guard(true));
   registerBatches(app, db, guard(true));
   registerRemote(app, db, { preHandler: guard(false) }, sender);

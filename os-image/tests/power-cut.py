@@ -101,6 +101,14 @@ def check():
     print("whole", flush=True)
 
 
+def emptied():
+    """After a factory reset nothing of the hotel is left."""
+    assert until("The hotel API", api, 900)("GET", "admin/site-config")["payload"] != MARKER
+    state = until("The network service", lambda: (s := gateway()) and not s["pending"] and s)
+    assert 9001 not in [r["port"] for r in state["config"]["rules"]], state["config"]["rules"]
+    print("empty", flush=True)
+
+
 def damage():
     """A failing disk can empty the newest file."""
     PLAN.write_text("")
@@ -113,4 +121,4 @@ def damage():
 
 
 assert "QEMU" in Path("/sys/class/dmi/id/sys_vendor").read_text(), "Only for the emulator machine"
-{"save": save, "trial": trial, "check": check, "damage": damage}[sys.argv[1]]()
+{"save": save, "trial": trial, "check": check, "emptied": emptied, "damage": damage}[sys.argv[1]]()

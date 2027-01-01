@@ -320,6 +320,10 @@ For `GET /api/fleet/hotels`, omit `brand` for the full fleet or use `brand=` for
 - A monitoring-only report contains room labels, activity flags, pending request counts, app check-in times, operational device IDs, types, platforms, control labels, health timestamps and optional backup and restore status. Keep personal details out of room labels. Guest identities, media titles, credentials, network addresses, pairing data and request text are excluded. Only the latest inventory is retained. The account audit trail and control records are stored separately.
 - Report limits per property are 5,000 rooms, 15,000 managed devices and 35,000 room controls, subject to the 8 MiB cap. Reports must be newer than the previous capture and within two minutes behind or 30 seconds ahead of hub time. Repeated errors appear in the property backend log. A dashboard refresh failure hides potentially stale results and offers a retry.
 
+### Backups outside the hotels
+
+The hub can keep encrypted copies of every hotel's backup in your own S3 bucket, and lists hotels without a recent one. See [the `aurora` command](AURORA_COMMAND.md#turn-on-copies-outside-the-hotels).
+
 ### Backup and restore coverage
 
 Choose a brand, then select a **Backup & restore** count to see matching hotels. Selecting a count clears text search and resets pagination. Select it again to remove the filter. Open a property for the latest backup time, deadline, test result and suggested action. Counts use the latest heartbeat of reporting hotels only. Offline and revoked properties retain historical details and never count as verified.

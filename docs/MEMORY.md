@@ -6,6 +6,7 @@ Last updated: 2027-01-01
 
 ## Current state
 
+- Branch `aurora-command` (on PR #58). `aurora` in `/usr/local/sbin` shares its pairing and requests with `aurora-enroll`. The hub signs S3 links itself (`backend/src/fleet/bucket.ts`), and `copies.ts` has one route for everything a gateway does with its copies. New report routes must be in the pattern in `fleet/transport.ts`, or the public listener answers 404. `record-keeping.ts` clears old sessions and audit records. The hub's own audit records are not cleared.
 - Branch `gaps-5` (on PR #56), no migration. Socket timetables: `backend/src/socket-hours.ts` keeps them in `SiteConfig` (`socket-hours`), because only the backend knows the hotel's time zone, and tells `device-manager` every minute what should be off (`rest` in `equipment.ts`). Without word for 15 minutes the service switches every socket on again. In a stub area `routing.ts` makes shared networks passive OSPF interfaces instead of redistributing them. An emailed chart is a `chart` on a `Section` in `reports.ts`.
 - Branch `gaps-4` (PR #56). Passpoint: `portal-service/src/radius.ts` turns guests' codes into names for FreeRADIUS, `backend/src/passpoint.ts` writes the Apple and Android files. FreeRADIUS reloads on SIGHUP only when `radiusd.conf` itself changed, and not within five seconds of its start or last reload (`sign-in.ts` waits for that and starts anew if the reload didn't happen). Reports: wrap a download in `cms/app/components/Report.tsx`, which prints from a page of its own, with `LineChart`, `Columns` and `Ranked`.
 - Branch `gaps-3` (on PR #54). Subtitles: FFmpeg writes a second stream to its output, `iptv-hls/src/subtitle.ts` keeps `segN.json` beside each `segN.ts`, and `tv-landing/src/tuner/subtitles.ts` draws it by the time of the piece in hls.js. The styles are imported by that file because the phone page doesn't load `app.css`. The three test pictures in `dvb-pictures.json` and the teletext letters were checked against FFmpeg's and libzvbi's decoders. "Ready to open" is `backend/src/opening.ts`: a pure `opening(facts)` and one route. A source that does not answer gives null, which shows as Not checked, never as Done.
@@ -81,6 +82,9 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- The console's root shell runs through the backend. A command that stops the backend must do it with `systemd-run`, or it ends halfway with the shell.
+- `docker-compose exec` reads the keyboard even with `-T`. A command that asks a question afterwards must start it without (`stdio: ["ignore", …]`), or an answer typed early is lost and it waits forever.
+- A reset or new gateway makes backups too, and they are empty. `awaiting-restore` in `/var/lib/casting-backup` keeps them from being copied.
 - A switch's current VLAN list and its saved one are separate SNMP tables. Read the current one, write the saved one, and keep every other socket's bit as it was, because one write replaces the whole list.
 - Saved network versions are not always what was in force: a restored backup, the first start and `PUT /ports` don't make one. To undo a change, use the `config` read just before it (`known` in `change-watch.ts`).
 - The pretend guest may ask for a staff route only once in a visit. The API's shield counts each refusal, and blocks its address after ten.
@@ -185,6 +189,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2027-01-01: Copies of backups go to the company's bucket through links from the hub (`aurora-command`). The bucket's key never reaches a hotel, and the hub never has the key that opens a backup, so neither one is enough to read a hotel's data.
 - 2027-01-01: Looked at GraphQL because of worries about PostgreSQL's speed. Measured first: [a hotel after a year](FLEET_LOAD.md#one-hotel-after-a-year) answers in milliseconds, so REST and PostgreSQL stay (`shared-helpers`). Repeated helpers were merged at the same time.
 - 2027-01-01: Timetables never touch access points or the hotel's TVs, so a planned night off can't look like a fault or start a repair (`gaps-5`).
 - 2027-01-01: A report with charts is saved as a PDF from the browser's print window (`gaps-4`). It needs no new library, and CSV files stay plain for spreadsheets.

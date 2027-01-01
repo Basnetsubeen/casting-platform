@@ -42,6 +42,14 @@ services:
       FLEET_AUDIT_URL: ${FLEET_AUDIT_URL:-}
       FLEET_AUDIT_TOKEN: ${FLEET_AUDIT_TOKEN:-}
       FLEET_AUDIT_FROM: ${FLEET_AUDIT_FROM:-}
+      # Encrypted copies of every hotel's backup, in your own S3 bucket. The recipient is the public half of
+      # your company's recovery key. Keep the other half away from this hub.
+      FLEET_BACKUP_BUCKET: ${FLEET_BACKUP_BUCKET:-}
+      FLEET_BACKUP_REGION: ${FLEET_BACKUP_REGION:-}
+      FLEET_BACKUP_KEY: ${FLEET_BACKUP_KEY:-}
+      FLEET_BACKUP_SECRET: ${FLEET_BACKUP_SECRET:-}
+      FLEET_BACKUP_RECIPIENT: ${FLEET_BACKUP_RECIPIENT:-}
+      FLEET_BACKUP_DAYS: ${FLEET_BACKUP_DAYS:-1}
       FLEET_LOCAL_TRIAGE: ${FLEET_LOCAL_TRIAGE:-0}
       AURORA_BRIEF_MODEL: ${AURORA_BRIEF_MODEL:-0}
       AURORA_CODE_LAB: ${AURORA_CODE_LAB:-0}

@@ -1,0 +1,363 @@
+#!/usr/local/bin/node
+// Sets up, updates, backs up and restores this gateway from its own shell. Run it without a word for the list.
+import { createHash } from "node:crypto";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { lookup } from "node:dns/promises";
+import { appendFileSync, closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import { connect } from "node:net";
+import { basename } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { parseEnv } from "node:util";
+import { pathToFileURL } from "node:url";
+import { enroll, environmentPath, hidden, identityOf, port1, post, restartBackend } from "./aurora-enroll";
+
+const STATE = "/var/lib/casting-backup", AGE_KEYGEN = existsSync("/usr/local/bin/age-keygen") ? "/usr/local/bin/age-keygen" : "age-keygen";
+// shortcut: one speed for every hotel, so a copy never fills its internet line. Make it a hub setting when a hotel needs another.
+const SPEED = 2_500_000;
+const WAITS = "This gateway is empty, so nothing is copied. Run aurora restore, or aurora install to start afresh.";
+const say = (...words) => console.log(...words);
+const need = (ok, message) => { if (!ok) throw new Error(message); };
+const json = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
+/** Written whole or not at all, so a power cut never leaves half a file. */
+function keep(file, value) {
+  const fd = openSync(file + ".new", "w", 0o600);
+  try { writeFileSync(fd, JSON.stringify(value)); fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(file + ".new", file);
+}
+const local = (host) => ["127.0.0.1", "localhost", "[::1]"].includes(host);
+const size = (bytes) => bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(bytes / 1e6)) + " MB";
+const when = (iso) => new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+const progress = (what, part, all) => process.stdout.isTTY && process.stdout.write(`\r${what} ${Math.floor(100 * part / all)}%  ${part >= all ? "\n" : ""}`);
+
+/** How the hub and a gateway name a recovery key without sending it. */
+export const keyName = (recipient) => createHash("sha256").update(recipient).digest("hex").slice(0, 16);
+
+/** Asks the hub about this hotel's copies. Null when this gateway belongs to no hotel yet. */
+export function hub(env, tls = {}) {
+  if (!env.FLEET_REPORT_KEY || !env.FLEET_HOTEL_ID || !env.FLEET_URL) return null;
+  const older = env.FLEET_TLS_MODE === "require" ? {} : { minVersion: "TLSv1.2", ecdhCurve: "X25519MLKEM768:X25519:P-256:P-384" };
+  return async (body) => {
+    const { status, answer } = await post(`${env.FLEET_URL}/api/fleet/report/${env.FLEET_HOTEL_ID}/copies`, env.FLEET_REPORT_KEY, body, { ...older, ...tls }, 1 << 21)
+      .catch(() => { throw new Error("The hub did not answer. Check the internet line, then try again."); });
+    if (status === 200) return answer;
+    if (status === 401) throw Object.assign(new Error("The hub no longer accepts this gateway. Ask for a new code in Fleet."), { status });
+    if (status === 404 && !/gone/.test(answer.message ?? "")) throw new Error("This hub can't keep copies yet. Update the hub first.");
+    throw Object.assign(new Error(answer.message ?? `The hub answered ${status}.`), { status });
+  };
+}
+
+function safeLink(link) {
+  const url = new URL(link);
+  need(url.protocol === "https:" || (url.protocol === "http:" && local(url.hostname)), "The hub sent a link that is not private.");
+  return url;
+}
+/** Sends one piece at a steady speed and returns the bucket's name for it. */
+function send(link, data, speed) {
+  const url = safeLink(link);
+  return new Promise((resolve, reject) => {
+    const req = (url.protocol === "https:" ? https : http).request(url, { method: "PUT", agent: false, timeout: 60_000, headers: { "content-length": data.length, "content-md5": createHash("md5").update(data).digest("base64") } }, (res) => {
+      res.resume().on("error", reject).on("end", () => res.statusCode === 200 && res.headers.etag ? resolve(res.headers.etag)
+        : reject(Object.assign(new Error(`The backup bucket answered ${res.statusCode}.`), { gone: res.statusCode === 404 })));
+    });
+    req.on("error", reject).on("timeout", () => req.destroy(new Error("The backup bucket stopped answering.")));
+    const closed = new Promise((go) => req.once("close", go));
+    void (async () => {
+      const began = Date.now();
+      for (let at = 0; at < data.length && !req.destroyed; at += 262_144) {
+        if (!req.write(data.subarray(at, at + 262_144))) await Promise.race([new Promise((go) => req.once("drain", go)), closed]);
+        await sleep(Math.max(0, began + 1000 * (at + 262_144) / speed - Date.now()));
+      }
+      req.end();
+    })().catch(reject);
+  });
+}
+
+/** Copies the newest backup to the company's bucket. It goes on where it stopped, and returns what happened. */
+export async function copy(ask, dir = STATE, { speed = SPEED, pause = 5000, release = null } = {}) {
+  // An emptied or new gateway backs itself up too. That must never become the hotel's newest copy.
+  if (existsSync(dir + "/awaiting-restore")) return WAITS;
+  const receipt = json(dir + "/archive-receipt.json");
+  if (!receipt) return "There is no backup to copy yet.";
+  if (!(await ask({ do: "settings" })).on) return "The hub keeps no copies yet.";
+  const at = /^casting-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/.exec(basename(receipt.path));
+  need(at && existsSync(receipt.path), "The newest backup file is missing. Run: aurora backup");
+  const bytes = statSync(receipt.path).size, taken = `${at[1]}-${at[2]}-${at[3]}T${at[4]}:${at[5]}:${at[6]}Z`;
+  const ticket = { do: "start", sha256: receipt.sha256, size: bytes, taken, key: keyName(json(dir + "/backup.json").recipient), release };
+  const done = () => { keep(dir + "/copied.json", { at: new Date().toISOString(), taken, size: bytes }); rmSync(dir + "/copy.json", { force: true }); };
+  for (let again = false; ; again = true) {
+    const job = await ask({ ...ticket, again });
+    if (job.early) return "The last copy is recent enough.";
+    if (job.done) { done(); return "The newest backup is already copied."; }
+    const saved = json(dir + "/copy.json"), pieces = saved?.id === job.id ? saved.pieces : [];
+    const fd = openSync(receipt.path, "r");
+    try {
+      while (pieces.length * job.piece < bytes) {
+        const { links } = await ask({ do: "pieces", id: job.id, from: pieces.length + 1 });
+        need(links?.length, "The hub gave no links.");
+        for (const link of links) {
+          const from = pieces.length * job.piece, data = Buffer.alloc(Math.min(job.piece, bytes - from));
+          for (let got = 0; got < data.length;) { const n = readSync(fd, data, got, data.length - got, from + got); need(n, "The backup file changed during the copy."); got += n; }
+          for (let tries = 1; ; tries++) {
+            try { pieces.push(await send(link, data, speed)); break; }
+            catch (error) { if (error.gone || tries === 3) throw error; await sleep(pause * tries); }
+          }
+          keep(dir + "/copy.json", { id: job.id, pieces });
+          progress("Copying", from + data.length, bytes);
+        }
+      }
+      await ask({ do: "finish", id: job.id, pieces });
+      done();
+      return `Copied the backup of ${when(taken)}, ${size(bytes)}.`;
+    } catch (error) {
+      // The bucket forgot the pieces, or they did not fit together. Once more from the start, and no more than once.
+      if (again || !(error.gone || error.status === 409 || error.status === 404)) throw error;
+      rmSync(dir + "/copy.json", { force: true });
+    } finally { closeSync(fd); }
+  }
+}
+
+/** Brings a copy to this gateway and checks it is the one the hub wrote down. */
+export async function bring(ask, chosen, dir = STATE, pause = 5000) {
+  const file = `${dir}/${chosen.sha256}.restore`, have = () => existsSync(file) ? statSync(file).size : 0;
+  const disk = statfsSync(dir), free = disk.bavail * disk.bsize;
+  need(free > 3 * chosen.size - have() + 2 ** 28, `This needs ${size(3 * chosen.size)} of free storage, and ${size(free)} is free.`);
+  for (let tries = 1; have() < chosen.size; tries++) {
+    try {
+      const { link } = await ask({ do: "open", id: chosen.id }), from = have();
+      const answer = await fetch(safeLink(link), { headers: from ? { range: `bytes=${from}-` } : {}, redirect: "error" });
+      need(answer.ok && answer.body, `The backup bucket answered ${answer.status}.`);
+      if (answer.status !== 206) writeFileSync(file, "", { mode: 0o600 });
+      let got = answer.status === 206 ? from : 0;
+      for await (const part of answer.body) {
+        got += part.length;
+        need(got <= chosen.size, "The file in the bucket is too large.");
+        appendFileSync(file, part, { mode: 0o600 });
+        progress("Downloading", got, chosen.size);
+      }
+    } catch (error) { if (tries >= 6) throw new Error(`The download stopped: ${error.message} Run the command again to go on.`); await sleep(pause * tries); }
+  }
+  const sum = createHash("sha256");
+  for await (const part of createReadStream(file)) sum.update(part);
+  if (sum.digest("hex") === chosen.sha256) return file;
+  rmSync(file);
+  throw new Error("The copy in the bucket is not the one this hotel made. Choose another, and tell your security team.");
+}
+
+/** Takes over where backups go and the company's recovery key. A key already in use changes only when someone agrees. */
+export async function adopt(settings, dir = STATE, agree = async () => false) {
+  const file = dir + "/backup.json", now = json(file);
+  if (!settings.on) return "The hub keeps no copies yet, so backups stay in this hotel.";
+  if (now?.recipient === settings.recipient) return `Backups open with recovery key ${keyName(settings.recipient)}.`;
+  if (now && !await agree(`The company's recovery key is now ${keyName(settings.recipient)}. This gateway uses ${keyName(now.recipient)}. Change it?`)) return "The recovery key was not changed.";
+  if (!now) mkdirSync(dir + "/archives", { recursive: true, mode: 0o700 });
+  keep(file, { ...(now ?? { directory: dir + "/archives", keep: 2, require_mount: false }), recipient: settings.recipient, require_post_quantum: settings.recipient.startsWith("age1pq1") });
+  return `Backups are on, every night. They open with recovery key ${keyName(settings.recipient)}.`;
+}
+
+/** The public half of a recovery key. */
+export const publicHalf = (file) => execFileSync(AGE_KEYGEN, ["-y", file], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+export const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0; };
+
+async function question(label, standard = "") {
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  try { return (await input.question(`${label}${standard ? ` [${standard}]` : ""}: `)).trim() || standard; } finally { input.close(); }
+}
+const agree = async (text) => process.stdin.isTTY && /^y(es)?$/i.test(await question(text + " y/n", "n"));
+const settingsNow = () => parseEnv(readFileSync(environmentPath(), "utf8"));
+const release = () => { try { return readFileSync("/etc/casting-release", "utf8").trim() || null; } catch { return null; } };
+const systemctl = (...words) => spawnSync("systemctl", words, { stdio: "inherit" }).status === 0;
+
+/** Null when the hub can be reached, or what to do about it. */
+async function internet(origin) {
+  const url = new URL(origin);
+  if (!/^default /m.test(spawnSync("ip", ["route", "show", "default"], { encoding: "utf8" }).stdout ?? "")) return "This gateway has no way to the internet. Plug port 1 into the provider's box, or set the line up in the console under Network, Interfaces.";
+  if (!await lookup(url.hostname).catch(() => null)) return `The name ${url.hostname} can't be found. Check the address and the internet line.`;
+  const open = await new Promise((resolve) => {
+    const s = connect({ host: url.hostname, port: Number(url.port) || 443, timeout: 10_000 }, () => { s.destroy(); resolve(true); });
+    s.on("error", () => resolve(false)).on("timeout", () => { s.destroy(); resolve(false); });
+  });
+  return open ? null : `${url.host} does not answer. Check the address, and that the provider lets it through.`;
+}
+
+/** Makes this the hotel's gateway, unless it is already. */
+async function join(words, env, replace) {
+  const option = (name) => { const i = words.indexOf(name); return i < 0 ? null : words[i + 1]; };
+  const id = words[0]?.startsWith("-") ? env.FLEET_HOTEL_ID ?? "" : words[0] ?? env.FLEET_HOTEL_ID ?? await question("Site ID");
+  const origin = option("--hub") ?? (env.FLEET_URL || await question("Hub address, such as https://report.example.com:4443"));
+  need(/^[a-z0-9][a-z0-9-]{1,62}$/.test(id), "Enter the site ID shown in Fleet.");
+  need(URL.canParse(origin), "Enter the hub's address, starting with https://.");
+  const problem = await internet(origin);
+  need(!problem, problem);
+  const before = env.FLEET_REPORT_KEY ? env.FLEET_HOTEL_ID : null;
+  if (before === id && env.FLEET_URL === origin) {
+    try { await hub(env, identityOf(env))({ do: "settings" }); say(`This gateway already belongs to ${id}.`); return id; }
+    catch (error) { if (error.status !== 401) throw error; say(error.message); }
+  } else if (before) {
+    say(`This gateway belongs to ${before} at ${env.FLEET_URL}. It will stop reporting there.`);
+    need(await question(`Type ${id} to move it`) === id, "Nothing was changed.");
+  }
+  say(`In Fleet, open ${id} and choose ${replace ? "Replace gateway" : "Connect gateway"}. Port 1 of this gateway is ${port1()}.`);
+  if (replace) say("When you enter the code, the hotel's old gateway stops reporting.");
+  await enroll(origin, id, words.includes("--controller") || await agree("May the hub open this controller and act on it?"), !!before);
+  return id;
+}
+
+async function install(words) {
+  const before = settingsNow(), id = await join(words, before, false), env = settingsNow();
+  rmSync(STATE + "/awaiting-restore", { force: true });
+  say(await adopt(await hub(env, identityOf(env))({ do: "settings" }), STATE, agree));
+  if (env.FLEET_REPORT_KEY !== before.FLEET_REPORT_KEY) {
+    say("Starting the backend again. A shell in the console closes for a minute, and the setup goes on.");
+    restartBackend();
+  }
+  say(`${id} is set up. The hub sends your company's standards and updates with the first report.`);
+  if (existsSync(STATE + "/backup.json")) systemctl("start", "--no-block", "casting-backup.service");
+}
+
+async function restore(words) {
+  const option = (name) => { const i = words.indexOf(name); return i < 0 ? null : words[i + 1]; };
+  need(!existsSync("/var/lib/hotel-pair/pair.json"), "This gateway has a spare. Restore onto a new gateway, or one after a factory reset.");
+  need(!/\brauc\.slot=/.test(readFileSync("/proc/cmdline", "utf8")) || existsSync("/run/casting-slot-confirmed"), "This gateway is still checking itself after starting. Try again in a few minutes.");
+  // Looking at a hotel's own copies is fine while it runs. Everything else here ends in replacing what this gateway holds.
+  const look = words.includes("--list") && [undefined, "--list", settingsNow().FLEET_HOTEL_ID].includes(words[0]);
+  // Without the keyboard: Docker reads it during the check, and would take an answer that was typed early.
+  need(look || spawnSync("casting-backup", ["check"], { stdio: ["ignore", "inherit", "inherit"] }).status === 0, "Nothing was changed.");
+  let file = option("--file"), id = words[0], ask, chosen, recipient = "";
+  if (file) need(existsSync(file) && id && !id.startsWith("-"), "Run: aurora restore SITE-ID --file BACKUP");
+  else {
+    id = await join(words, settingsNow(), true);
+    const env = settingsNow();
+    ask = hub(env, identityOf(env));
+    if (!look) writeFileSync(STATE + "/awaiting-restore", "");
+    const { on, copies = [] } = await ask({ do: "list" });
+    need(on, "This hub keeps no copies. Bring the backup on a USB stick and run: aurora restore " + id + " --file BACKUP");
+    need(copies.length, `There is no copy of ${id} yet.`);
+    const rows = copies.slice(0, 24);
+    rows.forEach((c, i) => say(`${String(i + 1).padStart(3)}  ${when(c.taken)}  ${size(c.size).padStart(8)}  ${c.release ?? ""}`));
+    if (words.includes("--list")) return;
+    ({ recipient } = await ask({ do: "settings" }));
+    chosen = rows[Number(await question("Which one", "1")) - 1];
+    need(chosen, "Choose a number from the list.");
+    const here = release();
+    need(!chosen.release || !here || !newer(chosen.release, here), `That backup was made on ${chosen.release}, and this gateway runs ${here}. Run aurora update first.`);
+  }
+  // In memory only, and gone when this ends.
+  const safe = mkdtempSync("/run/aurora-"), secret = safe + "/key";
+  let handed = false;
+  try {
+    const given = option("--key"), text = given ? readFileSync(given, "utf8") : await hidden("Recovery key");
+    const found = /AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]{20,}/.exec(text)?.[0];
+    need(found, "That is not a recovery key. It starts with AGE-SECRET-KEY.");
+    writeFileSync(secret, found + "\n", { mode: 0o600 });
+    const half = publicHalf(secret);
+    need(!chosen || keyName(half) === chosen.key, `That backup needs recovery key ${chosen?.key}, and this is ${keyName(half)}.`);
+    say(`This puts ${id} on this gateway and restarts it. Its network settings are replaced.`);
+    need(await question(`Type ${id} to go on`) === id, "Nothing was changed.");
+    if (chosen) file = await bring(ask, chosen);
+    say("Checking and restoring. Guests are offline until it restarts. It goes on if this shell closes.");
+    const began = Math.floor(Date.now() / 1000);
+    // Stopping the services can end this very shell, so the rest belongs to systemd.
+    need(spawnSync("systemd-run", ["--quiet", "--collect", "--unit=aurora-restore", "/usr/local/bin/node", process.argv[1], "put-back", file, safe, chosen?.taken ?? "", recipient], { stdio: "inherit" }).status === 0, "The restore could not start. Nothing was changed.");
+    handed = true;
+    const log = spawn("journalctl", ["-fu", "aurora-restore", "-o", "cat", "--since", "@" + began], { stdio: ["ignore", "inherit", "ignore"] });
+    while (spawnSync("systemctl", ["is-active", "--quiet", "aurora-restore"]).status === 0) await sleep(2000);
+    await sleep(1000);
+    log.kill();
+    need(existsSync(STATE + "/restored.json") && statSync(STATE + "/restored.json").mtimeMs >= began * 1000, "The restore did not finish. The reason is above.");
+  } finally { if (!handed) rmSync(safe, { recursive: true, force: true }); }
+}
+
+/** The part of a restore that stops the hotel. systemd runs it, with the recovery key in memory only. */
+async function putBack([file, safe, taken, recipient]) {
+  need(/^\/run\/aurora-\w{6}$/.test(safe ?? "") && existsSync(file), "Run: aurora restore");
+  try {
+    need(systemctl("stop", "casting-backup.timer", "aurora-copy.timer", "casting-platform.service", "network-config-service.service"), "The services did not stop. Nothing was changed.");
+    if (spawnSync("casting-backup", ["restore", file, "--identity", safe + "/key", "--unused"], { stdio: "inherit" }).status) {
+      systemctl("start", "network-config-service.service", "casting-platform.service", "security-service.service", "headend-service.service", "pms-service.service", "portal-service.service", "device-manager.service", "casting-backup.timer", "aurora-copy.timer");
+      throw new Error("Nothing was restored. The services are running again.");
+    }
+    // Only a copy that was downloaded for this. A file someone brought stays.
+    if (file.endsWith(".restore")) rmSync(file);
+    if (recipient) say(await adopt({ on: true, recipient }));
+    rmSync(STATE + "/awaiting-restore", { force: true });
+    keep(STATE + "/restored.json", { at: new Date().toISOString(), taken: taken || null });
+  } finally { rmSync(safe, { recursive: true, force: true }); }
+  say("Restored. Restarting now. Sign in with the hotel's own accounts.");
+  systemctl("reboot");
+}
+
+const device = (method, path) => new Promise((resolve, reject) => {
+  const req = http.request({ socketPath: "/run/hotel-update/update.sock", path, method, timeout: 10_000, headers: { "content-type": "application/json", "content-length": 2 } }, async (res) => {
+    let text = "";
+    for await (const part of res) text += part;
+    const answer = JSON.parse(text);
+    if (res.statusCode === 200) resolve(answer); else reject(new Error(answer.message ?? "The update service refused."));
+  });
+  req.on("error", () => reject(new Error("The update service isn't running. Run: systemctl status hotel-update"))).on("timeout", () => req.destroy());
+  req.end("{}");
+});
+const STEPS = { downloading: "Downloading", installing: "Installing", waiting: "Ready. It needs a restart", restarting: "Restarting", checking: "Checking itself after the update", returned: "Went back", refused: "Not installed", paired: "Needs a person", unsupported: "Can't be updated from here" };
+export const describe = (u) => STEPS[u.step] ? `${STEPS[u.step]}${u.version ? ` · ${u.version}` : ""}${u.percent != null ? ` · ${u.percent}%` : ""}${u.problem ? ` · ${u.problem}` : ""}` : `Runs ${u.release ?? "an unknown release"}. The hub has nothing newer for it.`;
+
+async function update() {
+  const env = settingsNow(), ask = hub(env, identityOf(env));
+  need(ask, "This gateway belongs to no hotel yet. Run: aurora install");
+  let now = await device("GET", "/status"), told = "";
+  while (true) {
+    const line = describe(now);
+    if (line !== told) say(told = line);
+    if (!process.stdout.isTTY || !["downloading", "installing"].includes(now.step)) break;
+    await sleep(3000);
+    now = await device("GET", "/status");
+  }
+  if (now.step === "waiting" && await agree("Restart now? Guests are offline for a few minutes. Otherwise it restarts tonight.")) { await device("POST", "/restart"); return say("Restarting."); }
+  say(await adopt(await ask({ do: "settings" }), STATE, agree));
+}
+
+async function backup() {
+  need(existsSync(STATE + "/backup.json"), "Backups are not set up. Run: aurora install");
+  need(systemctl("start", "casting-backup.service"), "The backup failed. Run: journalctl -u casting-backup");
+  say("The backup is done.");
+  if (!hub(settingsNow())) return;
+  need(systemctl("start", "aurora-copy.service"), "The copy failed and is tried again every half hour. Run: journalctl -u aurora-copy");
+  const last = json(STATE + "/copied.json");
+  say(last ? `The newest copy outside this hotel is from ${when(last.taken)}.` : "No copy has left this hotel yet.");
+}
+
+async function status() {
+  const env = settingsNow(), last = json(STATE + "/copied.json"), archive = json(STATE + "/archive-receipt.json"), back = json(STATE + "/restored.json");
+  say("Site         ", env.FLEET_REPORT_KEY ? `${env.FLEET_HOTEL_ID} at ${env.FLEET_URL}` : "None yet. Run: aurora install");
+  if (env.FLEET_URL) say("Hub          ", await internet(env.FLEET_URL) ?? "Can be reached");
+  say("System       ", await device("GET", "/status").then(describe, (e) => e.message));
+  say("Backup       ", archive && existsSync(archive.path) ? when(statSync(archive.path).mtime) : "None yet");
+  say("Outside copy ", existsSync(STATE + "/awaiting-restore") ? WAITS : last ? `${when(last.taken)}, ${size(last.size)}` : "None yet");
+  if (back) say("Restored     ", when(back.at) + (back.taken ? `, from the backup of ${when(back.taken)}` : ""));
+}
+
+const HELP = `aurora status                     What this gateway is, runs and has saved
+aurora install [SITE-ID]          Connect it to your company's hub and turn on backups
+aurora update                     See and install the system release your hub chose
+aurora backup                     Back up now, and copy it outside this hotel
+aurora restore [SITE-ID]          Put a hotel's newest backup on this new gateway
+aurora restore SITE-ID --list     Only show its backups
+aurora restore SITE-ID --file F   Use a backup from a USB stick
+Add --hub ADDRESS, --key FILE or --controller to answer a question beforehand.`;
+
+async function main() {
+  const [what, ...words] = process.argv.slice(2), jobs = { status, install, update, backup, restore };
+  if (what === "copy") {
+    const env = settingsNow(), ask = hub(env, identityOf(env));
+    return say(ask ? await copy(ask, STATE, { release: release() }) : "This gateway belongs to no hotel yet.");
+  }
+  if (what === "put-back") return putBack(words);
+  if (!Object.hasOwn(jobs, what ?? "")) { say(HELP); process.exitCode = what && what !== "help" && what !== "--help" ? 1 : 0; return; }
+  need(process.getuid() === 0, "Run it as root: sudo aurora " + what);
+  need(process.stdin.isTTY || what === "status" || what === "backup" || what === "update", "Run it in a shell where you can answer questions.");
+  need(!existsSync("/run/hotel-pair/standby"), "This is the silent spare. Run it on the active gateway.");
+  await jobs[what](words);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((e) => { console.error(e.message); process.exitCode = 1; });

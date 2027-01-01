@@ -11,6 +11,7 @@ ExecStartPre=/usr/local/sbin/casting-backup-health start
 ExecStart=/usr/local/sbin/casting-backup create --record-archive
 ExecStopPost=-/usr/local/sbin/casting-backup-health finish
 ExecStopPost=-/usr/bin/systemctl --no-block start casting-backup-health.service
+ExecStopPost=-/usr/bin/systemctl --no-block start aurora-copy.service
 StateDirectory=casting-backup
 StateDirectoryMode=0700
 UMask=0077

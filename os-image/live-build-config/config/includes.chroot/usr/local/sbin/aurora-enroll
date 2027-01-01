@@ -22,27 +22,25 @@ export function target(origin,id,mac) {
   return origin+"/api/fleet/report/"+id+"/claim";
 }
 
-export function pair(url,mac,code,key,identity={}) {
-  const body=JSON.stringify({mac,keyHash:createHash("sha256").update(key).digest("hex")});
+/** One request to the hub. Certificates are always checked. */
+export function post(url,bearer,sent,tls={},limit=4096) {
+  const body=JSON.stringify(sent);
   return new Promise((resolve,reject)=>{
     const req=request(url,{
-      ...identity, method:"POST",minVersion:"TLSv1.3",ecdhCurve:"X25519MLKEM768",rejectUnauthorized:true,
-      agent:false,signal:AbortSignal.timeout(15000),
-      headers:{authorization:"Bearer "+code,"content-type":"application/json","content-length":Buffer.byteLength(body)}
+      minVersion:"TLSv1.3",ecdhCurve:"X25519MLKEM768",...tls, method:"POST",rejectUnauthorized:true,
+      agent:false,signal:AbortSignal.timeout(90000),
+      headers:{authorization:"Bearer "+bearer,"content-type":"application/json","content-length":Buffer.byteLength(body)}
     },res=>{
       const chunks=[];
       let size=0;
       res.on("error",reject).on("data",b=>{
         size+=b.length;
-        if(size>4096) res.destroy(new Error("Invalid response"));
+        if(size>limit) res.destroy(new Error("Invalid response"));
         else chunks.push(b);
       }).on("end",()=>{
-        if(res.statusCode!==200) return reject(new Error("Pairing refused"));
-        try {
-          const result=JSON.parse(Buffer.concat(chunks).toString());
-          requireValue(result.claimed===true && result.mac===mac && url.endsWith("/"+result.id+"/claim"),"Wrong hotel");
-          resolve();
-        } catch (e) { reject(e); }
+        let answer={};
+        try { answer=JSON.parse(Buffer.concat(chunks).toString()||"{}"); } catch (e) { if(res.statusCode===200) return reject(e); }
+        resolve({status:res.statusCode,answer});
       });
     });
     req.on("error",reject);
@@ -50,9 +48,15 @@ export function pair(url,mac,code,key,identity={}) {
   });
 }
 
-export function settings(text,origin,id,key,controller) {
+export async function pair(url,mac,code,key,identity={}) {
+  const {status,answer}=await post(url,code,{mac,keyHash:createHash("sha256").update(key).digest("hex")},identity);
+  requireValue(status===200,"Pairing refused");
+  requireValue(answer.claimed===true && answer.mac===mac && url.endsWith("/"+answer.id+"/claim"),"Wrong hotel");
+}
+
+export function settings(text,origin,id,key,controller,move=false) {
   const current=parseEnv(text);
-  requireValue(!current.FLEET_REPORT_KEY && !current.FLEET_HOTEL_ID && !current.FLEET_URL,
+  requireValue(move || !current.FLEET_REPORT_KEY && !current.FLEET_HOTEL_ID && !current.FLEET_URL,
     "Already configured. Review the existing identity before replacing this gateway.");
   const updates={FLEET_URL:origin,FLEET_HOTEL_ID:id,FLEET_REPORT_KEY:key,FLEET_TLS_MODE:"require",
     FLEET_REMOTE_ENABLED:controller?"1":"0",FLEET_CONSOLE_ENABLED:controller?"1":"0"};
@@ -71,14 +75,14 @@ export function environmentPath(directory=root,provisioned="/srv/casting/commiss
   return file;
 }
 
-async function hiddenCode() {
+export async function hidden(label) {
   const input=createInterface({input:process.stdin,terminal:true,
     output:new Writable({write(_chunk,_encoding,done){done();}})});
   const abort=new AbortController();
   input.once("SIGINT",()=>abort.abort());
   input.once("close",()=>abort.abort());
   try {
-    process.stdout.write("One-time code (hidden): ");
+    process.stdout.write(label+" (hidden): ");
     return (await input.question("",{signal:abort.signal})).trim();
   } finally {
     input.close();
@@ -86,29 +90,28 @@ async function hiddenCode() {
   }
 }
 
-async function run() {
-  const [origin,id,option,...extra]=process.argv.slice(2);
-  requireValue(process.getuid()===0 && process.stdin.isTTY && !extra.length && (!option || option==="--controller") && id,
-    "Run sudo aurora-enroll https://report.example hotel-id [--controller] at the appliance console.");
+export const identityOf=env=>env.FLEET_DEVICE_TLS_DIR ? {
+  ca:read(tls+"/server-ca.pem"),cert:read(tls+"/fullchain.pem"),key:read(tls+"/privkey.pem")
+} : {};
+export const port1=()=>read("/sys/class/net/port1/address");
+
+/** Pairs this gateway with its hotel and keeps the key. The backend uses it from its next start. */
+export async function enroll(origin,id,controller,move=false,mac=port1()) {
   requireValue(!existsSync("/run/hotel-pair/standby"),"Enroll the active gateway only.");
-  const mac=read("/sys/class/net/port1/address"),url=target(origin,id,mac);
+  const url=target(origin,id,mac);
   const file=environmentPath(), original=readFileSync(file,"utf8"), env=parseEnv(original);
   const key=randomBytes(32).toString("hex");
-  const text=settings(original,origin,id,key,!!option);
-  const identity=env.FLEET_DEVICE_TLS_DIR ? {
-    ca:read(tls+"/server-ca.pem"),cert:read(tls+"/fullchain.pem"),key:read(tls+"/privkey.pem")
-  } : {};
+  const text=settings(original,origin,id,key,controller,move);
   console.log("Hotel",id,"·",origin,"· port 1",mac);
-  console.log(option?"Enable reporting, remote actions and controller access.":"Enable reporting only.");
-  console.log("Verify the destination. This will recreate the backend and may briefly interrupt service.");
-  const code=await hiddenCode();
+  console.log(controller?"Enable reporting, remote actions and controller access.":"Enable reporting only.");
+  const code=await hidden("One-time code");
   requireValue(/^[a-f0-9]{48}$/.test(code),"Invalid code.");
   const stage=file+".enrolling";
   const fd=openSync(stage,"wx",0o600);
   try {
     try { writeFileSync(fd,text); fsyncSync(fd); } finally { closeSync(fd); }
     requireValue(readFileSync(file,"utf8")===original && !existsSync("/run/hotel-pair/standby"),"Gateway changed.");
-    await pair(url,mac,code,key,identity);
+    await pair(url,mac,code,key,identityOf(env));
   } catch {
     unlinkSync(stage);
     throw new Error("Enrollment not confirmed. Check the hotel, reporting TLS and port 1, then issue a new code.");
@@ -116,12 +119,26 @@ async function run() {
   requireValue(readFileSync(file,"utf8")===original && !existsSync("/run/hotel-pair/standby"),
     "Gateway changed after pairing. Review the staged .enrolling file alongside the persistent platform settings before restarting.");
   renameSync(stage,file);
-  const safe={PATH:"/usr/local/bin:/usr/bin:/bin",COMPOSE_HTTP_TIMEOUT:"300"};
+}
+
+/** Only the backend reads the key. The rest of the hotel stays up.
+ *  The console's own shell goes through the backend, so this runs beside the shell and finishes without it. */
+export function restartBackend() {
   try {
-    execFileSync("/usr/bin/docker-compose",["up","-d","--no-deps","backend"],{cwd:root,env:safe,stdio:"inherit"});
+    execFileSync("systemd-run",["--quiet","--collect","--wait","-p","WorkingDirectory="+root,"-E","COMPOSE_HTTP_TIMEOUT=300",
+      "/usr/bin/docker-compose","up","-d","--no-deps","backend"],{stdio:"inherit"});
   } catch {
     throw new Error("Enrollment saved. Check the backend restart before retrying.");
   }
+}
+
+async function run() {
+  const [origin,id,option,...extra]=process.argv.slice(2);
+  requireValue(process.getuid()===0 && process.stdin.isTTY && !extra.length && (!option || option==="--controller") && id,
+    "Run sudo aurora-enroll https://report.example hotel-id [--controller] at the appliance console.");
+  console.log("Verify the destination. This will recreate the backend and may briefly interrupt service.");
+  await enroll(origin,id,!!option);
+  restartBackend();
   console.log("Enrollment saved. Confirm the first report in Fleet.");
 }
 

@@ -885,4 +885,26 @@ systemctl stop hotel-pppoe@2; rm -f /etc/ppp/peers/hotel-2; exit $found' \
   || { echo "FAIL: the PPPoE service could not call a provider" >&2; exit 1; }
 echo "PASS: the PPPoE service called for a provider, and nobody answered"
 
+echo "==> Checking a hotel comes back on an emptied device with one command"
+ssh "${SSH_OPTS[@]}" root@localhost 'set -e
+install -d -m 700 /var/lib/casting-backup/archives
+age-keygen -o /root/recovery.key 2>/dev/null
+printf "{\"directory\":\"/var/lib/casting-backup/archives\",\"recipient\":\"%s\",\"keep\":2,\"require_mount\":false}" "$(age-keygen -y /root/recovery.key)" > /var/lib/casting-backup/backup.json
+aurora backup; cp /var/lib/casting-backup/archives/casting-*.tar.age /root/hotel.tar.age; aurora status' \
+  || { echo "FAIL: the hotel could not be backed up" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u casting-backup -u aurora-copy --no-pager | tail -30" >&2 || true; exit 1; }
+bring_back() { echo lab | timeout 900 ssh -tt "${SSH_OPTS[@]}" root@localhost "aurora restore lab --file /root/hotel.tar.age --key /root/recovery.key" | tee /tmp/bring-back.log || true; }
+bring_back
+grep -q "already has a hotel" /tmp/bring-back.log && power check "$WHOLE" "a refused restore changed the hotel" \
+  || { echo "FAIL: a restore was not refused on a device that holds a hotel" >&2; exit 1; }
+echo "PASS: a device that holds a hotel refuses a restore, and keeps running"
+empty_it() { ssh "${SSH_OPTS[@]}" root@localhost "touch /var/lib/device-status/factory-reset; reboot" || true; }
+reboot_and_wait_for_new_boot empty_it
+power emptied empty "the factory reset left something of the hotel"
+ssh "${SSH_OPTS[@]}" root@localhost "test -e /var/lib/casting-backup/awaiting-restore" || { echo "FAIL: an emptied device would copy its empty backup" >&2; exit 1; }
+reboot_and_wait_for_new_boot bring_back
+power check "$WHOLE" "the restore did not bring the hotel back"
+ssh "${SSH_OPTS[@]}" root@localhost 'test ! -e /var/lib/casting-backup/awaiting-restore && test -z "$(ls -d /run/aurora-* 2>/dev/null)" && aurora status' \
+  || { echo "FAIL: the restore left something behind" >&2; exit 1; }
+echo "PASS: one command brought back the network, security and database on an emptied device"
+
 echo "==> ALL CHECKS PASSED"

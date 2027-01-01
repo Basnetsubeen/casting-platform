@@ -1,10 +1,13 @@
 # Tasks
 
-Updated 2026-12-31. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
+Updated 2027-01-01. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNING_AND_TESTING.md).
 
 ## Waiting to merge
 
-- [ ] `gaps-2` (not merged): [IPv6 on a PPPoE line](PROPERTY_NETWORK_AND_CASTING.md#ipv6), [routes that block and more addresses on a network](PROPERTY_NETWORK_AND_CASTING.md#routes), the [network, globe and organisation in 3D](CONSOLE.md#3d-views) with each hotel's real place and weather, [alarms that switch the TV on](GUEST_SERVICES.md#alarms-that-switch-the-tv-on), [phone calls by code](GUEST_SERVICES.md#phone-calls), and the usual Linux tools in the [root shell](CONSOLE.md#system-shell). No migration. Needs a new appliance image. Update the hub first. Still to try: a real 3CX or 8x8 account, an alarm on real TVs, a provider with IPv6 over PPPoE
+- [ ] `aurora-command` (not merged): [one command to install, update, back up and restore a gateway](AURORA_COMMAND.md), copies in your own S3 bucket, and a limit on how long guest and staff records are kept. Hub and hotel migration `20270114090000_backup_copies`. Needs a new appliance image. Update the hub first
+- [ ] `shared-helpers` (PR #58, open): repeated helpers merged, and an index for guest sessions. One migration
+- [x] `gaps-5` (PR #57, merged): socket timetables, OSPF stub areas, charts in emailed reports and phone calls on the iPad. Needs a new appliance image
+- [x] `gaps-2` (PR #54, merged): [IPv6 on a PPPoE line](PROPERTY_NETWORK_AND_CASTING.md#ipv6), [routes that block and more addresses on a network](PROPERTY_NETWORK_AND_CASTING.md#routes), the [network, globe and organisation in 3D](CONSOLE.md#3d-views) with each hotel's real place and weather, [alarms that switch the TV on](GUEST_SERVICES.md#alarms-that-switch-the-tv-on), [phone calls by code](GUEST_SERVICES.md#phone-calls), and the usual Linux tools in the [root shell](CONSOLE.md#system-shell). No migration. Needs a new appliance image. Update the hub first. Still to try: a real 3CX or 8x8 account, an alarm on real TVs, a provider with IPv6 over PPPoE
 - [x] `joined` (merged with PR #53): brings in the second line of work, `adaptive-bfd` (58 commits: live routing with OSPF, BGP and BFD, reviewed container images, room turnover, fleet sessions and transfers, image monitoring, troubleshooting). 12 more migrations. Migrate the hub first. Needs a new appliance image
 - [x] `network-form` (merged with PR #53): [one form for each network](PROPERTY_NETWORK_AND_CASTING.md#one-form-for-each-network) with its gateway address, bridge, DHCP, NAT and service area, plus [DHCP servers and leases](PROPERTY_NETWORK_AND_CASTING.md#dhcp-servers) and [every route](PROPERTY_NETWORK_AND_CASTING.md#routes). It also fixes saving a service area, which failed for every area. No migration. Needs a new appliance image
 - [x] `os-shell` (merged with PR #53): a [root shell](CONSOLE.md#system-shell) in the console for administrators. No migration. Needs a new appliance image. Also [3D views](CONSOLE.md#3d-views) of the hotel, the device, its traffic and, on the hub, every hotel
@@ -38,6 +41,8 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 
 ## Before deploying
 
+- [ ] Make the company's recovery key, store it in two places, and restore one hotel from the real bucket onto a spare gateway before you rely on it
+- [ ] Check how long each country wants Wi-Fi records kept, and set it under **System → Audit log**
 - [ ] Bridge an unused port onto a VLAN of the real switch port. See a laptop on it get an address, and the TVs on the same trunk stay up
 - [ ] Print a test and a real order on each receipt printer model. Pull the paper out and see the order wait, then print
 - [ ] Turn on room status for one FIAS and one Oracle hotel, mark one room, and see it change in the property system

@@ -95,7 +95,8 @@ export class Countries {
 }
 
 export async function downloadRegistry(url: string): Promise<AsyncIterable<string>> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(180_000) });
+  // About 57 MB, from a server that is slow on some days. Nobody waits for it, so a slow line gets its time.
+  const res = await fetch(url, { signal: AbortSignal.timeout(600_000) });
   if (!res.ok || !res.body) throw Error(`the registry answered ${res.status}`);
   let size = 0;
   const body = Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);

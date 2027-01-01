@@ -1,0 +1,22 @@
+[Unit]
+Description=Copies the newest backup outside the hotel
+After=network-online.target casting-backup.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/casting-backup/archive-receipt.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/node /usr/local/sbin/aurora copy
+TimeoutStartSec=20h
+# It must never slow down a TV channel or a guest.
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/casting-backup
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Backups on a network drive can belong to another user.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH

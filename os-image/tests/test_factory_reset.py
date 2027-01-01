@@ -25,6 +25,7 @@ class FactoryReset(unittest.TestCase):
                 self.assertFalse((root / name).exists(), name)
             for name in kept:
                 self.assertTrue((root / name).exists(), name)
+            self.assertTrue((root / "var/lib/casting-backup/awaiting-restore").exists())
             self.assertTrue((root / "var/lib/docker").is_dir())
             self.assertTrue((root / "var/lib/device-status").is_symlink())
 
