@@ -58,6 +58,17 @@ describe("passkeys", () => {
     expect((await h.call("POST", "/api/auth/mfa", { ticket: asked.ticket, passkey: phone.use(asked.passkey.challenge) })).statusCode).toBe(401);
   });
 
+  it("proves again who someone is, in the middle of a session", async () => {
+    const h = await hub(), { phone } = await h.add(await h.enroll()), boss = async () => (await h.store.findByUsername("boss"))!, question = b64(randomBytes(32));
+    phone.count = 1;
+    expect(await h.app.provesKey!(await boss(), phone.use(question, FAKE), question)).toBe(false);
+    expect(await h.app.provesKey!(await boss(), phone.use(b64(randomBytes(32))), question)).toBe(false);
+    expect(await h.app.provesKey!(await boss(), phone.use(question), question)).toBe(true);
+    // Its count is kept, so a copied answer is noticed here as well.
+    expect((await boss()).passkeys[0].counter).toBe(1);
+    expect(await h.app.provesKey!(await boss(), phone.use(question), question)).toBe(false);
+  });
+
   it("never brings back a key that was removed while it was signing in", async () => {
     const h = await hub(), me = await h.enroll(), { phone } = await h.add(me), asked = await h.login(), save = h.store.update.bind(h.store);
     h.store.update = async (id, patch, was) => { if (patch.passkeys) { h.store.update = save; await save(id, { passkeys: [] }); } return save(id, patch, was); };

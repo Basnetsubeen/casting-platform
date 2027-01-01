@@ -603,6 +603,8 @@ legend.cx-hint { margin-bottom: 10px; }
 #cl .cl-ask input { width: min(420px, 100%); height: 42px; padding: 0 12px; border: 1px solid #5c75a8; border-radius: 6px; background: #16233f; color: #fff; font: inherit; font-size: 16px; }
 #cl .cl-ask #cl-code { width: 9.5em; font-size: 20px; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
 #cl .cl-ask > div button { min-height: 42px; padding: 0 18px; border: 0; border-radius: 6px; background: #d3e1ff; color: #10203f; font: inherit; font-weight: 600; cursor: pointer; }
+#cl .cl-ask > .cl-key { margin-bottom: 18px; }
+#cl .cl-ask > .cl-key button { display: inline-flex; align-items: center; gap: 8px; }
 #cl .cl-ask > div button:disabled { opacity: 0.55; cursor: default; }
 #cl .cl-ask ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 14px 0; padding: 0; list-style: none; }
 #cl .cl-ask li button { display: grid; width: 100%; min-height: 52px; padding: 7px 12px; border: 1px solid #34486f; border-radius: 6px; background: #16233f; color: #fff; font: inherit; text-align: left; cursor: pointer; }

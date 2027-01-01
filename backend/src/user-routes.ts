@@ -22,6 +22,8 @@ declare module "fastify" {
   interface FastifyInstance {
     /** Whether this is someone's current sign-in code. Each code works once. Only where sign-in asks for one. */
     provesCode?: (user: UserRecord, code: string) => Promise<boolean>;
+    /** The same with one of their passkeys. Whoever asked makes sure that each question is answered once. */
+    provesKey?: (user: UserRecord, used: z.infer<typeof usedKey>, challenge: string) => Promise<boolean>;
   }
 }
 
@@ -277,6 +279,10 @@ export function registerUserRoutes(
       const step = user.mfaSecret ? verifyTotp(unseal(mfaKey, user.id, user.mfaSecret), code, Date.now(), user.mfaLastStep) : null;
       if (step !== null) await users().update(user.id, { mfaLastStep: step });
       return step !== null;
+    });
+    app.decorate("provesKey", async (user: UserRecord, used: z.infer<typeof usedKey>, challenge: string) => {
+      const passkeys = useKey(user.passkeys, used, challenge, new Date());
+      return !!passkeys && !!await users().update(user.id, { passkeys }, user.passkeys).catch(unlessChanged);
     });
     const mine = (user: UserRecord) => ({ only: user.passkeyOnly, keys: user.passkeys.map(({ id, name, addedAt, usedAt, origin }) => ({ id, name, addedAt, usedAt, origin })) });
     /** An open session alone must not be enough to let someone else in for good. */
