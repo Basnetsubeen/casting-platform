@@ -892,7 +892,7 @@ age-keygen -o /root/recovery.key 2>/dev/null
 printf "{\"directory\":\"/var/lib/casting-backup/archives\",\"recipient\":\"%s\",\"keep\":2,\"require_mount\":false}" "$(age-keygen -y /root/recovery.key)" > /var/lib/casting-backup/backup.json
 aurora backup; cp /var/lib/casting-backup/archives/casting-*.tar.age /root/hotel.tar.age; aurora status' \
   || { echo "FAIL: the hotel could not be backed up" >&2; ssh "${SSH_OPTS[@]}" root@localhost "journalctl -b -u casting-backup -u aurora-copy --no-pager | tail -30" >&2 || true; exit 1; }
-bring_back() { echo lab | ssh -tt "${SSH_OPTS[@]}" root@localhost "aurora restore lab --file /root/hotel.tar.age --key /root/recovery.key" | tee /tmp/bring-back.log || true; }
+bring_back() { echo lab | timeout 900 ssh -tt "${SSH_OPTS[@]}" root@localhost "aurora restore lab --file /root/hotel.tar.age --key /root/recovery.key" | tee /tmp/bring-back.log || true; }
 bring_back
 grep -q "already has a hotel" /tmp/bring-back.log && power check "$WHOLE" "a refused restore changed the hotel" \
   || { echo "FAIL: a restore was not refused on a device that holds a hotel" >&2; exit 1; }
