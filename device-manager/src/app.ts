@@ -2,6 +2,8 @@ import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
 import { ADAPTERS, UnknownActionError } from "./adapters/index.js";
+import { airBody, airChange, backBody, knownBody, lookBody, moveBody, type Air } from "./air.js";
+import { ControllerError } from "./controllers.js";
 import { discoverCastDevices, type DiscoveredCastDevice } from "./discovery.js";
 import { carriesBody, carryBody, restBody, uncarryBody, equipmentBody, equipmentChange, reopenBody, restartBody, EquipmentError, whereQuery, type Equipment } from "./equipment.js";
 import { DeviceNotFoundError, DuplicateDeviceError, type Monitor } from "./monitor.js";
@@ -18,6 +20,7 @@ export interface BuildAppOptions {
   casting?: CastLive;
   equipment?: Equipment;
   places?: Places;
+  air?: Air;
   discover?: (windowMs?: number) => Promise<DiscoveredCastDevice[]>;
   logger?: boolean;
 }
@@ -60,7 +63,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
 
   const resolveId = (ref: string) => store.resolve(ref)?.id;
 
-  app.get("/health", async () => ({ ok: true, ...(options.casting && { overdueStops: options.casting.overdueStops() }), ...(options.equipment && { equipment: options.equipment.health() }) }));
+  app.get("/health", async () => ({ ok: true, ...(options.casting && { overdueStops: options.casting.overdueStops() }), ...(options.equipment && { equipment: options.equipment.health() }), ...(options.air?.health() && { air: options.air.health() }) }));
 
   app.get("/adapters", async () =>
     ADAPTERS.map((a) => ({ id: a.id, label: a.label })),
@@ -255,6 +258,24 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       const parsed = z.strictObject({ room: z.string().min(1).max(20) }).safeParse(req.body);
       return parsed.success ? casting.ended(parsed.data.room) : reply.badRequest("Say which room.");
     });
+  }
+  if (options.air) {
+    const air = options.air;
+    const act = async <T>(reply: FastifyReply, schema: z.ZodType<T>, sent: unknown, run: (v: T) => Promise<unknown>) => {
+      const parsed = schema.safeParse(sent);
+      if (!parsed.success) return reply.badRequest(parsed.error.issues[0].message);
+      try { return (await run(parsed.data)) ?? reply.code(204).send(); }
+      catch (error) { if (error instanceof ControllerError) return reply.badRequest(error.message); throw error; }
+    };
+    app.get("/air", async () => air.view());
+    app.get("/air/events", async () => air.events());
+    app.post("/air/look", (req, reply) => act(reply, lookBody, req.body, (v) => air.look(v)));
+    app.post("/air", (req, reply) => act(reply, airBody, req.body, (v) => air.set(v)));
+    app.patch("/air", (req, reply) => act(reply, airChange, req.body, (v) => air.patch(v)));
+    app.delete("/air", (_req, reply) => act(reply, z.unknown(), null, () => air.remove()));
+    app.post("/air/move", (req, reply) => act(reply, moveBody, req.body, (v) => air.move(v, actorOf(req))));
+    app.post("/air/back", (req, reply) => act(reply, backBody, req.body, (v) => air.back(v, actorOf(req))));
+    app.post("/air/known", (req, reply) => act(reply, knownBody, req.body, (v) => air.known(v.id, v.known)));
   }
   if (options.places) {
     const places = options.places;

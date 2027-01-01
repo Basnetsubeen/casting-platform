@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
+import { Air } from "./air.js";
 import { buildApp } from "./app.js";
 import { CastLive, dayOf } from "./cast-live.js";
 import { CastQuality } from "./cast-quality.js";
@@ -46,7 +47,9 @@ async function main(): Promise<void> {
   await equipment.load();
   const places = new Places(path.join(path.dirname(statePath), "places.json"), store, monitor, equipment);
   await places.load();
-  const app = buildApp({ store, monitor, setup, casting, equipment, places });
+  const air = new Air(path.join(path.dirname(statePath), "air.json"));
+  await air.load();
+  const app = buildApp({ store, monitor, setup, casting, equipment, places, air });
 
   await fs.mkdir(path.dirname(socketPath), { recursive: true });
   await fs.unlink(socketPath).catch((error) => {
@@ -56,13 +59,14 @@ async function main(): Promise<void> {
   // Same policy as network-config-service: root only. The backend container runs as root and
   // reaches the socket through a bind mount; the CLI is run by root over SSH.
   await fs.chmod(socketPath, 0o600);
-  const tcpApp = tcpPort ? buildApp({ store, monitor, setup, casting, equipment, places }) : null;
+  const tcpApp = tcpPort ? buildApp({ store, monitor, setup, casting, equipment, places, air }) : null;
   if (tcpApp) await tcpApp.listen({ port: tcpPort, host: tcpHost });
   monitor.start(pollIntervalMs);
   setup.start(60_000);
   casting.start();
   equipment.start();
   places.start();
+  air.start();
 
   const shutdown = async () => {
     monitor.stop();
@@ -70,6 +74,7 @@ async function main(): Promise<void> {
     await casting.stop();
     places.stop();
     await equipment.stop();
+    await air.stop();
     await app.close();
     await tcpApp?.close();
     process.exit(0);
