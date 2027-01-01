@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as hash } from "../sha256.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -6,7 +6,6 @@ import { DEFAULT_PORTAL_SETTINGS } from "../wifi.js";
 import { planBody, portalBody } from "../wifi-schema.js";
 
 const nameKey = (name: string) => name.trim().toLowerCase();
-const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 export const assetId = z.string().regex(/^wf-[a-f0-9]{64}$/);
 /** Prices and data allowances stay each hotel's own, so hotels on an older version can still take a release. */
 const own = { priceCents: true, description: true, dataMb: true, dataPer: true, slowDownKbps: true, slowUpKbps: true } as const;

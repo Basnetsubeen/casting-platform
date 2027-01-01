@@ -9,6 +9,7 @@ import { newId } from "../iptv/headend-data";
 import { Open, Panel, Pick, Table, Text } from "../gateway/kit";
 import Said from "../Said";
 import s from "./rooms.module.css";
+import { localTime } from "../../lib/local-time";
 
 type Words = { language: string; title: string; body: string };
 type Saved = { id: string; name: string; texts: Words[] };
@@ -35,7 +36,7 @@ export default function Emergency() {
   return <>
     {!asking && !draft && <Said said={said} />}
     {up ? <>
-      <Panel title={up.kind === "drill" ? "A drill is on screens now" : "An emergency message is on screens now"} note={`Started by ${up.startedBy} at ${new Date(up.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} for ${up.rooms ? many(up.rooms.length, "room") : "every screen"}.${up.kind === "drill" ? " A drill ends by itself after 30 minutes." : " It stays until somebody ends it."}`}>
+      <Panel title={up.kind === "drill" ? "A drill is on screens now" : "An emergency message is on screens now"} note={`Started by ${up.startedBy} at ${localTime(up.startedAt)} for ${up.rooms ? many(up.rooms.length, "room") : "every screen"}.${up.kind === "drill" ? " A drill ends by itself after 30 minutes." : " It stays until somebody ends it."}`}>
         <div className="cx-pad"><strong>{up.texts[0].title}</strong><p>{up.texts[0].body}</p>
           {manage && <div className="cx-actions"><button className="btn btn-primary" disabled={busy} onClick={() => void act("POST", "/api/ops/emergency/end", { allClear: true }, "Ended. Screens show “All clear” for five minutes.")}>End and show “All clear”</button>
             <button className="btn" disabled={busy} onClick={() => void act("POST", "/api/ops/emergency/end", { allClear: false }, "Ended.")}>End without a message</button></div>}</div>

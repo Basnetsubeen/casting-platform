@@ -74,7 +74,7 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) =>
   return results;
 }
 
-const number = (ip: string) => ip.split(".").reduce((n, v) => n * 256 + Number(v), 0);
+export const number = (ip: string) => ip.split(".").reduce((n, v) => n * 256 + Number(v), 0);
 
 /** Where everyone on the TV's own network hears it. A sleeping TV has no address of its own. Null when this device isn't on that network. */
 export function wakeAddress(ip: string, cards: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces()): string | null {

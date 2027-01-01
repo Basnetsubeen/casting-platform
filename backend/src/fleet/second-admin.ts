@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { sha256 as digest } from "../sha256.js";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Prisma, PrismaClient, User } from "@prisma/client";
 import { z } from "zod";
@@ -9,7 +10,6 @@ import { protectedAccount } from "./authority.js";
 
 const id = "fleet-second-admin-v1",
   route = "/api/fleet/second-admin";
-const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 const random = () => randomBytes(32).toString("hex");
 const token = z.string().regex(/^[a-f0-9]{64}$/),
   otp = z.string().regex(/^\d{6}$/);

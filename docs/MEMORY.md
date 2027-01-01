@@ -185,6 +185,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2027-01-01: Looked at GraphQL because of worries about PostgreSQL's speed. Measured first: [a hotel after a year](FLEET_LOAD.md#one-hotel-after-a-year) answers in milliseconds, so REST and PostgreSQL stay (`shared-helpers`). Repeated helpers were merged at the same time.
 - 2027-01-01: Timetables never touch access points or the hotel's TVs, so a planned night off can't look like a fault or start a repair (`gaps-5`).
 - 2027-01-01: A report with charts is saved as a PDF from the browser's print window (`gaps-4`). It needs no new library, and CSV files stay plain for spreadsheets.
 - 2026-12-31: Subtitles in Live TV are drawn by the TV, not burnt into the picture (`gaps-3`). One picture then serves every guest, whatever they chose, and the appliance doesn't have to convert channels it only copies today.

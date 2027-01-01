@@ -1,3 +1,5 @@
+import { minuteOfDay as minute } from "./hotel-time.js";
+import { idOf as key } from "./params.js";
 import type { Automation, PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
@@ -15,7 +17,6 @@ const FRESH = 10 * MIN;
 const RESTART = 6 * HOUR;
 
 const line = (max: number, what: string) => z.string().trim().min(1, `Enter ${what}`).max(max, `Keep it to ${max} characters`).regex(/^[^\p{Cc}]*$/u, "Use one line of plain text");
-const minute = z.number().int().min(0).max(1439);
 const action = z.discriminatedUnion("do", [
   z.strictObject({ do: z.literal("isolate"), /** Null: until a person decides under Review. */ minutes: z.number().int().min(5).max(1440).nullable() }),
   z.strictObject({ do: z.literal("restart") }),
@@ -166,7 +167,7 @@ export function registerAutomation(app: FastifyInstance, db: PrismaClient, event
   let busy: Promise<void> | null = null, timer: NodeJS.Timeout | undefined, pruned = 0;
   const run = () => (busy ??= round().catch((error) => app.log.error({ error }, "automations failed")).finally(() => { busy = null; }));
 
-  const it = { preHandler: requirePermission("config.manage") }, root = "/api/ops/automations", key = (req: { params: unknown }) => (req.params as { id: string }).id;
+  const it = { preHandler: requirePermission("config.manage") }, root = "/api/ops/automations";
   /** An automation may never do or see more than the person who wrote it. */
   const beyond = (role: Parameters<typeof permissionsFor>[0], r: Rule) => { const mine = permissionsFor(role); return [KINDS[r.when.kind], ...r.actions.map((a) => NEEDS[a.do])].some((p) => !mine.includes(p)); };
   const saving = async <T,>(reply: FastifyReply, work: () => Promise<T>) => {

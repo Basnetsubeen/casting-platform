@@ -9,12 +9,12 @@ import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import Said from "../Said";
 import { Open, Panel, Pick, Table, Text, Tick } from "./kit";
+import { clock, minute } from "../../lib/local-time";
 
 /** Mirrors GET /api/ops/socket-hours in backend/src/socket-hours.ts. */
 type Hours = { name: string; on: boolean; equipment: string; sockets: string[]; days: number[]; from: number; to: number };
 type Data = { list: Hours[]; sockets: { equipment: string; name: string; off: boolean; why?: string }[]; problem: string | null; revision: string };
 const DAYS: [number, string][] = [[1, "Monday"], [2, "Tuesday"], [3, "Wednesday"], [4, "Thursday"], [5, "Friday"], [6, "Saturday"], [0, "Sunday"]];
-const clock = (m: number) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"), minute = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const daysOf = (d: number[]) => (d.length === 7 ? "Every day" : d.length === 5 && !d.includes(0) && !d.includes(6) ? "Monday to Friday" : DAYS.filter(([n]) => d.includes(n)).map(([, s]) => s.slice(0, 3)).join(", "));
 
 /** Sockets in meeting rooms, offices and at desks that are off when nobody should use them. */

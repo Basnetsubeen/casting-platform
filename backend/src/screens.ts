@@ -1,3 +1,5 @@
+import { minuteOfDay as minute } from "./hotel-time.js";
+import { idOf as key } from "./params.js";
 import { configRevision, staleConfig, conflictMessage } from "./config-revision.js";
 import { randomBytes, randomInt } from "node:crypto";
 import type { LobbyScreen, Prisma, PrismaClient, ScreenShow } from "@prisma/client";
@@ -10,7 +12,7 @@ import { eventsToday } from "./meetings.js";
 import { hashToken } from "./guest-services/token.js";
 import { zodMessage } from "./zod-message.js";
 
-const id = z.string().min(1).max(80), minute = z.number().int().min(0).max(1439);
+const id = z.string().min(1).max(80);
 const name = z.string().trim().min(1, "Enter a name").max(60);
 const show = z.object({
   name, ticker: z.string().trim().max(300).nullable(), clock: z.boolean(), events: z.boolean().default(false),
@@ -36,7 +38,6 @@ export const showMedia = async (db: PrismaClient) => (await db.screenShow.findMa
 export function registerScreens(app: FastifyInstance, db: PrismaClient) {
   const edit = { preHandler: requirePermission("content.manage") };
   const attempts = new AttemptLimiter(12, 60_000), everyone = new AttemptLimiter(30, 60_000);
-  const key = (req: { params: unknown }) => (req.params as { id: string }).id;
   const code = (e: unknown) => (e as { code?: string }).code;
   const saving = async <T,>(reply: FastifyReply, run: () => Promise<T>) => {
     try { return await run(); } catch (e) {

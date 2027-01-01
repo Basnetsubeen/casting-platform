@@ -1,3 +1,4 @@
+import { minuteOfDay as minute } from "./hotel-time.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -5,7 +6,7 @@ import { requirePermission } from "./auth.js";
 import { configRevision, conflictMessage, staleConfig } from "./config-revision.js";
 import { zodMessage } from "./zod-message.js";
 
-const ID = "socket-hours", MIN = 60_000, minute = z.number().int().min(0).max(1439);
+const ID = "socket-hours", MIN = 60_000;
 const once = (list: unknown[]) => new Set(list).size === list.length;
 const hours = z.strictObject({
   name: z.string().trim().min(1, "Give the timetable a name").max(80), on: z.boolean(),

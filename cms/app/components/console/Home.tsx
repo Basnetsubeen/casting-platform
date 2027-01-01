@@ -18,6 +18,7 @@ import Building, { type Window } from "./Building";
 import Day from "./Day";
 import { Mark, useLive, useLook } from "./Live";
 import { Events } from "./Timeline";
+import { localTime } from "../../lib/local-time";
 
 const cast = (d: Device) => d.platform === "chromecast";
 /** What a room's window shows. A TV that is switched off is normal, so only its Chromecast can be missing. */
@@ -62,7 +63,7 @@ export default function Home() {
     <header className="hm-head op-overview"><PropertyScene />
       <div className="op-overview-copy">
       <div className="op-label">Property overview</div><h1>{found ? headline(found) : found === null ? "The hotel’s readings can’t be read right now" : see || system ? "Checking the hotel…" : "Overview"}</h1>
-      {found && <p>{found.problems > found.cases.length && found.cases.length > 0 && <>Grouped from {found.problems} alerts. </>}Checked at {new Date(found.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.{found.quiet ? ` ${found.quiet} ${found.quiet === 1 ? "TV is" : "TVs are"} switched off, which is normal.` : ""}{found.missing.length ? ` Not included: ${found.missing.join(", ")}.` : ""}</p>}</div></header>
+      {found && <p>{found.problems > found.cases.length && found.cases.length > 0 && <>Grouped from {found.problems} alerts. </>}Checked at {localTime(found.at)}.{found.quiet ? ` ${found.quiet} ${found.quiet === 1 ? "TV is" : "TVs are"} switched off, which is normal.` : ""}{found.missing.length ? ` Not included: ${found.missing.join(", ")}.` : ""}</p>}</div></header>
     <div className="kpis">
       {see && <><Tile icon={<ScanLine size={18} aria-hidden />} label="Cast devices online" value={n(up)} of={casts.length} href="/casting/chromecasts" tone={loaded && up < casts.length * 0.95 ? "warn" : undefined} /><Tile icon={<RadioTower size={18} aria-hidden />} label="Casting now" value={n(casts.filter((d) => d.state.nowPlaying).length)} href="/casting/live" /><Tile icon={<Tv size={18} aria-hidden />} label="TVs on" value={n(devices.filter((d) => !cast(d) && d.state.status === "online").length)} of={devices.length - casts.length} href="/iptv/tvs" /></>}
       {wifi && <Tile icon={<Wifi size={18} aria-hidden />} label="Guest devices online" value={online && online.length} href="/gateway/devices" />}
@@ -74,7 +75,7 @@ export default function Home() {
           : <ol>{shown.map((c, i) => <CauseRow key={c.id} cause={c} first={i === 0} light={(r) => setLit(r && new Set(r))} open={() => setLook({ kind: "cause", id: c.id })} />)}</ol>}
         {!!minor.length && !!main.length && <button type="button" className="hm-more" aria-expanded={small} onClick={() => setSmall(!small)}>{small ? "Hide" : "Show"} {minor.length} low-priority {minor.length === 1 ? "issue" : "issues"}</button>}</section>
       {see && (error ? <p className="notice notice-error" role="alert">{error}</p> : !loaded ? <div className="bd empty">Loading…</div> : !rooms.length ? <Panel title="The building"><div className="empty">No room has a TV or Chromecast yet. <Link href="/rooms/setup">Set up devices</Link></div></Panel>
-        : <Building rooms={windows} found={found} lit={then ? null : lit} past={then && at !== null ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null} at={then ? at : null} gear={then ?? undefined} open={(room) => setLook({ kind: "room", id: room })} />)}
+        : <Building rooms={windows} found={found} lit={then ? null : lit} past={then && at !== null ? localTime(at) : null} at={then ? at : null} gear={then ?? undefined} open={(room) => setLook({ kind: "room", id: room })} />)}
     </div>
     {system && <Day trends={trends} events={log?.events ?? []} at={at} setAt={setAt} />}
     {system && <Panel title="Recent activity" note={log?.missing.length ? "Not included: " + log.missing.join(", ") + "." : undefined} action={<Link className="btn btn-sm" href="/system/timeline">See all</Link>}>{log?.events.length ? <Events events={gather(log.events).slice(0, 10)} /> : <div className="empty">{log === null ? "This can’t be read right now." : log ? "Nothing yet." : "Loading…"}</div>}</Panel>}

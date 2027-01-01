@@ -127,7 +127,7 @@ export const isSocket = (p: { portId: string }) => p.portId !== APPS_PORT;
 export const portNumber = (portId: string) => portId === USB_PORT ? "USB" : portId === APPS_PORT ? "Containers" : portId.replace("port", "");
 export const placeOf = (n: Net) => !isSocket(n) ? "Inside this device" : "Port " + portNumber(n.portId) + (n.vlan === undefined ? "" : ", VLAN " + n.vlan);
 export const kindOf = (n: Net) => isSocket(n) ? ROLES[n.role] : "Container network";
-const toNumber = (ip: string) => ip.split(".").reduce((total, v) => total * 256 + Number(v), 0);
+export const toNumber = (ip: string) => ip.split(".").reduce((total, v) => total * 256 + Number(v), 0);
 const dotted = (n: number) => [24, 16, 8, 0].map((i) => (n >>> i) & 255).join(".");
 /** An address counted from the start of a network, or from its end when negative. */
 export function address(subnet: string, offset: number) {

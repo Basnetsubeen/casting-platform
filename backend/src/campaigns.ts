@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { minuteOfDay } from "./hotel-time.js";
+import { idOf as key } from "./params.js";
 import type { PrismaClient, Room } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import { fromGuestWifi } from "./guest-network.js";
 import { occupied } from "./guest-services/occupied.js";
 import { languageOf } from "./guest-services/language.js";
 import { isOpen } from "./guest-services/orders.js";
-import { roomTvFor } from "./guest-services/token.js";
+import { roomTvFor, stayKey } from "./guest-services/token.js";
 import { TILE_TYPES } from "./tv/schema.js";
 import type { PublicAnnouncement } from "./tv/store.js";
 import { zodMessage } from "./zod-message.js";
@@ -15,7 +16,7 @@ import { zodMessage } from "./zod-message.js";
 const PRIORITY = ["LOW", "NORMAL", "HIGH", "URGENT"] as const;
 const AUDIENCES = ["all", "rooms", "group", "language", "vip", "leaving"] as const;
 const NEEDS: Record<string, string> = { rooms: "Choose at least one room.", group: "Choose a guest group.", language: "Choose a language." };
-const minute = z.number().int().min(0).max(1439).nullish();
+const minute = minuteOfDay.nullish();
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/).nullish();
 const saved = z.object({
   title: z.string().trim().min(1, "Enter a title").max(80), message: z.string().trim().min(1, "Enter a message").max(400),
@@ -84,7 +85,6 @@ export function advice(c: { state: string; days: number; aimed: number; reached:
 }
 
 /** One way, so a saved view can't be traced to a room or a guest. */
-const stayKey = (id: string, stayId: string) => createHash("sha256").update(id + ":" + stayId).digest("hex");
 const done = new Set<string>();
 let hourOf = -1;
 /** Counts each stay once per hour. A failed count never costs the guest their screen. */
@@ -102,7 +102,6 @@ export const countOpened = (db: PrismaClient, id: string, stayId: string) =>
   db.announcementView.updateMany({ where: { announcementId: id, stay: stayKey(id, stayId), openedAt: null }, data: { openedAt: new Date() } });
 
 export function registerCampaigns(app: FastifyInstance, db: PrismaClient) {
-  const key = (req: { params: unknown }) => (req.params as { id: string }).id;
   const withImage = { image: { select: { url: true } } };
   const picture = async (id?: string | null) => !id || !!(await db.mediaGallery.findFirst({ where: { id, type: "IMAGE" }, select: { id: true } }));
 

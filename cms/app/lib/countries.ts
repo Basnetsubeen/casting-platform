@@ -3,3 +3,5 @@ const CODES = "AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH
 const names = new Intl.DisplayNames(undefined, { type: "region" });
 export const countryName = (code: string) => names.of(code) ?? code;
 export const COUNTRIES = CODES.map((id) => ({ id, name: countryName(id) })).sort((a, b) => a.name.localeCompare(b.name));
+/** In English, whatever the browser speaks, because the page around it is English. */
+export const countryInEnglish = (code: string) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code; } catch { return code; } };

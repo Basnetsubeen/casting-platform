@@ -1,6 +1,7 @@
+import { careWriter } from "./care-writer.js";
+import { sha256Json as print } from "./sha256.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { requirePermission } from "./auth.js";
 import { Refused, span, type Past, type ReviewItem, type ReviewSource } from "./review.js";
@@ -37,7 +38,6 @@ type Watch = {
 };
 type Result = { at: number; state: "fine" | "unknown" | "kept" | "undone" | "no-help" | "replaced"; worse?: string[]; saw?: { guests: number; casts: number | null; internet: boolean | null } };
 interface Kept { on: boolean; seen: string | null; watch: Watch | null; results: Record<string, Result>; undone: string[]; auto: number[]; past: Past[] }
-const print = (plan: unknown) => createHash("sha256").update(JSON.stringify(plan)).digest("hex");
 const said = (a: Answer) => (a.body as { message?: string } | null)?.message ?? "The gateway did not answer.";
 
 /**
@@ -46,13 +46,9 @@ const said = (a: Answer) => (a.body as { message?: string } | null)?.message ?? 
  */
 export function registerChangeWatch(app: FastifyInstance, db: PrismaClient, hands: ChangeHands, now: () => number = Date.now) {
   const load = async (): Promise<Kept> => ({ on: false, seen: null, watch: null, results: {}, undone: [], auto: [], past: [], ...((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as Partial<Kept> | undefined) });
-  const save = async (k: Kept) => {
-    const results = Object.fromEntries(Object.entries(k.results).sort(([, a], [, b]) => b.at - a.at).slice(0, 40));
-    const payload = JSON.parse(JSON.stringify({ ...k, results, past: k.past.slice(0, 50), undone: k.undone.slice(-40) }));
-    await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } });
-  };
-  let queue: Promise<unknown> = Promise.resolve(), calm: Seen | null = null, known: { at: number; plan: unknown } | null = null;
-  const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
+  const { save: write, serial } = careWriter<Kept>(db, ID);
+  const save = (k: Kept) => write({ ...k, results: Object.fromEntries(Object.entries(k.results).sort(([, a], [, b]) => b.at - a.at).slice(0, 40)), undone: k.undone.slice(-40) });
+  let calm: Seen | null = null, known: { at: number; plan: unknown } | null = null;
   const wait = hands.wait ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
   const log = (k: Kept, w: Watch, by: string, decision: string, note = w.worse.join(" "), fixed = false) => k.past.unshift({ id: `${w.id}/${now()}/${k.past.length}`, at: now(), by, product: "gateway", title: `A network change by ${w.actor} made something worse`, decision, note, ...(fixed && { fixed: true as const }) });
   const end = (k: Kept, w: Watch, state: Result["state"]) => {

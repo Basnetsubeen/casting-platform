@@ -10,6 +10,7 @@ import Said from "../Said";
 import { when } from "../wifi/shared";
 import { Bars } from "../charts";
 import { usePoll } from "./bits";
+import { clock } from "../../lib/local-time";
 
 /** Mirrors backend/src/reports.ts. */
 type Plan = { id: string; revision?: string; name: string; every: "day" | "week" | "month"; weekday: number; hour: number; sections: string[]; recipients: string[]; on: boolean; sentAt: string | null; error: string | null };
@@ -17,7 +18,7 @@ type Draft = Omit<Plan, "id" | "sentAt" | "error" | "recipients"> & { id?: strin
 type Preview = { period: string; sections: { title: string; note?: string; rows: { label: string; value: string; before?: string; bad?: true }[]; chart?: { title: string; unit: string; bars: { label: string; value: number | null; bad?: true }[] } }[] };
 const PARTS: [string, string, string][] = [["availability", "Availability", "Each service, switch and access point against its target."], ["incidents", "Incidents", "What failed, and for how long."], ["usage", "Guests and casting", "Signed-in devices, casting, TVs and channels, next to the time before."],
   ["internet", "Internet", "Data used and the last speed tests."], ["security", "Security", "The rating, and threats found and blocked."], ["events", "Meetings and events", "Each event and how many devices used its Wi-Fi."]];
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], at = (h: number) => String(h).padStart(2, "0") + ":00";
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], at = (hour: number) => clock(hour * 60);
 const says = (p: Pick<Plan, "every" | "weekday" | "hour">) => (p.every === "day" ? "Every day" : p.every === "week" ? "Every " + DAYS[p.weekday] : "On the 1st of each month") + " at " + at(p.hour);
 
 /** System → Scheduled reports: who gets which report, and when. */

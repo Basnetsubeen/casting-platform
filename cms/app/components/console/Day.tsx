@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Trends } from "../charts";
 import { LEVELS, type HotelEvent } from "../../lib/events";
+import { localTime as say } from "../../lib/local-time";
 
 type Values = (number | null)[];
 const LANES: { name: string; unit: string; of: (t: Trends) => Values | undefined; top?: number }[] = [
@@ -29,7 +30,7 @@ export default function Day({ trends, events, at, setAt }: { trends: Trends | nu
   const [pin, setPin] = useState<number | null>(null);
   if (!trends?.times.length) return <section className="dy panel"><header><h2>The last 24 hours</h2></header><div className="empty">{trends === null ? "The history can’t be read right now." : trends ? "Nothing recorded yet. A reading is taken every five minutes." : "Loading…"}</div></section>;
   const { times } = trends, from = times[0], to = times.at(-1)! + trends.step, span = to - from, moment = at ?? to, i = Math.max(0, Math.min(times.length - 1, Math.floor((moment - from) / trends.step))), left = ((moment - from) / span) * 100;
-  const say = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), marks = events.filter((e) => e.at >= from && e.at <= to && e.level !== "info" && e.kind !== "change"), round = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString();
+  const marks = events.filter((e) => e.at >= from && e.at <= to && e.level !== "info" && e.kind !== "change"), round = (v: number) => (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString();
   const pick = (t: number | null) => { setPin(t); setAt(t); };
   return <section className="dy panel"><header><h2>The last 24 hours</h2><p>{at === null ? "Move along the chart to see the building at that moment." : `${new Date(moment).toLocaleDateString([], { weekday: "long" })}, ${say(moment)}`}</p>{pin !== null && <button type="button" className="btn btn-sm" onClick={() => pick(null)}>Back to now</button>}</header>
     <div className="dy-grid">

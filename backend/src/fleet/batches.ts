@@ -1,3 +1,4 @@
+import { idOf } from "../params.js";
 import { artIds, decodeImage, imageBody, projectWireless, type Transition } from "./wireless.js";
 import { randomUUID } from "node:crypto";
 import { gzip } from "node:zlib";
@@ -39,7 +40,6 @@ type Plan = { changes: Release["changes"]; hotels: Hotel[] };
 type Account = { username: string; id: string };
 class Conflict extends Error {}
 const fields = { id: true, title: true, actor: true, created: true, submitted: true, rollbackOf: true } as const;
-const idOf = (req: FastifyRequest) => (req.params as { id: string }).id;
 
 async function catalog(tx: Prisma.TransactionClient, ids: string[], lock = false, wifi = false) {
   if (!ids.length || new Set(ids).size !== ids.length) throw new Conflict("Choose distinct hotels.");

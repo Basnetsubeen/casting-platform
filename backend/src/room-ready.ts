@@ -1,3 +1,4 @@
+import { careWriter } from "./care-writer.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -64,9 +65,7 @@ export interface ReadyHands {
 /** Gets a room ready for the next guest as soon as the last one has left, and says what it could not do. */
 export function registerRoomReady(app: FastifyInstance, db: PrismaClient, hands: ReadyHands, now: () => number = Date.now) {
   const load = async (): Promise<Kept> => ({ on: false, guests: null, left: {}, ...((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as Partial<Kept> | undefined) });
-  const save = async (k: Kept) => { const payload = JSON.parse(JSON.stringify(k)); await db.siteConfig.upsert({ where: { id: ID }, create: { id: ID, payload }, update: { payload } }); };
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T,>(work: () => Promise<T>): Promise<T> => { const run = queue.then(work); queue = run.catch(() => undefined); return run; };
+  const { save, serial } = careWriter<Kept>(db, ID);
   const attempt = (what: string, work: Promise<unknown>) => work.catch((error: unknown) => app.log.warn({ error }, what));
 
   const round = () => serial(async () => {

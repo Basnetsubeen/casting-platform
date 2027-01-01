@@ -1,3 +1,4 @@
+import { idOf as id } from "../params.js";
 import { configRevision, staleConfig, conflictMessage } from "../config-revision.js";
 import { randomUUID } from "node:crypto";
 import type { FleetAlertRule, PrismaClient } from "@prisma/client";
@@ -109,7 +110,6 @@ export async function deliver(db: PrismaClient, now = new Date(), d: Deps = live
 
 export function registerAlertRules(app: FastifyInstance, db: PrismaClient, manage: Check, d: Deps = live) {
   const root = "/api/fleet/alert-rules", admin = { preHandler: manage };
-  const id = (req: FastifyRequest) => (req.params as { id: string }).id;
   const revision = (r: FleetAlertRule) =>
     configRevision(r.id, r.name, r.enabled, r.unitId, r.topics, r.urgentOnly, r.channel, r.target);
   const shown = ({ target, ...r }: FleetAlertRule) => ({ ...r, revision: revision({ ...r, target }), target: r.channel === "email" ? target : (() => { try { return new URL(unseal(key(d), "alert:" + r.id, target).toString()).hostname; } catch { return ""; } })() });

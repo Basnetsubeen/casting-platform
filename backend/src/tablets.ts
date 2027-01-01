@@ -1,9 +1,10 @@
+import { sha256 as hash } from "./sha256.js";
 import { pendingScreens } from "./guest-services/turnover.js";
 import {mediaPolicy,roomMedia} from "./fleet/editions.js";
 import { show } from "./campaigns.js";
 import { readPolicy } from "./fleet/execute.js";
 import { sharedRead } from "./tablet-catalog.js";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { PrismaClient, Room } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -17,7 +18,6 @@ import { setWake, validWakeTime } from "./guest-services/wake.js";
 import { TV_LANGUAGES } from "./tv/schema.js";
 import { control, roomControls, scene, temperature } from "./room-controls.js";
 
-const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const slot = z.enum(["morning", "focus", "movie", "night"]);
 const routine = z.object({
   scene: scene.optional(),

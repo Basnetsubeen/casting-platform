@@ -34,7 +34,7 @@ export type Answer = { n: number; at: number; mac: string | null; from: string; 
 const REQUEST = 1, ACCEPT = 2, REJECT = 3, CHALLENGE = 11, ACCOUNTING = 4, ACCOUNTED = 5, STATUS = 12;
 const USER = 1, CALLED = 30, CALLING = 31, VENDOR = 26, EAP = 79, SIGNED = 80, EXTENDED = 245;
 const RUCKUS = 25053, FREERADIUS = 11344, KEPT = 300, SCANS = 25;
-const md5 = (...parts: Buffer[]) => createHash("md5").update(Buffer.concat(parts)).digest();
+export const md5 = (...parts: Buffer[]) => createHash("md5").update(Buffer.concat(parts)).digest();
 const derive = promisify(pbkdf2);
 export const pmkOf = (key: string, ssid: string) => derive(key, ssid, 4096, 32, "sha1");
 

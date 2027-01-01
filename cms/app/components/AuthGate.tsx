@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { backendUrl, leaveRemote, propertyName, remote } from "../lib/cms-config";
 import { passkeyProblem, passkeysWork, usePasskey } from "../lib/passkey";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import { localTime } from "../lib/local-time";
 
 export default function AuthGate({ children, fleet = false }: { children: React.ReactNode; fleet?: boolean }) {
   const { authState, signIn, challenge, verifyCode, cancelChallenge, continueSso, recoveryCodes, finishRecovery, waiting, askWaiting, cancelWaiting } = useCmsAuth();
@@ -125,7 +126,7 @@ export default function AuthGate({ children, fleet = false }: { children: React.
 
   if (waiting) return shell("Waiting for approval", <>
     <p className="auth-note" role="status">Your password is correct, but {username} hasn&apos;t used this browser here before. Ask another administrator to open <strong>Review</strong> and confirm it&apos;s you. This page continues by itself.</p>
-    <p className="auth-note">The request ends at {new Date(waiting.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p>
+    <p className="auth-note">The request ends at {localTime(waiting.until)}.</p>
     <button type="button" className="btn btn-sm" onClick={() => { setError(null); cancelWaiting(); }}>Use a different account</button>
   </>);
 

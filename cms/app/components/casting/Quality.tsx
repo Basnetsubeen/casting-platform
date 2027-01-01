@@ -11,7 +11,7 @@ import { grade, REASON, worstFirst, type CastTest, type RoomQuality } from "../.
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
-import { Open, Panel, Pick, Table, Tick } from "../gateway/kit";
+import { Open, Panel, Pick, Table, Tick, when } from "../gateway/kit";
 import Said from "../Said";
 
 type Plan = {
@@ -20,7 +20,6 @@ type Plan = {
   on: boolean; proactive?: boolean; warnings?: {id:string;room:string;reason:string}[] | null; from: number; to: number; every: 1 | 7 | 30; held: boolean; waiting: number | null };
 const SHOW = [["all", "All"], ["Poor", "Poor"], ["Fair", "Fair"], ["Good", "Good"], ["Not known yet", "Not known"]] as const;
 const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-const when = (ms: number) => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const hours = (h: number) => (h < 0.1 ? "None" : h.toLocaleString(undefined, { maximumFractionDigits: h < 10 ? 1 : 0 }) + " h");
 
 type Receipt = { room:string; label:string; requested:number; confirmed:number | null; seen:number | null; overdue:boolean };

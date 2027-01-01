@@ -1,3 +1,4 @@
+import { idOf as site } from "../params.js";
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -11,7 +12,6 @@ const mac = z.string().trim().toLowerCase().transform(v => v.replaceAll("-", ":"
 const claim = z.object({ mac, keyHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 const command = z.union([z.object({ mac }).strict(), z.object({ cancel:z.literal(true) }).strict()]);
 const digest = (code:string) => createHash("sha256").update("gateway-claim:"+code).digest("hex");
-const site = (req:FastifyRequest) => (req.params as {id:string}).id;
 
 // Take the same hotel row lock for issuance, activation, transfers and key rotation.
 async function waiting(tx:Prisma.TransactionClient, id:string) {

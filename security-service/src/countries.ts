@@ -1,3 +1,4 @@
+import { number } from "./address.js";
 import { promises as fs } from "node:fs";
 import { isIPv6 } from "node:net";
 import path from "node:path";
@@ -20,7 +21,6 @@ const saved = z.object({ at: z.number(), ranges: z.record(country, z.array(z.tup
   six: z.record(country, z.array(z.string())).optional() });
 type Saved = z.infer<typeof saved>;
 
-const number = (ip: string) => ip.split(".").reduce((n, p) => n * 256 + Number(p), 0);
 const address = (n: number) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join(".");
 
 type Spans = [number | bigint, number | bigint, string][];

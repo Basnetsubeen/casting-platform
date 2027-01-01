@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { CELL, hotelPlan, type Spot } from "./places";
 import type { Sun } from "./places";
-import { createStage, falling, particles, translucent } from "./stage";
-import { drawn, slabs } from "./textures";
+import { createStage, falling, particles, leaves } from "./stage";
+import { drawn, slabs, tiled } from "./textures";
 
 export type Room = { room: string; state: "cast" | "ok" | "warn" | "bad" | "none"; text: string; dim?: boolean };
 /** Brighter than white where a room is casting, so the glass glows. */
@@ -12,9 +12,7 @@ const LIGHT: Record<Room["state"], [number, number, number]> = { cast: [3.6, 2.1
 /** The hotel, with a window for every room. Lit windows are casting. Dots run from the roof to them. */
 export function hotelScene(host: HTMLElement, floors: { rooms: string[] }[], on: { over: (room: string | null, at: { x: number; y: number }) => void; open: (room: string) => void }, still: boolean) {
   const plan = hotelPlan(floors), { width: W, depth: D, height: H } = plan, reach = Math.max(W, H, D);
-  const stage = createStage(host, { still, fov: 32, wide: 1.5, ground: reach * 7, shadow: reach * 1.5, corner: 0.8 }), { scene } = stage, plain = new THREE.Object3D();
-  const own = (g: THREE.BufferGeometry, m: THREE.Material, cast = true) => { const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; scene.add(o); return o; };
-  const tiled = (s: ReturnType<typeof slabs>, x: number, y: number) => { for (const t of Object.values(s)) t.repeat.set(x, y); return s; };
+  const stage = createStage(host, { still, fov: 32, wide: 1.5, ground: reach * 7, shadow: reach * 1.5, corner: 0.8 }), { scene, own } = stage, plain = new THREE.Object3D();
 
   // Walls, floor plates and the ground.
   const stone = (x: number, y: number) => new THREE.MeshStandardMaterial({ color: 0xc9bda8, metalness: 0, ...tiled(slabs(4, 6), x, y), normalScale: new THREE.Vector2(0.9, 0.9) });
@@ -40,7 +38,7 @@ export function hotelScene(host: HTMLElement, floors: { rooms: string[] }[], on:
   scene.add(block); plain.rotation.set(0, 0, 0);
 
   // Trees: thin leaves that let the sun through.
-  const leaf = translucent(new THREE.MeshStandardMaterial({ color: 0x4f7a3a, roughness: 0.75, flatShading: true }), 0x7fb23a, 0.42), crowns: THREE.BufferGeometry[] = [], trunks: THREE.BufferGeometry[] = [];
+  const leaf = leaves(), crowns: THREE.BufferGeometry[] = [], trunks: THREE.BufferGeometry[] = [];
   const trees = [[-W / 2 - 1.4, D / 2 + 1.3], [-W / 2 - 0.4, D / 2 + 2.7], [W / 2 + 1.7, D / 2 + 1.7], [W / 2 + 2.1, -0.5], [W / 2 + 1.8, -D / 2 - 0.4], [-W / 2 - 1.7, -0.6]];
   trees.forEach(([x, z], t) => { const s = 0.85 + (t % 3) * 0.16; for (let i = 0; i < 7; i++) { const g = new THREE.IcosahedronGeometry(0.42 * s, 1), p = g.attributes.position; for (let k = 0; k < p.count; k++) { const n = 1 + 0.22 * Math.sin(p.getX(k) * 19 + p.getY(k) * 23 + p.getZ(k) * 17 + i); p.setXYZ(k, p.getX(k) * n, p.getY(k) * n, p.getZ(k) * n); } g.computeVertexNormals(); g.translate(x + Math.cos(i * 2.4) * 0.36 * s, (1.35 + (i % 4) * 0.27) * s, z + Math.sin(i * 2.4) * 0.36 * s); crowns.push(g); }
     const g = new THREE.CylinderGeometry(0.045, 0.075, 1.3 * s, 7); g.translate(x, 0.65 * s, z); trunks.push(g); });

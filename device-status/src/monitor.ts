@@ -59,6 +59,8 @@ export class Monitor {
   private saving: Promise<unknown> = Promise.resolve();
   lightFitted = false;
   private watchdog = false;
+  /** Done once it has read what it knew. A stop can come before that. */
+  private met: Promise<void> = Promise.resolve();
 
   constructor(private readonly o: Options) {}
 
@@ -69,10 +71,14 @@ export class Monitor {
   private log(kind: Entry["kind"], line: string) { this.saved.history = [{ at: this.o.now(), kind, text: line }, ...this.saved.history].slice(0, 300); }
 
   async start() {
+    this.met = this.meet();
+    await this.met;
+    await this.tick();
+  }
+  private async meet() {
     try { this.saved = { ...this.saved, ...(await kept(join(this.o.stateDir, "state.json"), (t) => JSON.parse(t) as object)) }; }
     catch { console.error("device-status: saved state was unreadable, starting a new one"); }
     await this.returned();
-    await this.tick();
   }
 
   /** A restart nobody asked for is a power cut or a freeze. Staff should hear of it, not work it out from complaints. */
@@ -87,7 +93,7 @@ export class Monitor {
     this.saved.alive = { boot, at: now };
   }
   /** Someone asked this to stop. A power cut or a freeze never asks, so the next start on another boot was planned. */
-  async goodbye() { if (this.saved.alive) { this.saved.alive = { ...this.saved.alive, asked: true }; await this.save(); } }
+  async goodbye() { await this.met; if (this.saved.alive) { this.saved.alive = { ...this.saved.alive, asked: true }; await this.save(); } }
 
   /** One at a time: a stop can come while a check is still being saved. */
   private save() {

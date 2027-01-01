@@ -10,11 +10,12 @@ import { said } from "../console/Timeline";
 import { lineState } from "../security/SdWan";
 import { Flow3d, toneOf, useSolid } from "../scene/View";
 import { Panel } from "./kit";
+import { localTime as clock } from "../../lib/local-time";
 
 type Lines = { lines: { id: string; day: [number, number | null, number | null, number, number][] }[] };
 type Traffic = { on: boolean; seconds: number; networks: { id: string; devices: number; down: number; up: number }[]; history: Record<string, [number, number, number][]> };
 type Heard = { neighbours: { mac: string; port: string }[] };
-const STEP = 5 * 60_000, COUNT = 288, clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const STEP = 5 * 60_000, COUNT = 288;
 const mbps = (bytes: number) => (bytes * 8) / (STEP / 1000) / 1e6, speed = (v: number) => (v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1)) + " Mbps";
 type Node = { id: string; name: string; state: [string, string]; facts: string[]; flow: number | null; href: string; bad?: boolean };
 

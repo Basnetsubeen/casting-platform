@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import HotelTime from "./HotelTime";
 import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import { countryInEnglish as country } from "../../lib/countries";
 
 // Mirrors the view in backend/src/local-info/routes.ts.
 type Units = "celsius" | "fahrenheit";
@@ -23,7 +24,6 @@ type Settings = {
 };
 
 type Town = { name: string; country: string; lat: number; lon: number };
-const country = (code: string) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code) ?? code; } catch { return code; } };
 const ZONES = Intl.supportedValuesOf("timeZone").filter((z) => z.includes("/"));
 const city = (z: string) => z.split("/").pop()!.replace(/_/g, " ");
 const num = (s: string) => (s.trim() === "" ? null : Number(s));

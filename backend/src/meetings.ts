@@ -1,3 +1,4 @@
+import { idOf } from "./params.js";
 import type { Meeting, PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -35,7 +36,6 @@ export async function eventsToday(db: PrismaClient, now: Date) {
 /** Conferences and parties: each has its own Wi-Fi code that opens and closes with it. */
 export function registerMeetings(app: FastifyInstance, db: PrismaClient, lines: () => Promise<Line[]>, clock = Date.now, moved: () => Promise<void> = async () => {}) {
   const desk = { preHandler: requirePermission("guests.manage") };
-  const idOf = (req: { params: unknown }) => (req.params as { id: string }).id;
   const opens = (m: { startsAt: Date; openMinutes: number }) => new Date(+m.startsAt - m.openMinutes * MIN);
   const speed = (c: WifiCode | undefined, plans: Map<string, WifiPlan>) => (c && !c.revokedAt ? c.downKbps ?? plans.get(c.planId)?.downKbps ?? 0 : 0) / 1000;
 
