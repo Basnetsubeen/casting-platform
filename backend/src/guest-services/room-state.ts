@@ -11,6 +11,7 @@ import { billState } from "./bill.js";
 import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack, type Money } from "./orders.js";
 import type { registerExpress } from "./express.js";
 import { roomTvFor, stayKey } from "./token.js";
+import type { TvStandby } from "./tv-standby.js";
 import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
 
 const id = z.string().min(1).max(80);
@@ -34,7 +35,7 @@ const WRITTEN = "Message from the guest";
 
 /** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
 export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null,
-  checkout?: ReturnType<typeof registerExpress>["forTv"]) {
+  checkout?: ReturnType<typeof registerExpress>["forTv"], standby?: TvStandby) {
   const commands = new AttemptLimiter(60, 60_000);
 
   // A URL or a trusted subnet alone cannot identify a room TV.
@@ -93,7 +94,10 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
       wifi: null, wakeUp: null, survey: null, bill: "off", checkOut: null, album: null as null | { name: string; pictures: { id: string; url: string; title: string }[] } };
     const staff = await db.housekeeper.count() > 0;
     // Reset receipts are per screen. A new arrival must never release a pending screen.
-    if (found.tv.resetId || !occupied(room)) return { ...vacant, staff };
+    if (!occupied(room)) return { ...vacant, staff, ...standby?.visit(found.tv.id, room.roomNumber, (req.query as { standby?: string }).standby === "1") };
+    // Nobody's film stops because of an order from before they came.
+    standby?.forget(found.tv.id); standby?.visit(found.tv.id, room.roomNumber, (req.query as { standby?: string }).standby === "1");
+    if (found.tv.resetId) return { ...vacant, staff };
     const [options, requests, messages, call, survey, orders, cash, ownWifi, bill, group, express] = await Promise.all([
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
       db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },

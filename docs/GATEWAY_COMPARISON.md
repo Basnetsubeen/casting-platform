@@ -64,4 +64,4 @@ Because one box sees all of it, one [line of time](CONSOLE.md#what-happened) sho
 ## Not covered
 
 - **Settings of switches and access points.** We [read them](CONSOLE.md#switches-and-access-points) over SNMP and can restart what a socket powers, switch it off, [keep it to a timetable](PROPERTY_NETWORK_AND_CASTING.md#sockets-with-a-timetable) or add a missing VLAN, but change nothing else, so there is no Wi-Fi heatmap, radio view or rogue access point search. Use the brand's own console beside ours.
-- **Order to build next:** sign-in with Microsoft or Google accounts for 802.1X.
+- **Order to build next:** a sandbox for unknown files.

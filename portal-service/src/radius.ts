@@ -135,10 +135,10 @@ export class Access {
     this.starting = this.starting.then(() => version === this.version ? this.signIn.apply(people, this.proof) : undefined).catch((e: Error) => console.error(`device sign-in failed to start: ${e.message}`));
   }
   /** Worth nothing until the backend lists its number with the device. */
-  async certify(name: string) {
+  async certify(name: string, days?: number) {
     this.proof = await this.prove(this.proof, Date.now(), this.setup.passpoint);
     await this.keep();
-    return certify(this.proof, name);
+    return certify(this.proof, name, days);
   }
   private saving: Promise<void> = Promise.resolve();
   /** One at a time, because each goes through the same new file. */

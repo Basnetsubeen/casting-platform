@@ -6,6 +6,7 @@ Last updated: 2027-01-01
 
 ## Current state
 
+- Branch `gaps-7` (on `gaps-6`), no migration. Staff phones: `backend/src/staff-devices.ts` is the hotel's side and `backend/src/fleet/staff-devices.ts` the hub's. They reuse the hub's one sign-in callback. `who` on an account in `device-access` is the person, and is never sent to the gateway. Samsung standby: `guest-services/tv-standby.ts` leaves an order that the TV's page picks up. Files the console gives a person go through `cms/app/lib/save-file.ts`.
 - Branch `gaps-6` (on `aurora-command`), no migration. `aurora-own-secrets.service` runs before the platform and skips servers whose `.env` is a link (made for one hotel). The sign-in settings for SSH name two files in `/var/lib/casting-backup` that exist only after someone agreed. `casting-monitor accept FILE…` approves only those files. The hub's `/metrics` is `backend/src/fleet/metrics.ts`, and both it and the hotel's use `registerMetrics`.
 - Branch `aurora-command` (on PR #58, which is merged). `aurora` in `/usr/local/sbin` shares its pairing and requests with `aurora-enroll`. The hub signs S3 links itself (`backend/src/fleet/bucket.ts`), and `copies.ts` has one route for everything a gateway does with its copies. New report routes must be in the pattern in `fleet/transport.ts`, or the public listener answers 404. `record-keeping.ts` clears old sessions and audit records. The hub clears its own with `FLEET_AUDIT_DAYS`.
 - Branch `gaps-5` (on PR #56), no migration. Socket timetables: `backend/src/socket-hours.ts` keeps them in `SiteConfig` (`socket-hours`), because only the backend knows the hotel's time zone, and tells `device-manager` every minute what should be off (`rest` in `equipment.ts`). Without word for 15 minutes the service switches every socket on again. In a stub area `routing.ts` makes shared networks passive OSPF interfaces instead of redistributing them. An emailed chart is a `chart` on a `Section` in `reports.ts`.
@@ -83,6 +84,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Gotchas
 
+- Automations run one after another and skip what is older than a few minutes. An action that waits for a slow device would make the answer to a threat late or lost, so leave an order and return.
 - The console's root shell runs through the backend. A command that stops the backend must do it with `systemd-run`, or it ends halfway with the shell.
 - `docker-compose exec` reads the keyboard even with `-T`. A command that asks a question afterwards must start it without (`stdio: ["ignore", …]`), or an answer typed early is lost and it waits forever.
 - A reset or new gateway makes backups too, and they are empty. `awaiting-restore` in `/var/lib/casting-backup` keeps them from being copied.
@@ -190,6 +192,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 
 ## Change log
 
+- 2027-01-01: The hotel checks a staff member's Microsoft or Google sign-in itself, although they sign in at the hub (`gaps-7`). Those companies answer only one fixed public address, but a stolen hub must not be able to let people into a hotel.
 - 2027-01-01: Engineers get SSH keys signed for one hotel and a few hours (`gaps-6`). The hub only passes on the public half, and a person at the gateway has to agree, so a stolen hub can't open a gateway.
 - 2027-01-01: Copies of backups go to the company's bucket through links from the hub (`aurora-command`). The bucket's key never reaches a hotel, and the hub never has the key that opens a backup, so neither one is enough to read a hotel's data.
 - 2027-01-01: Looked at GraphQL because of worries about PostgreSQL's speed. Measured first: [a hotel after a year](FLEET_LOAD.md#one-hotel-after-a-year) answers in milliseconds, so REST and PostgreSQL stay (`shared-helpers`). Repeated helpers were merged at the same time.

@@ -16,7 +16,7 @@ const IDLE = 10 * 60_000, LONGEST = 8 * 3600_000, HOLD = 25_000, ANSWER = 112_00
 const PICTURE = /^\/(api\/portal\/assets|media\/files)\/[\w-]+$/;
 // Accounts and sign-ins stay with the hotel, so a stolen hub account can't leave itself a way in. Guests' and devices' own routes aren't for staff.
 // A root shell stays at the hotel: one hub account would otherwise own the operating system of every hotel.
-const NEVER = [/^\S+ \/api\/os-shell(\/|$)/, /^(?!GET ).* \/api\/users(\/|$)/, /^\S+ \/api\/auth\/(?!me$)/, /^POST \/api\/ops\/review\/staff$/, /^POST \/api\/wifi\/access\/accounts\/[^/]+\/certificate$/, /^\S+ \/api\/(fleet|site)(\/|$)/, /^POST \/api\/(portal|pair|tablet|tv\/(launch|pair|room)|screen|pms\/webhook)(\/|$)/];
+const NEVER = [/^\S+ \/api\/os-shell(\/|$)/, /^(?!GET ).* \/api\/users(\/|$)/, /^\S+ \/api\/auth\/(?!me$)/, /^POST \/api\/ops\/review\/staff$/, /^POST \/api\/wifi\/access\/accounts\/[^/]+\/certificate$/, /^(?!GET )\S+ \/api\/wifi\/access\/staff$/, /^\S+ \/api\/(fleet|site)(\/|$)/, /^POST \/api\/(portal|pair|tablet|tv\/(launch|pair|room)|screen|pms\/webhook)(\/|$)/];
 /** Checked on both sides: by the hub, and again by the hotel, which doesn't have to trust the hub. */
 export function mayCross(method: string, url: string): boolean {
   const raw = url.split("?")[0];

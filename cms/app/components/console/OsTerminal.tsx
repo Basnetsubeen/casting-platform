@@ -3,6 +3,7 @@
 import "@xterm/xterm/css/xterm.css";
 import { useEffect, useRef } from "react";
 import { api } from "../../lib/api";
+import { fromBase64 } from "../../lib/save-file";
 import { backendUrl } from "../../lib/cms-config";
 
 /** This tab's shell, so a reload finds it again. It is no use without the sign-in of the account that opened it. */
@@ -88,7 +89,7 @@ export default function OsTerminal({ token, shown }: { token: string; shown: boo
               const said = JSON.parse(line) as { at: number; data?: string; ended?: number };
               if (said.ended !== undefined) { ended = said.ended; continue; }
               // Waits for the screen, so a flood slows the program down instead of the browser.
-              if (said.data) await new Promise<void>((r) => term.write(Uint8Array.from(atob(said.data!), (c) => c.charCodeAt(0)), r));
+              if (said.data) await new Promise<void>((r) => term.write(fromBase64(said.data!), r));
               at = said.at;
             }
           }

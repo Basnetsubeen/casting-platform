@@ -9,6 +9,7 @@ import { perDay, tally } from "../lib/report";
 import { Columns, Ranked } from "./charts";
 import RecordKeeping from "./RecordKeeping";
 import Report, { Chart } from "./Report";
+import { saveFile } from "../lib/save-file";
 
 type AuditRow = { id: string; at: string; username: string; method: string; route: string; target: string | null; status: number };
 
@@ -41,9 +42,7 @@ function Export({ token }: { token: string }) {
         if (!response.ok) throw Error((await response.json()).message ?? "Export failed.");
         const blob = await response.blob(), digest = response.headers.get("X-Audit-SHA256");
         if (!digest) throw Error("Missing audit checksum.");
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob); a.download = "aurora-audit-" + from.slice(0, 10) + ".ndjson";
-        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        saveFile("aurora-audit-" + from.slice(0, 10) + ".ndjson", blob, blob.type);
         notify(response.headers.get("X-Audit-Count") + " events · SHA-256 " + digest);
       } catch (e) { notify((e as Error).message); }
       finally { lock(false); }

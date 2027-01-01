@@ -1,3 +1,4 @@
+import { TvStandby } from "../src/guest-services/tv-standby.js";
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { expect, it, vi } from "vitest";
@@ -27,10 +28,11 @@ async function setup(roomExtra: object = {}) {
     $queryRaw: vi.fn().mockResolvedValue([{ id: "r1", stayId: stay }]),
     $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(db),
   };
-  const server = await buildTestApp(app => registerTvRoom(app, db as unknown as PrismaClient));
+  const standby = new TvStandby();
+  const server = await buildTestApp(app => { standby.register(app, db as unknown as PrismaClient); registerTvRoom(app, db as unknown as PrismaClient, undefined, undefined, undefined, standby); });
   const act = (command: object, s = stay) =>
     server.app.inject({ method: "POST", url: "/api/tv/room/actions", headers, payload: { stay: s, command } });
-  return { ...server, db, room, act };
+  return { ...server, db, room, act, standby };
 }
 
 it("returns the whole room state for a paired TV, only unread messages and an unanswered survey", async () => {
@@ -219,5 +221,28 @@ it("passes on what a guest writes, and adds to it while nobody has answered", as
   requests.findFirst.mockResolvedValue({ id: "q9", note: "x".repeat(990) });
   await expectError(await act({ type: "write", text: "one line too many" }), 409, "Too many open requests.");
   for (const text of ["", "  \u0007 ", "x".repeat(301)]) expect((await act({ type: "write", text })).statusCode).toBe(400);
+  await app.close();
+});
+
+it("gives an empty room's Samsung TV the order to sleep, never a guest's, and not again after it refused", async () => {
+  const { app, room, standby } = await setup(), visit = async (q = "?standby=1") => (await app.inject({ url: "/api/tv/room" + q, headers })).json();
+  const say = (payload: object, h: object = headers) => app.inject({ method: "POST", url: "/api/tv/room/standby", headers: h as Record<string, string>, payload });
+  await visit();
+  expect(standby.ask("999")).toBe(0);
+  expect(standby.ask("201")).toBe(1);
+  expect((await visit()).standby).toBeUndefined();
+  const stayed = room.stayId; (room as { stayId: string | null }).stayId = null; (room as { guestDisplayName?: string | null }).guestDisplayName = null;
+  expect((await visit()).standby).toBeUndefined();
+  expect(standby.ask("201")).toBe(1);
+  const id = (await visit()).standby;
+  expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  expect((await visit("")).standby).toBeUndefined();
+  await visit();
+  expect((await say({ id, ok: false }, {})).statusCode).toBe(401);
+  expect((await say({ id: "x", ok: false })).statusCode).toBe(400);
+  expect((await say({ id, ok: false })).statusCode).toBe(204);
+  await visit();
+  expect(standby.ask("201")).toBe(0);
+  (room as { stayId: string | null }).stayId = stayed;
   await app.close();
 });

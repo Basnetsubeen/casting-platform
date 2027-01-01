@@ -7,6 +7,7 @@ import { complete, learn, run, type Ctx, type Drafts, type Tone } from "../../li
 import { propertyName, remote } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { useGateway } from "../gateway/GatewayProvider";
+import { fromBase64, saveFile } from "../../lib/save-file";
 import OsTerminal, { endShell } from "./OsTerminal";
 
 export const TOGGLE = "command-line";
@@ -36,12 +37,7 @@ export default function CommandLine() {
       return answer.trim();
     },
     sleep: (ms) => new Promise((done, fail) => setTimeout(() => (ended() ? fail(Error("stopped")) : done()), ms)),
-    save: (name, base64) => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), (v) => v.charCodeAt(0))], { type: "application/vnd.tcpdump.pcap" }));
-      a.download = name; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-    },
+    save: (name, base64) => saveFile(name, fromBase64(base64), "application/vnd.tcpdump.pcap"),
     clear: () => setLines([]),
   }), [say]);
 

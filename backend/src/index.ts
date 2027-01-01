@@ -100,6 +100,8 @@ import { registerConnectivity } from "./connectivity.js";
 import { registerServices } from "./services.js";
 import { registerWifiRoutes } from "./wifi-routes.js";
 import { registerRoomWifi } from "./room-wifi.js";
+import { registerStaffDevices } from "./staff-devices.js";
+import { TvStandby } from "./guest-services/tv-standby.js";
 import { registerAreaRoutes } from "./area-routes.js";
 import { ChargePoster } from "./charges.js";
 import { adoptDesigns } from "./portal-networks.js";
@@ -489,6 +491,7 @@ registerAreaRoutes(app, networkConfigSocketPath);
 const roomWifi = registerRoomWifi(app, async () => { const { status, body } = await callDevices("GET", "devices"); if (status !== 200) throw new Error("device-manager answered " + status); return body as { mac?: string | null }[]; });
 app.reconciler.after = () => roomWifi.sync();
 roomWifi.start();
+const staffDevices = registerStaffDevices(app, roomWifi);
 registerConnectivity(app, prisma);
 registerServices(app);
 registerTvRoutes(app, prisma);
@@ -507,7 +510,9 @@ const roomDevices = registerTablets(app, prisma, money, (room) => phones.forRoom
 registerTvPairing(app, prisma);
 registerHospitality(app, prisma);
 const expressBills = registerExpress(app, prisma, currency);
-registerTvRoom(app, prisma, money, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null), expressBills.forTv);
+const standby = new TvStandby();
+standby.register(app, prisma);
+registerTvRoom(app, prisma, money, async (room) => ((await roomWifi.settings()).tv ? roomWifi.forRoom(room) : null), expressBills.forTv, standby);
 registerGuestStaffRoutes(app, prisma);
 const phones = registerPhones(app, prisma);
 registerGuestMessages(app, prisma);
@@ -684,7 +689,7 @@ const tellTv = (action: string) => async (id: string) => {
   const { status, body } = await callDevices("POST", `devices/${encodeURIComponent(id)}/actions/${action}`, {}, "automation");
   return status === 200 ? null : (body as { message?: string } | null)?.message ?? "The TV did not answer.";
 };
-const tvsToSleep = async (room: string) => tvsOff(room, await askDevices<RoomDevice[]>("devices"), tellTv("standby"));
+const tvsToSleep = async (room: string) => { const devices = await askDevices<RoomDevice[]>("devices"); return tvsOff(room, devices, tellTv("standby"), standby.ask(room)); };
 const ringAlarms = alarmTvs(prisma, async (room) => tvsOn(room, await askDevices<RoomDevice[]>("devices"), tellTv("wake")), (m) => app.log.warn(m));
 setInterval(() => { ringAlarms().catch((err) => app.log.error(err, "Could not look for alarms that ring soon")); }, 10_000).unref();
 type Box = { id: string; name: string; platform: string; castBuiltIn?: boolean; roomNumber?: string; state: { status: string; lastSeen?: string; nowPlaying?: unknown; power?: string | null } };
@@ -766,6 +771,7 @@ startReporter(
     if (status !== 200) throw Error("Not available");
     return body;
   },
+  staffDevices,
 );
 const channelViewing = new ChannelViewing(prisma);
 registerIptvPlayback(app, prisma, iptvHealth, playerReports, channelViewing);

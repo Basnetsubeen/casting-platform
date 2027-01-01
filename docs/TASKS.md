@@ -4,6 +4,7 @@ Updated 2027-01-01. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
+- [ ] `gaps-7` (on `gaps-6`, not merged): [staff add their own phones with a work account](PROPERTY_NETWORK_AND_CASTING.md#staff-add-their-own-phones), and standby for Samsung hotel TVs in empty rooms. No migration. Needs a new appliance image. Update the hub first
 - [ ] `gaps-6` (on `aurora-command`, not merged): [secrets of its own for each gateway, SSH keys signed for one hotel](AURORA_COMMAND.md#what-each-gateway-gets-for-itself), a warning for the first administrator password, [every hotel in Grafana](MONITORING.md#every-hotel-in-grafana), and a limit on how long the hub keeps its own audit log. No migration. Needs a new appliance image. Update the hub first
 - [ ] `aurora-command` (not merged): [one command to install, update, back up and restore a gateway](AURORA_COMMAND.md), copies in your own S3 bucket, and a limit on how long guest and staff records are kept. Hub and hotel migration `20270114090000_backup_copies`. Needs a new appliance image. Update the hub first
 - [x] `shared-helpers` (PR #58, merged): repeated helpers merged, and an index for guest sessions. One migration
@@ -56,7 +57,9 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] Turn on **Get rooms ready automatically** on one floor's worth of check-outs, and compare it with what housekeeping finds
 - [ ] Restart one real access point by its socket on each switch brand you use, and check that only that socket goes dark
 - [ ] Compare **Network → Guest test** with a real phone on every guest network of one hotel
-- [ ] Check a guest out and see that the room's Android TV goes to standby
+- [ ] Check a guest out and see that the room's Android TV goes to standby. Then the same with a Samsung hotel TV: its app needs Samsung's partner right `systemcontrol`, and the address `$WEBAPIS/webapis/webapis.js` has to open from a hosted page `[VERIFY]`
+- [ ] Ask LG for its Pro:Centric guide and look up how a page puts the TV into standby. Nothing public says it
+- [ ] Add a real iPhone, Android phone and Windows computer with a real Microsoft and a real Google work account
 - [ ] Send one release from a hub to two real A/B appliances, then a broken one, and watch it go back
 - [ ] Swap two TVs at a hotel whose switches are watched, and check that both are named
 - [ ] Try a real PPPoE line and a real 4G router as backup, and pull each cable during a call
@@ -220,7 +223,7 @@ Found on 2026-12-23 by comparing public product pages and recordings of other ho
 
 - [ ] Upgrade the test tools (vitest 2 to 5). Their known holes affect developers' machines only, never a hotel
 - [ ] Deploy [monitoring rules](MONITORING.md) to a test collector and verify Alertmanager delivery
-- [ ] Grafana fleet dashboard
+- [x] Grafana fleet dashboard (`gaps-6`)
 - [ ] Serial and HDMI console
 - [x] Per-box SSH keys and secrets for a fleet (`gaps-6`)
 - [ ] Certify appliance hardware. Candidates are in [HARDWARE.md](HARDWARE.md)

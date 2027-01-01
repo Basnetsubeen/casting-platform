@@ -52,7 +52,9 @@ describe("switching TVs off after check-out", () => {
     expect(await tvsOff("7", [tv("a", "7"), tv("x", "8"), tv("cc", "7", "chromecast")], send)).toBe("The TV was switched off.");
     expect(asked).toEqual(["a"]);
     await expect(tvsOff("7", [tv("a", "7"), tv("b", "7")], send)).rejects.toThrow("1 of 2 TVs was switched off. b: ADB is unauthorized on this TV");
-    await expect(tvsOff("7", [tv("lg", "7", "webos")], send)).rejects.toThrow("No TV in this room can be switched off from here. Only Android TVs can.");
+    await expect(tvsOff("7", [tv("lg", "7", "webos")], send)).rejects.toThrow("No TV in this room can be switched off from here. Only Android TVs and Samsung hotel TVs that are on can.");
+    expect(await tvsOff("7", [tv("s", "7", "samsung-tizen")], send, 1)).toBe("A Samsung TV was asked to go to standby, within half a minute.");
+    expect(await tvsOff("7", [tv("a", "7")], send, 2)).toBe("The TV was switched off. 2 Samsung TVs were asked to go to standby, within half a minute.");
   });
 });
 

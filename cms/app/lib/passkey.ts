@@ -1,6 +1,5 @@
 /** Talks to the browser about passkeys. The hub checks the answers (backend/src/passkeys.ts). */
-const out = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const into = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+import { fromBase64 as into, toBase64Url as out } from "./save-file";
 
 export const passkeysWork = () => typeof window !== "undefined" && window.isSecureContext && !!window.PublicKeyCredential;
 

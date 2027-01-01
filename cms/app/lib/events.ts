@@ -54,7 +54,7 @@ export type Rule = { name: string; on: boolean; trial: boolean; when: { kind: Ki
 export const ACTIONS: Record<Do, { label: string; note: string; start: Action }> = {
   isolate: { label: "Cut the device off", note: "Blocks it from every network until someone decides, or for a while.", start: { do: "isolate", minutes: null } },
   restart: { label: "Restart the device", note: "At most once in six hours, and never while a guest is casting. An access point is restarted through its switch socket, if you allowed that on the switch.", start: { do: "restart" } },
-  off: { label: "Switch the room’s TV off", note: "Android TVs only. Never when a guest is checked in.", start: { do: "off" } },
+  off: { label: "Switch the room’s TV off", note: "Android TVs, and Samsung hotel TVs that are on. Never when a guest is checked in.", start: { do: "off" } },
   screen: { label: "Show a message on lobby screens", note: "Never replaces an urgent message that is already showing.", start: { do: "screen", text: "", minutes: 30 } },
   message: { label: "Message guests", note: "On the room’s TV and iPad. You can write {guest} and {room}.", start: { do: "message", title: "", body: "", rooms: "event" } },
   task: { label: "Add a job for staff", note: "Appears with the guest requests for that room.", start: { do: "task", title: "" } },

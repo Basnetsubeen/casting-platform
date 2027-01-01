@@ -2,6 +2,7 @@ import {useEffect,useState} from "react";
 import {ArrowRight,Check,ChevronRight,Copy,Link2,Download,KeyRound,RefreshCw,ShieldCheck} from "lucide-react";
 import {api} from "../lib/api";
 import {useCmsAuth} from "../providers/CmsAuthProvider";
+import {saveFile} from "../lib/save-file";
 import s from "./signInSecurity.module.css";
 
 const options=[
@@ -34,10 +35,7 @@ export function SignInSecurity(){
   function download(){
     const content=["# Supply values in the Fleet secret store. Keep this file private.",
       "FLEET_PUBLIC_URL="+(data?.origin||""),...keys.map(k=>k+"="),""].join("\n");
-    const link=document.createElement("a");
-    link.href=URL.createObjectURL(new Blob([content],{type:"text/plain"}));
-    link.download="fleet-"+selected.id+".env.example";link.click();
-    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    saveFile("fleet-"+selected.id+".env.example",content,"text/plain");
   }
   return <div className={s.page}>
     <div className={s.head}><div><h1>Sign-in &amp; SSO</h1><p>Access for Fleet engineers, hotel IT teams and administrators</p></div>

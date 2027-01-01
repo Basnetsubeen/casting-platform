@@ -20,7 +20,7 @@ export interface PortalClient {
   health(): Promise<{ ok: boolean; applied: boolean }>;
   /** Which devices may join the Wi-Fi and the switches. Older portal-service builds don't have it. */
   putAccess?(setup: AccessSetup): Promise<void>;
-  certify?(name: string): Promise<DeviceCertificate>;
+  certify?(name: string, days?: number): Promise<DeviceCertificate>;
   access?(after?: number, wait?: number): Promise<AccessStatus>;
 }
 
@@ -89,8 +89,8 @@ export class HttpPortalClient implements PortalClient {
     const { status, body } = await this.call("/access", { method: "PUT", body: setup });
     if (status !== 204) throw new Error(`portal-service refused device access (${status}): ${String(body.message ?? "")}`);
   }
-  async certify(name: string) {
-    const { status, body } = await this.call("/access/certificate", { method: "POST", body: { name } });
+  async certify(name: string, days?: number) {
+    const { status, body } = await this.call("/access/certificate", { method: "POST", body: { name, days } });
     if (status !== 200) throw new Error(`portal-service made no certificate (${status})`);
     return body as DeviceCertificate;
   }
