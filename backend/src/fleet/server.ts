@@ -20,6 +20,9 @@ import { inventoryCache, localInventoryCache } from "./inventory-cache.js";
 import { registerFleet } from "./routes.js";
 import { registerSite } from "./site.js";
 import { registerShield } from "../shield.js";
+import { registerMetrics } from "../alerts/telemetry.js";
+import { auditDays, clearDaily } from "../record-keeping.js";
+import { fleetMetrics } from "./metrics.js";
 
 // A separate process and database. No hotel routes, discovery or controllers.
 const { FLEET_JWT_SECRET: secret, FLEET_ADMIN_PASSWORD: password } = process.env;
@@ -50,6 +53,9 @@ const cache = process.env.FLEET_LOCAL_SOCKET_CACHE === "1"
 registerFleet(app, prisma, trust, cache);
 registerSecond(app,prisma,key,origin);
 registerSite(app, prisma);
+registerMetrics(app, fleetMetrics(prisma), process.env.FLEET_SCRAPE_SHA256, "FLEET_SCRAPE_SHA256");
+const keep = auditDays(process.env.FLEET_AUDIT_DAYS), clearRecords = clearDaily(prisma, () => keep);
+setInterval(() => { clearRecords().catch((err) => app.log.error(err, "Could not clear old records")); }, 3_600_000).unref();
 app.get("/health", async () => ({ ok: true }));
 app.setErrorHandler((cause, req, reply) => {
   const error = cause as Error & { statusCode?: number; code?: string };

@@ -9,7 +9,7 @@ const room = (n: string, devices: object[] = [box(n)], more: object = {}) => ({ 
 const good: OpeningFacts = {
   now, services: [up("network-config-service", "Gateway"), up("portal-service", "Guest Wi-Fi"), up("guest-check", "Guest networks"), up("pms-service", "Property system"), up("security-service", "Traffic security")],
   pending: false, lines: [{ name: "Fibre", measured: true }, { name: "Cable", measured: true }], plans: 2, rooms: [room("101", [box("101")], { tablet: now }), room("102")],
-  channels: { on: 40, off: [], unchecked: 0 }, email: true, backup: { lastSuccessAt: new Date(now - DAY / 2).toISOString(), failing: false, verified: true }, weakKey: false, admins: 2, drill: new Date(now - DAY),
+  channels: { on: 40, off: [], unchecked: 0 }, email: true, backup: { lastSuccessAt: new Date(now - DAY / 2).toISOString(), failing: false, verified: true }, weakKey: false, firstPassword: false, admins: 2, drill: new Date(now - DAY),
 };
 const at = (f: Partial<OpeningFacts>, id: string) => opening({ ...good, ...f }).checks.find((c) => c.id === id)!;
 const service = (id: string, r: Reading) => ({ services: good.services!.map((s) => (s.id === id ? r : s)) });
@@ -21,7 +21,7 @@ describe("ready to open", () => {
     expect(r.checks.every((c) => c.state === "good" && c.href.startsWith("/") && c.now)).toBe(true);
   });
   it("never counts what it can't read as fine", () => {
-    const r = opening({ now, services: null, pending: null, lines: null, plans: null, rooms: null, channels: null, email: null, backup: null, weakKey: false, admins: null, drill: undefined });
+    const r = opening({ now, services: null, pending: null, lines: null, plans: null, rooms: null, channels: null, email: null, backup: null, weakKey: false, firstPassword: null, admins: null, drill: undefined });
     expect(r.ready).toBeNull();
     expect(r.checks.filter((c) => c.state === "good").map((c) => c.id)).toEqual(["key"]);
     expect(r.checks.find((c) => c.id === "rooms")!.fix).toContain("service behind it");

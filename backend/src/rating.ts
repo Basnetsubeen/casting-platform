@@ -68,7 +68,7 @@ export function reviewPolicies(plan: Pick<Plan, "ports" | "rules" | "addressList
 export interface RatingInput {
   now: number; plan: Plan | null; hits: Hits | null; uses?: (Use | null)[] | null;
   security: { state: string; policy: { threats: string; autoIsolate: boolean; files: Record<string, string[]>; decoys: Record<string, string>; habits?: boolean; tls: { networks: string[] } }; rules: { updated: number | null; error: string | null }; networks: { id: string; mayOpen: boolean }[] } | null;
-  firewall: "drop" | "changed" | "unknown"; weakKey: boolean; unknownDevices: number | null;
+  firewall: "drop" | "changed" | "unknown"; weakKey: boolean; firstPassword: boolean | null; unknownDevices: number | null;
   users: { role: string; lastLoginAt: Date | null; createdAt: Date }[] | null;
   email: boolean | null; logExport: boolean | null;
   backup: { lastSuccessAt: string | null; failing: boolean; verified: boolean } | null;
@@ -106,6 +106,7 @@ export function rate(i: RatingInput) {
   a = "Devices and staff";
   add(a, "devices", 6, "Devices nobody recognises", "/network/connected", "Name the ones that belong to the hotel and cut off the rest.", i.unknownDevices === null ? unread : !i.unknownDevices ? ["good", "None on hotel networks"] : [i.unknownDevices > 5 ? "bad" : "part", `${many(i.unknownDevices, "device")} on hotel networks`]);
   add(a, "key", 9, "Sign-in key", "/security/attacks", "Set a new random JWT_SECRET of at least 32 characters on the server.", i.weakKey ? ["bad", "Missing or too short"] : ["good", "Strong"]);
+  add(a, "password", 9, "First password", "/system/users", "Change the first administrator’s password. Every system made from the same image has it.", i.firstPassword === null ? unread : i.firstPassword ? ["bad", "Still the one the system came with"] : ["good", "Changed"]);
   const admins = i.users?.filter((u) => u.role === "ADMINISTRATOR").length ?? 0, idle = i.users?.filter((u) => i.now - +(u.lastLoginAt ?? u.createdAt) > 90 * DAY).length ?? 0;
   add(a, "admins", 3, "Administrators", "/system/users", "Give people the smallest role that does their job.", !i.users ? unread : admins > 6 ? ["bad", many(admins, "person", "people")] : admins > 3 ? ["part", many(admins, "person", "people")] : ["good", many(admins, "person", "people")]);
   add(a, "accounts", 4, "Accounts nobody uses", "/system/users", "Switch off accounts that haven’t signed in for 90 days.", !i.users ? unread : idle ? [idle > 5 ? "bad" : "part", `${many(idle, "account")} not used for 90 days`] : ["good", "None"]);
@@ -133,7 +134,7 @@ const securityShape = z.looseObject({ state: z.string(), networks: z.array(z.loo
 
 export interface RatingSources {
   gateway: (path?: string) => Promise<unknown>; security: () => Promise<unknown>; devices: () => Promise<{ mac?: string }[]>;
-  firewall: () => Promise<RatingInput["firewall"]>; weakKey: () => boolean; backup: () => Promise<RatingInput["backup"]>;
+  firewall: () => Promise<RatingInput["firewall"]>; weakKey: () => boolean; firstPassword: () => Promise<boolean>; backup: () => Promise<RatingInput["backup"]>;
 }
 /** Hotel-owned networks that hold a device nobody has named, managed or allowed. */
 export async function strangers(db: PrismaClient, plan: Plan, heard: { mac: string; port: string; address: string }[], managed: { mac?: string }[]) {
@@ -154,13 +155,13 @@ export function registerRating(app: FastifyInstance, db: PrismaClient, from: Rat
   }, clock);
   async function measure() {
     const now = clock(), config = (id: string) => db.siteConfig.findUnique({ where: { id } }).then((r) => (r?.payload ?? {}) as Record<string, unknown>);
-    const [state, live, heard, security, managed, firewall, users, mail, logs, backup] = await Promise.all([
+    const [state, live, heard, security, managed, firewall, users, mail, logs, backup, firstPassword] = await Promise.all([
       quiet(from.gateway().then((v) => planShape.parse(v))), quiet(from.gateway("/live") as Promise<{ policies: Hits | null }>), quiet(from.gateway("/tables").then((v) => neighbours.parse(v).neighbours)),
       quiet(from.security().then((v) => securityShape.parse(v))), quiet(from.devices()), quiet(from.firewall()), quiet(db.user.findMany({ where: { active: true }, select: { role: true, lastLoginAt: true, createdAt: true } })),
-      quiet(config("alerts")), quiet(config("log-export")), quiet(from.backup()),
+      quiet(config("alerts")), quiet(config("log-export")), quiet(from.backup()), quiet(from.firstPassword()),
     ]);
     const plan = state && (state.config as unknown as Plan), unknown = plan && heard && managed ? await quiet(strangers(db, plan, heard, managed)) : null;
-    return rate({ now, plan, hits: live?.policies ?? null, uses: plan && (await quiet(use.read(plan))), security: security as RatingInput["security"], firewall: firewall ?? "unknown", weakKey: from.weakKey(), unknownDevices: unknown && new Set(unknown.map((n) => n.mac)).size, users,
+    return rate({ now, plan, hits: live?.policies ?? null, uses: plan && (await quiet(use.read(plan))), security: security as RatingInput["security"], firewall: firewall ?? "unknown", weakKey: from.weakKey(), firstPassword, unknownDevices: unknown && new Set(unknown.map((n) => n.mac)).size, users,
       email: mail && !!(mail.host && mail.from && (mail.recipients as string[] | undefined)?.length), logExport: logs && !!(logs.enabled && logs.host), backup });
   }
   const current = async () => {

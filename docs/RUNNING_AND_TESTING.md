@@ -424,8 +424,8 @@ kill "$(cat /tmp/qemu.pid)"
 - **A/B updates** need hardware qualification. See [virtual appliance checks](../os-image/tests/FULL-VM.md).
 - **External monitoring** needs a collector and notification routing. See [the setup guide](MONITORING.md).
 - **Serial/HDMI console** — needs real hardware to test, not started.
-- **Fleet SSH key / secrets provisioning** — today's `--authorized-keys`/`--env-file` flags are
-  a single-box mechanism; a fleet of these needs its own per-box identity design.
+- **Fleet SSH key / secrets** — each gateway makes its own secrets on its first start, and can take
+  SSH keys signed for its own hotel. See [the guide](AURORA_COMMAND.md#what-each-gateway-gets-for-itself).
 - **Hardware qualification** — no physical SKU has been picked or certified against the spec in
   `docs/superpowers/specs/2026-08-09-hotel-gateway-network-os-design.md` yet.
 - **IPTV** needs a real headend and room TV trial, including alternate feed loss and recovery.

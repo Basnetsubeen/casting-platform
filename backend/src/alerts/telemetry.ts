@@ -87,12 +87,12 @@ export class Telemetry {
 }
 
 // The appliance stores only a digest of a separate, high-entropy scrape credential.
-// Scrapes read committed samples without querying the database or contacting devices.
-export function registerMetrics(app: FastifyInstance, data: Telemetry, digest?: string) {
+// A hotel's scrapes read committed samples without querying the database or contacting devices.
+export function registerMetrics(app: FastifyInstance, data: { metrics(now: number): string | Promise<string> }, digest?: string, setting = "MONITOR_SCRAPE_SHA256") {
   if (!digest) return;
   const parsed = z.string().regex(/^[a-fA-F0-9]{64}$/).safeParse(digest);
   if (!parsed.success) {
-    app.log.error("Invalid MONITOR_SCRAPE_SHA256. Metrics disabled.");
+    app.log.error(`Invalid ${setting}. Metrics disabled.`);
     return;
   }
   const expected = Buffer.from(parsed.data, "hex");
@@ -102,6 +102,6 @@ export function registerMetrics(app: FastifyInstance, data: Telemetry, digest?: 
     if (!key || !timingSafeEqual(expected, createHash("sha256").update(key[1]).digest())) {
       return reply.header("WWW-Authenticate", "Bearer").code(401).send();
     }
-    return reply.type("text/plain; version=0.0.4; charset=utf-8").send(data.metrics(Date.now()));
+    return reply.type("text/plain; version=0.0.4; charset=utf-8").send(await data.metrics(Date.now()));
   });
 }

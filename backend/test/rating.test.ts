@@ -9,7 +9,7 @@ const ports = [
 const good: RatingInput = {
   now, plan: { ports, rules: [] }, hits: {},
   security: { state: "running", policy: { threats: "block", autoIsolate: true, files: { port2: ["exe"] }, decoys: { port3: "10.10.20.9" }, habits: true, tls: { networks: ["port3"] } }, rules: { updated: now - DAY, error: null }, networks: [{ id: "port2", mayOpen: false }, { id: "port3", mayOpen: true }] },
-  firewall: "drop", weakKey: false, unknownDevices: 0,
+  firewall: "drop", weakKey: false, firstPassword: false, unknownDevices: 0,
   users: [{ role: "ADMINISTRATOR", lastLoginAt: new Date(now - DAY), createdAt: new Date(now - 200 * DAY) }], email: true, logExport: true,
   backup: { lastSuccessAt: new Date(now - DAY / 2).toISOString(), failing: false, verified: true },
 };
@@ -22,7 +22,7 @@ describe("security rating", () => {
     expect(r.checks.every((c) => c.href.startsWith("/") && c.now)).toBe(true);
   });
   it("leaves out what it can't read instead of calling it good or bad", () => {
-    const r = rate({ now, plan: null, hits: null, security: null, firewall: "unknown", weakKey: false, unknownDevices: null, users: null, email: true, logExport: null, backup: null });
+    const r = rate({ now, plan: null, hits: null, security: null, firewall: "unknown", weakKey: false, firstPassword: null, unknownDevices: null, users: null, email: true, logExport: null, backup: null });
     expect(r.checks.filter((c) => c.state === "unknown").length).toBe(r.unknown);
     expect(r.unknown).toBeGreaterThan(8);
     // Two good answers don't make a hotel safe.
@@ -33,6 +33,7 @@ describe("security rating", () => {
     const mail = rate({ ...good, email: false });
     expect(off.score!).toBeLessThan(mail.score!);
     expect(mail.score!).toBeLessThan(100);
+    expect(rate({ ...good, firstPassword: true }).checks.find((c) => c.id === "password")).toMatchObject({ state: "bad" });
     const both = rate({ ...good, email: false, weakKey: true });
     expect(both.fix.map((c) => c.id).slice(0, 2)).toEqual(["key", "email"]);
     expect(both.fix[0].gain).toBeGreaterThan(both.fix[1].gain);

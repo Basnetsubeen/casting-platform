@@ -508,6 +508,8 @@ FILES = settings_list() | {
     "etc/network-config-service/ports.json", "etc/network-config-service/ports.json.pending", "opt/casting-platform/.env",
     # Guests stay signed in and keep their addresses.
     "var/lib/portal-service/allowlist.json", "var/lib/portal-service/dnsmasq.leases",
+    # Engineers get in with the same signed keys.
+    "var/lib/casting-backup/ssh-authority.pub", "var/lib/casting-backup/ssh-hotel",
 }
 
 

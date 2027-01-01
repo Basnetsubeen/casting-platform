@@ -50,6 +50,12 @@ services:
       FLEET_BACKUP_SECRET: ${FLEET_BACKUP_SECRET:-}
       FLEET_BACKUP_RECIPIENT: ${FLEET_BACKUP_RECIPIENT:-}
       FLEET_BACKUP_DAYS: ${FLEET_BACKUP_DAYS:-1}
+      # The .pub line of your company's SSH authority. Engineers then get a key signed for one hotel, for a few hours.
+      FLEET_SSH_AUTHORITY: ${FLEET_SSH_AUTHORITY:-}
+      # SHA-256 of a random credential that lets Prometheus read every hotel's state from /metrics. Off while empty.
+      FLEET_SCRAPE_SHA256: ${FLEET_SCRAPE_SHA256:-}
+      # How long the hub keeps its own audit log, in days.
+      FLEET_AUDIT_DAYS: ${FLEET_AUDIT_DAYS:-730}
       FLEET_LOCAL_TRIAGE: ${FLEET_LOCAL_TRIAGE:-0}
       AURORA_BRIEF_MODEL: ${AURORA_BRIEF_MODEL:-0}
       AURORA_CODE_LAB: ${AURORA_CODE_LAB:-0}

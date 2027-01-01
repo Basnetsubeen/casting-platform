@@ -26,6 +26,26 @@ export async function clearOld(db: PrismaClient, keep: Settings, now = Date.now(
   };
 }
 
+/** Once a day, and never on the day it starts or the moment someone shortens the time, so a slip can be put right. */
+export function clearDaily(db: PrismaClient, load: () => Settings | Promise<Settings>, now: () => number = Date.now) {
+  let last = new Date(now()).toISOString().slice(0, 10);
+  return async function round() {
+    const today = new Date(now()).toISOString().slice(0, 10);
+    if (last === today) return null;
+    const gone = await clearOld(db, await load(), now());
+    last = today;
+    if (gone.guests || gone.staff) await db.auditEvent.create({ data: { username: "Aurora", method: "AUTO", route: "/ops/record-keeping", target: `Cleared ${gone.guests} guest and ${gone.staff} staff records past their time`, status: 200 } });
+    return gone;
+  };
+}
+
+/** How long the hub keeps its own audit log. */
+export function auditDays(value?: string) {
+  const days = settings.shape.staff.safeParse(Number(value || FIRST.staff));
+  if (!days.success) throw Error("Set FLEET_AUDIT_DAYS to between 90 and 3650 days.");
+  return { ...FIRST, staff: days.data };
+}
+
 export function registerRecordKeeping(app: FastifyInstance, db: PrismaClient, now: () => number = Date.now) {
   const load = async (): Promise<Settings> => ({ ...FIRST, ...((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as Partial<Settings> | undefined) });
   app.get("/api/ops/record-keeping", { preHandler: requirePermission("system.view") }, async () => {
@@ -39,14 +59,5 @@ export function registerRecordKeeping(app: FastifyInstance, db: PrismaClient, no
     return sent.data;
   });
 
-  let last = new Date(now()).toISOString().slice(0, 10);
-  /** Once a day, and never on the day it starts or the moment someone shortens the time, so a slip can be put right. */
-  return async function round() {
-    const today = new Date(now()).toISOString().slice(0, 10);
-    if (last === today) return null;
-    const gone = await clearOld(db, await load(), now());
-    last = today;
-    if (gone.guests || gone.staff) await db.auditEvent.create({ data: { username: "Aurora", method: "AUTO", route: "/ops/record-keeping", target: `Cleared ${gone.guests} guest and ${gone.staff} staff records past their time`, status: 200 } });
-    return gone;
-  };
+  return clearDaily(db, load, now);
 }

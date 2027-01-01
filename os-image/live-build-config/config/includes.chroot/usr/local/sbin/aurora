@@ -1,9 +1,9 @@
 #!/usr/local/bin/node
 // Sets up, updates, backs up and restores this gateway from its own shell. Run it without a word for the list.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import { appendFileSync, closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, createReadStream, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { connect } from "node:net";
@@ -12,7 +12,7 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseEnv } from "node:util";
 import { pathToFileURL } from "node:url";
-import { enroll, environmentPath, hidden, identityOf, port1, post, restartBackend } from "./aurora-enroll";
+import { enroll, environmentPath, hidden, identityOf, port1, post, restartBackend, withSettings } from "./aurora-enroll";
 
 const STATE = "/var/lib/casting-backup", AGE_KEYGEN = existsSync("/usr/local/bin/age-keygen") ? "/usr/local/bin/age-keygen" : "age-keygen";
 // shortcut: one speed for every hotel, so a copy never fills its internet line. Make it a hub setting when a hotel needs another.
@@ -22,11 +22,12 @@ const say = (...words) => console.log(...words);
 const need = (ok, message) => { if (!ok) throw new Error(message); };
 const json = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
 /** Written whole or not at all, so a power cut never leaves half a file. */
-function keep(file, value) {
+function keepText(file, text) {
   const fd = openSync(file + ".new", "w", 0o600);
-  try { writeFileSync(fd, JSON.stringify(value)); fsyncSync(fd); } finally { closeSync(fd); }
+  try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
   renameSync(file + ".new", file);
 }
+const keep = (file, value) => keepText(file, JSON.stringify(value));
 const local = (host) => ["127.0.0.1", "localhost", "[::1]"].includes(host);
 const size = (bytes) => bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(bytes / 1e6)) + " MB";
 const when = (iso) => new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
@@ -157,6 +158,32 @@ export async function adopt(settings, dir = STATE, agree = async () => false) {
   return `Backups are on, every night. They open with recovery key ${keyName(settings.recipient)}.`;
 }
 
+/** Gives this gateway secrets of its own, because every gateway made from one image starts with the same ones. Null when it has them already.
+ *  The database takes its password only when it is made, so one that exists keeps it. */
+export function ownSecrets(text, newDatabase, fresh = () => randomBytes(32).toString("hex")) {
+  const env = parseEnv(text);
+  if (env.AURORA_OWN_SECRETS === "1") return null;
+  const own = { JWT_SECRET: fresh(), PROXY_SHARED_SECRET: fresh(), AURORA_OWN_SECRETS: "1" };
+  if (newDatabase && URL.canParse(env.DATABASE_URL ?? "")) {
+    const url = new URL(env.DATABASE_URL);
+    // A database somewhere else has its own password, which this gateway can't change.
+    if (url.hostname === "db") { url.password = own.POSTGRES_PASSWORD = fresh(); own.DATABASE_URL = url.href; }
+  }
+  return withSettings(text, own);
+}
+
+const SSH_KEY = /^((?:sk-)?(?:ssh|ecdsa)-[a-z0-9@.-]+) ([A-Za-z0-9+/]{40,}={0,2})(?: [^\r\n]*)?$/;
+/** Lets engineers in with a key the company signed for this hotel. Only a person at the gateway can agree to it, so a stolen hub can't open one. */
+export async function adoptSsh(authority, id, agree, dir = STATE) {
+  if (!authority) return null;
+  const [, kind, blob] = SSH_KEY.exec(authority) ?? [], file = dir + "/ssh-authority.pub", read = (f) => existsSync(f) ? readFileSync(f, "utf8") : "";
+  need(blob, "The hub sent an SSH authority that can't be read.");
+  const name = "SHA256:" + createHash("sha256").update(Buffer.from(blob, "base64")).digest("base64").replace(/=+$/, ""), line = `${kind} ${blob}\n`, before = read(file);
+  if (before !== line && !await agree(`${before ? "Your company's SSH authority changed. It" : "Your company's SSH authority"} is ${name}. May engineers with a key it signed for ${id} open this gateway?`)) return before ? "The SSH authority was not changed." : "Nobody can use a company SSH key here.";
+  if (before !== line || read(dir + "/ssh-hotel") !== id + "\n") { keepText(dir + "/ssh-hotel", id + "\n"); keepText(file, line); }
+  return `Engineers can connect with a key that ${name} signed for ${id}.`;
+}
+
 /** The public half of a recovery key. */
 export const publicHalf = (file) => execFileSync(AGE_KEYGEN, ["-y", file], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 export const newer = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0; };
@@ -205,10 +232,32 @@ async function join(words, env, replace) {
   return id;
 }
 
+/** Who may connect, settled with the person at the gateway. */
+async function access(company, id) {
+  const said = await adoptSsh(company.ssh, id, agree), image = "/root/.ssh/authorized_keys", changed = ["/ssh-authority.pub", "/ssh-hotel"].map((f) => STATE.slice(1) + f);
+  if (said) say(said);
+  // An installed server links this file to the key made for its own hotel.
+  if (said && existsSync(STATE + "/ssh-authority.pub") && existsSync(image) && !lstatSync(image).isSymbolicLink() && readFileSync(image, "utf8").trim()
+    && await agree("Every gateway from the same image also opens with one shared SSH key. Remove it here?")) { keepText(image, ""); changed.push(image.slice(1)); }
+  if (said) spawnSync("python3", ["/usr/local/sbin/casting-monitor", "accept", ...changed], { stdio: ["ignore", "ignore", "inherit"] });
+}
+const backend = (input) => execFileSync("/usr/bin/docker-compose", ["exec", "-T", "backend", "node", "dist/set-first-password.js"], { cwd: "/opt/casting-platform", input, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"], timeout: 60_000 }).trim();
+async function firstPassword() {
+  if (backend("") !== "first") return;
+  say("The administrator still has the password this system came with.");
+  const given = await hidden("New password, or Enter to get one"), password = given || randomBytes(15).toString("base64url");
+  if (given) need(await hidden("The same password again") === given, "The two passwords are different. Run aurora install again.");
+  need(backend(password) === "changed", "The password was not changed.");
+  say(given ? "The password was changed." : `The new password is ${password}\nWrite it down now. It is not shown again.`);
+}
+
 async function install(words) {
   const before = settingsNow(), id = await join(words, before, false), env = settingsNow();
   rmSync(STATE + "/awaiting-restore", { force: true });
-  say(await adopt(await hub(env, identityOf(env))({ do: "settings" }), STATE, agree));
+  const company = await hub(env, identityOf(env))({ do: "settings" });
+  say(await adopt(company, STATE, agree));
+  await access(company, id);
+  await firstPassword();
   if (env.FLEET_REPORT_KEY !== before.FLEET_REPORT_KEY) {
     say("Starting the backend again. A shell in the console closes for a minute, and the setup goes on.");
     restartBackend();
@@ -238,7 +287,9 @@ async function restore(words) {
     const rows = copies.slice(0, 24);
     rows.forEach((c, i) => say(`${String(i + 1).padStart(3)}  ${when(c.taken)}  ${size(c.size).padStart(8)}  ${c.release ?? ""}`));
     if (words.includes("--list")) return;
-    ({ recipient } = await ask({ do: "settings" }));
+    const company = await ask({ do: "settings" });
+    ({ recipient } = company);
+    await access(company, id);
     chosen = rows[Number(await question("Which one", "1")) - 1];
     need(chosen, "Choose a number from the list.");
     const here = release();
@@ -314,7 +365,9 @@ async function update() {
     now = await device("GET", "/status");
   }
   if (now.step === "waiting" && await agree("Restart now? Guests are offline for a few minutes. Otherwise it restarts tonight.")) { await device("POST", "/restart"); return say("Restarting."); }
-  say(await adopt(await ask({ do: "settings" }), STATE, agree));
+  const company = await ask({ do: "settings" });
+  say(await adopt(company, STATE, agree));
+  if (existsSync(STATE + "/ssh-authority.pub")) await access(company, env.FLEET_HOTEL_ID);
 }
 
 async function backup() {
@@ -334,6 +387,9 @@ async function status() {
   say("System       ", await device("GET", "/status").then(describe, (e) => e.message));
   say("Backup       ", archive && existsSync(archive.path) ? when(statSync(archive.path).mtime) : "None yet");
   say("Outside copy ", existsSync(STATE + "/awaiting-restore") ? WAITS : last ? `${when(last.taken)}, ${size(last.size)}` : "None yet");
+  const own = env.AURORA_OWN_SECRETS === "1" || environmentPath() !== "/opt/casting-platform/.env";
+  say("Secrets      ", own ? "Its own" : "Shared with other gateways from the same image");
+  say("SSH          ", existsSync(STATE + "/ssh-authority.pub") ? "Keys your company signed for this hotel" : "The key from the system image");
   if (back) say("Restored     ", when(back.at) + (back.taken ? `, from the backup of ${when(back.taken)}` : ""));
 }
 
@@ -353,6 +409,11 @@ async function main() {
     return say(ask ? await copy(ask, STATE, { release: release() }) : "This gateway belongs to no hotel yet.");
   }
   if (what === "put-back") return putBack(words);
+  if (what === "own-secrets") {
+    const file = environmentPath(), text = ownSecrets(readFileSync(file, "utf8"), !existsSync("/var/lib/docker/volumes/casting-platform_pgdata"));
+    if (text) keepText(file, text);
+    return say(text ? "This gateway now has secrets of its own." : "This gateway already has secrets of its own.");
+  }
   if (!Object.hasOwn(jobs, what ?? "")) { say(HELP); process.exitCode = what && what !== "help" && what !== "--help" ? 1 : 0; return; }
   need(process.getuid() === 0, "Run it as root: sudo aurora " + what);
   need(process.stdin.isTTY || what === "status" || what === "backup" || what === "update", "Run it in a shell where you can answer questions.");
