@@ -255,7 +255,8 @@ export class Inspector {
     const threats = policy.threats === "off" ? "" : await this.buildThreats(policy.threats);
     const lists = Object.fromEntries(policy.lists.map((l) => [l.id, this.lists.of(l)])), held = this.state.held.map((h) => h.name).sort(), programs = this.blockedPrograms();
     // The rules name these tables, so a changed table is always a changed rule file too.
-    for (const [name, content] of Object.entries({ ...listFiles(policy, held, lists), ...programFiles(policy, this.networks, programs) }))
+    const tables = { ...listFiles(policy, held, lists), ...programFiles(policy, this.networks, programs) };
+    for (const [name, content] of Object.entries(tables))
       for (const dir of [check, live]) if ((await fs.readFile(path.join(dir, name), "utf8").catch(() => null)) !== content) await fs.writeFile(path.join(dir, name), content);
     const next = {
       "suricata.yaml": engineConfig(this.networks, policy, live, this.opts.socket ?? EVENTS_SOCKET_DEFAULT, this.between),
@@ -294,7 +295,13 @@ export class Inspector {
       this.reload = { at: this.opts.now(), from: this.stats?.version ?? "" };
       await this.must("systemctl", ["reload", UNIT], 30_000);
     }
+    // No rule names these any more, except perhaps the ones the engine is still loading. A long list would otherwise leave megabytes behind each time it changes.
+    for (const dir of [check, live]) for (const name of await fs.readdir(dir)) if (/\.(?:lst|sha256)$/.test(name) && !(name in tables) && !this.tables.includes(name)) await fs.rm(path.join(dir, name), { force: true });
+    this.tables = Object.keys(tables);
   }
+
+  /** The tables of the last change. */
+  private tables: string[] = [];
 
   private doors() {
     const chosen = this.policy.approve;

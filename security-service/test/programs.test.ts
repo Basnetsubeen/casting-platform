@@ -8,7 +8,7 @@ import { parseList } from "../src/lists.js";
 import { PROGRAM_SID } from "../src/programs.js";
 
 const A = "a".repeat(64), B = "b".repeat(64), C = "c".repeat(64), HOUR = 3_600_000;
-let dir: string, now: number, feed: string, inspector: Inspector;
+let refuse = false, dir: string, now: number, feed: string, inspector: Inspector;
 const engine = (name: string) => readFileSync(path.join(dir, "engine", name), "utf8");
 const hashes = () => readdirSync(path.join(dir, "engine")).filter((f) => f.endsWith(".sha256")).map((f) => [f, engine(f)]).filter(([f]) => engine("files.rules").includes(f)).map(([, text]) => text.trim().split("\n").slice(1).sort());
 const came = (sha256: string, over: object = {}, file: object = {}) => inspector.onEvent(JSON.stringify({ event_type: "alert", src_ip: "203.0.113.7", src_port: 80, dest_ip: "10.10.40.7", dest_port: 50_000, proto: "TCP", http: { hostname: "get.example" },
@@ -17,11 +17,11 @@ const on = { programs: ["port5"] }, list = (action: string) => ({ ...on, lists: 
 const set = async (policy: object) => { await inspector.setPolicy(policy); await inspector.idle(); await inspector.idle(); };
 
 beforeEach(async () => {
-  dir = mkdtempSync(path.join(tmpdir(), "prog-")); now = 1_800_000_000_000; feed = "";
+  dir = mkdtempSync(path.join(tmpdir(), "prog-")); now = 1_800_000_000_000; feed = ""; refuse = false;
   const up = new Set<string>();
   inspector = new Inspector({ run: async (cmd, args) => {
     if (cmd === "systemctl" && /^(re)?start$/.test(args[0])) up.add(args[1]);
-    const code = args[0] === "is-active" && !up.has(args[2]) ? 1 : 0;
+    const code = (refuse && args[0] === "-T") || (args[0] === "is-active" && !up.has(args[2])) ? 1 : 0;
     return { code, stdout: Buffer.from(cmd === "ip" ? '[{"dev":"port5","dst":"10.10.40.7","lladdr":"02:00:00:00:00:07"}]' : ""), stderr: "", timedOut: false, missing: false };
   } }, async () => [{ role: "WAN", interfaceName: "port1" }, { role: "HOTSPOT", interfaceName: "port2", subnet: "10.10.20.0/24" }, { role: "CORPORATE", interfaceName: "port5", subnet: "10.10.40.0/24" }],
   { stateDir: dir, now: () => now, download: async () => Buffer.from(""), cpus: 4, list: async () => feed });
@@ -73,6 +73,17 @@ test("says so when a list names a program that is already here", async () => {
   await inspector.tick(); await inspector.tick();
   expect(inspector.events().threats).toMatchObject([{ title: "Downloaded a program on “Known malware”: Setup.exe", severity: "Critical", blocked: false, count: 1, device: { mac: "02:00:00:00:00:07" } }]);
   expect(hashes()).toEqual([[]]);
+});
+
+test("tables no rule names any more are deleted, and a refused change keeps the working ones", async () => {
+  const tables = (at: string) => readdirSync(path.join(dir, at)).filter((f) => /\.(?:lst|sha256)$/.test(f));
+  await set(on); await came(A); await came(B);
+  for (const h of [A, B]) { await inspector.decideProgram(h, "block", "Sam"); await inspector.idle(); }
+  expect([tables("engine").length, tables("check").length]).toEqual([2, 2]); // The engine may still be loading the one before.
+  const working = tables("engine").find((t) => engine("files.rules").includes(t))!;
+  refuse = true; await inspector.decideProgram(A, null, "Sam"); await inspector.idle();
+  expect(tables("engine")).toContain(working);
+  expect(engine("files.rules")).toContain(working);
 });
 
 test("the list of programs survives a restart, and answers over the socket", async () => {

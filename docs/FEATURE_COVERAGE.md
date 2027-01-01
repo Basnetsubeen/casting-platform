@@ -92,4 +92,4 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Passpoint (Hotspot 2.0) | Have, new. [Guests' phones join by themselves for the stay](PROPERTY_NETWORK_AND_CASTING.md#joining-by-itself-passpoint). Not yet tried on a real phone |
 | IPv6 | Have, new. [With the same sign-in, limits and blocks as IPv4](PROPERTY_NETWORK_AND_CASTING.md#ipv6). Tried with a simulated provider |
 | WPA3 with a password for each device | Have, new. [For devices the gateway knows](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room) |
-| Unknown files in a sandbox | Missing |
+| Unknown files | Partly, new. [Every downloaded program is known by its fingerprint](SECURITY_GATEWAY.md#downloaded-programs), and blocked when staff or a list say so. Nothing is run in a sandbox |

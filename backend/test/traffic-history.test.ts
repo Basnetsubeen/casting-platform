@@ -34,6 +34,15 @@ describe.skipIf(!url)("traffic history on PostgreSQL", () => {
     const one = (await get("?range=24h&country=NL&app=web")).json();
     expect([one.total.down, one.network.map((x: any) => x.key)]).toEqual([1900, ["port3"]]);
   });
+  it("says which apps a network used, and on how many days", async () => {
+    const used = (q: string, headers = it_) => app.inject({ url: "/api/security/used-apps" + q, headers });
+    await db.trafficHour.create({ data: { hour: new Date(T - 31 * 24 * HOUR), network: "port3", app: "anydesk", country: "", device: "", down: 1, up: 1, connections: 1 } });
+    await db.trafficHour.create({ data: { hour: new Date(T - 29 * 24 * HOUR), network: "port3", app: "zoom", country: "", device: "", down: 1, up: 1, connections: 1 } });
+    expect((await used("?network=port3")).json()).toEqual({ days: 2, of: 30, apps: ["web", "zoom"] });
+    expect((await used("?network=vlan9")).json()).toEqual({ days: 0, of: 30, apps: [] });
+    expect([(await used("?network=port3", desk)).statusCode, (await used("")).statusCode]).toEqual([403, 400]);
+    await db.trafficHour.deleteMany({ where: { app: { in: ["anydesk", "zoom"] } } });
+  });
   it("is for network staff and refuses anything odd", async () => {
     expect((await get("", desk)).statusCode).toBe(403);
     expect((await get("?range=2h")).statusCode).toBe(400);

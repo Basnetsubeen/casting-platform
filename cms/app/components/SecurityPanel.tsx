@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import library from "../lib/app-library.json";
 import { Check, Choice, Frame, siteNames, time, useSecurity, type Rules, type Threat } from "./security/useSecurity";
+import UnusedApps from "./security/UnusedApps";
 import s from "./security.module.css";
 
 const STATE = {
@@ -85,6 +86,7 @@ export default function SecurityPanel({ view }: { view: "threats" | "apps" }) {
           <button type="button" className="btn btn-sm" aria-pressed={rules.mode === "allow"} onClick={() => editRules({ mode: "allow" })}>Block all except chosen</button>
         </div></fieldset>
         {rules.mode === "allow" && network.role === "HOTSPOT" && <p className="notice notice-error">Guests will lose every app and website that isn’t chosen here.</p>}
+        {rules.mode === "block" && network.mayOpen && <UnusedApps use={{ ...use, data, status, policy }} network={network.id} blocked={rules.apps} onBlock={(apps) => editRules({ apps: [...rules.apps, ...apps] })} />}
         {rules.mode === "block" && status.lists && <fieldset><legend>Kinds of website</legend><div className={s.wide}>
           {library.categories.map((c) => <label key={c.id} className={s.check}>
             <input type="checkbox" checked={!!rules.categories?.includes(c.id)} onChange={(e) => editRules({ categories: e.target.checked ? [...(rules.categories ?? []), c.id] : rules.categories?.filter((v) => v !== c.id) })} />

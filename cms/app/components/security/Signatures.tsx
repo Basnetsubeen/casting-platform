@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Panel, Table } from "../gateway/kit";
 import s from "../security.module.css";
 import OwnSignatures from "./OwnSignatures";
+import Programs from "./Programs";
 import { ACTIONS, Choice, Frame, useSecurity, type Action, type Ready } from "./useSecurity";
 
 type Signature = { sid: number; title: string; category: string; severity: string; confidence: string; cve: string | null; action: Action; changed: boolean };
@@ -84,6 +85,7 @@ export function Files() {
           </tbody></table></div>}
         <p className="cx-hint cx-pad">Files on encrypted websites are only seen on networks with SSL inspection. {status.policy.tls.networks.length ? "It is on for " + status.policy.tls.networks.map(nameOf).join(", ") + "." : "It is off, so most downloads aren’t checked yet."}</p>
       </Panel>
+      {policy.programs && <Programs use={{ ...use, data, status, policy }} />}
       {!!stopped.length && <Panel title="Stopped in the last 7 days"><Table head={["Type", "Network", "Times"]} empty="">{stopped.map((a) => <tr key={a.network + a.app} style={still}><td>{appName(a.app).replace("Downloads: ", "").replace(/^./, (c) => c.toUpperCase())}</td><td>{nameOf(a.network)}</td><td className="cx-num">{a.count.toLocaleString()}</td></tr>)}</Table></Panel>}
     </>;
   }}</Frame>;

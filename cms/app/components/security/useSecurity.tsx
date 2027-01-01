@@ -15,7 +15,7 @@ export type Flood = { mode: Action; device: number; visitor: number };
 export type Policy = {
   threats: Action; onFailure: "continue" | "stop"; autoIsolate: boolean; networks: Record<string, Rules>; ignored: number[];
   tls: { networks: string[]; groups: string[]; sites: string[]; badCertificates: "block" | "pass" };
-  files: Record<string, string[]>; depth: "start" | "full"; traffic: boolean; categories: Record<string, Action>; signatures: Record<string, "watch" | "block">;
+  files: Record<string, string[]>; /** Missing on an older security service. */ programs?: string[]; depth: "start" | "full"; traffic: boolean; categories: Record<string, Action>; signatures: Record<string, "watch" | "block">;
   /** Missing on an older security service. */
   countries?: string[]; safeSearch?: SafeSearch; decoys?: Record<string, string>; lists?: ThreatList[]; flood?: Flood; habits?: boolean; own?: OwnSignature[];
   respond?: { hotel: "review" | "hour"; guests: "review" | "hour"; never: string[] }; approve?: string[]; visitors?: "off" | "block";
@@ -30,7 +30,7 @@ export type Status = {
   standard?: { threats: "off" | "watch" | "block"; guests: Asked; hotel: Asked; countries?: string[]; safeSearch?: SafeSearch };
   countries?: { updated: number | null; error: string | null; stopped: { in: number; out: number } };
   safeSearch?: { on: boolean; missing: string[] };
-  lists?: { id: string; names: number; addresses: number; skipped: number; updated: number | null; error: string | null }[];
+  lists?: { id: string; names: number; addresses: number; hashes?: number; skipped: number; updated: number | null; error: string | null }[];
   held?: { name: string; until: number }[]; stopped?: { listed_in: number; flood_in: number; odd_packets: number };
   state: "off" | "starting" | "running" | "down"; applying: boolean; error: string | null; policy: Policy;
   networks: { id: string; role: string; subnet: string; name?: string; mayOpen: boolean; mayApprove?: boolean }[];
