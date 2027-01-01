@@ -37,7 +37,7 @@ export function cityScene(host: HTMLElement, regions: { name: string; hotels: st
   return {
     hour(hour: number) {
       const { night, low } = stage.hour(hour), dusk = night ? 0 : low; (scene.fog as THREE.Fog).color.set(night ? 0x0c1220 : new THREE.Color(0.36 + dusk * 0.4, 0.46 - dusk * 0.02, 0.62 - dusk * 0.26)); wall.emissiveIntensity = night ? 1.6 : 0.35 + dusk * 0.8;
-      stage.grade({ exposure: night ? 1.3 : 0.8 + dusk * 0.12, lift: night ? [0.004, 0.008, 0.024] : [0.006, 0.006, 0.014], gain: night ? [0.95, 1, 1.09] : [1.03, 1, 0.96], saturation: 1.08, shafts: night ? 0.04 : 0.16 + dusk * 0.2 });
+      stage.grade({ exposure: night ? 1.3 : 0.8 + dusk * 0.12, lift: night ? [0.004, 0.008, 0.024] : [0.006, 0.006, 0.014], gain: night ? [0.95, 1, 1.09] : [1.03, 1, 0.96], saturation: 1.08, shafts: night ? 0.03 : 0.04 + dusk * 0.06 });
     },
     update(next: Tower[]) {
       list = new Map(next.map((t) => [t.id, t])); const tint = new THREE.Color(); for (const p of [...pins.children]) pins.remove(p); for (const s of [...names.children] as THREE.Sprite[]) { s.material.map?.dispose(); s.material.dispose(); names.remove(s); }

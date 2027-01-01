@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { sparks } from "./motion";
 import { dots, flowPlan } from "./places";
 import { beam, createStage, particles, translucent } from "./stage";
 import { brushed, GLOW, plate, tiled } from "./textures";
@@ -20,10 +21,10 @@ export function flowScene(host: HTMLElement, stops: Stop[], centre: string, on: 
   const slots = own(mergeGeometries([...Array.from({ length: 16 }, (_, i) => { const g = new THREE.BoxGeometry(0.05, 0.02, 0.9); g.translate(-1.2 + i * 0.16, 0.745, -0.2); return g; }), ...Array.from({ length: 6 }, (_, i) => { const g = new THREE.BoxGeometry(0.26, 0.2, 0.03); g.translate(-1.1 + i * 0.36, 0.42, 0.85); return g; })])!, dark, false); slots.receiveShadow = false;
   const phone = host.clientWidth < 600, brief = phone || Math.max(ins.length, outs.length) > 6, wide = phone ? 150 : brief ? 170 : 200;
   stage.sign(new THREE.SpriteMaterial({ map: plate(centre, 0), depthTest: false }), new THREE.Vector3(0, 1.05, 0), wide, wide * 0.1875);
-  const dome = own(new THREE.SphereGeometry(2.3, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), translucent(new THREE.MeshPhysicalMaterial({ color: 0x9fc4ff, roughness: 0.12, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide }), 0x5fa0ff, 0.6), false); dome.scale.y = 0.72; dome.visible = false; dome.renderOrder = 3;
+  const SHELL = { wide: 2.3, tall: 1.66 }, dome = own(new THREE.SphereGeometry(SHELL.wide, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), translucent(new THREE.MeshPhysicalMaterial({ color: 0x9fc4ff, roughness: 0.12, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide }), 0x5fa0ff, 0.6), false); dome.scale.y = SHELL.tall / SHELL.wide; dome.visible = false; dome.renderOrder = 3;
 
   // A round stand for each line and network, with a ring in the colour of its state, a label that names it, and its link.
-  type Set = { ring: THREE.MeshBasicMaterial; label: THREE.Sprite; tube: THREE.MeshStandardMaterial; line: THREE.CatmullRomCurve3; at: THREE.Vector3; shown: string };
+  type Set = { ring: THREE.MeshBasicMaterial; label: THREE.Sprite; tube: THREE.MeshStandardMaterial; line: THREE.CatmullRomCurve3; /** How far along the line the dome is. */ edge: number; at: THREE.Vector3; shown: string };
   const sets = new Map<string, Set>(), base = new THREE.CylinderGeometry(0.62, 0.72, 0.22, 40), top = new THREE.CylinderGeometry(0.4, 0.46, 0.34, 40), circle = new THREE.TorusGeometry(0.6, 0.035, 10, 56), hits: THREE.Mesh[] = [];
   const add = (s: Stop, p: { x: number; z: number }) => {
     const at = new THREE.Vector3(p.x, 0, p.z), foot = own(base, dark), cap = own(top, metal); foot.position.set(p.x, 0.11, p.z); cap.position.set(p.x, 0.39, p.z);
@@ -31,18 +32,22 @@ export function flowScene(host: HTMLElement, stops: Stop[], centre: string, on: 
     const way = s.side === "in" ? -1 : 1, line = new THREE.CatmullRomCurve3([new THREE.Vector3(p.x - way * 0.6, 0.17, p.z), new THREE.Vector3(p.x - way * R * 0.26, 0.1, p.z * 0.92), new THREE.Vector3(way * 2.5, 0.12, p.z * 0.12), new THREE.Vector3(way * 1.5, 0.3, 0)]);
     const tube = new THREE.MeshStandardMaterial({ roughness: 0.4 }); own(new THREE.TubeGeometry(line, 64, 0.055, 10), tube);
     const label = stage.sign(new THREE.SpriteMaterial({ depthTest: false }), new THREE.Vector3(p.x, 0.68, p.z), wide, wide * (brief ? 0.1875 : 0.275)); label.center.x = 0.5 - way * (phone ? 0.06 : 0.22);
-    const hit = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.5, 1.3), new THREE.MeshBasicMaterial({ visible: false })); hit.position.set(p.x, 0.75, p.z); hit.userData.id = s.id; hits.push(hit); scene.add(hit); sets.set(s.id, { ring, label, tube, line, at, shown: "" });
+    const hit = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.5, 1.3), new THREE.MeshBasicMaterial({ visible: false })); hit.position.set(p.x, 0.75, p.z); hit.userData.id = s.id; hits.push(hit); scene.add(hit); sets.set(s.id, { ring, label, tube, line, edge: Array.from({ length: 100 }, (_, i) => i / 100).find((k) => { const q = line.getPointAt(k); return Math.hypot(q.x / SHELL.wide, (q.y + 0.1) / SHELL.tall, q.z / SHELL.wide) < 1.02; }) ?? 1, at, shown: "" });
   };
   ins.forEach((s, i) => add(s, plan.left[i])); outs.forEach((s, i) => add(s, plan.right[i]));
   const mark = own(new THREE.TorusGeometry(0.82, 0.03, 10, 56), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.8, 2.2) }), false); mark.rotation.x = Math.PI / 2; mark.position.y = 0.05; mark.visible = false;
 
   const cone = beam(12, 5.6, 0xbfd4ff, 0.16); cone.position.set(0, 11, -0.5); scene.add(cone); const key = new THREE.SpotLight(0xdfe9ff, 900 * (R / 6.2) ** 2, 60, 0.95, 0.85, 2); key.position.set(-R * 0.3, 11 * (R / 6.2), R * 0.7); scene.add(key, key.target);
-  let flow: { line: THREE.CatmullRomCurve3; i: number; n: number; out: boolean }[] = [], blocked: { line: THREE.CatmullRomCurve3; i: number; n: number }[] = [];
+  let flow: { line: THREE.CatmullRomCurve3; i: number; n: number; out: boolean }[] = [], blocked: { line: THREE.CatmullRomCurve3; edge: number; i: number; n: number }[] = [];
   const good = particles(220, 0x8fd0ff, (i, t, v) => { const f = flow[i]; if (!f) return 0; const k = (t * 0.2 + f.i / f.n) % 1; f.line.getPointAt(f.out ? 1 - k : k, v); v.y += 0.09; return 0.15 * Math.min(1, k * 12, (1 - k) * 12); });
   // Stopped at the edge of the dome, where they flare and go out.
-  const harm = particles(60, 0xff5a44, (i, t, v) => { const f = blocked[i]; if (!f) return 0; const k = (t * 0.13 + f.i / f.n) % 1, end = 1 - 1.5 / f.line.getLength(); f.line.getPointAt(Math.min(k * 1.12, 1) * end, v); v.y += 0.1; return k > 0.89 ? 0.5 * (1 - k) / 0.11 : 0.2 * Math.min(1, k * 12); });
-  good.points.renderOrder = harm.points.renderOrder = 4; scene.add(good.points, harm.points);
-  const stop = stage.tick((time) => { const scale = host.clientHeight * stage.renderer.getPixelRatio() * 2; for (const p of [good, harm]) { (p.points.material as THREE.ShaderMaterial).uniforms.scale.value = scale; p.step(still ? 1 : time); } return !still && flow.length + blocked.length > 0; });
+  const harm = particles(60, 0xff5a44, (i, t, v) => { const f = blocked[i]; if (!f) return 0; const k = (t * 0.13 + f.i / f.n) % 1; f.line.getPointAt(Math.min(k * 1.12, 1) * f.edge, v); v.y += 0.1; return k > 0.89 ? 0.5 * (1 - k) / 0.11 : 0.2 * Math.min(1, k * 12); });
+  // What was stopped breaks into sparks with weight, which bounce off the dome and the bench.
+  const hot = sparks(240), glow = particles(240, 0xffa45e, (i, _, v) => { v.fromArray(hot.at, i * 3); return hot.left[i] > 0 ? 0.12 * Math.min(1, hot.left[i] * 2.5) : 0; }), hitAt = new THREE.Vector3();
+  good.points.renderOrder = harm.points.renderOrder = glow.points.renderOrder = 4; scene.add(good.points, harm.points, glow.points);
+  const stop = stage.tick((time, delta) => {
+    if (!still && blocked.length) { hot.step(delta, 0.03, SHELL); blocked.forEach((f) => { const k = (time * 0.13 + f.i / f.n) % 1; if (k >= 0.89 && k - delta * 0.13 < 0.89) { f.line.getPointAt(f.edge, hitAt); hot.burst([hitAt.x, hitAt.y + 0.1, hitAt.z], 14); } }); glow.step(time); }
+    const scale = host.clientHeight * stage.renderer.getPixelRatio() * 2; for (const p of [good, harm, glow]) (p.points.material as THREE.ShaderMaterial).uniforms.scale.value = scale; for (const p of [good, harm]) p.step(still ? 1 : time); return !still && flow.length + blocked.length > 0; });
 
   let over: string | null = null; const point = (id: string | null, at = { x: 0, y: 0 }) => { if (id !== over) { over = id; const s = id ? sets.get(id) : null; mark.visible = !!s; if (s) mark.position.set(s.at.x, 0.05, s.at.z); stage.draw(); } on.over(id, at); };
   stage.hand((e) => (stage.pick(e, hits)?.object.userData.id as string | undefined) ?? null, point, on.open);
@@ -60,7 +65,7 @@ export function flowScene(host: HTMLElement, stops: Stop[], centre: string, on: 
         // A long side would be all labels: there, only what needs someone is named. Pointing at a stand names it.
         v.label.visible = (s.side === "in" ? ins : outs).length <= 12 || s.tone === "bad" || s.tone === "warn"; }
       flow = list.flatMap((s) => { const n = Math.min(dots(s.flow), Math.max(1, Math.round(4 + ((s.flow ?? 0) / most) * 10))); return Array.from({ length: n }, (_, i) => ({ line: sets.get(s.id)!.line, i, n, out: s.side === "out" })); }).slice(0, 220);
-      blocked = list.flatMap((s) => { const n = Math.min(5, s.stopped ?? 0); return Array.from({ length: n }, (_, i) => ({ line: sets.get(s.id)!.line, i, n })); }).slice(0, 60); dome.visible = blocked.length > 0; stage.draw();
+      blocked = list.flatMap((s) => { const n = Math.min(5, s.stopped ?? 0); return Array.from({ length: n }, (_, i) => ({ line: sets.get(s.id)!.line, edge: sets.get(s.id)!.edge, i, n })); }).slice(0, 60); dome.visible = blocked.length > 0; stage.draw();
     },
     /** The one a keyboard is on. */
     point(id: string | null) { const s = id ? sets.get(id) : null; point(s ? id : null, s ? stage.spot(s.at) : undefined); },
