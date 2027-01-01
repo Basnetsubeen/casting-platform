@@ -84,6 +84,7 @@ Longer reasoning is in [superpowers/specs](superpowers/specs).
 ## Gotchas
 
 - The console's root shell runs through the backend. A command that stops the backend must do it with `systemd-run`, or it ends halfway with the shell.
+- `docker-compose exec` reads the keyboard even with `-T`. A command that asks a question afterwards must start it without (`stdio: ["ignore", …]`), or an answer typed early is lost and it waits forever.
 - A reset or new gateway makes backups too, and they are empty. `awaiting-restore` in `/var/lib/casting-backup` keeps them from being copied.
 - A switch's current VLAN list and its saved one are separate SNMP tables. Read the current one, write the saved one, and keep every other socket's bit as it was, because one write replaces the whole list.
 - Saved network versions are not always what was in force: a restored backup, the first start and `PUT /ports` don't make one. To undo a change, use the `config` read just before it (`known` in `change-watch.ts`).

@@ -272,7 +272,8 @@ async function restore(words) {
   need(!/\brauc\.slot=/.test(readFileSync("/proc/cmdline", "utf8")) || existsSync("/run/casting-slot-confirmed"), "This gateway is still checking itself after starting. Try again in a few minutes.");
   // Looking at a hotel's own copies is fine while it runs. Everything else here ends in replacing what this gateway holds.
   const look = words.includes("--list") && [undefined, "--list", settingsNow().FLEET_HOTEL_ID].includes(words[0]);
-  need(look || spawnSync("casting-backup", ["check"], { stdio: "inherit" }).status === 0, "Nothing was changed.");
+  // Without the keyboard: Docker reads it during the check, and would take an answer that was typed early.
+  need(look || spawnSync("casting-backup", ["check"], { stdio: ["ignore", "inherit", "inherit"] }).status === 0, "Nothing was changed.");
   let file = option("--file"), id = words[0], ask, chosen, recipient = "";
   if (file) need(existsSync(file) && id && !id.startsWith("-"), "Run: aurora restore SITE-ID --file BACKUP");
   else {
