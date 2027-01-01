@@ -21,7 +21,7 @@ const company = generateKeyPairSync("rsa", { modulusLength: 2048 }), forger = ge
 const enc = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const signed = (claims: object, key: KeyObject = company.privateKey) => { const t = enc({ alg: "RS256", kid: "k1" }) + "." + enc(claims); return t + "." + sign("RSA-SHA256", Buffer.from(t), key).toString("base64url"); };
 const now = () => Math.floor(Date.now() / 1000);
-const ms = (nonce: string, over: object = {}) => ({ iss: MS, tid: MS.split("/")[3], aud: "ms-client", sub: "anna-1", preferred_username: "Anna@Hotel.example", nonce, iat: now(), exp: now() + 600, ...over });
+const ms = (nonce: string, over: object = {}) => ({ iss: MS, tid: MS.split("/")[3], aud: "ms-client", sub: "subject-of-anna", preferred_username: "Anna@Hotel.example", nonce, iat: now(), exp: now() + 600, ...over });
 const google = (nonce: string, over: object = {}) => ({ iss: G, aud: "g-client", sub: "g-1", email: "anna@hotel.example", email_verified: true, hd: "hotel.example", nonce, iat: now(), exp: now() + 600, ...over });
 
 let hotel: FastifyInstance, hub: FastifyInstance, store: MemoryWifiStore, keys: RoomWifi, staff: StaffDevices, signIns: StaffSignIns, sent: AccessSetup[], tokens: Awaited<ReturnType<typeof buildTestApp>>["tokenFor"], audit: Awaited<ReturnType<typeof buildTestApp>>["store"], token: string, seenByHub: string[], made = 0;
@@ -98,7 +98,7 @@ describe("staff add their own phone", () => {
     // IT sees whose it is, and saving the list keeps that.
     const seen = (await as("IT_TECHNICIAN", "GET", "/api/wifi/access")).json().settings;
     expect(seen.accounts[0]).toMatchObject({ who: "anna@hotel.example", cert: { until: expect.any(Number) } });
-    expect(JSON.stringify(seen)).not.toContain("anna-1");
+    expect(JSON.stringify(seen)).not.toContain("subject-of-anna");
     expect((await as("IT_TECHNICIAN", "PUT", "/api/wifi/access", { ...seen, accounts: [{ ...seen.accounts[0], vlan: 31 }] })).statusCode).toBe(200);
     expect((await accounts())[0]).toMatchObject({ vlan: 31, who: { email: "anna@hotel.example" } });
     expect((await keys.settings()).staff?.on).toBe(true);
