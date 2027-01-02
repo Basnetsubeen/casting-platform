@@ -1753,3 +1753,30 @@ model Booking {
   @@index([bookableId, at])
   @@index([at])
 }
+
+/// A parcel for a guest, or something found in the hotel
+model KeptItem {
+  id            String    @id @default(cuid())
+  /// "parcel" or "found"
+  kind          String
+  what          String
+  /// Where it is kept
+  shelf         String    @default("")
+  foundAt       String    @default("")
+  /// Who it is for, or who may own it
+  label         String    @default("")
+  /// Only a parcel has a stay. The room when it was recorded, or where the thing was found.
+  roomNumber    String?
+  stayId        String?
+  reservationId String?
+  keepUntil     DateTime?
+  remindedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  createdBy     String
+  doneAt        DateTime?
+  doneBy        String?
+  outcome       String?
+  note          String    @default("")
+
+  @@index([doneAt])
+}

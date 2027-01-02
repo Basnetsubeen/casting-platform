@@ -1,0 +1,34 @@
+# Local development only. The real device manager, for real TVs and Chromecasts on this computer's network.
+# Add it last. The console then shows these devices instead of the pretend ones; leave it out to get those back.
+services:
+  real-devices-local:
+    image: casting-real-devices-local:dev
+    build:
+      context: .
+      dockerfile: deployment/real-devices-local/Dockerfile
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 192m
+    environment:
+      # The key a TV approves is kept here, so it asks only once.
+      HOME: /state
+      DEVICE_STATE_PATH: /state/devices.json
+      DEVICE_MANAGER_SOCKET_PATH: /run/real-devices/device-manager.sock
+      # This computer's own address, where a Chromecast gets the test clip.
+      CAST_TEST_HOST: ${CAST_TEST_HOST:?Set this computer's network address}
+    volumes:
+      - real-devices-socket:/run/real-devices
+      - real-devices-state:/state
+    restart: unless-stopped
+  backend:
+    environment:
+      DEVICE_MANAGER_URL: ""
+      DEVICE_MANAGER_SOCKET_PATH: /run/real-devices/device-manager.sock
+    volumes:
+      - real-devices-socket:/run/real-devices:ro
+volumes:
+  real-devices-socket:
+  real-devices-state:

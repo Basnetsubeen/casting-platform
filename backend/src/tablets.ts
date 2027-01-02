@@ -13,6 +13,8 @@ import { requirePermission } from "./auth.js";
 import { fromGuestWifi } from "./guest-network.js";
 import { languageOf } from "./guest-services/language.js";
 import { occupied } from "./guest-services/occupied.js";
+import { idOf } from "./params.js";
+import { bookCommand, bookFor, cancelBooking, guestTimes, roomBookings, takeBookingBack } from "./guest-services/bookings.js";
 import { cancelOrder, isOpen, orderCommand, placeOrder, roomOrders, takeBack, type Money } from "./guest-services/orders.js";
 import { setWake, validWakeTime } from "./guest-services/wake.js";
 import { TV_LANGUAGES } from "./tv/schema.js";
@@ -30,6 +32,8 @@ const routines = z.partialRecord(slot, routine);
 const request = z.discriminatedUnion("type", [
   orderCommand,
   cancelOrder,
+  bookCommand,
+  cancelBooking,
   z.object({ type: z.literal("routine"), slot, settings: routine.nullable() }).strict(),
   z.object({ type: z.literal("privacy"), value: z.boolean() }).strict(),
   z.object({ type: z.literal("alarm"), at: z.string().datetime().nullable() }).strict(),
@@ -199,11 +203,11 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
     const hotel = await readHotel();
     const base = { hotel: hotel?.hotelName || "Hotel", room: room.roomNumber, image: hotel?.heroImageUrl || hotel?.backgroundImageUrl, language: await spoken(room.tvClassId) };
     if (!occupied(room)) return { ...base, stay: null };
-    const [hardware, [policy, info, menus, services, announcements, groups, channels], requests, options, orders, cash, phone] = await Promise.all([
+    const [hardware, [policy, info, menus, services, announcements, groups, channels], requests, options, orders, cash, phone, booking] = await Promise.all([
       controls.snapshot(room.roomNumber), readCatalog(),
       db.roomRequest.findMany({ where: { roomId: room.id }, select: fields, orderBy: { createdAt: "desc" }, take: 30 }),
       db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { title: true } }),
-      roomOrders(db, room, new Date()), money(), calls(room),
+      roomOrders(db, room, new Date()), money(), calls(room), roomBookings(db, room, new Date()),
     ]);
     const current = await db.roomTablet.findUnique({ where: { tokenHash }, include: { room: {include:{tvs:pendingScreens,publication:{select:roomMedia},wakeUpCall:{select:{at:true,snoozedUntil:true,answeredAt:true}}}} } });
     if (!current || current.stay !== tablet.stay || !occupied(current.room)) return { ...base, stay: null };
@@ -213,7 +217,7 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
     const weather = info.weather?.now;
     const ssid = process.env.TABLET_WIFI_SSID;
     return { ...base, language: TV_LANGUAGES.find((l) => l === languageOf(room.guestLanguage)) ?? base.language, stay: tablet.stay, guest: room.guestDisplayName, privacy: current.privacy, wakeAt: ring(current.room.wakeUpCall),
-      requests, requestOptions: options.map(o => o.title), orders, currency: cash.currency, hardware,
+      ...booking, requests, requestOptions: options.map(o => o.title), orders, currency: cash.currency, hardware,
       menus: menus.map(m => ({ ...m, open: isOpen(m, new Date()) })), services, features,
       channels: channels.filter(c => (!allowed || allowed.has(c.id)) && (c.kind === "TV" ? features.tv : features.radio)).map(({id,...c})=>c),
       announcements: show(announcements, { roomNumber: room.roomNumber, guest: current.room, groups }, new Date()).map(({ title, message }) => ({ title, message })), routines: routines.parse(current.routines),
@@ -221,6 +225,14 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
       attribution: info.attribution, flights: info.flights?.departures.slice(0, 8),
       phone, wifi: ssid ? { ssid, password: process.env.TABLET_WIFI_PASSWORD || "" } : null,
       pairingHost: features.cast ? hotel?.pairingSiteHost : null, pairingCode: features.cast && !current.room.tvs.length && current.room.pairingCodeUntil > new Date() ? current.room.pairingCode : null };
+  });
+
+  app.get("/api/tablet/times/:id", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel tablet network.");
+    const tablet = await db.roomTablet.findUnique({ where: { tokenHash: tokenFor(req) }, include: { room: true } });
+    if (!tablet || !occupied(tablet.room)) return reply.unauthorized("Set up this iPad.");
+    return await guestTimes(db, tablet.room, idOf(req), new Date()) ?? reply.notFound("This can't be booked right now.");
   });
 
   app.post("/api/tablet/actions", async (req, reply) => {
@@ -274,6 +286,14 @@ export function registerTablets(app: FastifyInstance, db: PrismaClient, money: (
           }
           case "cancel-order":
             if (!await takeBack(tx, room, command.id, new Date())) return reply.conflict("The kitchen has started this order. Please call the front desk.");
+            break;
+          case "book": {
+            const refused = await bookFor(tx, room, "ipad", command, new Date());
+            if (refused) return reply.conflict(refused);
+            break;
+          }
+          case "cancel-booking":
+            if (!await takeBookingBack(tx, room, command.id, new Date())) return reply.conflict("This booking can't be cancelled here. Please call the front desk.");
             break;
           case "cancel": {
             const result = await tx.roomRequest.deleteMany({ where: { roomId, id: command.id, doneAt: null } });

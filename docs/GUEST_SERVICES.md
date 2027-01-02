@@ -96,7 +96,7 @@ Under **Hotel menus**, mark a menu as the minibar and give its items prices. Gue
 
 ## Bookings
 
-Guests book a treatment, a table or a court at a free time, on the room TV under **Guest services** and on their own phone where that is on. Staff set it up under **Rooms and devices → Orders and bills → Bookings**: days and hours, how long it takes, how many people at once, how far ahead, and how late a guest may still book. The same page shows who comes when, and staff can book there for a guest or for someone who isn't staying.
+Guests book a treatment, a table or a court at a free time, on the room TV under **Guest services**, on the room iPad under **Hotel → Book a time**, and on their own phone where that is on. Staff set it up under **Rooms and devices → Orders and bills → Bookings**: days and hours, how long it takes, how many people at once, how far ahead, and how late a guest may still book. The same page shows who comes when, and staff can book there for a guest or for someone who isn't staying.
 
 - A guest sees only times that are still free for their number of people and end before they leave. Two guests can't get the same last place.
 - A stay has at most five bookings ahead of it. Guests can cancel their own until it starts.
@@ -104,7 +104,16 @@ Guests book a treatment, a table or a court at a free time, on the room TV under
 - A booking moves with a guest who changes room, if the property system sends a reservation number. It is deleted 30 days after its time.
 - Turning an offer off hides it from guests and keeps what is booked.
 
-Nothing goes on the bill. Write the price in the description and charge it as usual. Bookings are not on the room iPad, and there is no link to a spa or restaurant system.
+Nothing goes on the bill. Write the price in the description and charge it as usual. There is no link to a spa or restaurant system.
+
+## Parcels and lost property
+
+Under **Rooms and devices → Guests and rooms → Parcels and lost property**.
+
+- **A parcel for a guest who is here:** give the room number. The TV tells the guest at once, in their language, and again on the last day of the stay if it still waits. The message does not say who sent it. It follows a guest who changes room, if the property system sends a reservation number.
+- **A parcel for someone who arrives later:** write the name on it. When a guest with that last name is checked in, the list offers their room. Staff decide, because two guests can share a name.
+- **Something found in the hotel:** write what it is, where it was and where it is kept. Nobody is told automatically. The list shows when the date to keep it has passed. Choose that date by local law.
+- **Handing over** records what happened, when and by whom. That record is deleted after 180 days. Anything still waiting is never deleted.
 
 ## Housekeeping
 

@@ -3,7 +3,7 @@ import tls from "node:tls";
 import { z } from "zod";
 import type { CastQuality } from "./cast-quality.js";
 import { castTest, type TestResult } from "./cast-test.js";
-import { activeApp, hasAppSnapshot, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverApp, type ReceiverStatus } from "./castv2.js";
+import { activeApp, hasAppSnapshot, isPage, openApp, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverApp, type ReceiverStatus } from "./castv2.js";
 import type { DeviceStore } from "./store.js";
 import type { Device } from "./types.js";
 import { keep, kept } from "./kept.js";
@@ -150,7 +150,7 @@ class Link {
 
 type Playing = { id: string; session?: string; name: string; since: number };
 /** `away` is what was open when the link dropped, so a short drop is not counted as a new start. */
-type Now = { link: Link; app?: Playing; away?: Playing; volume?: { level: number; muted: boolean; fixed: boolean }; acted: number[]; lostAt?: number };
+type Now = { link: Link; app?: Playing; /** The session our own page is in. */ page?: string; /** An Android TV: it runs apps of its own, which a page would cover. */ android?: boolean; away?: Playing; volume?: { level: number; muted: boolean; fixed: boolean }; acted: number[]; lostAt?: number };
 /** Back this soon means the network dropped it. Later, the guest may have switched the TV off. */
 const BLIP = 2 * 60_000, TESTS = 4;
 const WINDOW = 10 * 60_000, OFTEN = 10, REST = 60_000, KEEP_DAYS = 400, MAX_APPS = 200;
@@ -173,6 +173,7 @@ export class CastLive {
   constructor(private readonly store: DeviceStore, private readonly file: string, private readonly opts: { port?: (d: Device) => number; now?: () => number; quality?: CastQuality; clip?: (server: string) => string; watchMs?: number } = {}) {}
   /** Chromecasts under test. What our own player does is not a guest casting, and no rule applies to it. */
   private testing = new Set<string>();
+  private showing = new Set<string>();
   private now = () => (this.opts.now ?? Date.now)();
 
   async load() {
@@ -250,7 +251,7 @@ export class CastLive {
       n.link = new Link(d.ip, this.opts.port?.(d) ?? 8009, (s) => this.heard(id, n, s), (disconnected) => {
         this.count(id, n);
         n.away = n.app;
-        n.app = undefined;
+        n.app = n.page = undefined;
         // A partial update needs a fresh snapshot but is not a network cut.
         if (disconnected) {
           n.lostAt = this.now();
@@ -290,7 +291,10 @@ export class CastLive {
   private heard(id: string, n: Now, s: ReceiverStatus) {
     if (this.links.get(id) !== n) return;
     const device = this.store.get(id), app = activeApp(s), v = s.volume as { level?: number; muted?: boolean; controlType?: string } | undefined;
-    if (!device || this.testing.has(id)) return;
+    if (!device || this.testing.has(id) || this.showing.has(id)) return;
+    const top = openApp(s);
+    n.page = isPage(top) ? top?.sessionId : undefined;
+    n.android = !s.applications;
     if (n.lostAt !== undefined) { if (n.away && this.now() - n.lostAt < BLIP && !this.shared(n.lostAt)) this.opts.quality?.cut(id); n.lostAt = undefined; }
     if (v && typeof v.level === "number") n.volume = { level: Math.round(v.level * 100), muted: !!v.muted, fixed: v.controlType === "fixed" };
     if (app?.sessionId !== n.app?.session || app?.appId !== n.app?.id) {
@@ -385,6 +389,7 @@ export class CastLive {
     for (const [id, n] of this.links) {
       const device = this.store.get(id);
       if (device?.roomNumber !== room || !n.link.up) continue;
+      this.hide(id);
       if (stop && n.app?.session && started.has(id)) { n.link.stopAtCheckout(n.app.session); stopped++; this.log(device, "Requested a stop for the departing guest’s casting session."); }
       if (volume !== null && n.volume && !n.volume.fixed) n.link.send({ type: "SET_VOLUME", volume: { level: volume / 100 } });
     }
@@ -412,6 +417,39 @@ export class CastLive {
       // Whatever a guest opened meanwhile was not heard, so ask again.
       n?.link.send({ type: "GET_STATUS" });
     }
+  }
+  /** Chromecasts that can show the hotel's page. A TV with Cast built in has our TV page, and runs apps of its own. */
+  private canShow(id: string) {
+    const device = this.store.get(id), n = this.links.get(id);
+    return device?.platform === "chromecast" && n?.link.up && !n.android ? { device, n } : null;
+  }
+  pages() {
+    return [...this.links.keys()].flatMap((id) => {
+      const it = this.canShow(id);
+      return it ? [{ id, name: it.device.name, room: it.device.roomNumber ?? null, ip: it.device.ip, busy: !!it.n.app || !!this.sessions.get(id)?.checkout || this.testing.has(id) || this.showing.has(id), page: !!it.n.page }] : [];
+    });
+  }
+  /** Puts the hotel's page on one idle Chromecast, or renews the one it shows. */
+  async show(id: string, svg: string): Promise<{ shown: boolean; message: string } | "unknown"> {
+    const it = this.canShow(id);
+    if (!it) return "unknown";
+    const busy = { shown: false, message: "Something is being cast, so the page was not shown." };
+    if (this.pages().find((p) => p.id === id)?.busy) return busy;
+    this.showing.add(id);
+    try {
+      const r = await castTest(it.device.ip, () => "", { page: svg, port: this.opts.port?.(it.device) });
+      return r.ok ? { shown: true, message: "The page is on the TV." } : r.step === "busy" || r.step === "interrupted" ? busy
+        : { shown: false, message: r.step === "reach" ? "The Chromecast did not answer." : "The Chromecast answered but did not show the page." };
+    } finally {
+      this.showing.delete(id);
+      // What happened meanwhile was not heard, so ask again.
+      it.n.link.send({ type: "GET_STATUS" });
+    }
+  }
+  /** Only ever our own page. */
+  hide(id: string) {
+    const n = this.links.get(id);
+    if (n?.page) n.link.send({ type: "STOP", sessionId: n.page });
   }
   quality() {
     const devices = this.store.devices().filter((d) => d.platform === "chromecast" || d.castBuiltIn);

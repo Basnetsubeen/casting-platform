@@ -113,6 +113,7 @@ export interface ReceiverApp {
 export interface ReceiverStatus {
   applications?: ReceiverApp[];
   volume?: { level?: number; muted?: boolean };
+  isStandBy?: boolean;
 }
 
 const SENDER = "sender-0";
@@ -185,9 +186,10 @@ export function receiverRequest(
 }
 
 /** A volume update is not evidence of an idle receiver. Only a complete,
- * unambiguous snapshot can confirm a checkout or authorise a test clip. */
-export function hasAppSnapshot(status: ReceiverStatus | undefined): status is ReceiverStatus & { applications: ReceiverApp[] } {
-  const apps = status?.applications;
+ * unambiguous snapshot can confirm a checkout or authorise a test clip.
+ * A TV leaves `applications` out when nothing runs, but always says whether it is in standby. */
+export function hasAppSnapshot(status: ReceiverStatus | undefined): status is ReceiverStatus {
+  const apps = status?.applications ?? (typeof status?.isStandBy === "boolean" ? [] : undefined);
   if (!Array.isArray(apps)) return false;
   let foreground = 0;
   return apps.every(app => app && typeof app.appId === "string" && !!app.appId.trim()
@@ -196,7 +198,16 @@ export function hasAppSnapshot(status: ReceiverStatus | undefined): status is Re
       && ++foreground === 1 && typeof app.sessionId === "string" && !!app.sessionId.trim())));
 }
 
-/** The app currently in the foreground, ignoring the idle backdrop. */
+/** Google's stock player, and the title our own page has in it. */
+export const PLAYER = "CC1AD845", PAGE = "Hotel welcome page";
+/** Receivers repeat the title of what they show, so our page is known again after a restart. A phone that casts through the same player changes it. */
+export const isPage = (app: ReceiverApp | undefined) => app?.appId === PLAYER && !!app.statusText?.includes(PAGE);
+
+/** What is open, also when it is our own page. */
+export const openApp = (status: ReceiverStatus) => status.applications?.find((app) => !app.isIdleScreen);
+
+/** The app somebody cast, ignoring the idle backdrop and our own page. */
 export function activeApp(status: ReceiverStatus): ReceiverApp | undefined {
-  return status.applications?.find((app) => !app.isIdleScreen);
+  const app = openApp(status);
+  return isPage(app) ? undefined : app;
 }

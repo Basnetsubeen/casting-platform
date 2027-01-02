@@ -1,9 +1,10 @@
 "use client";
 
+import { Booking, dayName, people, type Bookable, type Booked, type Day } from "./Booking";
 import { Dining, money, ORDER_STATE, type Menu, type Order } from "./Dining";
 import { useEffect, useRef, useState } from "react";
 import { choose, chosen, LANGUAGES, nameOf, speak, t, tag } from "./language";
-import {
+import { CalendarClock,
   AlarmClock,
   Blinds,
   BookOpen,
@@ -84,6 +85,8 @@ export type Snapshot = {
   pairingCode?: string | null;
   menus: Menu[];
   orders?: Order[];
+  bookables?: Bookable[];
+  bookings?: Booked[];
   currency?: string | null;
   announcements: { title: string; message: string }[];
   services: { name: string; description?: string; phoneNumber?: string; hours?: string }[];
@@ -106,6 +109,7 @@ const directory = [
   ["Wine cellar", Wine],
   ["Services", ConciergeBell],
   ["Experiences", Sunrise],
+  ["Book a time", CalendarClock],
   ["Local information", Plane],
   ["Phone", Phone],
 ] as const;
@@ -125,7 +129,8 @@ const appOf = (p: NonNullable<Snapshot["phone"]>) => ({ "3cx": "3CX", "8x8": "8x
 const pairingOrigin = (host: string) =>
   /^https?:\/\//i.test(host) ? host : `${/^(localhost|[\d.]+)(:\d+)?$/i.test(host) ? "http" : "https"}://${host}`;
 
-export function Stay({ data, refresh, dispatch, demo = false }: {
+export function Stay({ data, refresh, times, dispatch, demo = false }: {
+  times?: (id: string) => Promise<Day[] | null>;
   data: Snapshot;
   refresh: () => Promise<void>;
   dispatch: (command: object) => Promise<void>;
@@ -370,7 +375,19 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
   );
   const activity = (
     <>
-      {!data.requests.length && !data.orders?.length && <p>{t("Requests you send to the hotel will appear here.")}</p>}
+      {!data.requests.length && !data.orders?.length && !data.bookings?.length && <p>{t("Requests you send to the hotel will appear here.")}</p>}
+      {data.bookings?.map((b) => (
+        <article className="activity" key={b.id}>
+          <CalendarClock />
+          <div>
+            <h3>{t(b.name)}</h3>
+            <p>{dayName(b.day)}, {b.time} · {people(b.people)}</p>
+          </div>
+          <button aria-label={t("Cancel") + " · " + t(b.name) + ", " + b.time} disabled={busy} onClick={() => send({ type: "cancel-booking", id: b.id }, t("Booking cancelled"))}>
+            {t("Cancel")}
+          </button>
+        </article>
+      ))}
       {data.orders?.map((o) => (
         <article className="activity" key={o.id}>
           {o.state === "DELIVERED" ? <Check /> : <Utensils />}
@@ -612,7 +629,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
         {tab === "Hotel" && (
           <>
             <div className="directory">
-              {directory.filter(([name]) => name !== "Phone" || data.phone).map(([name, Icon]) => (
+              {directory.filter(([name]) => (name !== "Phone" || data.phone) && (name !== "Book a time" || data.bookables?.length)).map(([name, Icon]) => (
                 <button key={name} onClick={() => open(name)}>
                   <Icon />
                   {t(name)}
@@ -922,6 +939,7 @@ export function Stay({ data, refresh, dispatch, demo = false }: {
               {offered("Dining assistance") && request("Dining assistance")}
             </>
           )}
+          {screen === "Book a time" && times && <Booking offers={data.bookables ?? []} load={times} busy={busy} onBook={async (command) => { const ok = await send(command, t("Booked. See it under Requests.")); if (ok) open(""); return ok; }} />}
           {screen === "Services" && (
             <>
               {offered("Front desk") && request("Front desk")}

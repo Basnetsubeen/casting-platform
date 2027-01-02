@@ -443,6 +443,21 @@ Open **Casting → Overview** for 7, 14 or 30 UTC days, day drill-down, CSV and 
 - Optional receiver integration requires an independent random secret of at least 32 characters in the backend process environment as `CAST_APP_REPORT_TOKEN`. Pass it only to the trusted broker and backend via the deployment secret manager. Keep this endpoint on a protected server-to-server route over HTTPS. Leave the secret unset to disable receiver reports. Never put it in the TV bundle.
 - For each confirmed app start send one authenticated POST to `/api/casting/app-start` with a Bearer token and JSON fields `guestSessionId` (the active 16-character session ID) and `application`. Accepted categories are YouTube, Netflix, Prime Video, Disney+, Spotify, Apple TV, Mirroring and Other. A successful report returns 204. Unknown or expired sessions return 409. Do not infer app identities from DNS or pairing traffic.
 
+### The hotel's page on an idle Chromecast
+
+By itself a Chromecast shows Google's pictures when nothing is cast. Turn on **Casting → Casting page → On an idle Chromecast** to show the hotel's page there instead: the hotel name, the welcome line, up to four casting steps and, beside them, the room number, its pairing code and a QR code. The QR code needs "Address in the QR code" on the same page.
+
+- It is off until the hotel turns it on. A Chromecast that opens something can switch some TVs on or change their input, so use **Show it now** on one TV of each model first.
+- It appears within half a minute in rooms with a guest, and in meeting rooms while casting is open. It makes way the moment a guest casts, comes back afterwards, follows the code when that changes, and goes at checkout.
+- It never covers a guest's cast, never counts as one in the reports, and never names the guest.
+- The room's Chromecast address must be the one phones pair with. Otherwise the page stays away and the console says so.
+- **Show it now** without a guest in the room shows the page without a code for ten minutes. A Chromecast in no room, such as one in the lobby, keeps it until staff take it off or someone casts.
+- The page is one picture, sent in the cast message itself, so a room's code never has a web address. That is why photos, video and the logo stay on the TV page. A Chromecast showed 18 kB and ignored 36 kB, so the page is kept under 18 kB.
+- TVs with Cast built in are left alone: they have the TV page. So are receivers that run Android apps of their own.
+- The words "Room" and "Code" are English. Everything else is the hotel's own text, and right-to-left text is not laid out for it yet.
+
+Tried on a real Chromecast on 2 January 2027: shown, renewed with a new code, out of the way for YouTube and back, and gone after checkout. The TV it is connected to did not switch on or change input. Other TVs may.
+
 ### Meeting rooms
 
 **Casting, Meeting rooms** marks a room with a Chromecast as a meeting room. Its phones can only pair during an [event](CONSOLE.md#meetings-and-events) that has the room ticked under **People can cast to**, from ten minutes before the start until the end.

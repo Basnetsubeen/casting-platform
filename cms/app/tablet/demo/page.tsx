@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Stay, type Snapshot } from "../Stay";
+import type { Day } from "../Booking";
 import type { Slot, Saved } from "../Routines";
 
 const devices = (names: string[], active: number[]) =>
@@ -11,6 +12,7 @@ function exampleRoom(): Snapshot {
   return {
     hotel: "The Haven · Demo", room: "201", guest: "Alex", stay: "preview",
     weather: "22°C · Partly cloudy", privacy: false, routines: {}, wakeAt: null,
+    bookables: [{ id: "spa", name: "Massage", about: "One hour in the spa, on level 1.", minutes: 60, most: 2 }], bookings: [],
     requests: [], attribution: [], wifi: null,
     phone: { system: "3cx", name: "", link: "https://calls.example.com/reception", own: false, number: "1201", calls: "international", note: "Calls abroad go on the room bill.", numbers: [{ label: "Reception", number: "9" }, { label: "Spa", number: "21" }] },
     menus: [
@@ -39,6 +41,13 @@ function exampleRoom(): Snapshot {
   };
 }
 
+/** The next three days, always the same free times. */
+const freeTimes = async (): Promise<Day[]> => [1, 2, 3].map((n) => {
+  const d = new Date(); d.setDate(d.getDate() + n);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return { day, times: ["10:00", "11:00", "14:00", "15:00", "16:00"].map((time, i) => ({ at: day + "T" + time, time, left: 1 + (i % 2) })) };
+});
+
 const lightsByScene = {
   Bright: [0, 1, 2, 3, 5], Reading: [0, 1, 2], Cinema: [2, 4], Sleep: [4], "All off": [] as number[],
 };
@@ -54,7 +63,8 @@ type Action =
   | { type: "routine"; slot: Slot; settings: Saved[Slot] | null }
   | { type: "alarm"; at: string | null }
   | { type: "request"; title: string }
-  | { type: "cancel"; id: string };
+  | { type: "book"; bookableId: string; at: string; people: number }
+  | { type: "cancel" | "cancel-booking"; id: string };
 
 // The demo uses only in-memory fixtures and never calls the enrollment or control APIs.
 export default function TabletDemo() {
@@ -119,9 +129,13 @@ export default function TabletDemo() {
       case "request":
         room.requests.unshift({ id: String(++serial.current), title: c.title, createdAt: new Date().toISOString(), doneAt: null });
         break;
+      case "book":
+        room.bookings!.push({ id: String(++serial.current), name: room.bookables![0].name, at: c.at, day: c.at.slice(0, 10), time: c.at.slice(11), people: c.people });
+        break;
+      case "cancel-booking": room.bookings = room.bookings!.filter(b => b.id !== c.id); break;
       case "cancel": room.requests = room.requests.filter(r => r.id !== c.id); break;
       default: throw new Error("This action is unavailable in the demo.");
     }
   }
-  return data ? <Stay data={data} dispatch={dispatch} refresh={refresh} demo /> : <p>Opening demo room…</p>;
+  return data ? <Stay data={data} dispatch={dispatch} refresh={refresh} times={freeTimes} demo /> : <p>Opening demo room…</p>;
 }

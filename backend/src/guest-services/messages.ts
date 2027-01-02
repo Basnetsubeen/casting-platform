@@ -22,6 +22,15 @@ export const messageFor = (r: Guest, m: Omit<z.infer<typeof message>, "words"> &
   return { roomId: r.id, title: fill(title, 100), body: fill(body, 700), sentBy, ...(m.choices?.length ? { choices: m.choices } : {}) };
 };
 
+/** Our own message in every language we wrote it in: title and body, with {gaps} filled in for each. */
+export function ownWords(texts: Record<string, [string, string]>, gaps: (language: string) => Record<string, string> = () => ({})) {
+  const words = Object.fromEntries(Object.entries(texts).map(([language, text]) => {
+    const fill = gaps(language), [title, body] = text.map((s) => s.replace(/\{(\w+)\}/g, (_, g: string) => fill[g]));
+    return [language, { title, body }];
+  }));
+  return { ...words.en, words };
+}
+
 export function registerGuestMessages(app: FastifyInstance, db: PrismaClient) {
   const desk = { preHandler: requirePermission("guests.manage") };
   const saving = async <T,>(reply: FastifyReply, run: () => Promise<T>) => {

@@ -913,6 +913,15 @@
   min-width: 1.4em;
   text-align: center;
 }
+.suite .book-step {
+  margin-bottom: 12px;
+}
+.suite .book-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
 .suite .basket {
   position: sticky;
   bottom: 0;

@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { registerBookings, remind, timesOn } from "../src/guest-services/bookings.js";
+import { registerTablets } from "../src/tablets.js";
 import { registerTvRoom } from "../src/guest-services/room-state.js";
 import { hashToken } from "../src/guest-services/token.js";
 import { bearer, buildTestApp } from "./helpers.js";
@@ -32,7 +33,7 @@ describe.skipIf(!url)("bookings, on PostgreSQL", () => {
     expect(["127.0.0.1", "localhost"]).toContain(new URL(url!).hostname);
     db = new PrismaClient({ datasourceUrl: url });
     const money = async () => ({ currency: "USD", posts: false });
-    t = await buildTestApp((app) => { app.decorate("wifi", {} as never); app.decorate("reconciler", {} as never); registerTvRoom(app, db, money); registerBookings(app, db); });
+    t = await buildTestApp((app) => { app.decorate("wifi", {} as never); app.decorate("reconciler", {} as never); registerTvRoom(app, db, money); registerBookings(app, db); registerTablets(app, db, money); });
     desk = bearer((await t.tokenFor("FRONT_DESK")).token);
   });
   const clear = async () => { await db.bookable.deleteMany({ where: { name: { startsWith: tag } } }); await db.room.deleteMany({ where: { roomNumber: { startsWith: tag } } }); };
@@ -55,6 +56,20 @@ describe.skipIf(!url)("bookings, on PostgreSQL", () => {
     expect((await act(2, { type: "cancel-booking", id: mine.id })).statusCode).toBe(409);
     expect((await act(1, { type: "cancel-booking", id: mine.id })).statusCode).toBe(200);
     expect((await state(1)).bookings).toEqual([]);
+  });
+
+  it("works the same on the room iPad", async () => {
+    const room = await db.room.findUniqueOrThrow({ where: { roomNumber: number(1) } }), secret = "ab".repeat(32), headers = { cookie: "hotelTablet=" + secret };
+    await db.roomTablet.create({ data: { roomId: room.id, tokenHash: hashToken(secret), stay: room.stayId } });
+    const ipad = async (method: string, path: string, command?: object) => req(method, "/api/tablet" + path, command && { stay: (await db.roomTablet.findUniqueOrThrow({ where: { roomId: room.id } })).stay, command }, headers);
+    const free = (await ipad("GET", "/times/" + spa)).json(), at = free[1].times[10].at;
+    expect((await req("GET", "/api/tablet/times/" + spa, undefined, {})).statusCode).toBe(401);
+    expect((await ipad("POST", "/actions", { type: "book", bookableId: spa, at, people: 1 })).statusCode).toBe(200);
+    expect((await ipad("POST", "/actions", { type: "book", bookableId: spa, at, people: 1 })).json().message).toBe("You have booked this time already.");
+    const [mine] = (await state(1)).bookings; // the TV knows it too
+    expect(mine).toMatchObject({ at, people: 1 });
+    expect((await ipad("POST", "/actions", { type: "cancel-booking", id: mine.id })).statusCode).toBe(200);
+    expect((await ipad("POST", "/actions", { type: "cancel-booking", id: mine.id })).statusCode).toBe(409);
   });
 
   it("never gives the last place twice, even when rooms ask at the same moment", async () => {

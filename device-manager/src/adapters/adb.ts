@@ -4,6 +4,7 @@ import type { AdbState, Device } from "../types.js";
 import { UnknownActionError, type ActionDef, type Adapter, type AdapterContext, type ProbeResult } from "./types.js";
 
 export const ADB_PORT = 5555;
+const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 
 const KEY_ACTIONS: Record<string, { label: string; key: number; description: string; disruptive?: boolean }> = {
   wake: { label: "Wake screen", key: 224, description: "Turn the screen on from standby." },
@@ -166,8 +167,11 @@ export const adbAdapter: Adapter = {
       }
       case "screenshot": {
         const r = await adb(ctx, ["-s", serial(device), "exec-out", "screencap", "-p"], 20_000);
-        if (r.code !== 0 || r.stdout.length < 8) return { ok: false, message: r.stderr || "Screenshot failed." };
-        return { ok: true, message: "Screenshot captured.", output: r.stdout.toString("base64"), contentType: "image/png" };
+        if (r.code !== 0) return { ok: false, message: r.stderr || "Screenshot failed." };
+        // Some TVs' graphics drivers print a line or two before the picture.
+        const start = r.stdout.indexOf(PNG);
+        if (start < 0) return { ok: false, message: "The TV sent no picture." };
+        return { ok: true, message: "Screenshot captured.", output: r.stdout.subarray(start).toString("base64"), contentType: "image/png" };
       }
       default:
         throw new UnknownActionError(actionId);

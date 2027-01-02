@@ -4,13 +4,13 @@ import { z } from "zod";
 import { requirePermission } from "../auth.js";
 import { idOf } from "../params.js";
 import { zodMessage } from "../zod-message.js";
-import { messageFor } from "./messages.js";
-import { occupied } from "./occupied.js";
+import { messageFor, ownWords } from "./messages.js";
+import { occupied, ownedBy, roomsNow } from "./occupied.js";
 
 const MINUTE = 60_000, DAY = 86_400_000;
 const two = (n: number) => String(n).padStart(2, "0");
 const timeOf = (d: Date) => two(d.getHours()) + ":" + two(d.getMinutes());
-const dayOf = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+export const dayOf = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 
 const id = z.string().min(1).max(80);
 export const bookCommand = z.strictObject({ type: z.literal("book"), bookableId: id, at: z.string().datetime(), people: z.number().int().min(1).max(50) });
@@ -40,8 +40,6 @@ export async function freeTimes(db: Db, b: Bookable, now: Date, guest: Pick<Room
   }).filter((x) => x.left > 0) })).filter((d) => d.times.length);
 }
 
-/** The guest's own, also after they moved to another room. */
-const ownedBy = (room: Pick<Room, "stayId" | "reservationId">) => ({ OR: [{ stayId: room.stayId }, ...(room.reservationId ? [{ reservationId: room.reservationId }] : [])] });
 const MOST_PER_STAY = 5;
 
 /** What a guest can book, and what they have booked. */
@@ -94,14 +92,10 @@ const TEXTS: Record<"remind" | "cancelled", Record<string, [string, string]>> = 
 };
 /** A message on the TV of whoever booked, in the room they are in now. */
 async function tell(tx: Prisma.TransactionClient, b: Booking & { bookable: Bookable }, kind: keyof typeof TEXTS) {
-  const rooms = b.stayId ? await tx.room.findMany({ where: ownedBy({ stayId: b.stayId, reservationId: b.reservationId }) }) : [], room = rooms.find(occupied);
+  const room = (await roomsNow(tx, [b]))(b);
   if (!room) return;
-  const words = Object.fromEntries(Object.entries(TEXTS[kind]).map(([language, text]) => {
-    const gaps: Record<string, string> = { what: b.bookable.name, time: timeOf(b.at), day: new Intl.DateTimeFormat(language, { weekday: "long", day: "numeric", month: "long" }).format(b.at) };
-    const [title, body] = text.map((s) => s.replace(/\{(\w+)\}/g, (_, g: string) => gaps[g]));
-    return [language, { title, body }];
-  }));
-  await tx.roomMessage.create({ data: messageFor(room, { ...words.en, words }, "Automatic") });
+  const gaps = (language: string) => ({ what: b.bookable.name, time: timeOf(b.at), day: new Intl.DateTimeFormat(language, { weekday: "long", day: "numeric", month: "long" }).format(b.at) });
+  await tx.roomMessage.create({ data: messageFor(room, ownWords(TEXTS[kind], gaps), "Automatic") });
 }
 
 /** An hour before, once. Not for what was booked just now: that guest knows. */
@@ -153,9 +147,9 @@ export function registerBookings(app: FastifyInstance, db: PrismaClient) {
   app.get("/api/ops/bookings", desk, async () => {
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const rows = await db.booking.findMany({ where: { at: { gte: today } }, orderBy: { at: "asc" }, take: 1000, include: { bookable: { select: { name: true } } } });
-    const rooms = (await db.room.findMany({ where: { OR: [{ stayId: { in: rows.flatMap((r) => r.stayId ?? []) } }, { reservationId: { in: rows.flatMap((r) => r.reservationId ?? []) } }] } })).filter(occupied);
+    const roomOf = await roomsNow(db, rows);
     return rows.map((r) => {
-      const now = r.stayId ? rooms.find((x) => x.stayId === r.stayId || (r.reservationId && x.reservationId === r.reservationId)) : undefined;
+      const now = roomOf(r);
       return { id: r.id, bookableId: r.bookableId, what: r.bookable.name, at: r.at, day: dayOf(r.at), time: timeOf(r.at), minutes: r.minutes, people: r.people, room: now?.roomNumber ?? r.roomNumber, guest: now?.guestDisplayName ?? null, left: !!r.stayId && !now, label: r.label, source: r.source };
     });
   });

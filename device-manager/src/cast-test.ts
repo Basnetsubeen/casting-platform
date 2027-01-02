@@ -1,12 +1,12 @@
 import tls from "node:tls";
-import { activeApp, hasAppSnapshot, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverStatus } from "./castv2.js";
+import { hasAppSnapshot, isPage, openApp, PAGE, PLAYER, decodeCastMessage, encodeCastMessage, NS, splitFrames, type ReceiverStatus } from "./castv2.js";
 
-const MEDIA = "urn:x-cast:com.google.cast.media", PLAYER = "CC1AD845", SENDER = "test-0";
+const MEDIA = "urn:x-cast:com.google.cast.media", SENDER = "test-0";
 const OPEN_MS = 15_000, PLAY_MS = 15_000, WATCH_MS = 6000;
 export type TestStep = "reach" | "busy" | "open" | "play" | "steady" | "interrupted";
 /** `step` is where it stopped. Null when the clip played through. */
 export type TestResult = { at: number; ok: boolean; step: TestStep | null; openMs: number | null; playMs: number | null; stalls: number; message: string };
-type Media = { playerState?: string; idleReason?: string; currentTime?: number };
+type Media = { playerState?: string; idleReason?: string; currentTime?: number; media?: { contentId?: string } };
 type Body = { type?: string; status?: ReceiverStatus | Media[]; reason?: string };
 
 const SAID: Record<TestStep, string> = {
@@ -14,9 +14,11 @@ const SAID: Record<TestStep, string> = {
   play: "The player opened but the clip did not start. The Chromecast may not reach the hotel’s server.", steady: "The clip started and then stopped moving.", interrupted: "Somebody began to cast, so the test stopped.",
 };
 
-/** Casts a short dark, silent clip the way a phone would, watches it move, and closes it. It never takes over from a guest. */
-export function castTest(ip: string, clip: (server: string) => string, opts: { port?: number; watchMs?: number; openMs?: number; now?: () => number } = {}): Promise<TestResult> {
+/** Casts a short dark, silent clip the way a phone would, watches it move, and closes it. It never takes over from a guest.
+ * With `page`, an SVG, it shows that picture instead and leaves it on screen. The picture travels in the message: a room's code never has a web address. */
+export function castTest(ip: string, clip: (server: string) => string, opts: { page?: string; port?: number; watchMs?: number; openMs?: number; now?: () => number } = {}): Promise<TestResult> {
   const now = opts.now ?? Date.now, began = now(), watch = opts.watchMs ?? WATCH_MS, patience = opts.openMs ?? OPEN_MS;
+  const picture = opts.page && "data:image/svg+xml;base64," + Buffer.from(opts.page).toString("base64");
   return new Promise((resolve) => {
     let pending: Buffer = Buffer.alloc(0), step: TestStep = "reach", id = 0, session = "", transport = "", asked = began, loaded = 0, first: { at: number; time: number } | null = null, last = "", done = false;
     const out = { openMs: null as number | null, playMs: null as number | null, stalls: 0 };
@@ -28,7 +30,7 @@ export function castTest(ip: string, clip: (server: string) => string, opts: { p
       done = true;
       clearTimeout(limit); clearInterval(ask);
       // Only ever our own player. A guest's app has another session.
-      if (session && failed !== "interrupted") write("receiver-0", NS.receiver, { type: "STOP", sessionId: session, requestId: ++id });
+      if (session && failed !== "interrupted" && (failed || !picture)) write("receiver-0", NS.receiver, { type: "STOP", sessionId: session, requestId: ++id });
       setTimeout(() => socket.destroy(), 200);
       resolve({ at: began, ok: !failed, step: failed, ...out, message: failed ? SAID[failed] : `Played after ${((out.openMs! + out.playMs!) / 1000).toFixed(1)} seconds${out.stalls ? `, and paused to load ${out.stalls === 1 ? "once" : out.stalls + " times"}` : ""}.` });
     };
@@ -39,9 +41,9 @@ export function castTest(ip: string, clip: (server: string) => string, opts: { p
     socket.once("secureConnect", () => { write("receiver-0", NS.connection, { type: "CONNECT" }); write("receiver-0", NS.receiver, { type: "GET_STATUS", requestId: ++id }); });
     const receiver = (s: ReceiverStatus) => {
       if (!hasAppSnapshot(s)) return;
-      const app = activeApp(s) as (ReturnType<typeof activeApp> & { transportId?: string }) | undefined;
+      const app = openApp(s) as (ReturnType<typeof openApp> & { transportId?: string }) | undefined;
       if (step === "reach") {
-        if (app) return finish("busy");
+        if (app && !isPage(app)) return finish("busy");
         asked = now();
         next("open", patience);
         return write("receiver-0", NS.receiver, { type: "LAUNCH", appId: PLAYER, requestId: ++id });
@@ -53,10 +55,13 @@ export function castTest(ip: string, clip: (server: string) => string, opts: { p
         session = app.sessionId; transport = app.transportId; loaded = now(); out.openMs = loaded - asked;
         next("play", PLAY_MS);
         write(transport, NS.connection, { type: "CONNECT" });
-        write(transport, MEDIA, { type: "LOAD", requestId: ++id, sessionId: session, autoplay: true, currentTime: 0, media: { contentId: clip(socket.localAddress?.replace(/^::ffff:/, "") ?? ""), contentType: "video/mp4", streamType: "BUFFERED" } });
+        write(transport, MEDIA, { type: "LOAD", requestId: ++id, sessionId: session, autoplay: true, currentTime: 0, media: picture
+          ? { contentId: picture, contentType: "image/svg+xml", streamType: "NONE", metadata: { metadataType: 0, title: PAGE } }
+          : { contentId: clip(socket.localAddress?.replace(/^::ffff:/, "") ?? ""), contentType: "video/mp4", streamType: "BUFFERED" } });
       }
     };
     const media = (m: Media) => {
+      if (picture && step === "play" && m.media?.contentId === picture && (m.playerState === "PAUSED" || m.playerState === "PLAYING")) { out.playMs = now() - loaded; return finish(null); }
       const state = m.playerState ?? "", time = m.currentTime ?? 0;
       if (step === "play" && state === "IDLE" && m.idleReason === "ERROR") return finish("play");
       if (step === "play" && state === "PLAYING") { out.playMs = now() - loaded; first = { at: now(), time }; next("steady", watch * 3); }

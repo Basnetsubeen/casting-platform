@@ -87,7 +87,10 @@ export const PRODUCTS: Product[] = [
         { id: "ready", label: "Ready for guests", note: "What the next guest would find in every empty room.", perm: SEE, words: "turnover checkout check-out arrival prepare vacant clean room readiness next guest" },
         { id: "housekeeping", label: "Housekeeping", note: "Which rooms are clean, and staff codes for the room TV.", perm: GUESTS, words: "clean dirty inspected maid cleaning status pin code staff" },
         { id: "floors", label: "Rooms by floor", note: "Every device in every room.", perm: SEE, words: "tree" },
-        { id: "guests", label: "Guests and rooms", note: "Check guests in and out, and set the name on the TV.", perm: GUESTS, words: "check in check out stay" },
+      ] },
+      { label: "Guests and rooms", pages: [
+        { id: "guests", label: "Check in and out", note: "Check guests in and out, and set the name on the TV.", perm: GUESTS, words: "guests and rooms stay" },
+        { id: "parcels", label: "Parcels and lost property", note: "What waits at the front desk, and what was found in the hotel.", perm: GUESTS, words: "package delivery post mail left behind forgotten lost and found luggage reception" },
       ] },
       { label: "Devices", pages: [
         { id: "devices", label: "All devices", note: "Every TV, Chromecast and set-top box.", perm: SEE, words: "inventory" },

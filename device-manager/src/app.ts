@@ -33,6 +33,8 @@ const listQuery = z.object({
   room: z.string().optional(),
 });
 
+// A real Chromecast showed 18 kB, and ignored a page of 36 kB without an error.
+const castPage = z.strictObject({ svg: z.string().startsWith("<svg").refine((s) => Buffer.byteLength(s) <= 18_000) });
 const actionBody = z.object({ args: z.record(z.string(), z.string()).optional(), actor: z.string().max(80).optional() }).optional();
 const bulkBody = z.object({
   ids: z.array(z.string()).min(1).max(1000),
@@ -254,6 +256,14 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       const r = await casting.test((req.params as { id: string }).id, actorOf(req));
       return r === "unknown" ? reply.notFound("That Chromecast is no longer on the list.") : r === "busy" ? reply.conflict("Other tests are running. Try again in a minute.") : r;
     });
+    app.get("/casting/pages", async () => casting.pages());
+    app.post("/casting/pages/:id", async (req, reply) => {
+      const parsed = castPage.safeParse(req.body);
+      if (!parsed.success) return reply.badRequest("Send the page as an SVG picture of at most 18 kB.");
+      const r = await casting.show((req.params as { id: string }).id, parsed.data.svg);
+      return r === "unknown" ? reply.notFound("That Chromecast is not connected, or it can’t show the page.") : r;
+    });
+    app.delete("/casting/pages/:id", async (req, reply) => { casting.hide((req.params as { id: string }).id); return reply.code(204).send(); });
     app.post("/casting/ended", async (req, reply) => {
       const parsed = z.strictObject({ room: z.string().min(1).max(20) }).safeParse(req.body);
       return parsed.success ? casting.ended(parsed.data.room) : reply.badRequest("Say which room.");

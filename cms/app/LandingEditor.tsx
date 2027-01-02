@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { tvAppOrigin } from "./lib/cms-config";
+import ChromecastPage from "./components/casting/ChromecastPage";
 
 type Instruction = {
   id: string;
@@ -220,6 +221,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
           return { ...row, sortOrder: row.stepNumber };
         }),
       }} />
+      <ChromecastPage />
 
       <section className="cx-panel cx-stack">
         <h2 className="panel-title" style={{ marginBottom: 14 }}>Casting screen</h2>
