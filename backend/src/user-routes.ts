@@ -18,6 +18,13 @@ import { browserKey, type SignIns } from "./sign-ins.js";
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
 
+declare module "fastify" {
+  interface FastifyInstance {
+    /** Whether this is someone's current sign-in code. Each code works once. Only where sign-in asks for one. */
+    provesCode?: (user: UserRecord, code: string) => Promise<boolean>;
+  }
+}
+
 const loginBody = z.object({ username: z.string().min(1), password: z.string().min(1), browser: browserKey.optional() });
 /** Only asks whether a colleague allowed this sign-in yet. */
 type BrowserTicket = { sub: string; purpose: "browser"; asked: string; passwordOf: string };
@@ -265,11 +272,16 @@ export function registerUserRoutes(
   });
 
   if (mfaKey) {
+    app.decorate("provesCode", async (user: UserRecord, code: string) => {
+      if (protectedAccount(user.id)) return verifyFactor(app, user, code);
+      const step = user.mfaSecret ? verifyTotp(unseal(mfaKey, user.id, user.mfaSecret), code, Date.now(), user.mfaLastStep) : null;
+      if (step !== null) await users().update(user.id, { mfaLastStep: step });
+      return step !== null;
+    });
     const mine = (user: UserRecord) => ({ only: user.passkeyOnly, keys: user.passkeys.map(({ id, name, addedAt, usedAt, origin }) => ({ id, name, addedAt, usedAt, origin })) });
     /** An open session alone must not be enough to let someone else in for good. */
     const proves = async (req: FastifyRequest, reply: FastifyReply, code: string) => {
-      const me = req.account!, step = me.mfaSecret ? verifyTotp(unseal(mfaKey, me.id, me.mfaSecret), code, Date.now(), me.mfaLastStep) : null;
-      if (step !== null) { await users().update(me.id, { mfaLastStep: step }); return true; }
+      if (await app.provesCode!(req.account!, code)) return true;
       const from = clientAddress(req);
       if (from) sources.fail(from);
       reply.badRequest("That code didn't work. Wait for the next one and try again.");

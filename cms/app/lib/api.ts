@@ -17,6 +17,6 @@ export async function api<T>(token: string, path: string, init?: { method?: stri
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => null);
   if (remote && res.status === 410) window.dispatchEvent(new Event("remote-ended"));
-  if (!res.ok) throw new Error((body as { message?: string } | null)?.message ?? `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error((body as { message?: string } | null)?.message ?? `HTTP ${res.status}`), { status: res.status });
   return body as T;
 }

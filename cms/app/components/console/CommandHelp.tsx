@@ -1,9 +1,8 @@
 "use client";
 
 import { COMMANDS } from "../../lib/cli";
-import { remote } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
-import { TOGGLE } from "./CommandLine";
+import { toggleCommandLine } from "./Dock";
 
 /** The same devices from a terminal on the appliance itself. */
 const OVER_SSH: [string, string][] = [
@@ -27,8 +26,8 @@ export default function CommandHelp() {
   const { can } = useCmsAuth();
   return <>
     {can("network.manage") && <section className="panel">
-      <div className="panel-head"><div><h2 className="panel-title">Settings commands</h2><p className="muted">They work on any page, with the same permissions as the pages. Every change is in the audit log.{can("system.shell") && !remote && " The same window also has the device’s own root shell, which runs any Linux command."}</p></div>
-        <button type="button" className="btn btn-primary" onClick={() => window.dispatchEvent(new Event(TOGGLE))}>Open the command line</button></div>
+      <div className="panel-head"><div><h2 className="panel-title">Settings commands</h2><p className="muted">They work on any page, with the same permissions as the pages. Every change is in the audit log.{can("system.shell") && " The same window also has the device’s own root shell, which runs any Linux command."}</p></div>
+        <button type="button" className="btn btn-primary" onClick={() => toggleCommandLine()}>Open the command line</button></div>
       <List rows={COMMANDS.map((c) => [c.use, c.what])} />
     </section>}
     <section className="panel">

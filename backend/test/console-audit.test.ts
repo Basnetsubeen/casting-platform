@@ -24,6 +24,9 @@ it("says what was changed and where", () => {
   expect(describeChange("POST", "/api/dm/*", "/api/dm/equipment/e1/check")).toBe("Checked a switch or access point");
   expect(describeChange("POST", "/api/dm/*", "/api/dm/equipment/e1/restart")).toBe("Restarted an access point through its socket");
   expect(describeChange("PATCH", "/api/dm/*", "/api/dm/equipment/e1")).toBe("Changed a switch or access point");
+  expect(describeChange("POST", "/api/dm/*", "/api/dm/air/move")).toBe("Changed an access point’s channel");
+  expect(describeChange("DELETE", "/api/dm/*", "/api/dm/air")).toBe("Deleted the Wi-Fi controller");
+  expect(describeChange("POST", "/api/fleet/hotels/:id/shell", "/api/fleet/hotels/h1/shell")).toBe("Opened a hotel’s root shell");
   expect(describeChange("POST", "/api/network/gateway", "/api/network/gateway")).toBe("Applied or checked gateway settings");
   expect(describeChange("POST", "/api/network/gateway/pair", "/api/network/gateway/pair")).toBe("Paired, switched or removed the spare device");
   expect(describeChange("POST", "/api/network/gateway/guest-check", "/api/network/gateway/guest-check")).toBe("Tested the guest networks");

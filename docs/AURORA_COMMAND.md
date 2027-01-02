@@ -9,6 +9,7 @@ Every gateway has one command, `aurora`. Run it as root on the gateway's own scr
 | `aurora update` | Shows the release your hub chose, and restarts into it when you agree |
 | `aurora backup` | Backs up now and copies it outside the hotel |
 | `aurora restore SITE-ID` | Puts a hotel's backup on a new or emptied gateway |
+| `aurora hub-shell on` or `off` | Lets administrators of your hub [open this device's root shell](FLEET.md#a-hotels-command-line-from-the-hub). Off by default |
 
 ## Turn on copies outside the hotels
 

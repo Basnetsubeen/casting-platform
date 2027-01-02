@@ -68,5 +68,5 @@ export function dmPermission(method: string, path: string): Permission {
     return "devices.control";
   }
   // Switches and access points are part of the network, so the people who run it look after them.
-  return /^equipment(\/|$)/.test(p) ? "network.manage" : "devices.manage";
+  return /^(equipment|air)(\/|$)/.test(p) ? "network.manage" : "devices.manage";
 }

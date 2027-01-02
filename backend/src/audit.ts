@@ -15,7 +15,7 @@ export function registerAudit(app: FastifyInstance) {
   app.addHook("onResponse", async (req, reply) => {
     if (!req.account || req.method === "GET" || req.method === "HEAD") return;
     // Every key would be a line. Who opened a shell, and when, is recorded.
-    if (/^\/api\/os-shell\/:id\/(input|size)$/.test(req.routeOptions.url ?? "") && reply.statusCode < 400) return;
+    if ([req.routeOptions.url, req.auditTarget].some((at) => /\/os-shell\/[^/]+\/(input|size)$/.test(at ?? "")) && reply.statusCode < 400) return;
     // One PUT per 8 MB chunk would bury everything else; start, finish and cancel are still recorded.
     if (req.method === "PUT" && (req.routeOptions.url === "/api/library/uploads/:id" ||
         (req.routeOptions.url === "/api/ops/workloads/images" && reply.statusCode < 400))) return;

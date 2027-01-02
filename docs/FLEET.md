@@ -371,6 +371,20 @@ These never cross, and both sides refuse them: staff accounts, passwords and sig
 
 Limits: the first page takes a few seconds and later ones feel local. The live preview of a sign-in page stays empty, because that page is only on the hotel's network. If a network change cuts the hotel off, it undoes itself after two minutes.
 
+### A hotel's command line from the hub
+
+Hub administrators can open a hotel's [root shell](CONSOLE.md#system-shell) without going there. Press the terminal icon in the top bar and choose the hotel, or press **Command line** on the hotel's page.
+
+1. Once at each hotel, run `aurora hub-shell on` on its device. It is off by default, and goes off again when the gateway joins a hub.
+2. Set up an authenticator app for your hub account. The hub asks for a code for each visit, and again after 30 minutes without typing. A passkey doesn't work here.
+
+- It is full root access and nothing can be undone. Run `aurora hub-shell off` at hotels that don't need it.
+- The shell keeps running while you minimise the window or lose the connection. Open it again within four hours to find it as you left it.
+- The audit logs of the hub and the hotel show who opened it, never what was typed.
+- **End sessions** on the hotel's page cuts the connection at once.
+
+Limits: when a program prints more than 1 MB between two looks, the screen skips lines. This opens a hotel's device, not the hub server itself. Tried with a practice hotel on one computer, not over a slow line.
+
 ## Publish a lineup and sync iPads
 
 - Under **IPTV & radio** at a selected hotel, add, edit, hide or remove TV and radio entries. Choose a unique channel number, fill in the multicast source and optional independent backup, and select **Publish to guest lineup** when ready. An example primary is `udp://239.10.1.5:5000` with backup `rtp://239.10.2.5:5000`. Use the actual per-service IPv4 multicast outputs supplied by the headend operator. A compatible IKUSI or iTraix installation must supply that output on the TV network. This workflow does not configure proprietary headend equipment or demultiplex a multi-program transport stream.

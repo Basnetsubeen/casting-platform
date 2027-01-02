@@ -1,5 +1,6 @@
 import OperationsAssistant from "../components/OperationsAssistant";
 import { GatewayAccess } from "./GatewayAccess";
+import FleetTerminal from "./FleetTerminal";
 import { RoutingBatches } from "./RoutingBatches";
 import { TransferReview, reviewMessage } from "./TransferReview";
 import { ActiveSessions } from "./ActiveSessions";
@@ -682,6 +683,7 @@ export function Dashboard({ call, admin, engineer, account, users, audit, demo }
   return (
     <FleetShell page={area} allowed={may} home={home} find={demo ? undefined : <Find tree={tree} allowed={may} home={home} show={(id) => { home(); show(id); }} />} account={demo ? <span>Interactive demo</span> : <>
       <OperationsAssistant key={JSON.stringify(assistantScope)} fleet scope={assistantScope} hotel={hotel?.name}/>{account}</>}>
+        {admin && !demo && <FleetTerminal tree={tree} current={hotel?.id} />}
         {admin && <Automation active={area === "Automation"} open={() => {location.hash="automation";}}
           showHotel={id=>{home();show(id);}} />}
         {area === "Admin centre" && admin && !demo ? <AdminCentre tree={tree} showHotel={id=>{home();show(id);}}/> : area === "Improvement lab" && engineer && !demo ? <Improvements admin={!!admin}/> : area === "Organisation" && admin ? <Organisation call={call} tree={tree} changed={update} showHotel={id=>{home();show(id);}} /> : area === "Devices" && !demo ? <Devices admin={!!admin} tree={tree} showHotel={id=>{home();show(id);}} showRoom={(id,room)=>{home();show(id);drillDown({section:"Devices",filter:"",room});}} /> : area === "Standards" && admin ? <Standards tree={tree} showHotel={id=>{home();show(id);}} /> : area === "System updates" && admin ? <Updates tree={tree} showHotel={id=>{home();show(id);}} /> : area === "Alert rules" && admin ? <AlertRules tree={tree} /> : area === "Guest history" && !demo ? <GuestHistory admin={!!admin} /> : area === "Guest experience" && !demo ? <GuestJourneys troubleshoot={!!admin || !!engineer} open={(site,room)=>{

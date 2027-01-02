@@ -67,7 +67,8 @@ export function settings(text,origin,id,key,controller,move=false) {
   requireValue(move || !current.FLEET_REPORT_KEY && !current.FLEET_HOTEL_ID && !current.FLEET_URL,
     "Already configured. Review the existing identity before replacing this gateway.");
   const updates={FLEET_URL:origin,FLEET_HOTEL_ID:id,FLEET_REPORT_KEY:key,FLEET_TLS_MODE:"require",
-    FLEET_REMOTE_ENABLED:controller?"1":"0",FLEET_CONSOLE_ENABLED:controller?"1":"0"};
+    // A new hub starts without the root shell, even when the last one had it.
+    FLEET_REMOTE_ENABLED:controller?"1":"0",FLEET_CONSOLE_ENABLED:controller?"1":"0",FLEET_SHELL_ENABLED:"0"};
   return withSettings(text,updates);
 }
 

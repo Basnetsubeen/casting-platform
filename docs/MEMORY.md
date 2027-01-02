@@ -2,10 +2,11 @@
 
 Current state and lessons for the next session. Keep it short and replace stale lines.
 
-Last updated: 2027-01-01
+Last updated: 2027-01-02
 
 ## Current state
 
+- Branch `gaps-9` (not merged), no migration. Wi-Fi radio: `device-manager/src/controllers.ts` talks to Meraki and UniFi, `air.ts` decides and undoes, and its state is in `air.json` (backed up). A channel trial is on disk before it is sent. `deployment/appliance-local/wifi.mjs` is a pretend Meraki. Hub shell: `isShell` requests cross in `backend/src/fleet/remote.ts` only after `POST /api/fleet/hotels/:id/shell` with a fresh code, and only when the hotel has `FLEET_SHELL_ENABLED=1`. Through the hub the output is asked for piece by piece instead of streamed. `Dock.tsx` is the one window for every command line.
 - `gaps-8` (PR #62, merged), no migration. Downloaded programs: `security-service/src/programs.ts` makes the rules, and the engine puts the SHA-256 in the alert because the rule has `filesha256`. That needs whole downloads, so `engine-config.ts` lifts its limits while `programs` is set. `GET /api/security/used-apps` says what a network used in 30 days.
 - `gaps-7` (PR #61, merged), no migration. Staff phones: `backend/src/staff-devices.ts` is the hotel's side and `backend/src/fleet/staff-devices.ts` the hub's. They reuse the hub's one sign-in callback. `who` on an account in `device-access` is the person, and is never sent to the gateway. Samsung standby: `guest-services/tv-standby.ts` leaves an order that the TV's page picks up. Files the console gives a person go through `cms/app/lib/save-file.ts`.
 - `gaps-6` (PR #60, merged), no migration. `aurora-own-secrets.service` runs before the platform and skips servers whose `.env` is a link (made for one hotel). The sign-in settings for SSH name two files in `/var/lib/casting-backup` that exist only after someone agreed. `casting-monitor accept FILE…` approves only those files. The hub's `/metrics` is `backend/src/fleet/metrics.ts`, and both it and the hotel's use `registerMetrics`.

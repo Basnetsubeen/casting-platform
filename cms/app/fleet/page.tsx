@@ -4,6 +4,7 @@ import {JoinAdmin} from "./SecondAdmin";
 import { useCallback, useEffect, useState } from "react";
 import AuthGate from "../components/AuthGate";
 import AccountMenu from "../components/AccountMenu";
+import { CommandButton } from "../components/console/Dock";
 import UsersPanel from "../components/UsersPanel";
 import AuditPanel from "../components/AuditPanel";
 import { leaveRemote, remote } from "../lib/cms-config";
@@ -49,7 +50,7 @@ function Console() {
       call={call}
       admin={user.role === "ADMINISTRATOR"}
       engineer={user.role === "IT_TECHNICIAN" || user.role === "ADMINISTRATOR"}
-      account={<AccountMenu />}
+      account={<>{user.role === "ADMINISTRATOR" && <CommandButton />}<AccountMenu /></>}
       users={<UsersPanel fleet />}
       audit={<AuditPanel fleet />}
     />

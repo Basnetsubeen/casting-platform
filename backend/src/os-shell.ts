@@ -7,6 +7,9 @@ import { permissionsFor } from "./permissions.js";
 
 const DOWN = "The shell service isn’t running on this device.";
 
+/** Everyone at the hub arrives under one id, so their name keeps their shells apart. */
+const ownerOf = (a: { id: string; username: string }) => encodeURIComponent(a.id === "fleet-relay" ? a.username : a.id);
+
 /**
  * The root shell in the console. The service on the device does what it is told, so this is the only guard:
  * an administrator's sign-in, checked on every request and again while a shell is on screen.
@@ -14,9 +17,9 @@ const DOWN = "The shell service isn’t running on this device.";
 export function registerOsShell(app: FastifyInstance, target: HostTarget, every = 10_000) {
   const { call, answer } = hostService(app, target, DOWN), agent = new Agent({ connect: { socketPath: target.socketPath } });
   app.addHook("onClose", async () => { await agent.destroy(); });
-  const at = (req: FastifyRequest, what = "", more = "") => `/shells/${encodeURIComponent((req.params as { id: string }).id)}${what}?owner=${encodeURIComponent(req.account!.id)}${more}`;
+  const at = (req: FastifyRequest, what = "", more = "") => `/shells/${encodeURIComponent((req.params as { id: string }).id)}${what}?owner=${ownerOf(req.account!)}${more}`;
 
-  app.post("/api/os-shell", { preHandler: requirePermission("system.shell") }, (req, reply) => answer(req, reply, () => call("/shells?owner=" + encodeURIComponent(req.account!.id), "POST", req.body ?? {})));
+  app.post("/api/os-shell", { preHandler: requirePermission("system.shell") }, (req, reply) => answer(req, reply, () => call("/shells?owner=" + ownerOf(req.account!), "POST", req.body ?? {})));
   app.post("/api/os-shell/:id/input", { preHandler: requirePermission("system.shell") }, (req, reply) => answer(req, reply, () => call(at(req, "/input"), "POST", req.body ?? {})));
   app.put("/api/os-shell/:id/size", { preHandler: requirePermission("system.shell") }, (req, reply) => answer(req, reply, () => call(at(req, "/size"), "PUT", req.body ?? {})));
   app.delete("/api/os-shell/:id", { preHandler: requirePermission("system.shell") }, (req, reply) => answer(req, reply, () => call(at(req), "DELETE")));
@@ -29,6 +32,13 @@ export function registerOsShell(app: FastifyInstance, target: HostTarget, every 
     try { res = await fetch("http://localhost" + at(req, "/output", "&from=" + from), { dispatcher: agent, signal: over.signal }); }
     catch (error) { req.log.error({ error }, DOWN); return reply.badGateway(DOWN); }
     if (!res.ok || !res.body) return reply.code(res.status).send(await res.json());
+    // The way to the hub carries whole answers only: what there is now, or within ten seconds. The page then asks for the next piece.
+    if (me.id === "fleet-relay") {
+      let said = "";
+      try { for await (const piece of res.body) if ((said += Buffer.from(piece as Uint8Array).toString()).includes("\n")) break; }
+      finally { over.abort(); }
+      return reply.type("application/x-ndjson").send(said.slice(0, said.lastIndexOf("\n") + 1));
+    }
     // Signing out elsewhere, a changed role or an ended sign-in closes the screen too. The page then asks again with its newest sign-in.
     const ends = ((await req.jwtVerify()) as { exp?: number }).exp ?? Infinity;
     const watch = setInterval(() => void app.users.findById(me.id).then((now) => {

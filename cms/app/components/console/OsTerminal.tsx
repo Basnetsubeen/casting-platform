@@ -6,20 +6,25 @@ import { api } from "../../lib/api";
 import { fromBase64 } from "../../lib/save-file";
 import { backendUrl } from "../../lib/cms-config";
 
+/** A hotel reached through the hub, and the way to it. */
+export type At = { hotel: string; via: string };
 /** This tab's shell, so a reload finds it again. It is no use without the sign-in of the account that opened it. */
-const KEY = "cms.os-shell", PAUSE = 80, PIECE = 16_000;
-export function endShell(token: string | null) {
-  const id = sessionStorage.getItem(KEY);
-  sessionStorage.removeItem(KEY);
-  if (id && token) void api(token, "/api/os-shell/" + id, { method: "DELETE" }).catch(() => {});
+const keyOf = (at?: At) => "cms.os-shell" + (at ? "." + at.hotel : ""), PAUSE = 80, LOOK = 200, PIECE = 16_000;
+export async function endShell(token: string | null, at?: At) {
+  const key = keyOf(at), id = sessionStorage.getItem(key);
+  sessionStorage.removeItem(key);
+  if (id && token) await api(token, `${at?.via ?? ""}/api/os-shell/${id}`, { method: "DELETE" }).catch(() => {});
 }
 
-/** The root shell of the device. It stays connected while it is out of sight, and picks up where it was after a lost connection. */
-export default function OsTerminal({ token, shown }: { token: string; shown: boolean }) {
-  const place = useRef<HTMLDivElement>(null), live = useRef(token), show = useRef<() => void>(() => {});
-  useEffect(() => { live.current = token; });
+/** The root shell of the device. It stays connected while it is out of sight, and picks up where it was after a lost connection. `stopped` hears that the hub wants a new code (428) or has ended the visit (410). */
+export default function OsTerminal({ token, shown, at: hub, stopped }: { token: string; shown: boolean; at?: At; stopped?: (status: number) => void }) {
+  const place = useRef<HTMLDivElement>(null), live = useRef(token), show = useRef<() => void>(() => {}), stop = useRef(stopped);
+  useEffect(() => { live.current = token; stop.current = stopped; });
   useEffect(() => {
+    const KEY = keyOf(hub), SHELL = (hub?.via ?? "") + "/api/os-shell";
     let here = true, tidy = () => {};
+    /** True when the hub has to be asked again first. */
+    const halted = (status?: number) => { if (!hub || !stop.current || (status !== 428 && status !== 410)) return false; if (here) stop.current(status); return true; };
     const leave = new AbortController();
     // Later than React's trial run in development, which would open a second shell.
     const start = setTimeout(async () => {
@@ -29,7 +34,7 @@ export default function OsTerminal({ token, shown }: { token: string; shown: boo
       const fit = new FitAddon(), wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), note = (text: string) => term.write(`\r\n\x1b[33m${text}\x1b[0m\r\n`);
       let id = sessionStorage.getItem(KEY), old = !!id, at = 0, typed = "", sending = false, again: (() => void) | null = null;
       term.loadAddon(fit); term.open(place.current);
-      const size = () => { if (id) void api(live.current, `/api/os-shell/${id}/size`, { method: "PUT", body: { cols: term.cols, rows: term.rows } }).catch(() => {}); };
+      const size = () => { if (id) void api(live.current, `${SHELL}/${id}/size`, { method: "PUT", body: { cols: term.cols, rows: term.rows } }).catch(() => {}); };
       show.current = () => { if (place.current?.offsetParent) { fit.fit(); term.focus(); } };
       const watch = new ResizeObserver(() => { if (place.current?.offsetParent) fit.fit(); });
       watch.observe(place.current); fit.fit(); term.focus();
@@ -46,8 +51,8 @@ export default function OsTerminal({ token, shown }: { token: string; shown: boo
         while (typed && id) {
           const text = typed.slice(0, PIECE);
           typed = typed.slice(PIECE);
-          try { await api(live.current, `/api/os-shell/${id}/input`, { method: "POST", body: { text } }); }
-          catch (e) { typed = ""; if (here && id) note((e as Error).message); }
+          try { await api(live.current, `${SHELL}/${id}/input`, { method: "POST", body: { text } }); }
+          catch (e) { typed = ""; if (halted((e as { status?: number }).status)) return; if (here && id) note((e as Error).message); }
           // Fast typing goes in small groups. A request for each key would look like an attack to the hotel's own protection.
           await wait(PAUSE);
         }
@@ -61,13 +66,15 @@ export default function OsTerminal({ token, shown }: { token: string; shown: boo
       while (here) {
         try {
           if (!id) {
-            id = (await api<{ id: string }>(live.current, "/api/os-shell", { method: "POST", body: { cols: term.cols, rows: term.rows } })).id;
-            if (!here) return void api(live.current, "/api/os-shell/" + id, { method: "DELETE" }).catch(() => {});
+            id = (await api<{ id: string }>(live.current, SHELL, { method: "POST", body: { cols: term.cols, rows: term.rows } })).id;
+            if (!here) return void api(live.current, SHELL + "/" + id, { method: "DELETE" }).catch(() => {});
             sessionStorage.setItem(KEY, id);
-          } else if (!lost) size();
-        } catch (e) { await ask((e as Error).message); continue; }
+          } else if (old) size();
+        } catch (e) { if (halted((e as { status?: number }).status)) return; await ask((e as Error).message); continue; }
+        const began = Date.now();
         try {
-          const res = await fetch(`${backendUrl}/api/os-shell/${id}/output?from=${at}`, { headers: { Authorization: "Bearer " + live.current }, signal: leave.signal, cache: "no-store" });
+          const res = await fetch(`${backendUrl}${SHELL}/${id}/output?from=${at}`, { headers: { Authorization: "Bearer " + live.current }, signal: leave.signal, cache: "no-store" });
+          if (halted(res.status)) return;
           if (!res.ok) {
             const why = ((await res.json().catch(() => null)) as { message?: string } | null)?.message ?? "The shell didn’t answer.";
             // 5xx: the device or its console is starting again. The shell itself may still be there.
@@ -94,6 +101,8 @@ export default function OsTerminal({ token, shown }: { token: string; shown: boo
             }
           }
           if (ended !== undefined) { await ask("The shell has ended."); continue; }
+          // Through the hub each look is a request of its own. This keeps a flood of output under the hub's limit for one address.
+          if (hub) { await wait(Math.max(0, began + LOOK - Date.now())); continue; }
         } catch { if (!here) return; }
         if (++lost === 2) note("The connection was lost. What runs in the shell goes on. Trying again…");
         await wait(Math.min(5000, 300 * lost));

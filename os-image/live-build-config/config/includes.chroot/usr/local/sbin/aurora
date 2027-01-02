@@ -393,6 +393,20 @@ async function status() {
   if (back) say("Restored     ", when(back.at) + (back.taken ? `, from the backup of ${when(back.taken)}` : ""));
 }
 
+/** Whether administrators at the hub may open this gateway's root shell. */
+async function hubShell([choice]) {
+  const file = environmentPath(), text = readFileSync(file, "utf8"), env = parseEnv(text);
+  if (choice !== "on" && choice !== "off") return say(`Root shell from the hub: ${env.FLEET_SHELL_ENABLED === "1" ? "on" : "off"}. Change it with: aurora hub-shell on, or off`);
+  if (choice === "on") {
+    need(env.FLEET_CONSOLE_ENABLED === "1", "The hub may not open this controller. Run aurora install again and allow that first.");
+    say("Administrators at the hub will be able to do anything on this gateway, as root. Each needs a fresh code, and every shell is in the audit log here.");
+    need(await agree("Allow it?"), "Nothing was changed.");
+  }
+  keepText(file, withSettings(text, { FLEET_SHELL_ENABLED: choice === "on" ? "1" : "0" }));
+  say(`Root shell from the hub is ${choice}. Starting the backend again.`);
+  restartBackend();
+}
+
 const HELP = `aurora status                     What this gateway is, runs and has saved
 aurora install [SITE-ID]          Connect it to your company's hub and turn on backups
 aurora update                     See and install the system release your hub chose
@@ -400,10 +414,11 @@ aurora backup                     Back up now, and copy it outside this hotel
 aurora restore [SITE-ID]          Put a hotel's newest backup on this new gateway
 aurora restore SITE-ID --list     Only show its backups
 aurora restore SITE-ID --file F   Use a backup from a USB stick
+aurora hub-shell on|off           Whether your hub's administrators may open a root shell here
 Add --hub ADDRESS, --key FILE or --controller to answer a question beforehand.`;
 
 async function main() {
-  const [what, ...words] = process.argv.slice(2), jobs = { status, install, update, backup, restore };
+  const [what, ...words] = process.argv.slice(2), jobs = { status, install, update, backup, restore, "hub-shell": hubShell };
   if (what === "copy") {
     const env = settingsNow(), ask = hub(env, identityOf(env));
     return say(ask ? await copy(ask, STATE, { release: release() }) : "This gateway belongs to no hotel yet.");
@@ -416,7 +431,7 @@ async function main() {
   }
   if (!Object.hasOwn(jobs, what ?? "")) { say(HELP); process.exitCode = what && what !== "help" && what !== "--help" ? 1 : 0; return; }
   need(process.getuid() === 0, "Run it as root: sudo aurora " + what);
-  need(process.stdin.isTTY || what === "status" || what === "backup" || what === "update", "Run it in a shell where you can answer questions.");
+  need(process.stdin.isTTY || what === "status" || what === "backup" || what === "update" || words[0] === "off", "Run it in a shell where you can answer questions.");
   need(!existsSync("/run/hotel-pair/standby"), "This is the silent spare. Run it on the active gateway.");
   await jobs[what](words);
 }

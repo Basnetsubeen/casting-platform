@@ -182,7 +182,10 @@ export const PRODUCTS: Product[] = [
     groups: [{ pages: [
       { id: "", label: "Overview", note: "The network now, or at any time in the last day.", perm: NET, words: "network map live topology diagram" },
       { id: "connected", label: "Connected devices", note: "Everything on every network, and what nobody has recognised yet.", perm: NET, words: "clients mac address arp inventory rogue unknown isolate block" },
+    ] }, { label: "Equipment and Wi-Fi", pages: [
       { id: "equipment", label: "Network assets", note: "Monitor switches, access points, gateways and controllers. Record installation details and export the as-built inventory.", perm: NET, words: "switch ap access point wifi snmp lldp poe power topology port cable uplink controller find mac" },
+      { id: "wifi", label: "Wi-Fi radio", note: "Which channel every access point uses, how full the air is, and whose other access points are about.", perm: NET, words: "access point ap channel interference rogue evil twin spoof meraki unifi radio rf airtime utilization 2.4 5 6 ghz" },
+    ] }, { pages: [
       { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
     ] }, { label: "Lines and capacity", pages: [
       { id: "lines", label: "Line use and speed", note: "What each internet line carries, how it answers, and how fast it is.", perm: NET, words: "speed test bandwidth monthly data usage latency packet loss isp internet wan" },
