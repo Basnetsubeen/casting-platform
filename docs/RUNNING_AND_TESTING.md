@@ -224,7 +224,8 @@ cd backend && npm test           # includes the /api/dm pass-through (auth, forw
 ```
 
 Tried on 2 January 2027 with a real Chromecast and a real Android TV: status, discovery, the
-casting test, live channels through the stock Cast player, and on the TV its details, the app on
+casting test, [the hotel's page on the idle Chromecast](PROPERTY_NETWORK_AND_CASTING.md#the-hotels-page-on-an-idle-chromecast),
+live channels through the stock Cast player, and on the TV its details, the app on
 screen, a key press and a screenshot. Not yet tried on them: power, restart and input source, and the
 TV page in the TV's own browser.
 

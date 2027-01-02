@@ -42,6 +42,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Feature | Ours |
 | --- | --- |
 | Pair with a code or QR, one room only | Have |
+| Hotel page with the room's code on an idle Chromecast | Have, as one picture without photos or video |
 | Clear the room at check-out | Have, with a check that the room is ready |
 | Live view, history and quality per room | Have |
 | Rules for who may cast, where and when | Have |

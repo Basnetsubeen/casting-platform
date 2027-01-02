@@ -20,9 +20,14 @@ export type GuestProxyJwtPayload = {
   sid: string; gdid: string; roomNumber: string; scope: "cast:proxy"; stay: string; receiver: string; receipt?: true;
 };
 
+export type RotateCode = (room: string) => Promise<{ pairingCode: string; pairingCodeUntil: Date }>;
+/** The code phones pair with now. An old one is replaced first. */
+export const currentCode = async (room: { roomNumber: string; pairingCode: string; pairingCodeUntil: Date }, rotate: RotateCode, now = Date.now()) =>
+  room.pairingCodeUntil.getTime() <= now ? rotate(room.roomNumber) : room;
+
 export function registerCastPairing(app: FastifyInstance, db: PrismaClient, options: {
   sessionTtlMinutes: number; castingProxyUrl: string; proxySharedSecret: string;
-  rotateCodeByRoomNumber: (room: string) => Promise<{ pairingCode: string; pairingCodeUntil: Date }>;
+  rotateCodeByRoomNumber: RotateCode;
   gate?: CastGate; tell?: (ip: string, what: "codes") => void;
 }) {
   type SessionRequest = FastifyRequest<{ Params: { guestSessionId: string }; Querystring: { guestDeviceId?: string; retry?:string } }>;
@@ -120,8 +125,7 @@ export function registerCastPairing(app: FastifyInstance, db: PrismaClient, opti
       if (!screen || screen.tv.resetId || screen.room.id !== room.id || screen.room.stayId !== room.stayId)
         return reply.forbidden("Use the TV enrolled in this room.");
     }
-    const code = room.pairingCodeUntil.getTime() <= Date.now()
-      ? await options.rotateCodeByRoomNumber(roomNumber) : room;
+    const code = await currentCode(room, options.rotateCodeByRoomNumber);
     return { roomNumber, pairingCode: code.pairingCode, expiresAt: code.pairingCodeUntil };
   });
 

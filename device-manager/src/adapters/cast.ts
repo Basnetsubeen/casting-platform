@@ -108,10 +108,13 @@ export const castAdapter: Adapter = {
         const app = activeApp(status);
         if (!app?.sessionId) return { ok: true, message: "Nothing is casting." };
         await receiverRequest(device.ip, { type: "STOP", sessionId: app.sessionId });
-        const after = await receiverRequest(device.ip, { type: "GET_STATUS" });
-        if (!hasAppSnapshot(after) || activeApp(after)?.sessionId === app.sessionId)
-          return { ok: false, message: "Stop requested. The receiver has not confirmed the session ended." };
-        return { ok: true, message: `Stopped ${app.displayName ?? app.appId}.` };
+        // A real Chromecast needs up to three seconds to close an app, and leaves its apps out of the answer meanwhile.
+        for (let tries = 0; tries < 8; tries++) {
+          const after = await receiverRequest(device.ip, { type: "GET_STATUS" });
+          if (hasAppSnapshot(after) && activeApp(after)?.sessionId !== app.sessionId) return { ok: true, message: `Stopped ${app.displayName ?? app.appId}.` };
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        return { ok: false, message: "Stop requested. The receiver has not confirmed the session ended." };
       }
       case "set-volume": {
         const level = Number(args.level);

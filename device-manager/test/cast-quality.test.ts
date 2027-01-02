@@ -19,7 +19,7 @@ afterEach(async () => { for (const f of off.splice(0)) await f(); });
 type How = { app?: string; opens?: boolean; loads?: boolean; stuck?: boolean; stall?: boolean; guest?: boolean };
 /** A pretend Chromecast with a media player: opens it, loads the clip, and says how far it got. */
 async function receiver(how: How = {}) {
-  const unit = { how, app: how.app ? { appId: "X" + how.app, displayName: how.app, sessionId: "guest" } : null as object | null, urls: [] as string[], stopped: [] as string[], sockets: new Set<tls.TLSSocket>(), n: 0, playing: 0, asks: 0 };
+  const unit = { how, app: how.app ? { appId: "X" + how.app, displayName: how.app, sessionId: "guest" } : null as object | null, still: "", urls: [] as string[], stopped: [] as string[], sockets: new Set<tls.TLSSocket>(), n: 0, playing: 0, asks: 0 };
   const status = () => ({ type: "RECEIVER_STATUS", requestId: 0, status: { applications: [unit.app ?? { appId: "E8C28D3C", isIdleScreen: true }], volume: { level: 0.5 } } });
   const say = (body: object, s?: tls.TLSSocket, namespace: string = NS.receiver, sourceId = "receiver-0") => (s ? [s] : [...unit.sockets]).forEach((x) => x.write(encodeCastMessage({ sourceId, destinationId: "*", namespace, payload: JSON.stringify(body) })));
   const server = tls.createServer({ key: readFileSync(join(dir, "k")), cert: readFileSync(join(dir, "c")) }, (s) => {
@@ -31,6 +31,7 @@ async function receiver(how: How = {}) {
         if (m.namespace === NS.heartbeat && q.type === "PING") say({ type: "PONG" }, s, NS.heartbeat);
         if (m.namespace === NS.receiver) {
           if (q.type === "LAUNCH" && unit.how.opens !== false) unit.app = { appId: q.appId, displayName: "Default Media Receiver", sessionId: "t" + ++unit.n, transportId: "t" + unit.n };
+          if (q.type === "LAUNCH") unit.playing = 0;
           if (q.type === "STOP") { unit.stopped.push(q.sessionId); if ((unit.app as { sessionId?: string } | null)?.sessionId === q.sessionId) unit.app = null; }
           say(status());
         }
@@ -38,11 +39,13 @@ async function receiver(how: How = {}) {
           unit.urls.push(q.media.contentId);
           if (unit.how.loads === false) say({ type: "LOAD_FAILED", requestId: q.requestId }, s, MEDIA, m.destinationId);
           else { unit.playing = Date.now(); unit.asks = 0; }
+          // Real ones put the title here, for every phone to see.
+          if (unit.app && unit.playing && q.media.metadata?.title) { Object.assign(unit.app, { statusText: "Casting: " + q.media.metadata.title }); unit.still = q.media.contentId; say(status()); }
           if (unit.how.guest) setTimeout(() => { unit.app = { appId: "Netflix", displayName: "Netflix", sessionId: "guest" }; say(status()); }, 60);
         }
         if (m.namespace === MEDIA && q.type === "GET_STATUS" && unit.playing) {
-          const state = unit.how.stall && ++unit.asks === 2 ? "BUFFERING" : "PLAYING";
-          say({ type: "MEDIA_STATUS", status: [{ playerState: state, currentTime: unit.how.stuck ? 0 : (Date.now() - unit.playing) / 1000 }] }, s, MEDIA, m.destinationId);
+          const state = unit.how.stall && ++unit.asks === 2 ? "BUFFERING" : unit.still ? "PAUSED" : "PLAYING";
+          say({ type: "MEDIA_STATUS", status: [{ playerState: state, media: { contentId: unit.still }, currentTime: unit.how.stuck ? 0 : (Date.now() - unit.playing) / 1000 }] }, s, MEDIA, m.destinationId);
         }
       } });
   });
@@ -131,4 +134,64 @@ describe("casting quality", () => {
     lone.drop(); await all(5); t += 5000; await all(6);
     expect(cuts()).toEqual([0, 0, 0, 0, 0, 1]);
   }, 15_000);
+});
+
+describe("the hotel’s page on a Chromecast", () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  async function room(how: How = {}, over: object = {}) {
+    const u = await receiver(how), store = new DeviceStore(join(mkdtempSync(join(tmpdir(), "page-")), "d.json"));
+    await store.mutate((d) => { d.devices.push({ id: "a", name: "Room 101", kind: "cast-dongle", platform: "chromecast", brand: "Google", roomNumber: "101", ip: "127.0.0.1", createdAt: "", updatedAt: "", state: { status: "online", checks: [] }, ...over } as never); });
+    const open = () => { const live = new CastLive(store, join(dir, "page.json"), { port: () => u.port, clip, watchMs: 600 }); off.push(() => live.stop()); live.sync(); return live; };
+    const live = open();
+    await vi.waitFor(() => expect(live.view().devices[0].live).toBe(true));
+    return { u, live, open };
+  }
+  it("stays on screen, is renewed in place, and is never taken for a guest casting", async () => {
+    const { u, live, open } = await room();
+    expect(live.pages()).toEqual([{ id: "a", name: "Room 101", room: "101", ip: "127.0.0.1", busy: false, page: false }]);
+    expect(await live.show("a", svg)).toMatchObject({ shown: true });
+    expect(u.unit.urls).toEqual(["data:image/svg+xml;base64," + Buffer.from(svg).toString("base64")]);
+    await vi.waitFor(() => expect(live.pages()[0]).toMatchObject({ busy: false, page: true }));
+    expect(await live.show("a", svg.replace("/>", "></svg>"))).toMatchObject({ shown: true });
+    expect(u.unit.stopped).toEqual([]);
+    expect(live.view().devices[0].app).toBeNull();
+    expect(live.usage(1)[0].apps).toEqual({});
+    // A restarted service knows its own page again.
+    const again = open();
+    await vi.waitFor(() => expect(again.pages()[0]).toMatchObject({ busy: false, page: true }));
+  });
+  it("makes way for the casting test, and goes at checkout", async () => {
+    const { u, live } = await room();
+    await live.show("a", svg);
+    u.unit.still = "";
+    expect(await live.test("a", "dev")).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(live.pages()[0]).toMatchObject({ page: false }));
+    await live.show("a", svg);
+    await vi.waitFor(() => expect(live.pages()[0].page).toBe(true));
+    await live.ended("101");
+    await vi.waitFor(() => expect(live.pages()[0]).toMatchObject({ busy: false, page: false }));
+  });
+  it("never takes over from a guest, also one who casts through the same player", async () => {
+    const { u, live } = await room({ app: "Netflix" });
+    await vi.waitFor(() => expect(live.pages()[0].busy).toBe(true));
+    expect(await live.show("a", svg)).toMatchObject({ shown: false });
+    u.unit.app = null; u.say(); await vi.waitFor(() => expect(live.pages()[0].busy).toBe(false));
+    await live.show("a", svg);
+    Object.assign(u.unit.app!, { statusText: "Casting: Holiday film" }); u.say();
+    await vi.waitFor(() => expect(live.pages()[0]).toMatchObject({ busy: true, page: false }));
+    expect(await live.show("a", svg)).toMatchObject({ shown: false });
+    live.hide("a"); await live.ended("other room");
+    await new Promise((r) => setTimeout(r, 250));
+    expect(u.unit.stopped).toEqual([]);
+    expect(u.unit.urls).toHaveLength(1);
+  });
+  it("leaves nothing behind when the page does not load, and keeps away from TVs", async () => {
+    const { u, live } = await room({ loads: false });
+    expect(await live.show("a", svg)).toMatchObject({ shown: false });
+    await vi.waitFor(() => expect(u.unit.stopped).toEqual(["t1"]));
+    const tv = await room({}, { platform: "androidtv", castBuiltIn: true });
+    expect(tv.live.pages()).toEqual([]);
+    expect(await tv.live.show("a", svg)).toBe("unknown");
+    expect(tv.u.unit.urls).toEqual([]);
+  });
 });

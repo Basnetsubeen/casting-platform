@@ -198,7 +198,16 @@ export function hasAppSnapshot(status: ReceiverStatus | undefined): status is Re
       && ++foreground === 1 && typeof app.sessionId === "string" && !!app.sessionId.trim())));
 }
 
-/** The app currently in the foreground, ignoring the idle backdrop. */
+/** Google's stock player, and the title our own page has in it. */
+export const PLAYER = "CC1AD845", PAGE = "Hotel welcome page";
+/** Receivers repeat the title of what they show, so our page is known again after a restart. A phone that casts through the same player changes it. */
+export const isPage = (app: ReceiverApp | undefined) => app?.appId === PLAYER && !!app.statusText?.includes(PAGE);
+
+/** What is open, also when it is our own page. */
+export const openApp = (status: ReceiverStatus) => status.applications?.find((app) => !app.isIdleScreen);
+
+/** The app somebody cast, ignoring the idle backdrop and our own page. */
 export function activeApp(status: ReceiverStatus): ReceiverApp | undefined {
-  return status.applications?.find((app) => !app.isIdleScreen);
+  const app = openApp(status);
+  return isPage(app) ? undefined : app;
 }

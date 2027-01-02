@@ -57,6 +57,7 @@ import { registerOsShell } from "./os-shell.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
 import { registerCastCare } from "./cast-care.js";
 import { registerCastTests } from "./cast-tests.js";
+import { registerCastPage } from "./cast-page.js";
 import { registerRecordKeeping } from "./record-keeping.js";
 import { registerRoomReady } from "./room-ready.js";
 import { registerRouterCare, type Servers } from "./router-care.js";
@@ -484,6 +485,7 @@ const castCare = registerCastCare(app, prisma, {
 const castResult = async (id: string, result: { ok: boolean; step: string | null }) => castCare.heard(id, (await casting(id))?.room ?? null, result);
 const deviceTasks = registerDeviceTasks(app, prisma, callDevices);
 registerCastTests(app, prisma, callDevices).start();
+const castPages = registerCastPage(app, prisma, { call: callDevices, rotate: rotateCodeByRoomNumber, gate: meetingRooms.gate });
 app.decorate("castEnded", async (room: string) => {
   const { status } = await callDevices("POST", "casting/ended", { room });
   if (status !== 200) throw new Error("device-manager answered " + status);
@@ -1390,6 +1392,7 @@ ensureBootstrapAdmin(app.users, adminUsername, adminPassword, commissioningHash,
       trafficHistory.start();
       meetingRooms.start();
       castCare.start();
+      castPages.start();
       rating.start();
       routerCare.start();
       pathCare.start();
