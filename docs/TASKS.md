@@ -4,8 +4,9 @@ Updated 2027-01-02. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `gaps-10` (not merged, built on `gaps-9`): [guest Wi-Fi codes by text message](CONSOLE.md#codes-by-text-message), and a passkey as well as a code for [a hotel's command line](FLEET.md#a-hotels-command-line-from-the-hub). No migration, no new package
-- [ ] `gaps-9` (PR #64): the [Wi-Fi radio page](CONSOLE.md#wi-fi-radio) for Meraki and UniFi, and [a hotel's command line from the hub](FLEET.md#a-hotels-command-line-from-the-hub) for administrators. No migration, no new package. Needs a new appliance image. Update the hub first
+- [ ] `gaps-11` (not merged): [Wi-Fi coverage on a drawing of each floor](CONSOLE.md#wi-fi-coverage), and [a root shell on the hub's own server](FLEET.md#the-hubs-own-command-line), off unless it is added. Hotel and hub migration `20270115090000_floor_plans`. No new package, no new appliance image
+- [x] `gaps-10` (PR #65, merged): [guest Wi-Fi codes by text message](CONSOLE.md#codes-by-text-message), and a passkey as well as a code for [a hotel's command line](FLEET.md#a-hotels-command-line-from-the-hub). No migration, no new package
+- [x] `gaps-9` (PR #64, merged): the [Wi-Fi radio page](CONSOLE.md#wi-fi-radio) for Meraki and UniFi, and [a hotel's command line from the hub](FLEET.md#a-hotels-command-line-from-the-hub) for administrators. No migration, no new package. Needs a new appliance image. Update the hub first
 - [x] `scene-physics` (PR #63, merged): a jointed lamp on the device (inverse kinematics), sparks with weight (particle simulation), light in the air with real shadows, blur for each moving thing, the ACES film curve and light scattering under the status light's cover, all in the [3D views](CONSOLE.md#3d-views). No migration, no new package
 - [x] `gaps-8` (PR #62, merged): [downloaded programs known by their fingerprint](SECURITY_GATEWAY.md#downloaded-programs), and an offer to block apps a network never uses. No migration. Needs a new appliance image
 - [x] `gaps-7` (PR #61, merged): [staff add their own phones with a work account](PROPERTY_NETWORK_AND_CASTING.md#staff-add-their-own-phones), and standby for Samsung hotel TVs in empty rooms. No migration. Needs a new appliance image. Update the hub first
@@ -49,6 +50,8 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 
 - [ ] Connect one real Meraki and one real UniFi controller and compare the channels with the maker's own page. Then try a channel on one Meraki access point at a quiet hour, and put it back
 - [ ] Send a Wi-Fi code through a real Twilio account to a real phone in each country you sell to, and sign in with it
+- [ ] Compare [Wi-Fi coverage](CONSOLE.md#wi-fi-coverage) with readings from a phone on a real floor
+- [ ] Install [the hub's own command line](FLEET.md#the-hubs-own-command-line) on a real hub server
 - [ ] Open a hotel's command line with a real passkey, on the hub's own web address
 - [ ] Open a real hotel's command line from the hub over its usual line. Then run `aurora hub-shell off` there and see it refused
 - [ ] Make the company's recovery key, store it in two places, and restore one hotel from the real bucket onto a spare gateway before you rely on it

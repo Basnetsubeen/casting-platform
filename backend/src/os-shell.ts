@@ -14,7 +14,9 @@ const ownerOf = (a: { id: string; username: string }) => encodeURIComponent(a.id
  * The root shell in the console. The service on the device does what it is told, so this is the only guard:
  * an administrator's sign-in, checked on every request and again while a shell is on screen.
  */
-export function registerOsShell(app: FastifyInstance, target: HostTarget, every = 10_000) {
+export function registerOsShell(app: FastifyInstance, target: HostTarget, every = 10_000,
+  /** Another reason to close the screen: false once this person may no longer look. */
+  may: (req: FastifyRequest) => boolean | Promise<boolean> = () => true) {
   const { call, answer } = hostService(app, target, DOWN), agent = new Agent({ connect: { socketPath: target.socketPath } });
   app.addHook("onClose", async () => { await agent.destroy(); });
   const at = (req: FastifyRequest, what = "", more = "") => `/shells/${encodeURIComponent((req.params as { id: string }).id)}${what}?owner=${ownerOf(req.account!)}${more}`;
@@ -41,9 +43,9 @@ export function registerOsShell(app: FastifyInstance, target: HostTarget, every 
     }
     // Signing out elsewhere, a changed role or an ended sign-in closes the screen too. The page then asks again with its newest sign-in.
     const ends = ((await req.jwtVerify()) as { exp?: number }).exp ?? Infinity;
-    const watch = setInterval(() => void app.users.findById(me.id).then((now) => {
-      if (Date.now() / 1000 > ends || !now?.active || credentialVersion(now) !== credentialVersion(me) || !permissionsFor(now.role).includes("system.shell")) over.abort();
-    }, () => over.abort()), every);
+    const watch = setInterval(() => void app.users.findById(me.id).then(async (now) => {
+      if (!await may(req) || Date.now() / 1000 > ends || !now?.active || credentialVersion(now) !== credentialVersion(me) || !permissionsFor(now.role).includes("system.shell")) over.abort();
+    }).catch(() => over.abort()), every);
     const body = Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
     body.on("error", () => reply.raw.destroy());
     reply.raw.once("close", () => { clearInterval(watch); body.destroy(); });

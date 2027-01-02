@@ -383,7 +383,29 @@ Hub administrators can open a hotel's [root shell](CONSOLE.md#system-shell) with
 - The audit logs of the hub and the hotel show who opened it, never what was typed.
 - **End sessions** on the hotel's page cuts the connection at once.
 
-Limits: when a program prints more than 1 MB between two looks, the screen skips lines. This opens a hotel's device, not the hub server itself. Tried with a practice hotel on one computer, not over a slow line. The passkey was tried with one made by a program, not with a real phone or security key.
+Limits: when a program prints more than 1 MB between two looks, the screen skips lines. Tried with a practice hotel on one computer, not over a slow line. The passkey was tried with one made by a program, not with a real phone or security key.
+
+### The hub's own command line
+
+Hub administrators can also open a root shell on the server that runs the hub. **Whoever gets in there controls every hotel.** So it is off, and nothing in the hub can turn it on. Leave it off if your team can reach the server with SSH.
+
+To turn it on, run this on the hub's server, which needs systemd and Python 3:
+
+```bash
+sudo sh deployment/hub-shell/install.sh
+```
+
+Then start the hub with the extra file added to your usual ones:
+
+```bash
+docker compose --env-file /secure/fleet.env -f docker-compose.fleet.yml -f docker-compose.fleet-shell.yml up -d
+```
+
+Press the terminal icon and choose **This hub's own server**. The hub asks for a code or a passkey, as for a hotel, and again after 30 minutes without typing. The audit log shows who opened it, never what was typed.
+
+To remove it, start the hub without that file, then run `sudo sh deployment/hub-shell/install.sh remove`. Commands started with `nohup` keep running.
+
+Limits: it doesn't work with rootless Docker or remapped users, because only root may open the service. Tried with a practice server in a container, not with a real hub server.
 
 ## Publish a lineup and sync iPads
 

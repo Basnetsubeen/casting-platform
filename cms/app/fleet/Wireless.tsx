@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Wifi, Plus, Minus, Clock, Gauge } from "lucide-react";
 import { useCmsAuth } from "../providers/CmsAuthProvider";
+import { usePicture } from "../hooks/usePicture";
 import { prepareImage } from "../components/wifi/prepareImage";
 import type { PortalSettings, Plan } from "../components/wifi/shared";
 import type { Client, Detail } from "./Dashboard";
@@ -91,34 +92,7 @@ const toggles = [
   ["logoPlate", "Logo backing"],
 ] as const;
 
-function useArtwork(id: string | null) {
-  const { token, backendUrl } = useCmsAuth();
-  const [src, set] = useState("");
-  useEffect(() => {
-    set("");
-    if (!id || !/^wf-[a-f0-9]{64}$/.test(id)) return;
-    const ctrl = new AbortController();
-    let url = "";
-    fetch(backendUrl + "/api/fleet/hotels/bulk/art/" + id, {
-      headers: { Authorization: "Bearer " + token },
-      signal: ctrl.signal,
-    })
-      .then(async (r) => {
-        if (!r.ok) return;
-        const blob = await r.blob();
-        if (!ctrl.signal.aborted) {
-          url = URL.createObjectURL(blob);
-          set(url);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      ctrl.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [id, token, backendUrl]);
-  return src;
-}
+const useArtwork = (id: string | null) => usePicture(id && /^wf-[a-f0-9]{64}$/.test(id) ? "/api/fleet/hotels/bulk/art/" + id : null);
 
 function luminance(hex: string): number {
   const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);

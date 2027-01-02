@@ -185,6 +185,7 @@ export const PRODUCTS: Product[] = [
     ] }, { label: "Equipment and Wi-Fi", pages: [
       { id: "equipment", label: "Network assets", note: "Monitor switches, access points, gateways and controllers. Record installation details and export the as-built inventory.", perm: NET, words: "switch ap access point wifi snmp lldp poe power topology port cable uplink controller find mac" },
       { id: "wifi", label: "Wi-Fi radio", note: "Which channel every access point uses, how full the air is, and whose other access points are about.", perm: NET, words: "access point ap channel interference rogue evil twin spoof meraki unifi radio rf airtime utilization 2.4 5 6 ghz" },
+      { id: "coverage", label: "Wi-Fi coverage", note: "Your access points on a drawing of each floor, and how far their Wi-Fi should reach.", perm: NET, words: "floor plan floorplan map heatmap heat map signal strength dead spot site survey access point rssi dbm" },
     ] }, { pages: [
       { id: "interfaces", label: "Interfaces and IPs", note: "What each port is for, and its address.", perm: NET, words: "ports ethernet wan lan ip address static" },
     ] }, { label: "Lines and capacity", pages: [

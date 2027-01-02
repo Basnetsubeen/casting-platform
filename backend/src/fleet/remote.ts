@@ -4,17 +4,16 @@ import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import { z } from "zod";
 import type { UserRecord } from "../users.js";
-import { AttemptLimiter } from "../attempt-limiter.js";
 import { credentialVersion, relayTokens } from "../auth.js";
-import { usedKey } from "../passkeys.js";
 import { hotelId, visibility } from "./access.js";
+import { identityProof, type Proof } from "./proof.js";
 
 /**
  * Managing one hotel's controller from the hub. The hotel dials out and holds a request open while someone is connected,
  * so nothing at the hotel listens on the internet. Off until the hotel itself sets FLEET_CONSOLE_ENABLED=1.
  */
 const ADMINS_ONLY = "Only administrators can open a hotel's command line.";
-const IDLE = 10 * 60_000, LONGEST = 8 * 3600_000, HOLD = 25_000, ANSWER = 112_000, SEEN = 60_000, SHELL_QUIET = 30 * 60_000, MAX_BODY = 9 * 1024 * 1024, MAX_ANSWER = 24 * 1024 * 1024, MAX_WAITING = 200;
+const IDLE = 10 * 60_000, LONGEST = 8 * 3600_000, HOLD = 25_000, ANSWER = 112_000, SEEN = 60_000, MAX_BODY = 9 * 1024 * 1024, MAX_ANSWER = 24 * 1024 * 1024, MAX_WAITING = 200;
 
 const PICTURE = /^\/(api\/portal\/assets|media\/files)\/[\w-]+$/;
 // Accounts and sign-ins stay with the hotel, so a stolen hub account can't leave itself a way in. Guests' and devices' own routes aren't for staff.
@@ -40,18 +39,17 @@ const binding = { id:true, name:true, units:true, region:true, siteGroup:true, b
 function boundary(site: { units:string[]; region:string; siteGroup:string; brand:string | null; keyHash:string | null; accessRevision:number }) {
   return JSON.stringify([site.units,site.region,site.siteGroup,site.brand,site.keyHash,site.accessRevision]);
 }
-type Visit = { id: string; sid?: string; version:string; boundary:string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number; /** When this person last proved who they are for a root shell, or last typed in it. */ shell?: number; /** What their passkey has to sign for that. */ asked?: { challenge: string; at: number } };
-const shellBody = z.union([z.object({ session: z.string().max(64), code: z.string().trim().regex(/^\d{6}$/) }), z.object({ session: z.string().max(64), passkey: usedKey })]);
+type Visit = { id: string; sid?: string; version:string; boundary:string; short: string; hotel: string; actorId: string; actor: string; role: Job["role"]; opened: number; last: number; } & Proof;
 
 /** Links a hotel made up can't run anything in the hub's page. */
 const harmless = (_key: string, v: unknown) => (typeof v === "string" && /^(javascript:|vbscript:|data:(text\/(html|xml)|application\/|image\/svg))/i.test(v.replace(/[\0-\x20]/g, "")) ? "" : v);
 const PLAIN = /^(image\/(png|jpeg|webp|gif)|text\/(csv|plain|calendar)|application\/(octet-stream|vnd\.tcpdump\.pcap|gzip|zip|x-ndjson)|video\/mp4)(;|$)/;
 
-export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { preHandler: preHandlerAsyncHookHandler | ((q: FastifyRequest, r: FastifyReply) => Promise<unknown>) }, sender: (q: FastifyRequest, r: FastifyReply) => Promise<unknown>) {
+export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { preHandler: preHandlerAsyncHookHandler | ((q: FastifyRequest, r: FastifyReply) => Promise<unknown>) }, sender: (q: FastifyRequest, r: FastifyReply) => Promise<unknown>, proof = identityProof(app)) {
   // shortcut: visits live in this process, so a hub restart ends them. Share them if the hub ever runs as more than one.
   const visits = new Map<string, Visit>(), seen = new Map<string, { at: number; allows: boolean; hash:string }>();
   const queue = new Map<string, Job[]>(), wake = new Map<string, () => void>(), waiting = new Map<string, { hotel: string; visit:Visit; done: (a: Answer | null) => void }>();
-  const started = Date.now(), guesses = new AttemptLimiter(5, 15 * 60_000);
+  const started = Date.now();
   const live = (id: string) => {
     const v = visits.get(id), now = Date.now();
     if (v && (now - v.last > IDLE || now - v.opened > LONGEST)) { visits.delete(id); return undefined; }
@@ -148,33 +146,18 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     const v = live(session), me = req.account!;
     return v && v.hotel === site(req) && v.actorId === me.id && v.sid === req.staffSessionId && await permitted(v, me) ? v : null;
   };
-  /** This person's passkeys, and what to sign with one. The page picks those made on its own address: a browser doesn't send that address here. */
+  const asked = z.object({ session: z.string().max(64) });
   app.get("/api/fleet/hotels/:id/shell", read, async (req, reply) => {
-    const me = req.account!, asked = z.object({ session: z.string().max(64) }).safeParse(req.query);
-    if (me.role !== "ADMINISTRATOR") return reply.forbidden(ADMINS_ONLY);
-    const v = asked.success && await visitOf(req, asked.data.session);
-    if (!v) return ended(reply);
-    const keys = app.provesKey ? me.passkeys.map(({ id, origin }) => ({ id, origin })) : [];
-    if (keys.length) v.asked = { challenge: randomBytes(32).toString("base64url"), at: Date.now() };
-    return { keys, only: me.passkeyOnly, ...(keys.length && { challenge: v.asked!.challenge }) };
+    const q = asked.safeParse(req.query);
+    if (req.account!.role !== "ADMINISTRATOR") return reply.forbidden(ADMINS_ONLY);
+    const v = q.success && await visitOf(req, q.data.session);
+    return v ? proof.question(req, v) : ended(reply);
   });
-
   app.post("/api/fleet/hotels/:id/shell", read, async (req, reply) => {
-    const me = req.account!, asked = shellBody.safeParse(req.body);
-    if (me.role !== "ADMINISTRATOR") return reply.forbidden(ADMINS_ONLY);
-    if (!asked.success) return reply.badRequest("Enter the six digits from your authenticator app.");
-    const v = await visitOf(req, asked.data.session);
-    if (!v) return ended(reply);
-    if (!app.provesCode) return reply.conflict("The hub has to ask for a code at sign-in first. Set FLEET_MFA_KEY on it.");
-    if (guesses.blocked(me.id)) return reply.tooManyRequests("Too many wrong codes. Try again in 15 minutes.");
-    if ("passkey" in asked.data) {
-      const q = v.asked;
-      delete v.asked;
-      if (!q || Date.now() - q.at > 5 * 60_000 || !await app.provesKey?.(me, asked.data.passkey, q.challenge)) { guesses.fail(me.id); return reply.badRequest("That passkey didn't work. Try again."); }
-    } else if (me.passkeyOnly) return reply.badRequest("This account uses a passkey. Choose “Use your passkey”.");
-    else if (!await app.provesCode(me, asked.data.code)) { guesses.fail(me.id); return reply.badRequest("That code didn't work. Wait for the next one and try again."); }
-    v.shell = Date.now();
-    return reply.code(204).send();
+    const q = asked.safeParse(req.body);
+    if (req.account!.role !== "ADMINISTRATOR") return reply.forbidden(ADMINS_ONLY);
+    const v = q.success && await visitOf(req, q.data.session);
+    return v ? proof.prove(req, reply, v) : ended(reply);
   });
 
   app.register(async (r) => {
@@ -187,7 +170,7 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
       req.auditTarget = `/api/fleet/hotels/${v.hotel}/console${url.replace(/^\/api/, "").split("?")[0]}`;
       if (!mayCross(req.method, url, true)) return reply.forbidden("This can only be done at the hotel.");
       if (isShell(url)) {
-        if (!v.shell || Date.now() - v.shell > SHELL_QUIET) return reply.preconditionRequired("Confirm that it's you again to use the command line.");
+        if (!proof.fresh(v)) return proof.again(reply);
         if (req.method === "POST") v.shell = Date.now();
       }
       if (!await permitted(v, req.account)) return ended(reply);

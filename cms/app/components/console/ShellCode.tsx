@@ -9,14 +9,14 @@ type Keys = { keys: { id: string; origin: string }[]; only: boolean; challenge?:
 /** A passkey only works on the address it was made on. */
 const here = (k: Keys | null) => k?.keys.filter((v) => v.origin === window.location.origin).map((v) => v.id) ?? [];
 
-/** Before the hub opens a hotel's root shell: the person proves again that it is them. */
-export default function ShellCode({ token, hotel, session, done }: { token: string; hotel: { id: string; name: string }; session: string; done: () => void }) {
+/** Before the hub opens a root shell: the person proves again that it is them. Without a `session`, a visit to a hotel, it is for the hub's own server. */
+export default function ShellCode({ token, hotel, session, done }: { token: string; hotel: { id: string; name: string }; session?: string; done: () => void }) {
   const [code, setCode] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   /** Null until the hub answers. The form for a code works without it. */
   const [keys, setKeys] = useState<Keys | null>(null), passkey = passkeysWork() && here(keys).length > 0;
-  const url = `${hub}/api/fleet/hotels/${encodeURIComponent(hotel.id)}/shell`;
+  const url = `${hub}/api/fleet/${session ? `hotels/${encodeURIComponent(hotel.id)}/shell` : "hub-shell"}`;
   const look = useCallback(async () => {
-    const res = await fetch(`${url}?session=${encodeURIComponent(session)}`, { headers: { Authorization: "Bearer " + token }, cache: "no-store" }).catch(() => null);
+    const res = await fetch(url + (session ? "?session=" + encodeURIComponent(session) : ""), { headers: { Authorization: "Bearer " + token }, cache: "no-store" }).catch(() => null);
     const found = res?.ok ? (await res.json()) as Keys : null;
     setKeys(found);
     return found;
@@ -41,8 +41,9 @@ export default function ShellCode({ token, hotel, session, done }: { token: stri
     } catch (e) { setError(passkeyProblem(e) ?? ""); } finally { setBusy(false); }
   };
   return <form className="cl-ask" onSubmit={(e) => { e.preventDefault(); void open({ code }); }}>
-    <h2>Open a root shell at {hotel.name}</h2>
-    <p>It can do anything on that hotel’s device, and nothing can be undone. The audit logs here and at the hotel show that you opened it.</p>
+    <h2>Open a root shell {session ? "at" : "on"} {hotel.name}</h2>
+    <p>{session ? "It can do anything on that hotel’s device, and nothing can be undone. The audit logs here and at the hotel show that you opened it."
+      : "It can do anything on the server that runs this hub, and through it at every hotel. Nothing can be undone. The audit log shows that you opened it."}</p>
     {passkey && <div className="cl-key"><button type="button" autoFocus disabled={busy} onClick={() => void withKey()}><KeyRound size={17} aria-hidden />{busy ? "Waiting for your device…" : "Use your passkey"}</button></div>}
     {keys?.only ? !passkey && <p role="status">This account uses a passkey, and none works in this browser or on this address.</p> : <>
     <label htmlFor="cl-code">{passkey ? "Or enter the code from your authenticator app" : "Code from your authenticator app"}</label>

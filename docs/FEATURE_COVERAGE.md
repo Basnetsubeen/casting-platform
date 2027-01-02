@@ -52,6 +52,8 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | All hotels in a tree of regions, brands and clients | Have |
 | Open a hotel's own controller from the hub | Have |
 | Open a hotel's root shell from the hub | Have, new. [Off until the hotel allows it](FLEET.md#a-hotels-command-line-from-the-hub). With a code or a passkey. Tried with a practice hotel only |
+| Root shell on the hub's own server | Have, new. [Off until someone at the server adds it](FLEET.md#the-hubs-own-command-line). Tried with a practice server only |
+| Access points on a floor plan, with a map of coverage | Have, new. [An estimate](CONSOLE.md#wi-fi-coverage), not a measurement. Needs Meraki or UniFi. Never compared with a real building |
 | Device status, availability, incidents, sign-in history | Have |
 | Monthly and scheduled reports by email | Have, with charts |
 | Wi-Fi channels, full air, copied Wi-Fi names | Have, new. [Meraki and UniFi](CONSOLE.md#wi-fi-radio). Tried with pretend controllers only |
