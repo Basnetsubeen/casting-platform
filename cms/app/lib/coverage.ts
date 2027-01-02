@@ -1,7 +1,7 @@
 /** Estimates how strong the Wi-Fi is on a floor, from distances, the kind of walls, and the walls someone drew. */
 export type Band = "2.4" | "5" | "6";
 /** An access point on a drawing, in metres from its top left corner. `covers` are the channels it takes up. */
-export type Placed = { id: string; name: string; x: number; y: number; power: number | null; covers: number[] };
+export type Placed = { id: string; name: string; x: number; y: number; power: number | null; covers: number[]; /** On the floor right above or below. */ other?: true };
 
 /** How much is lost for each tenfold distance. 22 and 30 are ITU-R P.1238's for commercial space and offices. 38, for thick walls, is our own choice. */
 export const WALLS = {
@@ -25,10 +25,17 @@ export const ASSUMED: Record<Band, number> = { "2.4": 14, "5": 18, "6": 18 };
 export const LEVELS = [{ id: "good", from: -67, name: "Good for calls and casting" }, { id: "fair", from: -75, name: "Works, but slower" }, { id: "weak", from: -82, name: "Weak, and drops out" }, { id: "none", from: -Infinity, name: "No Wi-Fi to count on" }] as const;
 export const levelOf = (dbm: number | null) => LEVELS.find((l) => (dbm ?? -Infinity) >= l.from)!;
 
+/** What the ceiling takes, in dB: ITU-R P.1238's for one floor of an office, 14 on 2.4 GHz, 16 on 5.2 and 22 on 5.8. 5 GHz is between the two, and 6 GHz is taken as 5.8. */
+export const CEILING: Record<Band, number> = { "2.4": 14, "5": 19, "6": 22 };
+/** From one floor to the next, in metres. */
+const STOREY = 3;
 /** ITU-R P.1238 on one floor, for a phone whose aerial neither adds nor loses. */
 export const signal = (power: number, band: Band, loss: number, metres: number) => power - (20 * Math.log10(MHZ[band]) + loss * Math.log10(Math.max(1, metres)) - 28);
 const between = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 
+/** How far apart, and how strong there, also from the floor above or below. */
+const apart = (metres: number, other?: boolean) => (other ? Math.hypot(metres, STOREY) : metres);
+const heard = (power: number | null, band: Band, loss: number, metres: number, other?: boolean) => signal(power ?? ASSUMED[band], band, loss, apart(metres, other)) - (other ? CEILING[band] : 0);
 /** Which side of the line from `a` to `b` a place is on. On the line counts as one side, so nothing is on both sides of a wall. */
 const side = (ax: number, ay: number, bx: number, by: number, x: number, y: number) => ((bx - ax) * (y - ay) - (by - ay) * (x - ax) >= 0 ? 1 : -1);
 /** What the drawn walls between two places take. */
@@ -38,7 +45,7 @@ const through = (walls: Barrier[], band: Band, a: { x: number; y: number }, b: {
 export function strongest(points: Placed[], band: Band, loss: number, x: number, y: number, walls: Barrier[] = []) {
   let best: { point: Placed; dbm: number } | null = null;
   for (const point of points) {
-    const free = signal(point.power ?? ASSUMED[band], band, loss, between(point, { x, y }));
+    const free = heard(point.power, band, loss, between(point, { x, y }), point.other);
     // Walls only take away, so most access points are out before their walls are counted.
     if (best && free <= best.dbm) continue;
     const dbm = free - through(walls, band, point, { x, y });
@@ -49,8 +56,8 @@ export function strongest(points: Placed[], band: Band, loss: number, x: number,
 /** Pairs that share a channel and hear each other well enough to have to take turns, the loudest first. */
 export function clashes(points: Placed[], band: Band, loss: number, walls: Barrier[] = []) {
   return points.flatMap((a, i) => points.slice(i + 1).flatMap((b) => {
-    const metres = between(a, b), dbm = signal(Math.max(a.power ?? ASSUMED[band], b.power ?? ASSUMED[band]), band, loss, metres) - through(walls, band, a, b);
-    return dbm >= -75 && a.covers.some((c) => b.covers.includes(c)) ? [{ a, b, metres, dbm }] : [];
+    const other = a.other || b.other, flat = between(a, b), metres = apart(flat, other), dbm = heard(Math.max(a.power ?? ASSUMED[band], b.power ?? ASSUMED[band]), band, loss, flat, other) - through(walls, band, a, b);
+    return !(a.other && b.other) && dbm >= -75 && a.covers.some((c) => b.covers.includes(c)) ? [{ a, b, metres, dbm }] : [];
   })).sort((p, q) => q.dbm - p.dbm);
 }
 

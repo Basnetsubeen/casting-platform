@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "../auth.js";
 import { zodMessage } from "../zod-message.js";
-import { messageFor } from "./messages.js";
+import { messageFor, words } from "./messages.js";
 import { occupied } from "./occupied.js";
 
 const MOMENTS = ["EVENING", "BEFORE_LEAVING", "LEAVING_DAY"] as const;
@@ -27,7 +27,7 @@ export function dueNow(m: { moment: string; atMinute: number }, room: Pick<Room,
 
 const body = z.object({
   name: z.string().trim().min(1, "Enter a name").max(60), moment: z.enum(MOMENTS), atMinute: z.number().int().min(0).max(1439),
-  title: z.string().trim().min(1, "Enter a title").max(60), body: z.string().trim().min(1, "Enter a message").max(500), isActive: z.boolean(),
+  title: z.string().trim().min(1, "Enter a title").max(60), body: z.string().trim().min(1, "Enter a message").max(500), isActive: z.boolean(), words: words.optional(),
 }).strict();
 
 /** Sends each message once per stay and day, even when two passes overlap or the server restarts. */

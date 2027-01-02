@@ -40,3 +40,11 @@ it("fills in the guest and room, without reading the name as a pattern", () => {
   expect(messageFor({ id: "r", roomNumber: "101", guestDisplayName: "$& {room}" }, m, "desk").title).toBe("Hello $& 101");
   expect(messageFor({ id: "r", roomNumber: "101", guestDisplayName: " " }, m, "desk")).toMatchObject({ title: "Hello guest", body: "Room 101: your car is here, guest." });
 });
+it("speaks the language of the booking, and the hotel's own where there are no words for it", () => {
+  const m = { title: "Your car", body: "It waits, {guest}.", words: { de: { title: "Ihr Auto", body: "Es wartet, {guest}." } } };
+  const to = (guestLanguage: string | null) => messageFor({ id: "r", roomNumber: "101", guestDisplayName: "Ada", guestLanguage }, m, "desk");
+  // GE is how property systems that speak FIAS write German.
+  for (const code of ["de", "de-AT", "GE"]) expect(to(code)).toMatchObject({ title: "Ihr Auto", body: "Es wartet, Ada." });
+  for (const code of ["fr", "", null, "constructor", "__proto__"]) expect(to(code).title).toBe("Your car");
+  expect(to("de")).not.toHaveProperty("words");
+});

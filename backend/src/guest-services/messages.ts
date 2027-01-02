@@ -4,17 +4,22 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { requirePermission } from "../auth.js";
 import { zodMessage } from "../zod-message.js";
+import { languageOf } from "./language.js";
 import { occupied } from "./occupied.js";
 
-export const message = z.object({ title: z.string().trim().min(1).max(60), body: z.string().trim().min(1).max(500), choices: z.array(z.string().trim().min(1).max(24)).max(4).refine((c) => new Set(c).size === c.length, "Two answers are the same.").optional() }).strict();
+const text = { title: z.string().trim().min(1).max(60), body: z.string().trim().min(1).max(500) };
+/** The same message in other languages, for guests whose booking names one. */
+export const words = z.record(z.string().regex(/^[a-z]{2}$/), z.strictObject(text)).refine((w) => Object.keys(w).length <= 20);
+export const message = z.object({ ...text, words: words.optional(), choices: z.array(z.string().trim().min(1).max(24)).max(4).refine((c) => new Set(c).size === c.length, "Two answers are the same.").optional() }).strict();
 const template = message.extend({ name: z.string().trim().min(1, "Enter a name").max(60) });
 const group = z.object({ name: z.string().trim().min(1, "Enter a name").max(60), rooms: z.array(z.string().min(1).max(40)).min(1, "Choose at least one room").max(1000) }).strict();
 
-type Guest = Pick<Room, "id" | "roomNumber" | "guestDisplayName">;
-/** Fills {guest} and {room} for each room. A guest without a name is called "guest". */
-export const messageFor = (r: Guest, m: z.infer<typeof message>, sentBy: string) => {
+type Guest = Pick<Room, "id" | "roomNumber" | "guestDisplayName" | "guestLanguage">;
+/** The message in the guest's language, if there are words for it. Fills {guest} and {room} for each room. A guest without a name is called "guest". */
+export const messageFor = (r: Guest, m: Omit<z.infer<typeof message>, "words"> & { words?: unknown }, sentBy: string) => {
+  const other = (m.words ?? {}) as z.infer<typeof words>, language = languageOf(r.guestLanguage), { title, body } = language && Object.hasOwn(other, language) ? other[language] : m;
   const fill = (s: string, max: number) => s.replace(/\{guest\}/gi, () => r.guestDisplayName?.trim() || "guest").replace(/\{room\}/gi, () => r.roomNumber).slice(0, max);
-  return { roomId: r.id, title: fill(m.title, 100), body: fill(m.body, 700), sentBy, ...(m.choices?.length ? { choices: m.choices } : {}) };
+  return { roomId: r.id, title: fill(title, 100), body: fill(body, 700), sentBy, ...(m.choices?.length ? { choices: m.choices } : {}) };
 };
 
 export function registerGuestMessages(app: FastifyInstance, db: PrismaClient) {
@@ -49,7 +54,9 @@ export function registerGuestMessages(app: FastifyInstance, db: PrismaClient) {
   app.get("/api/ops/guest-groups", desk, async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
     const [groups, rooms] = await Promise.all([db.guestGroup.findMany({ orderBy: { name: "asc" } }), inHouse()]);
-    return { groups: groups.map((g) => ({ id: g.id, name: g.name, pictures: g.pictures, rooms: rooms.filter((r) => g.stays.includes(r.stayId)).map((r) => r.roomNumber), left: g.stays.length - rooms.filter((r) => g.stays.includes(r.stayId)).length })), rooms: rooms.map((r) => r.roomNumber) };
+    const languages: Record<string, number> = {};
+    for (const r of rooms) { const l = languageOf(r.guestLanguage); if (l) languages[l] = (languages[l] ?? 0) + 1; }
+    return { languages, groups: groups.map((g) => ({ id: g.id, name: g.name, pictures: g.pictures, rooms: rooms.filter((r) => g.stays.includes(r.stayId)).map((r) => r.roomNumber), left: g.stays.length - rooms.filter((r) => g.stays.includes(r.stayId)).length })), rooms: rooms.map((r) => r.roomNumber) };
   });
   app.post("/api/ops/guest-groups", desk, async (req, reply) => {
     const b = group.safeParse(req.body);

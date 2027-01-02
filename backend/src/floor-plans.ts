@@ -12,15 +12,18 @@ const changed = z.strictObject({
   points: z.array(z.strictObject({ id: z.string().min(1).max(80), x: share, y: share })).max(500).refine((p) => new Set(p.map((x) => x.id)).size === p.length),
   /** Walls that stand out, from end to end. */
   barriers: z.array(z.strictObject({ x1: share, y1: share, x2: share, y2: share, kind: z.enum(["light", "brick", "concrete", "metal"]) })).max(300),
+  /** The floor right under this one. */ below: z.string().min(1).max(40).nullable(),
+  /** A place that is the same on every drawing, and how tall this drawing is for its width, so that floors can be laid on each other. */
+  anchor: z.strictObject({ x: share, y: share, tall: z.number().min(0.01).max(100) }).nullable(),
   /** The version this change was made to. */ at: z.iso.datetime(),
 });
 const MOST = 100;
-const shown = (p: Omit<FloorPlan, "data" | "mime">) => ({ id: p.id, name: p.name, metres: p.metres, walls: p.walls, points: p.points, barriers: p.barriers, at: p.updatedAt });
+const shown = (p: Omit<FloorPlan, "data" | "mime">) => ({ id: p.id, name: p.name, metres: p.metres, walls: p.walls, points: p.points, barriers: p.barriers, below: p.below, anchor: p.anchor, at: p.updatedAt });
 const problem = (e: unknown) => (e instanceof Prisma.PrismaClientKnownRequestError ? e.code : "");
 
 /** Drawings of the hotel's floors with its access points on them, for the Wi-Fi coverage page. Staff only: they show where everything is. */
 export function registerFloorPlans(app: FastifyInstance, db: PrismaClient) {
-  const it = { preHandler: requirePermission("network.manage") }, idOf = (req: { params: unknown }) => (req.params as { id: string }).id, select = { id: true, name: true, metres: true, walls: true, points: true, barriers: true, updatedAt: true };
+  const it = { preHandler: requirePermission("network.manage") }, idOf = (req: { params: unknown }) => (req.params as { id: string }).id, select = { id: true, name: true, metres: true, walls: true, points: true, barriers: true, below: true, anchor: true, updatedAt: true };
   const taken = "Another floor has that name.", gone = "This floor isn't here any more.";
   app.get("/api/floor-plans", it, async () => (await db.floorPlan.findMany({ select, orderBy: { name: "asc" } })).map(shown));
   app.get("/api/floor-plans/:id/picture", it, async (req, reply) => {
@@ -39,7 +42,8 @@ export function registerFloorPlans(app: FastifyInstance, db: PrismaClient) {
   app.put("/api/floor-plans/:id", it, async (req, reply) => {
     const b = changed.safeParse(req.body);
     if (!b.success) return reply.badRequest("Check the name, and that the drawing is between 1 and 2,000 metres wide.");
-    const { at, ...data } = b.data, where = { id: idOf(req) };
+    const { at, anchor, ...rest } = b.data, where = { id: idOf(req) }, data = { ...rest, anchor: anchor ?? Prisma.DbNull };
+    if (rest.below === where.id) return reply.badRequest("A floor can't be under itself.");
     try { return shown(await db.floorPlan.update({ where: { ...where, updatedAt: new Date(at) }, data, select })); }
     catch (e) {
       if (problem(e) === "P2002") return reply.conflict(taken);

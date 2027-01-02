@@ -11,7 +11,7 @@ import { backendUrl, tvAppOrigin } from "../../lib/cms-config";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import "./studio.css";
 import { prepareImage } from "./prepareImage";
-import { LANGUAGES, WORDING, type Area, type Language, type LogoAlign, type Plan, type PortalDesign, type PortalFont, type PortalLayout, type PortalSettings, type PortalTheme, type SignInPage, type Wording } from "./shared";
+import { LANGUAGES, languageName, WORDING, type Area, type Language, type LogoAlign, type Plan, type PortalDesign, type PortalFont, type PortalLayout, type PortalSettings, type PortalTheme, type SignInPage, type Wording } from "./shared";
 
 const PHOTO_SIZES = [
   { px: 1600, label: "1600 px (fastest)" },
@@ -50,7 +50,6 @@ const contrastOnWhite = (hex: string) => 1.05 / (luminance(hex) + 0.05);
 /** Set for the whole hotel, or by the area that shows the page. */
 const NOT_ON_A_PAGE = ["currency", "methodTerms", "methodCode", "methodRoom", "roomPlanId"];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const languageName = (code: string) => new Intl.DisplayNames(undefined, { type: "language" }).of(code) ?? code;
 const CURRENCIES = Intl.supportedValuesOf("currency");
 type Block = PortalSettings["blocks"][number];
 

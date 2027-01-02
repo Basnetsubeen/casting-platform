@@ -123,6 +123,17 @@ Give a message up to four answers, and the guest picks one with the remote. **Me
 
 **Messages → Automatic** sends a message every evening, the day before a guest leaves, or the day they leave. Each guest gets each one once a day at most. A server that was off at that time still sends within two hours. Later than that, it skips the day.
 
+### Messages in the guest's language
+
+Under **In other languages**, add the same message in any of 18 languages. It is there when you write to rooms, answer a room's iPad, save a template or set up an automatic message. The list starts with the languages of the guests in the hotel now.
+
+- Each guest gets the language their booking names, as the property system sends it. Everyone else, and every guest without a language, gets the message above it.
+- Nothing is translated for you. Have someone who speaks the language check the words, above all for anything about safety.
+- The answers a guest can pick stay as you typed them, so the front desk can read the reply.
+- [Messages as texts](#messages-as-texts) use the same words. A text in Chinese, Arabic or another script of its own fits fewer characters, so it costs more.
+
+Limits: messages that an [automation](CONSOLE.md#automations) sends have one language only.
+
 ## Lobby screens
 
 Open the guest pages address with `?view=screen` on the screen's browser. Add the screen under **Lobby screens**, which gives a 6-digit code. Enter it on the screen with the number keys and press OK, then choose what it plays. An urgent message covers the screen until it is cleared.

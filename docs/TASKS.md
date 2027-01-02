@@ -4,7 +4,8 @@ Updated 2027-01-02. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `gaps-13` (not merged): [reception's messages as texts](GUEST_SERVICES.md#messages-as-texts), off until the hotel turns it on, and [walls drawn on the Wi-Fi coverage page](CONSOLE.md#wi-fi-coverage). Hotel and hub migration `20270116090000_guest_texts`. No new package, no new appliance image
+- [ ] `gaps-14` (not merged): [messages in the guest's language](GUEST_SERVICES.md#messages-in-the-guests-language), and [Wi-Fi through the ceiling](CONSOLE.md#wi-fi-coverage) on the coverage page. Hotel and hub migration `20270117090000_message_words_and_floors`. No new package, no new appliance image
+- [x] `gaps-13` (PR #68, merged): [reception's messages as texts](GUEST_SERVICES.md#messages-as-texts), off until the hotel turns it on, and [walls drawn on the Wi-Fi coverage page](CONSOLE.md#wi-fi-coverage). Hotel and hub migration `20270116090000_guest_texts`. No new package, no new appliance image
 - [x] `gaps-12` (PR #67, merged): [ordering from the guest's own phone](GUEST_SERVICES.md#ordering-from-the-guests-phone), off until the hotel turns it on, and [planning new access points](CONSOLE.md#wi-fi-coverage) on a floor. No migration, no new package, no new appliance image
 - [x] `gaps-11` (PR #66, merged): [Wi-Fi coverage on a drawing of each floor](CONSOLE.md#wi-fi-coverage), and [a root shell on the hub's own server](FLEET.md#the-hubs-own-command-line), off unless it is added. Hotel and hub migration `20270115090000_floor_plans`. No new package, no new appliance image
 - [x] `gaps-10` (PR #65, merged): [guest Wi-Fi codes by text message](CONSOLE.md#codes-by-text-message), and a passkey as well as a code for [a hotel's command line](FLEET.md#a-hotels-command-line-from-the-hub). No migration, no new package
@@ -54,6 +55,7 @@ PRs #1 to #43 are merged. Images built from PRs #29 and #30 passed the boot test
 - [ ] Send a Wi-Fi code through a real Twilio account to a real phone in each country you sell to, and sign in with it
 - [ ] Get a [message as a text](GUEST_SERVICES.md#messages-as-texts) on a real phone, through a real Twilio account
 - [ ] Scan the code on a real room TV with an iPhone and an Android phone, and [order](GUEST_SERVICES.md#ordering-from-the-guests-phone)
+- [ ] Check in a guest with a language in a real property system, and see a message arrive in it
 - [ ] Compare [Wi-Fi coverage](CONSOLE.md#wi-fi-coverage) with readings from a phone on a real floor
 - [ ] Install [the hub's own command line](FLEET.md#the-hubs-own-command-line) on a real hub server
 - [ ] Open a hotel's command line with a real passkey, on the hub's own web address

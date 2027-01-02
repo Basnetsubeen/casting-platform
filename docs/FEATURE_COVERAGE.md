@@ -21,7 +21,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Wake-up calls, requests, survey, weather, flights | Have. An alarm [switches the TV on first](GUEST_SERVICES.md#alarms-that-switch-the-tv-on). Not tried on real TVs |
 | Calls from the guest's own phone, with a code on the TV and the room iPad | Have, new. [Through the hotel's 3CX, 8x8 or other phone system](GUEST_SERVICES.md#phone-calls). Not tried with a real one |
 | Lobby screens | Have |
-| Messages in the guest's language | Have, new. [Nine languages on the TV and the room iPad](GUEST_SERVICES.md#the-tv-in-the-guests-language). The hotel's own texts are not translated |
+| Messages in the guest's language | Have, new. [Nine languages on the TV and the room iPad](GUEST_SERVICES.md#the-tv-in-the-guests-language). The hotel can write its [messages in 18 languages](GUEST_SERVICES.md#messages-in-the-guests-language), and each guest gets their own (new). Other texts of the hotel are not translated |
 | Bill on the TV and express check-out | Have, new. [FIAS and Oracle Hospitality](GUEST_SERVICES.md#the-bill-and-check-out-on-the-tv). Not tried with a real hotel's property system |
 | Good-night message set by housekeeping | Have, new. [Sent by itself](GUEST_SERVICES.md#questions-and-automatic-messages) each evening, the day before leaving or on the last day |
 | Picture albums for a group | Have, new. [Only that group's TVs show them](GUEST_SERVICES.md#photos-for-a-group), until check-out |
@@ -53,7 +53,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Open a hotel's own controller from the hub | Have |
 | Open a hotel's root shell from the hub | Have, new. [Off until the hotel allows it](FLEET.md#a-hotels-command-line-from-the-hub). With a code or a passkey. Tried with a practice hotel only |
 | Root shell on the hub's own server | Have, new. [Off until someone at the server adds it](FLEET.md#the-hubs-own-command-line). Tried with a practice server only |
-| Access points on a floor plan, with a map of coverage | Have, new. [An estimate](CONSOLE.md#wi-fi-coverage), not a measurement. Needs Meraki or UniFi for what is installed. Counts walls you draw (new), and suggests where new ones should go. Never compared with a real building |
+| Access points on a floor plan, with a map of coverage | Have, new. [An estimate](CONSOLE.md#wi-fi-coverage), not a measurement. Needs Meraki or UniFi for what is installed. Counts walls you draw and the floors above and below (new), and suggests where new ones should go. Never compared with a real building |
 | Device status, availability, incidents, sign-in history | Have |
 | Monthly and scheduled reports by email | Have, with charts |
 | Wi-Fi channels, full air, copied Wi-Fi names | Have, new. [Meraki and UniFi](CONSOLE.md#wi-fi-radio). Tried with pretend controllers only |
