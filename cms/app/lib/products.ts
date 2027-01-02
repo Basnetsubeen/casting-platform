@@ -96,7 +96,7 @@ export const PRODUCTS: Product[] = [
         { id: "activity", label: "Device activity", note: "Status changes, actions and who ran them.", perm: SEE, words: "log events" },
       ] },
       { label: "Orders and bills", pages: [
-        { id: "orders", label: "Room orders", note: "Food and drink ordered from the TV or iPad, from the kitchen to the bill.", perm: GUESTS, words: "room service kitchen dining food f&b" },
+        { id: "orders", label: "Room orders", note: "Food and drink ordered from the TV, iPad or phone, from the kitchen to the bill.", perm: GUESTS, words: "room service kitchen dining food f&b" },
         { id: "minibar", label: "Minibar", note: "What guests took, what to refill, and what housekeeping found missing.", perm: GUESTS, words: "fridge refill housekeeping consumption drinks snacks" },
         { id: "check-outs", label: "Check-outs", note: "Guests who checked out on the TV, and those who need a hand.", perm: GUESTS, words: "express checkout check-out bill folio leave departure" },
       ] },

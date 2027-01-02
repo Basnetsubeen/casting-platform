@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useAct } from "../../hooks/useAct";
 import { usePoll } from "../console/bits";
-import { Panel, Table } from "../gateway/kit";
+import { useCmsAuth } from "../../providers/CmsAuthProvider";
+import { Panel, Table, Tick } from "../gateway/kit";
 import Said from "../Said";
 import KitchenPrinters from "./KitchenPrinters";
 import Till from "./Till";
@@ -16,13 +17,15 @@ type Order = { id: string; number: number; room: string; source: string; lines: 
 const LANES: [State, title: string, next: State, button: string, empty: string][] = [
   ["NEW", "New", "PREPARING", "Start preparing", "No new orders."], ["PREPARING", "Being prepared", "ON_THE_WAY", "Send to the room", "Nothing in the kitchen."], ["ON_THE_WAY", "On the way", "DELIVERED", "Delivered", "Nothing on its way."],
 ];
+const FROM: Record<string, string> = { tv: " on the TV", ipad: " on the iPad", phone: " on a phone" };
 const minutes = (ms: number) => { const m = Math.max(0, Math.round(ms / 60_000)); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min"; };
 const dishes = (o: Order) => o.lines.map((l) => (l.qty > 1 ? l.qty + " × " : "") + l.name).join(", ");
 
-/** Rooms and devices → Room orders: what guests ordered from the TV or iPad, from the kitchen to the bill. */
+/** Rooms and devices → Room orders: what guests ordered from the TV, iPad or phone, from the kitchen to the bill. */
 export default function Orders() {
-  const { act, busy, version, said } = useAct();
+  const { act, busy, version, said } = useAct(), { can } = useCmsAuth();
   const orders = usePoll<Order[]>("/api/ops/orders?v=" + version, 10_000);
+  const phone = usePoll<{ on: boolean }>("/api/ops/orders/phone?v=" + version, 60_000);
   const [sound, setSound] = useState(false), [find, setFind] = useState(""), ctx = useRef<AudioContext | null>(null), known = useRef<number | null>(null);
   const newest = orders?.[0]?.number ?? 0;
   useEffect(() => {
@@ -49,6 +52,10 @@ export default function Orders() {
         ["Average time today", took.length ? minutes(took.reduce((a, b) => a + b, 0) / took.length) : "—"], ["Late now", String(late)]].map(([label, value]) => <div className="kpi" key={label} data-tone={label === "Late now" && late ? "bad" : undefined}><div className="kpi-label">{label}</div><div className="kpi-value">{value}</div></div>)}
     </div>
     <label className="cx-tick" style={{ marginBottom: 16 }}><input type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); ctx.current?.close(); ctx.current = e.target.checked ? new AudioContext() : null; }} /><span>Play a sound for new orders while this page is open</span></label>
+    {phone && (can("config.manage")
+      ? <div style={{ marginBottom: 16 }}><Tick label="Let guests order from their own phone" checked={phone.on} onChange={(on) => void act("PUT", "/api/ops/orders/phone", { on }, on ? "On. The room TVs show the code within a minute." : "Off. Phones can’t order any more.")}
+          hint="The room TV shows a code under Dining. The guest scans it on the hotel Wi-Fi, then orders and sends requests from the phone for a day, or until check-out. The phone never shows the guest’s name or bill." /></div>
+      : <p className={s.quiet}>Ordering from a guest’s phone is {phone.on ? "on" : "off"}.</p>)}
     <div className={s.lane}>{LANES.map(([state, title, next, button, empty]) => {
       const mine = orders.filter((o) => o.state === state).reverse();
       return <section key={state} aria-label={title}><h2>{title} ({mine.length})</h2>
@@ -57,7 +64,7 @@ export default function Orders() {
           <div className={s.head}><strong>Room {o.room}</strong><span>Order {o.number}</span></div>
           <ul>{o.lines.map((l, i) => <li key={i}><b>{l.qty} ×</b>{l.name}</li>)}</ul>
           {o.note && <p className={s.note}>{o.note}</p>}
-          <p className={s.quiet}>{money(o.totalCents, o.currency)}, ordered {minutes(Date.now() - Date.parse(o.createdAt))} ago. {over > 0 ? <strong>{minutes(over)} late.</strong> : `Due in ${minutes(-over)}.`}</p>
+          <p className={s.quiet}>{money(o.totalCents, o.currency)}, ordered {minutes(Date.now() - Date.parse(o.createdAt))} ago{FROM[o.source] ?? ""}. {over > 0 ? <strong>{minutes(over)} late.</strong> : `Due in ${minutes(-over)}.`}</p>
           <div className="cx-buttons"><button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => move(o, next)}>{button}</button>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void act("POST", `/api/ops/orders/${o.id}/print`, {}, `Order ${o.number} was printed again.`)}>Print</button>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => move(o, "CANCELLED", `Cancel order ${o.number} for room ${o.room}? The guest sees it was cancelled and pays nothing.`)}>Cancel order</button></div>

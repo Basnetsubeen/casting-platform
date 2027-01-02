@@ -13,7 +13,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Pause, go back, and watch earlier programmes | Have |
 | Sound languages and subtitles (teletext and pictures) | Have. Not tried with a real headend yet |
 | Films to rent, on the room bill | Have. Nobody can look up what a room watched |
-| Hotel information, menus and events | Have. Guests can also order to the room |
+| Hotel information, menus and events | Have. Guests can also order to the room, from the TV, the iPad and [their own phone](GUEST_SERVICES.md#ordering-from-the-guests-phone) (new, not tried on a real phone) |
 | Offers and campaigns with dates, days and hours | Have, new. [For chosen rooms, groups, languages, VIPs or guests about to leave](CONSOLE.md#announcements-and-offers) |
 | How many people saw a campaign | Have, new. Stays that saw and opened it, the best hour, and advice. No room or guest is recorded |
 | Messages to a room, a group or everyone, with templates | Have |
@@ -53,7 +53,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Open a hotel's own controller from the hub | Have |
 | Open a hotel's root shell from the hub | Have, new. [Off until the hotel allows it](FLEET.md#a-hotels-command-line-from-the-hub). With a code or a passkey. Tried with a practice hotel only |
 | Root shell on the hub's own server | Have, new. [Off until someone at the server adds it](FLEET.md#the-hubs-own-command-line). Tried with a practice server only |
-| Access points on a floor plan, with a map of coverage | Have, new. [An estimate](CONSOLE.md#wi-fi-coverage), not a measurement. Needs Meraki or UniFi. Never compared with a real building |
+| Access points on a floor plan, with a map of coverage | Have, new. [An estimate](CONSOLE.md#wi-fi-coverage), not a measurement. Needs Meraki or UniFi for what is installed. Also suggests where new ones should go (new). Never compared with a real building |
 | Device status, availability, incidents, sign-in history | Have |
 | Monthly and scheduled reports by email | Have, with charts |
 | Wi-Fi channels, full air, copied Wi-Fi names | Have, new. [Meraki and UniFi](CONSOLE.md#wi-fi-radio). Tried with pretend controllers only |

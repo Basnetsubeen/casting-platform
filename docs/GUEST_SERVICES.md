@@ -3,7 +3,7 @@
 | Page | What it does |
 |---|---|
 | **Rooms and devices → Room board** | Every room at a glance: guest, TV, casting, orders and requests |
-| **Rooms and devices → Orders and bills → Room orders** | Orders from the TV or iPad, from new to delivered |
+| **Rooms and devices → Orders and bills → Room orders** | Orders from the TV, iPad or guest's phone, from new to delivered |
 | **Rooms and devices → Orders and bills → Minibar** | What guests took, what to refill, and what housekeeping found missing |
 | **Rooms and devices → Orders and bills → Check-outs** | Guests who checked out on the TV, and those who need a hand |
 | **Rooms and devices → Messages → Send** | Write to one room, a group or everyone, from saved templates |
@@ -16,7 +16,26 @@
 
 ## Room orders
 
-Under **Hotel menus**, turn on ordering for a menu and give its items prices. Guests then order from the TV or iPad. Cancelling on the TV takes two presses, so a repeated OK can't cancel a new order. **Guest gateway → Room charges** shows whether each charge reached the guest's bill. Posting needs a connected property system. There are no card payments.
+Under **Hotel menus**, turn on ordering for a menu and give its items prices. Guests then order from the TV or iPad, or from [their own phone](#ordering-from-the-guests-phone). Cancelling on the TV takes two presses, so a repeated OK can't cancel a new order. **Guest gateway → Room charges** shows whether each charge reached the guest's bill. Posting needs a connected property system. There are no card payments.
+
+### Ordering from the guest's phone
+
+Turn on **Room orders → Let guests order from their own phone**. It is off at first. The room TV then shows a code under **Dining**. The guest scans it on the hotel Wi-Fi, and can:
+
+- order from every menu that takes orders, with a note for the kitchen, such as an allergy
+- add what they took from the minibar
+- follow an order, and take it back until the kitchen starts it
+- send requests, and write to reception
+
+Orders appear with everyone else's, marked **on a phone**, and the TV and iPad show them too. The phone page is in the phone's own language when it is one of the [TV's nine](#the-tv-in-the-guests-language).
+
+- **Being able to see the room's TV is the proof.** A room number or a Wi-Fi address opens nothing. Each code works for ten minutes, and the TV replaces it halfway.
+- A phone stays connected for a day, or until check-out. Then it has to scan again. Anyone who scanned the code can order to the room until then, so the TV shows every order.
+- The phone never shows the guest's name, messages or bill, and can't check out, set a wake-up call or control the TV.
+- Turning the setting off stops every phone at once.
+- The TV must be set up for its room with a code from **Rooms and devices → Devices → Room iPads**, and the address in the TV's casting settings must be one that guests' phones can open.
+
+Limits: tried in a browser at phone size, not with a real phone and TV.
 
 ### Kitchen printers
 
@@ -125,7 +144,7 @@ A **Phone calls** tile shows a QR code on the TV. The guest scans it and calls f
 
 ## Not included
 
-Texts to guests, apart from [Wi-Fi codes](CONSOLE.md#codes-by-text-message), phone ordering and card payments.
+Texts to guests, apart from [Wi-Fi codes](CONSOLE.md#codes-by-text-message), and card payments.
 
 ## The TV in the guest's language
 

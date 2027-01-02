@@ -404,6 +404,10 @@ a.tv-announcement:focus-visible { background: #fff3df !important; color: #10202c
 }
 
 .mv-hero-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 40px;
   margin-bottom: clamp(28px, 4vw, 40px);
 }
 

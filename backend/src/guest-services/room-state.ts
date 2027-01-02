@@ -8,7 +8,8 @@ import { pendingScreen, pendingScreens } from "./turnover.js";
 import { personalizedWelcome } from "../pms/settings.js";
 import { occupied } from "./occupied.js";
 import { billState } from "./bill.js";
-import { cancelOrder, orderCommand, placeOrder, roomOrders, takeBack, type Money } from "./orders.js";
+import { guestCommands, lockStay, roomRequests, runGuestCommand, type Refusal } from "./guest-commands.js";
+import { roomOrders, type Money } from "./orders.js";
 import type { registerExpress } from "./express.js";
 import { roomTvFor, stayKey } from "./token.js";
 import type { TvStandby } from "./tv-standby.js";
@@ -16,13 +17,8 @@ import { answer, setWake, snooze, validWakeTime, wakeState } from "./wake.js";
 
 const id = z.string().min(1).max(80);
 const command = z.discriminatedUnion("type", [
-  orderCommand,
-  cancelOrder,
+  ...guestCommands,
   z.object({ type: z.literal("reset-casting"), expiresAt: z.string().datetime() }).strict(),
-  z.object({ type: z.literal("request"), optionId: id }).strict(),
-  // Control and text-direction characters could disguise a message on the staff's screen.
-  z.object({ type: z.literal("write"), text: z.string().max(600).transform((s) => s.replace(/[\p{Cc}\p{Cf}]/gu, "").trim()).pipe(z.string().min(1).max(300)) }).strict(),
-  z.object({ type: z.literal("cancel"), id }).strict(),
   z.object({ type: z.literal("read"), id, reply: z.string().min(1).max(24).optional() }).strict(),
   z.object({ type: z.literal("wake"), at: z.string().datetime().nullable() }).strict(),
   z.object({ type: z.literal("snooze") }).strict(),
@@ -30,8 +26,6 @@ const command = z.discriminatedUnion("type", [
   z.object({ type: z.literal("survey"), surveyId: id, answers: z.array(z.number().int().min(1).max(5)).min(1).max(5) }).strict(),
 ]);
 const action = z.object({ stay: id, command }).strict();
-/** Without the guest's words: this title is what alerts and the event list show. */
-const WRITTEN = "Message from the guest";
 
 /** Paired room TV: whole room state in one call, guest commands through one actions endpoint. */
 export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: () => Promise<Money> = async () => ({ currency: "USD", posts: false }), wifi: (room: string) => Promise<{ name: string; key: string } | null> = async () => null,
@@ -98,10 +92,8 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     // Nobody's film stops because of an order from before they came.
     standby?.forget(found.tv.id); standby?.visit(found.tv.id, room.roomNumber, (req.query as { standby?: string }).standby === "1");
     if (found.tv.resetId) return { ...vacant, staff };
-    const [options, requests, messages, call, survey, orders, cash, ownWifi, bill, group, express] = await Promise.all([
-      db.requestOption.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true } }),
-      db.roomRequest.findMany({ where: { roomId: room.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },
-        orderBy: { createdAt: "desc" }, take: 30, select: { id: true, title: true, note: true, createdAt: true, doneAt: true, source: true } }),
+    const [[options, requests], messages, call, survey, orders, cash, ownWifi, bill, group, express] = await Promise.all([
+      roomRequests(db, room.id, now),
       db.roomMessage.findMany({ where: { roomId: room.id, readAt: null }, orderBy: { sentAt: "desc" },
         select: { id: true, title: true, body: true, sentAt: true, choices: true } }),
       db.wakeUpCall.findUnique({ where: { roomId: room.id } }),
@@ -146,14 +138,12 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     const { stay, command } = parsed.data;
     const roomId = found.room.id;
     const cash = command.type === "order" ? await money() : null;
+    const refuse = ({ status, message }: Refusal) => reply.code(status).send({ message });
     try {
       let ended: string[] = [];
       const result = await db.$transaction(async tx => {
-      // Serialize with checkout (which rotates stayId) and with other TVs in the room.
-      const rows = await tx.$queryRaw<{ id: string; stayId: string }[]>`SELECT r.id, r."stayId" FROM "Room" r WHERE r.id = ${roomId} FOR UPDATE`;
-      if (rows[0]?.stayId !== stay) return reply.forbidden("This stay has ended.");
-      const room = await tx.room.findUniqueOrThrow({ where: { id: roomId } });
-      if (!occupied(room)) return reply.forbidden("Guest services open when you check in.");
+      const room = await lockStay(tx, roomId, stay);
+      if ("message" in room) return refuse(room);
       if (!await tx.roomTv.findFirst({ where: { id: found.tv.id, roomId, tokenHash: found.tv.tokenHash, resetId: null }, select: { id:true } }))
         return reply.forbidden("Refresh this TV before using guest services.");
       const now = new Date();
@@ -174,41 +164,11 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
             route: "tv/reset-casting", target: room.roomNumber + " · " + cleared.count + " sessions", status: 200 } });
           break;
         }
-        case "request": {
-          const option = await tx.requestOption.findFirst({ where: { id: command.optionId, isActive: true } });
-          if (!option) return reply.badRequest("Request unavailable.");
-          const recent = await tx.roomRequest.findFirst({ where: { roomId, source: "tv", createdAt: { gt: new Date(now.getTime() - 10_000) } },
-            orderBy: { createdAt: "desc" } });
-          if (recent) return reply.tooManyRequests("Please wait before trying again.");
-          if (await tx.roomRequest.count({ where: { roomId, doneAt: null } }) >= 10) return reply.conflict("Too many open requests.");
-          await tx.roomRequest.createMany({ data: [{ roomId, title: option.title, source: "tv" }], skipDuplicates: true });
+        case "order": case "cancel-order": case "request": case "write": case "cancel": {
+          const refused = await runGuestCommand(tx, room, "tv", command, cash, now);
+          if (refused) return refuse(refused);
           break;
         }
-        case "write": {
-          const open = await tx.roomRequest.findFirst({ where: { roomId, title: WRITTEN, doneAt: null } });
-          if (!open) {
-            if (await tx.roomRequest.count({ where: { roomId, doneAt: null } }) >= 10) return reply.conflict("Too many open requests.");
-            await tx.roomRequest.createMany({ data: [{ roomId, title: WRITTEN, note: command.text, source: "tv" }], skipDuplicates: true });
-            break;
-          }
-          const note = open.note + "\n" + command.text;
-          if (note.length > 1000) return reply.conflict("Too many open requests.");
-          await tx.roomRequest.update({ where: { id: open.id }, data: { note } });
-          break;
-        }
-        case "cancel": {
-          const result = await tx.roomRequest.deleteMany({ where: { roomId, id: command.id, doneAt: null } });
-          if (!result.count) return reply.conflict("This request is no longer pending.");
-          break;
-        }
-        case "order": {
-          const refused = await placeOrder(tx, room, "tv", command, cash!, now);
-          if (refused) return reply.conflict(refused);
-          break;
-        }
-        case "cancel-order":
-          if (!await takeBack(tx, room, command.id, now)) return reply.conflict("The kitchen has started this order. Please call the front desk.");
-          break;
         case "read": {
           const message = await tx.roomMessage.findFirst({ where: { id: command.id, roomId } });
           if (!message) return reply.notFound("Message not found.");

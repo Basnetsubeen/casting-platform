@@ -241,7 +241,7 @@ Limits: tried with pretend controllers made from the makers' published pages, **
 
 ### Wi-Fi coverage
 
-**Network → Equipment and Wi-Fi → Wi-Fi coverage** puts your access points on a drawing of each floor and colours where their Wi-Fi should be strong. It needs the controller connected under [Wi-Fi radio](#wi-fi-radio).
+**Network → Equipment and Wi-Fi → Wi-Fi coverage** puts your access points on a drawing of each floor and colours where their Wi-Fi should be strong. Showing what is installed needs the controller connected under [Wi-Fi radio](#wi-fi-radio). Planning new ones doesn't.
 
 1. Press **Add a floor** and choose a picture, such as a fire escape plan. Save a PDF as a picture first.
 2. Press **Measure on the drawing**, click both ends of something you know the length of, and enter the metres.
@@ -251,6 +251,15 @@ Limits: tried with pretend controllers made from the makers' published pages, **
 - An access point that stops answering is left out, so you see the gap it leaves. The page reads the controller again every 30 seconds.
 - **What to look at** names access points that share a channel and hear each other.
 - Drawings stay on this device and in its backups. Only staff who manage the network can see them.
+
+**Plan new access points** before you buy them, also for a hotel that has none yet:
+
+1. Set the scale and the walls, and choose the band at the top. Plan for 5 GHz unless you have a reason not to.
+2. Press **Suggest places** and click two opposite corners of the area that needs Wi-Fi. The page spreads just enough access points to make every corner good for calls, and skips what is covered already. Or press **Place one** and click.
+3. Drag them to where a cable and a ceiling allow it. The colours follow. The page counts what is planned on this floor and in the hotel.
+4. Once one is installed, select it and choose which one it is.
+
+Planned ones are taken to send at the usual power below. The plan is for signal only. A ballroom or a busy lobby needs more access points than its size suggests.
 
 **It is an estimate, not a measurement.** It uses distance, each access point's sending power, the band and the kind of walls. It doesn't know where each wall, lift or mirror is, and looks at one floor at a time. Walk the floor with a phone before you move or buy an access point.
 

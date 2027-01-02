@@ -7,6 +7,7 @@ export function useRemoteRows(root: RefObject<HTMLElement | null>, onBack: () =>
   latest.current = { onBack, onMove };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!root.current) return; // On a phone there is no remote, and its keys belong to the text boxes.
       if (e.key.startsWith("Arrow")) latest.current.onMove?.();
       if (e.defaultPrevented) return;
       if (isBack(e.key) || e.key === "Back") {

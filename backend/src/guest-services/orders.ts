@@ -27,6 +27,11 @@ export function isOpen({ opensAt, closesAt }: Hours, now: Date): boolean {
   return opensAt < closesAt ? m >= opensAt && m < closesAt : m >= opensAt || m < closesAt;
 }
 
+/** What guests can see on the menus now, and whether each kitchen is open. */
+export const openMenus = async (db: PrismaClient, now: Date) =>
+  (await db.hotelMenu.findMany({ where: { isActive: true }, include: { items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" } } }, orderBy: { sortOrder: "asc" } }))
+    .map((m) => ({ ...m, open: isOpen(m, now) }));
+
 const totalOf = (lines: OrderLine[]) => lines.reduce((sum, l) => sum + l.qty * l.priceCents, 0);
 
 const LEFT = "The guest who ordered has checked out.";
