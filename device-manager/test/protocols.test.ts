@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decodeCastMessage, encodeCastMessage, splitFrames, activeApp, hasAppSnapshot, NS } from "../src/castv2.js";
-import { classifyAdb, parseGetprop } from "../src/adapters/adb.js";
+import { adbAdapter, classifyAdb, parseGetprop } from "../src/adapters/adb.js";
 import { parseTxt } from "../src/discovery.js";
 import { deriveStatus } from "../src/monitor.js";
 import { magicPacket, wakeAddress } from "../src/net.js";
@@ -59,6 +59,19 @@ describe("ADB parsing", () => {
     expect(classifyAdb("connected to 10.0.0.5:5555", "device\n", "")).toBe("authorized");
     expect(classifyAdb("failed to authenticate to 10.0.0.5:5555", "", "error: device unauthorized.")).toBe("unauthorized");
     expect(classifyAdb("unable to connect to 10.0.0.5:5555", "", "error: device offline")).toBe("unreachable");
+  });
+});
+
+describe("a TV's screenshot", () => {
+  const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("picture")]);
+  const shot = (screen: Buffer) => adbAdapter.run({ ip: "192.0.2.7" } as never, "screenshot", {}, { adbPath: "adb", runner: { run: async (_cmd: string, args: string[]) =>
+    ({ code: 0, stdout: args.includes("screencap") ? screen : Buffer.from("device"), stderr: "", timedOut: false, missing: false }) } } as never);
+  it("leaves out what the TV's driver prints before the picture", async () => {
+    expect(await shot(Buffer.concat([Buffer.from("open mma dev failed\n"), png]))).toMatchObject({ ok: true, output: png.toString("base64") });
+    expect(await shot(png)).toMatchObject({ ok: true, output: png.toString("base64") });
+  });
+  it("says so when there is no picture", async () => {
+    expect(await shot(Buffer.from("open mma dev failed\n"))).toMatchObject({ ok: false, message: "The TV sent no picture." });
   });
 });
 
