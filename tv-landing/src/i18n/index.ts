@@ -6,7 +6,7 @@ export type Language = (typeof LANGUAGES)[number];
 const known = (l: unknown): l is Language => LANGUAGES.includes(l as Language);
 
 const KEY = "tvLanguage";
-type Kept = { shown?: string; choice?: { stay: string; language: string } };
+type Kept = { shown?: string; /** The stay that asked for larger text. */ easy?: string; choice?: { stay: string; language: string } };
 const kept = (): Kept => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { return {}; } };
 const keep = (k: Kept) => { try { localStorage.setItem(KEY, JSON.stringify({ ...kept(), ...k })); } catch { /* the TV still works, it only forgets */ } };
 
@@ -32,7 +32,10 @@ function wanted(): Language {
   if (stay === undefined && known(shown)) return shown;
   return [stay && choice?.stay === stay ? choice.language : null, guest, hotel ?? shown].find(known) ?? "en";
 }
-function update() { const next = wanted(); if (next !== current) loading = show(next); }
+/** Larger text and stronger contrast. Like the language, a restart keeps it and the next stay starts without. */
+export const easy = () => { const k = kept().easy; return !!k && (stay === undefined || k === stay); };
+export function setEasy(on: boolean) { if (stay) keep({ easy: on ? stay : undefined }); update(); listeners.forEach((l) => l()); }
+function update() { document.documentElement.classList.toggle("easy", easy()); const next = wanted(); if (next !== current) loading = show(next); }
 
 /** Resolves when the words on screen match the language asked for. */
 export const ready = () => loading;
@@ -45,8 +48,9 @@ export function setGuest(id: string | null, language: string | null | undefined)
   const changed = stay !== id;
   stay = id; guest = language ?? null;
   // Another stay ends the last guest's choice for good.
-  const { choice } = kept();
+  const { choice, easy: large } = kept();
   if (choice && choice.stay !== id) keep({ choice: undefined });
+  if (large && large !== id) keep({ easy: undefined });
   update(); keep({ shown: wanted() });
   if (changed) listeners.forEach((l) => l());
 }
@@ -63,4 +67,4 @@ export function t(text: string, gaps: Record<string, string | number> = {}): str
   return (words.get(text) ?? text).replace(/\{(\w+)\}/g, (all, name: string) => (name in gaps ? String(gaps[name]) : all));
 }
 /** Draws the screen again when the language, or whether it can be chosen, changes. */
-export const useLanguage = () => useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => current + canChoose());
+export const useLanguage = () => useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => current + canChoose() + easy());

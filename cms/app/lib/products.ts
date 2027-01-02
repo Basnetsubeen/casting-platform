@@ -98,6 +98,7 @@ export const PRODUCTS: Product[] = [
       { label: "Orders and bills", pages: [
         { id: "orders", label: "Room orders", note: "Food and drink ordered from the TV, iPad or phone, from the kitchen to the bill.", perm: GUESTS, words: "room service kitchen dining food f&b" },
         { id: "minibar", label: "Minibar", note: "What guests took, what to refill, and what housekeeping found missing.", perm: GUESTS, words: "fridge refill housekeeping consumption drinks snacks" },
+        { id: "bookings", label: "Bookings", note: "Treatments, tables and courts that guests book a time for.", perm: GUESTS, words: "spa massage restaurant table reservation tennis appointment slot" },
         { id: "check-outs", label: "Check-outs", note: "Guests who checked out on the TV, and those who need a hand.", perm: GUESTS, words: "express checkout check-out bill folio leave departure" },
       ] },
       { label: "Messages", pages: [

@@ -94,6 +94,18 @@ Choose this under **System → Property system → The bill on the room TV**. It
 
 Under **Hotel menus**, mark a menu as the minibar and give its items prices. Guests add what they took on the TV or iPad, and it goes on the room bill at once. Housekeeping can record what is missing too. If the guest has left, the charge waits under **Room charges** for someone to decide. **Minibar** lists what to put back in each room, and what to take along in total.
 
+## Bookings
+
+Guests book a treatment, a table or a court at a free time, on the room TV under **Guest services** and on their own phone where that is on. Staff set it up under **Rooms and devices → Orders and bills → Bookings**: days and hours, how long it takes, how many people at once, how far ahead, and how late a guest may still book. The same page shows who comes when, and staff can book there for a guest or for someone who isn't staying.
+
+- A guest sees only times that are still free for their number of people and end before they leave. Two guests can't get the same last place.
+- A stay has at most five bookings ahead of it. Guests can cancel their own until it starts.
+- An hour before, the room gets a reminder in the guest's language. If staff cancel, the guest gets a message too.
+- A booking moves with a guest who changes room, if the property system sends a reservation number. It is deleted 30 days after its time.
+- Turning an offer off hides it from guests and keeps what is booked.
+
+Nothing goes on the bill. Write the price in the description and charge it as usual. Bookings are not on the room iPad, and there is no link to a spa or restaurant system.
+
 ## Housekeeping
 
 **Housekeeping** shows which rooms are to be cleaned, clean or inspected. A room is to be cleaned again when its guest leaves, and each morning of a stay. Until someone marks a room it says **Not marked yet**.
@@ -182,6 +194,10 @@ The room TV speaks English, German, French, Spanish, Italian, Portuguese, Chines
 Texts the hotel wrote, such as menus, messages and offers, stay as written. Tiles and requests with a common name, such as "Extra towels", are translated. Staff screens stay in English. Native speakers have not checked the translations.
 
 The room iPad speaks the same languages, in the same order, with its own language button. A choice on one screen does not change the other.
+
+## Larger text on the TV
+
+**Larger text** beside the language button makes the words on the room TV a quarter larger and the grey ones as bright as the rest, until the guest checks out or chooses **Normal text**. A TV that restarts keeps it. The welcome headline gets smaller instead, so everything still fits, and the casting page grows less because it is full already. It does not change the room iPad or the guest's phone, which have their own setting. The TV does not read the screen aloud.
 
 ## Writing to reception
 

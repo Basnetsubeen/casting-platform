@@ -160,6 +160,10 @@
   gap: 2vw;
   flex-wrap: wrap;
 }
+/* One row, wider than the words above it. */
+.panorama .tv-stage:not(.tv-stage--split) .vista-actions {
+  width: 91vw;
+}
 .panorama .tv-cta {
   cursor: pointer;
   gap: 0.8em;

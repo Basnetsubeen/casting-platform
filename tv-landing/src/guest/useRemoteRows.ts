@@ -36,8 +36,11 @@ export function useRemoteRows(root: RefObject<HTMLElement | null>, onBack: () =>
     return () => window.removeEventListener("keydown", onKey);
   }, [root]);
   // Keep the remote's focus inside the screen as sections appear and disappear.
-  useEffect(() => {
-    // A PIN pad or photo over the screen keeps it.
-    if (root.current && !root.current.contains(document.activeElement) && !document.activeElement?.closest("[role=dialog]")) (root.current.querySelector<HTMLElement>("[data-autofocus]") ?? root.current.querySelector<HTMLElement>("[data-row]"))?.focus();
-  });
+  useEffect(() => focusInside(root.current));
+}
+
+/** Puts the remote on the screen's first choice, unless it is already on the screen. A part that loads by itself calls this once loaded. */
+export function focusInside(root: HTMLElement | null) {
+  // A PIN pad or photo over the screen keeps it.
+  if (root && !root.contains(document.activeElement) && !document.activeElement?.closest("[role=dialog]")) (root.querySelector<HTMLElement>("[data-autofocus]") ?? root.querySelector<HTMLElement>("[data-row]"))?.focus();
 }

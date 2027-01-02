@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Book, BookingList, type Booking } from "../guest/Book";
 import type { RoomCommand, RoomState } from "../guest/roomTv";
 import { t } from "../i18n";
 import type { LandingPageData } from "../types/landing";
@@ -16,7 +17,7 @@ import "../polish.css";
 import "./room-phone.css";
 
 /** Mirrors GET /api/room-phone (backend/src/guest-services/room-phone.ts). */
-type Room = Pick<RoomState, "room" | "occupied" | "orders" | "options" | "requests" | "currency"> & { menus: PublicMenu[]; texts?: { countries: TextCountry[]; number: string | null } | null };
+type Room = Pick<RoomState, "room" | "occupied" | "orders" | "options" | "requests" | "currency" | "bookables" | "bookings"> & { menus: PublicMenu[]; texts?: { countries: TextCountry[]; number: string | null } | null };
 type Act = (command: RoomCommand) => Promise<{ ok: true } | { error: string }>;
 
 const KEY = "roomPhone", POLL_MS = 15_000;
@@ -89,7 +90,7 @@ export function RoomPhoneView() {
     </main>
   );
   return <Menus landing={landing} roomNumber={room.room} menus={room.menus} room={{ state: room, act }}
-    phone={<>{problem && <p className="mv-notice is-error" role="alert">{t(problem)}</p>}<Requests room={room} act={act} />{room.texts && <Texts {...room.texts} send={async (path, body, method) => {
+    phone={<>{problem && <p className="mv-notice is-error" role="alert">{t(problem)}</p>}<Bookings room={room} act={act} times={async (id) => { const r = await call("/api/room-phone/times/" + encodeURIComponent(id), token); return r.ok ? r.json : null; }} /><Requests room={room} act={act} />{room.texts && <Texts {...room.texts} send={async (path, body, method) => {
       const r = await call("/api/room-phone/texts" + path, token, body, method).catch(() => null);
       // After the code, and after an answer that ends this page. Before, the form still needs what was typed.
       if (!r || path || method || r.status === 401 || r.status === 403) await load();
@@ -134,6 +135,22 @@ function Requests({ room, act }: { room: Room; act: Act }) {
       </>}
     </section>
   );
+}
+
+function Bookings({ room, act, times }: { room: Room; act: Act; times: Parameters<typeof Book>[0]["load"] }) {
+  const [booking, setBooking] = useState<Booking | null>(null), [problem, setProblem] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const send = async (command: RoomCommand) => {
+    setBusy(true); setProblem(null);
+    const r = await act(command);
+    setBusy(false);
+    if ("error" in r) setProblem(r.error);
+    return !("error" in r);
+  };
+  return <>
+    {problem && <p className="mv-notice is-error" role="alert">{t(problem)}</p>}
+    {booking ? <Book look="phone" value={booking} set={setBooking} close={() => setBooking(null)} load={times} send={send} />
+      : <BookingList look="phone" room={room} busy={busy} open={(what) => { setProblem(null); setBooking({ what }); }} cancel={(id) => void send({ type: "cancel-booking", id })} />}
+  </>;
 }
 
 /** Reception's messages as texts, to a number the guest confirmed. */

@@ -16,7 +16,7 @@
 .mv-phone .mv-bar { flex-wrap: wrap; gap: 10px; }
 .mv-phone .mv-sections > .mv-bar { position: sticky; bottom: 0; order: 1; z-index: 1; margin: 0 -20px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); background: var(--ec-bg); border-top: 1px solid var(--ec-line); }
 .mv-phone .mv-sections > .mv-bar .mv-action, .mv-phone .mv-action.is-main { flex: 1 1 auto; }
-.mv-phone .mv-asks { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 20px; }
+.mv-phone .mv-asks { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 14px 0 20px; }
 .mv-phone h3 { margin: 24px 0 8px; font-size: 1rem; font-weight: 500; }
 .mv-note { display: block; margin: 14px 0; font-weight: 500; }
 .mv-note textarea { display: block; width: 100%; margin-top: 6px; padding: 12px; font: inherit; font-weight: 400; color: inherit; background: var(--ec-bg); border: 1px solid var(--ec-muted); border-radius: 10px; }
@@ -33,3 +33,5 @@
 .mv-phone .portal-small, .mv-phone .portal-muted { color: var(--ec-muted); font-size: 0.875rem; }
 .mv-phone .portal-button, .mv-phone .portal-quiet { min-height: 48px; padding: 0 16px; font: inherit; font-weight: 500; color: inherit; background: none; border: 1px solid var(--ec-muted); border-radius: 8px; }
 .mv-phone .portal-text-more { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.mv-booked { margin: 0; padding: 0; list-style: none; }

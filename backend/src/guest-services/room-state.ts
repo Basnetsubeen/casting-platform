@@ -3,6 +3,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter } from "../attempt-limiter.js";
 import { fromGuestWifi } from "../guest-network.js";
+import { idOf } from "../params.js";
+import { guestTimes, roomBookings } from "./bookings.js";
 import { languageOf } from "./language.js";
 import { pendingScreen, pendingScreens } from "./turnover.js";
 import { personalizedWelcome } from "../pms/settings.js";
@@ -83,7 +85,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     if (!found) return reply.unauthorized("Set up this TV.");
     const { room } = found;
     const now = new Date();
-    const vacant = { ...(found.tv.resetId && { resetId: found.tv.resetId }), room: room.roomNumber, now, occupied: false, stay: null, language: null as string | null, options: [], requests: [], messages: [], orders: [],
+    const vacant = { ...(found.tv.resetId && { resetId: found.tv.resetId }), room: room.roomNumber, now, occupied: false, stay: null, language: null as string | null, options: [], requests: [], messages: [], orders: [], bookables: [], bookings: [],
       currency: null as string | null,
       wifi: null, wakeUp: null, survey: null, bill: "off", checkOut: null, album: null as null | { name: string; pictures: { id: string; url: string; title: string }[] } };
     const staff = await db.housekeeper.count() > 0;
@@ -92,7 +94,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     // Nobody's film stops because of an order from before they came.
     standby?.forget(found.tv.id); standby?.visit(found.tv.id, room.roomNumber, (req.query as { standby?: string }).standby === "1");
     if (found.tv.resetId) return { ...vacant, staff };
-    const [[options, requests], messages, call, survey, orders, cash, ownWifi, bill, group, express] = await Promise.all([
+    const [[options, requests], messages, call, survey, orders, cash, ownWifi, bill, group, express, booking] = await Promise.all([
       roomRequests(db, room.id, now),
       db.roomMessage.findMany({ where: { roomId: room.id, readAt: null }, orderBy: { sentAt: "desc" },
         select: { id: true, title: true, body: true, sentAt: true, choices: true } }),
@@ -105,6 +107,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
       billState(app, db, room, now).catch(() => ({ bill: "off" as const, checkOut: null })),
       db.guestGroup.findFirst({ where: { stays: { has: room.stayId }, NOT: { pictures: { isEmpty: true } } }, orderBy: { name: "asc" } }),
       checkout?.(room.id, room.stayId),
+      roomBookings(db, room, now),
     ]);
     const shown = group ? await db.mediaGallery.findMany({ where: { id: { in: group.pictures }, type: "IMAGE", uploaded: true, isActive: true }, select: { id: true, url: true, title: true } }) : [];
     const album = shown.length ? { name: group!.name, pictures: group!.pictures.flatMap((id) => shown.find((p) => p.id === id) ?? []) } : null;
@@ -120,9 +123,18 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
     const state = wakeState(call, now);
     const since = state === "answered" ? call!.answeredAt! : state === "missed" ? call!.snoozedUntil ?? call!.at : null;
     const stale = since !== null && now.getTime() - since.getTime() > 3600_000;
-    return { ...vacant, staff, occupied: true, stay: room.stayId, canResetCasting: !room.meeting && !current.tvs.length, language: languageOf(room.guestLanguage), options, requests, messages, orders, currency: cash.currency, wifi: ownWifi, ...bill, album, ...(express && { express }),
+    return { ...vacant, staff, occupied: true, stay: room.stayId, canResetCasting: !room.meeting && !current.tvs.length, language: languageOf(room.guestLanguage), options, requests, messages, orders, ...booking, currency: cash.currency, wifi: ownWifi, ...bill, album, ...(express && { express }),
       wakeUp: call && state !== "none" && !stale ? { at: call.at, snoozedUntil: call.snoozedUntil, answeredAt: call.answeredAt, state } : null,
       survey: survey && !answered ? { id: survey.id, title: survey.title, questions: survey.questions as string[] } : null };
+  });
+
+  app.get("/api/tv/room/times/:id", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (fromGuestWifi(req.ip)) return reply.forbidden("Use the hotel TV network.");
+    const found = await roomTvFor(db, req);
+    if (!found) return reply.unauthorized("Set up this TV.");
+    if (!occupied(found.room) || found.tv.resetId) return reply.forbidden("Guest services open when you check in.");
+    return await guestTimes(db, found.room, idOf(req), new Date()) ?? reply.notFound("This can't be booked right now.");
   });
 
   // The body is parsed before the TV is known, and zod reports every bad array item, so keep it small.
@@ -164,7 +176,7 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
             route: "tv/reset-casting", target: room.roomNumber + " · " + cleared.count + " sessions", status: 200 } });
           break;
         }
-        case "order": case "cancel-order": case "request": case "write": case "cancel": {
+        case "book": case "cancel-booking": case "order": case "cancel-order": case "request": case "write": case "cancel": {
           const refused = await runGuestCommand(tx, room, "tv", command, cash, now);
           if (refused) return refuse(refused);
           break;

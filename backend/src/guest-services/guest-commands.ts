@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient, Room } from "@prisma/client";
 import { z } from "zod";
+import { bookCommand, bookFor, cancelBooking, takeBookingBack } from "./bookings.js";
 import { occupied } from "./occupied.js";
 import { cancelOrder, orderCommand, placeOrder, takeBack, type Money } from "./orders.js";
 
@@ -7,7 +8,7 @@ const id = z.string().min(1).max(80);
 /** What a guest can do from the room TV and from their own phone alike. */
 export const guestCommands = [
   orderCommand,
-  cancelOrder,
+  cancelOrder, bookCommand, cancelBooking,
   z.object({ type: z.literal("request"), optionId: id }).strict(),
   // Control and text-direction characters could disguise a message on the staff's screen.
   z.object({ type: z.literal("write"), text: z.string().max(600).transform((s) => s.replace(/[\p{Cc}\p{Cf}]/gu, "").trim()).pipe(z.string().min(1).max(300)) }).strict(),
@@ -61,6 +62,12 @@ export async function runGuestCommand(tx: Prisma.TransactionClient, room: Room, 
       const refused = await placeOrder(tx, room, source, command, cash!, now);
       return refused ? refuse(409, refused) : null;
     }
+    case "book": {
+      const refused = await bookFor(tx, room, source, command, now);
+      return refused ? refuse(409, refused) : null;
+    }
+    case "cancel-booking":
+      return await takeBookingBack(tx, room, command.id, now) ? null : refuse(409, "This booking can't be cancelled here. Please call the front desk.");
     case "cancel-order":
       return await takeBack(tx, room, command.id, now) ? null : refuse(409, "The kitchen has started this order. Please call the front desk.");
   }

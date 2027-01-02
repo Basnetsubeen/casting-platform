@@ -22,6 +22,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Calls from the guest's own phone, with a code on the TV and the room iPad | Have, new. [Through the hotel's 3CX, 8x8 or other phone system](GUEST_SERVICES.md#phone-calls). Not tried with a real one |
 | Lobby screens | Have |
 | Messages in the guest's language | Have, new. [Nine languages on the TV and the room iPad](GUEST_SERVICES.md#the-tv-in-the-guests-language). The hotel can write its [messages in 18 languages](GUEST_SERVICES.md#messages-in-the-guests-language), and each guest gets their own (new). Other texts of the hotel are not translated |
+| Easier reading on the TV | Have, new. [Larger text and stronger contrast](GUEST_SERVICES.md#larger-text-on-the-tv), until check-out. No spoken screen |
 | Bill on the TV and express check-out | Have, new. [FIAS and Oracle Hospitality](GUEST_SERVICES.md#the-bill-and-check-out-on-the-tv). Not tried with a real hotel's property system |
 | Good-night message set by housekeeping | Have, new. [Sent by itself](GUEST_SERVICES.md#questions-and-automatic-messages) each evening, the day before leaving or on the last day |
 | Picture albums for a group | Have, new. [Only that group's TVs show them](GUEST_SERVICES.md#photos-for-a-group), until check-out |
@@ -29,6 +30,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Regional news | Have, new. Headlines from up to three feeds the hotel chooses, on the weather screen |
 | Chat with reception | Have, new. Staff ask and the guest picks an answer, or the guest [writes with the remote](GUEST_SERVICES.md#writing-to-reception) |
 | Minibar on the TV | Have, new. [Billed at once, with a refill list](GUEST_SERVICES.md#minibar) |
+| Booking a treatment, table or court | Have, new. [On the TV and the guest's phone, with a reminder](GUEST_SERVICES.md#bookings). No link to a spa or restaurant system |
 | Housekeeping reports typed on the TV | Have, new. [With a code for each person](GUEST_SERVICES.md#housekeeping). Room status goes to the property system, FIAS or Oracle Hospitality. Not tried with a real one |
 | Order printer | Have, new. [Receipt printers on the hotel network](GUEST_SERVICES.md#kitchen-printers). Not tried on a real printer |
 | Till link | Have, new. [Each order is sent signed to the till](GUEST_SERVICES.md#a-till). The till's supplier has to accept our format. Not tried on a real till |

@@ -1709,3 +1709,47 @@ model ExpressBill {
   @@index([state, nextCheck])
   @@index([createdAt])
 }
+
+/// Something guests book a time for: a treatment, a table, the tennis court. Minutes are counted from midnight on the hotel's clock.
+model Bookable {
+  id       String    @id @default(cuid())
+  name     String
+  about    String    @default("")
+  /// How long one booking takes. The next time starts right after.
+  minutes  Int
+  opens    Int
+  closes   Int
+  /// 0 is Sunday
+  days     Int[]
+  /// People at the same time, over all rooms
+  places   Int
+  /// People in one booking
+  most     Int
+  /// How many days ahead, and how many minutes before at the latest
+  ahead    Int
+  notice   Int
+  isActive Boolean   @default(true)
+  bookings Booking[]
+}
+
+/// Belongs to the stay, not the room, so it follows a guest who moves and the next guest never sees it. Deleted 30 days after.
+model Booking {
+  id            String    @id @default(cuid())
+  bookableId    String
+  bookable      Bookable  @relation(fields: [bookableId], references: [id], onDelete: Cascade)
+  at            DateTime
+  minutes       Int
+  people        Int
+  /// The room when it was made. Empty for someone who isn't staying here.
+  roomNumber    String?
+  stayId        String?
+  reservationId String?
+  /// What staff wrote, such as "Private party"
+  label         String    @default("")
+  source        String
+  remindedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([bookableId, at])
+  @@index([at])
+}
