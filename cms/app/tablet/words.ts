@@ -1,5 +1,28 @@
 /** One phrase a line, in the order of LANGUAGES. The English is the key, exactly as t() is given it. The first part is also on the room TV (tv-landing/src/i18n/words.ts) and must say the same. */
 export default `
+Massage | Massage | Massage | Masaje | Massaggio | Massagem | 按摩 | マッサージ | 마사지
+Table for dinner | Tisch zum Abendessen | Table pour le dîner | Mesa para cenar | Tavolo per la cena | Mesa para jantar | 晚餐订位 | ディナーのお席 | 저녁 식사 테이블
+Tennis court | Tennisplatz | Court de tennis | Pista de tenis | Campo da tennis | Campo de ténis | 网球场 | テニスコート | 테니스장
+Book a time | Termin buchen | Réserver un horaire | Reservar una hora | Prenota un orario | Reservar um horário | 预约时间 | 時間を予約 | 시간 예약
+1 person | 1 Person | 1 personne | 1 persona | 1 persona | 1 pessoa | 1 人 | 1名 | 1명
+{n} people | {n} Personen | {n} personnes | {n} personas | {n} persone | {n} pessoas | {n} 人 | {n}名 | {n}명
+{n} minutes | {n} Minuten | {n} minutes | {n} minutos | {n} minuti | {n} minutos | {n} 分钟 | {n}分 | {n}분
+Book {what} on {day} at {time}? | {what} am {day} um {time} Uhr buchen? | Réserver {what} le {day} à {time} ? | ¿Reservar {what} el {day} a las {time}? | Prenotare {what} {day} alle {time}? | Reservar {what} em {day} às {time}? | 预约 {day} {time} 的{what}？ | {day} {time} に{what}を予約しますか？ | {day} {time}에 {what}을(를) 예약할까요?
+Book | Buchen | Réserver | Reservar | Prenota | Reservar | 预约 | 予約する | 예약
+Earlier day | Früherer Tag | Jour précédent | Día anterior | Giorno precedente | Dia anterior | 前一天 | 前の日 | 이전 날짜
+Later day | Späterer Tag | Jour suivant | Día siguiente | Giorno successivo | Dia seguinte | 后一天 | 次の日 | 다음 날짜
+Fewer people | Weniger Personen | Moins de personnes | Menos personas | Meno persone | Menos pessoas | 减少人数 | 人数を減らす | 인원 줄이기
+More people | Mehr Personen | Plus de personnes | Más personas | Più persone | Mais pessoas | 增加人数 | 人数を増やす | 인원 늘리기
+Nothing is free right now. | Zurzeit ist nichts frei. | Rien n’est libre pour le moment. | Ahora no hay nada libre. | Al momento non c’è nulla di libero. | De momento não há nada livre. | 目前没有空位。 | 現在空きがありません。 | 지금은 빈 시간이 없습니다.
+Nothing is free for that many people on this day. | An diesem Tag ist für so viele Personen nichts frei. | Rien n’est libre pour autant de personnes ce jour-là. | Ese día no hay sitio para tantas personas. | In questo giorno non c’è posto per così tante persone. | Neste dia não há lugar para tantas pessoas. | 当天没有可容纳这么多人的空位。 | この日はその人数の空きがありません。 | 이 날짜에는 해당 인원이 예약할 수 있는 시간이 없습니다.
+This can't be booked right now. | Das kann gerade nicht gebucht werden. | La réservation n’est pas possible pour le moment. | Ahora no se puede reservar. | Al momento non è prenotabile. | De momento não é possível reservar. | 目前无法预约。 | 現在予約できません。 | 지금은 예약할 수 없습니다.
+That time is no longer free. Please choose another. | Dieser Termin ist nicht mehr frei. Bitte wählen Sie einen anderen. | Cet horaire n’est plus libre. Veuillez en choisir un autre. | Esa hora ya no está libre. Elija otra. | Questo orario non è più libero. Ne scelga un altro. | Esse horário já não está livre. Escolha outro. | 该时间已被预约，请选择其他时间。 | その時間は空きがなくなりました。別の時間をお選びください。 | 해당 시간은 더 이상 예약할 수 없습니다. 다른 시간을 선택해 주세요.
+That is too many people for one booking. | Das sind zu viele Personen für eine Buchung. | C’est trop de personnes pour une réservation. | Son demasiadas personas para una reserva. | Sono troppe persone per una prenotazione. | São demasiadas pessoas para uma reserva. | 一次预约的人数过多。 | 1件の予約の人数を超えています。 | 한 번에 예약할 수 있는 인원을 초과했습니다.
+You have five bookings already. Please ask the front desk. | Sie haben schon fünf Buchungen. Bitte fragen Sie die Rezeption. | Vous avez déjà cinq réservations. Veuillez vous adresser à la réception. | Ya tiene cinco reservas. Pregunte en recepción. | Ha già cinque prenotazioni. Si rivolga alla reception. | Já tem cinco reservas. Fale com a receção. | 您已有五个预约。请咨询前台。 | すでに5件の予約があります。フロントにお問い合わせください。 | 이미 예약이 5건 있습니다. 프런트에 문의해 주세요.
+You have booked this time already. | Diesen Termin haben Sie schon gebucht. | Vous avez déjà réservé cet horaire. | Ya ha reservado esta hora. | Ha già prenotato questo orario. | Já reservou este horário. | 您已预约该时间。 | この時間はすでに予約済みです。 | 이미 예약한 시간입니다.
+This booking can't be cancelled here. Please call the front desk. | Diese Buchung lässt sich hier nicht stornieren. Bitte rufen Sie die Rezeption an. | Cette réservation ne peut pas être annulée ici. Veuillez appeler la réception. | Esta reserva no se puede cancelar aquí. Llame a recepción. | Questa prenotazione non si può annullare qui. Chiami la reception. | Esta reserva não pode ser cancelada aqui. Ligue para a receção. | 无法在此取消该预约。请致电前台。 | この予約はここではキャンセルできません。フロントにお電話ください。 | 이 예약은 여기에서 취소할 수 없습니다. 프런트에 전화해 주세요.
+Back | Zurück | Retour | Atrás | Indietro | Voltar | 返回 | 戻る | 뒤로
+Loading… | Wird geladen… | Chargement… | Cargando… | Caricamento… | A carregar… | 正在加载… | 読み込み中… | 불러오는 중…
 Phone | Telefon | Téléphone | Teléfono | Telefono | Telefone | 电话 | 電話 | 전화
 Call from your own phone | Mit dem eigenen Handy telefonieren | Appelez depuis votre téléphone | Llame desde su propio teléfono | Chiami dal suo telefono | Ligue do seu próprio telefone | 用您自己的手机拨打电话 | ご自分のスマートフォンで電話 | 내 휴대전화로 전화하기
 Code to call from your phone | Code zum Telefonieren mit Ihrem Handy | Code pour appeler depuis votre téléphone | Código para llamar desde su teléfono | Codice per chiamare dal suo telefono | Código para ligar do seu telefone | 用手机拨打电话的二维码 | スマートフォンで電話をかけるためのコード | 휴대전화로 전화하기 위한 코드
@@ -261,4 +284,6 @@ Channel unavailable. | Sender nicht verfügbar. | Chaîne indisponible. | Canal 
 Control unavailable in this room. | In diesem Zimmer nicht verfügbar. | Commande indisponible dans cette chambre. | Control no disponible en esta habitación. | Comando non disponibile in questa camera. | Controlo indisponível neste quarto. | 此房间无法使用该控制。 | このお部屋では操作できません。 | 이 객실에서는 사용할 수 없습니다.
 Could not confirm the change. Check the room and try again. | Die Änderung konnte nicht bestätigt werden. Bitte prüfen Sie das Zimmer und versuchen Sie es erneut. | Changement non confirmé. Vérifiez la chambre et réessayez. | No se pudo confirmar el cambio. Compruebe la habitación e inténtelo de nuevo. | Modifica non confermata. Controlli la camera e riprovi. | Não foi possível confirmar a alteração. Verifique o quarto e tente de novo. | 无法确认更改。请查看房间后重试。 | 変更を確認できませんでした。お部屋を確認して再度お試しください。 | 변경을 확인하지 못했습니다. 객실을 확인하고 다시 시도하세요.
 Unable to confirm. Try again. | Nicht bestätigt. Bitte erneut versuchen. | Confirmation impossible. Réessayez. | No se pudo confirmar. Inténtelo de nuevo. | Impossibile confermare. Riprovi. | Não foi possível confirmar. Tente de novo. | 无法确认。请重试。 | 確認できませんでした。再度お試しください。 | 확인할 수 없습니다. 다시 시도하세요.
+Booked. See it under Requests. | Gebucht. Sie finden es unter Wünsche. | Réservé. Voir sous Demandes. | Reservado. Véalo en Peticiones. | Prenotato. Lo trova in Richieste. | Reservado. Veja em Pedidos. | 已预约。可在“客房需求”中查看。 | 予約しました。「ご要望」でご確認いただけます。 | 예약되었습니다. ‘요청’에서 확인하세요.
+Booking cancelled | Buchung storniert | Réservation annulée | Reserva cancelada | Prenotazione annullata | Reserva cancelada | 预约已取消 | 予約をキャンセルしました | 예약이 취소되었습니다
 `;

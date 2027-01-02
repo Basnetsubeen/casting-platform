@@ -7,6 +7,7 @@ import { speak, t } from "./language";
 import { Stay, type Snapshot } from "./Stay";
 
 const endpoint = "/casting-api/api/tablet";
+const times = async (id: string) => { const r = await fetch(endpoint + "/times/" + encodeURIComponent(id), { cache: "no-store", signal: AbortSignal.timeout(8000) }); return r.ok ? r.json() : null; };
 
 async function post(path: string, payload: object) {
   const response = await fetch(endpoint + path, {
@@ -123,6 +124,7 @@ function Tablet() {
       key={data.stay}
       data={data}
       refresh={refresh}
+      times={times}
       dispatch={(command) => post("/actions", { stay: data.stay, command })}
     />
   );

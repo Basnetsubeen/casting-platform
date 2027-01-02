@@ -97,6 +97,7 @@ import { registerKitchen } from "./guest-services/kitchen.js";
 import { registerTill } from "./guest-services/till.js";
 import { registerHousekeeping } from "./guest-services/housekeeping.js";
 import { registerBookings } from "./guest-services/bookings.js";
+import { registerKept } from "./guest-services/kept-items.js";
 import { registerStayMessages } from "./guest-services/stay-messages.js";
 import { HttpPortalClient } from "./portal-client.js";
 import { endRoomStay, portalSettings, registerPortalRoutes } from "./portal-routes.js";
@@ -534,6 +535,7 @@ registerHousekeeping(app, prisma, money, async (s) => { const c = await app.pmsS
 registerBill(app, prisma, currency);
 registerStayMessages(app, prisma);
 registerBookings(app, prisma);
+registerKept(app, prisma);
 registerGuestTexts(app, prisma);
 
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";

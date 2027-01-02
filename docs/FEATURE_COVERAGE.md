@@ -30,7 +30,8 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | Regional news | Have, new. Headlines from up to three feeds the hotel chooses, on the weather screen |
 | Chat with reception | Have, new. Staff ask and the guest picks an answer, or the guest [writes with the remote](GUEST_SERVICES.md#writing-to-reception) |
 | Minibar on the TV | Have, new. [Billed at once, with a refill list](GUEST_SERVICES.md#minibar) |
-| Booking a treatment, table or court | Have, new. [On the TV and the guest's phone, with a reminder](GUEST_SERVICES.md#bookings). No link to a spa or restaurant system |
+| Booking a treatment, table or court | Have, new. [On the TV, the room iPad and the guest's phone, with a reminder](GUEST_SERVICES.md#bookings). No link to a spa or restaurant system |
+| Parcels and lost property | Have, new. [The guest is told on the TV](GUEST_SERVICES.md#parcels-and-lost-property), and every handover is recorded |
 | Housekeeping reports typed on the TV | Have, new. [With a code for each person](GUEST_SERVICES.md#housekeeping). Room status goes to the property system, FIAS or Oracle Hospitality. Not tried with a real one |
 | Order printer | Have, new. [Receipt printers on the hotel network](GUEST_SERVICES.md#kitchen-printers). Not tried on a real printer |
 | Till link | Have, new. [Each order is sent signed to the till](GUEST_SERVICES.md#a-till). The till's supplier has to accept our format. Not tried on a real till |

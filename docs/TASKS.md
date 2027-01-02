@@ -4,7 +4,8 @@ Updated 2027-01-02. Statuses come from GitHub and [RUNNING_AND_TESTING.md](RUNNI
 
 ## Waiting to merge
 
-- [ ] `gaps-15`: [bookings for treatments, tables and courts](GUEST_SERVICES.md#bookings), and [larger text on the room TV](GUEST_SERVICES.md#larger-text-on-the-tv). Hotel and hub migration `20270118090000_bookings`. No new package, no new appliance image
+- [ ] `gaps-16`, on top of `gaps-15`: [parcels and lost property](GUEST_SERVICES.md#parcels-and-lost-property), and [bookings](GUEST_SERVICES.md#bookings) on the room iPad. Hotel and hub migration `20270119090000_kept_items`. No new package, no new appliance image
+- [ ] `gaps-15` (PR #70): [bookings for treatments, tables and courts](GUEST_SERVICES.md#bookings), and [larger text on the room TV](GUEST_SERVICES.md#larger-text-on-the-tv). Hotel and hub migration `20270118090000_bookings`. No new package, no new appliance image
 - [x] `gaps-14` (PR #69, merged): [messages in the guest's language](GUEST_SERVICES.md#messages-in-the-guests-language), and [Wi-Fi through the ceiling](CONSOLE.md#wi-fi-coverage) on the coverage page. Hotel and hub migration `20270117090000_message_words_and_floors`. No new package, no new appliance image
 - [x] `gaps-13` (PR #68, merged): [reception's messages as texts](GUEST_SERVICES.md#messages-as-texts), off until the hotel turns it on, and [walls drawn on the Wi-Fi coverage page](CONSOLE.md#wi-fi-coverage). Hotel and hub migration `20270116090000_guest_texts`. No new package, no new appliance image
 - [x] `gaps-12` (PR #67, merged): [ordering from the guest's own phone](GUEST_SERVICES.md#ordering-from-the-guests-phone), off until the hotel turns it on, and [planning new access points](CONSOLE.md#wi-fi-coverage) on a floor. No migration, no new package, no new appliance image

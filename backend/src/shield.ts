@@ -47,7 +47,7 @@ export const DEVICE_ROUTES = new Set([
   "GET /api/portal/config", "GET /api/portal/assets/:id", "GET /api/portal/status", "GET /api/portal/passpoint", "POST /api/portal/signin", "POST /api/portal/sms", "POST /api/portal/return", "POST /api/portal/brand/start", "POST /api/portal/brand",
   "GET /api/rooms/:roomNumber/pairing-code", "GET /api/rooms/:roomNumber/meeting", "GET /api/rooms/:roomNumber/guest-experience", "POST /api/pair",
   "GET /api/sessions/:guestSessionId", "GET /api/sessions/:guestSessionId/authorize-proxy", "POST /api/sessions/:guestSessionId/end", "POST /api/sessions/:guestSessionId/discovered",
-  "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "POST /api/tablet/actions",
+  "POST /api/tablet/enroll", "POST /api/tablet/setup", "GET /api/tablet", "GET /api/tablet/times/:id", "POST /api/tablet/actions",
   "GET /api/tv/home", "GET /api/tv/local-info", "GET /api/tv/room", "GET /api/tv/room/bill", "GET /api/tv/room/times/:id", "GET /api/room-phone/times/:id", "GET /api/tv/room/phone", "POST /api/room-phone/join", "GET /api/room-phone", "POST /api/room-phone/actions", "POST /api/room-phone/texts", "POST /api/room-phone/texts/code", "DELETE /api/room-phone/texts", "POST /api/tv/room/standby", "POST /api/tv/room/check-out", "POST /api/tv/room/actions", "POST /api/tv/pair", "POST /api/tv/launch", "POST /api/tv/room/reset",
   "POST /api/tv/landing-receipt", "POST /api/tv/announcement-receipt",
   "POST /api/tv/housekeeping/enter", "POST /api/tv/housekeeping", "GET /api/tv/phone", "GET /api/tv/speed", "POST /api/tv/speed",
