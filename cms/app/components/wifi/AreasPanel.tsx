@@ -7,6 +7,7 @@ import { api } from "../../lib/api";
 import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { Num, Open, Panel, Pick, Table, Text, Tick } from "../gateway/kit";
 import SaveDrawer from "./SaveDrawer";
+import TextCodesPanel from "./TextCodesPanel";
 import { AREA_KINDS, METHODS, money, when, type Area, type GuestNetwork, type NetworkLinks, type Plan, type PortalSettings, type SignInPage } from "./shared";
 
 const NEW: Omit<Area, "id" | "passwordNow"> = { name: "", kind: "ROOMS", bindings: [], portalId: null, methods: ["terms"], freePlanId: null, roomPlanIds: [], vip: [], rememberDays: 0, landingUrl: null, stayOnPage: false, brand: null, password: null };
@@ -58,6 +59,7 @@ export default function AreasPanel() {
         </tr>)}
       </Table>
     </Panel>
+    {mine && token && <TextCodesPanel token={token} onSaved={load} />}
     {open && token && <AreaDrawer key={open === "new" ? "new" : open.id} token={token} area={open === "new" ? null : open} {...data} onClose={() => setOpen(null)} onSaved={load} />}
   </>;
 }
@@ -78,10 +80,11 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
   const set = (patch: Partial<typeof f>) => setF((v) => ({ ...v, ...patch }));
   const live = plans.filter((p) => p.active), options = live.map((p): [string, string] => [p.id, p.name + (p.priceCents ? ", " + money(p.priceCents, currency) : "")]);
   const has = (m: keyof typeof METHODS) => f.methods.includes(m);
+  const freePick = <Pick label="Plan" value={f.freePlanId ?? ""} none={"The hotel’s free plan" + (live.some((p) => p.isFreePlan) ? "" : " (none is set)")} options={live.filter((p) => !p.priceCents).map((p) => [p.id, p.name])} onChange={(v) => set({ freePlanId: v || null })} />;
   const taken = (id: string) => areas.find((a) => a.id !== area?.id && a.bindings.some((b) => b.network === id));
   const save = async () => {
     // The parts of a way to sign in that is switched off would be refused or never used.
-    const body = { ...f, bindings: range.trim() ? [...f.bindings, { subnet: range.trim() }] : f.bindings, landingUrl: f.landingUrl?.trim() || null, brand: f.brand && { url: f.brand.url.trim(), fallback: f.brand.fallback, ...(f.brand.key?.trim() && { key: f.brand.key.trim() }) }, freePlanId: has("terms") ? f.freePlanId : null,
+    const body = { ...f, bindings: range.trim() ? [...f.bindings, { subnet: range.trim() }] : f.bindings, landingUrl: f.landingUrl?.trim() || null, brand: f.brand && { url: f.brand.url.trim(), fallback: f.brand.fallback, ...(f.brand.key?.trim() && { key: f.brand.key.trim() }) }, freePlanId: has("terms") || has("sms") ? f.freePlanId : null,
       roomPlanIds: has("room") ? f.roomPlanIds : [], vip: has("room") ? f.vip : [], password: has("code") ? f.password : null, rememberDays: has("terms") ? f.rememberDays : 0 };
     await api(token, "/api/wifi/areas" + (area ? "/" + area.id : ""), { method: area ? "PUT" : "POST", body });
     await onSaved();
@@ -117,7 +120,7 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
           <Tick label={METHODS[m]} checked={has(m)} onChange={(on) => set({ methods: on ? [...f.methods, m] : f.methods.filter((v) => v !== m) })} />
           {has(m) && <div className="cx-nested form-grid">
             {m === "terms" && <>
-              <Pick label="Plan" value={f.freePlanId ?? ""} none={"The hotel’s free plan" + (live.some((p) => p.isFreePlan) ? "" : " (none is set)")} options={live.filter((p) => !p.priceCents).map((p) => [p.id, p.name])} onChange={(v) => set({ freePlanId: v || null })} />
+              {freePick}
               <Num label="Remember devices for (days)" min={0} max={90} value={f.rememberDays} onChange={(rememberDays) => set({ rememberDays })} hint="They are signed in again by themselves. 0 asks every time." />
             </>}
             {m === "room" && <>
@@ -134,6 +137,7 @@ function AreaDrawer({ token, area, areas, pages, plans, networks, currency, onCl
                 <button type="button" className="btn btn-sm" disabled={!live.length} onClick={() => set({ vip: [...f.vip, { level: "", planId: live[0].id }] })}>Add a VIP level</button>
                 <span className="cx-hint">Write the level as the property system sends it.</span></div>
             </>}
+            {m === "sms" && (has("terms") ? <p className="cx-hint span-2">Guests get the plan chosen for free sign-in above. Switch free sign-in off if everyone should confirm a phone number.</p> : freePick)}
             {m === "code" && <>
               <Pick label="Shared password" value={f.password?.every ?? ""} none="None, codes only" options={Object.entries(EVERY).map(([k, v]) => [k, "Changes " + v.toLowerCase()])}
                 onChange={(every) => set({ password: every ? { every: every as "day", planId: f.password?.planId ?? live.find((p) => !p.priceCents)?.id ?? live[0]?.id ?? "" } : null })} hint="One password for everyone here, typed where a code goes." />

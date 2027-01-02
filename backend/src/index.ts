@@ -103,6 +103,7 @@ import { registerRoomWifi } from "./room-wifi.js";
 import { registerStaffDevices } from "./staff-devices.js";
 import { TvStandby } from "./guest-services/tv-standby.js";
 import { registerAreaRoutes } from "./area-routes.js";
+import { registerTextCodes } from "./text-codes.js";
 import { ChargePoster } from "./charges.js";
 import { adoptDesigns } from "./portal-networks.js";
 import { WifiReconciler } from "./wifi-reconcile.js";
@@ -485,6 +486,7 @@ app.decorate("castEnded", async (room: string) => {
 registerSecurityRoutes(app, securityService);
 registerApplianceRoutes(app, deviceStatus);
 registerOsShell(app, { socketPath: process.env.OS_SHELL_SOCKET_PATH ?? "/run/os-shell/shell.sock" });
+registerTextCodes(app, prisma);
 registerPortalRoutes(app, prisma);
 registerWifiRoutes(app, networkConfigSocketPath);
 registerAreaRoutes(app, networkConfigSocketPath);

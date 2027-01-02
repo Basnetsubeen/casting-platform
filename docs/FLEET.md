@@ -376,14 +376,14 @@ Limits: the first page takes a few seconds and later ones feel local. The live p
 Hub administrators can open a hotel's [root shell](CONSOLE.md#system-shell) without going there. Press the terminal icon in the top bar and choose the hotel, or press **Command line** on the hotel's page.
 
 1. Once at each hotel, run `aurora hub-shell on` on its device. It is off by default, and goes off again when the gateway joins a hub.
-2. Set up an authenticator app for your hub account. The hub asks for a code for each visit, and again after 30 minutes without typing. A passkey doesn't work here.
+2. Set up an authenticator app or a passkey for your hub account. The hub asks for one of them for each visit, and again after 30 minutes without typing. An account that allows only passkeys can't use a code. A passkey works only on the web address it was made on.
 
 - It is full root access and nothing can be undone. Run `aurora hub-shell off` at hotels that don't need it.
 - The shell keeps running while you minimise the window or lose the connection. Open it again within four hours to find it as you left it.
 - The audit logs of the hub and the hotel show who opened it, never what was typed.
 - **End sessions** on the hotel's page cuts the connection at once.
 
-Limits: when a program prints more than 1 MB between two looks, the screen skips lines. This opens a hotel's device, not the hub server itself. Tried with a practice hotel on one computer, not over a slow line.
+Limits: when a program prints more than 1 MB between two looks, the screen skips lines. This opens a hotel's device, not the hub server itself. Tried with a practice hotel on one computer, not over a slow line. The passkey was tried with one made by a program, not with a real phone or security key.
 
 ## Publish a lineup and sync iPads
 

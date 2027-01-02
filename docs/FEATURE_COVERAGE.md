@@ -51,7 +51,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | --- | --- |
 | All hotels in a tree of regions, brands and clients | Have |
 | Open a hotel's own controller from the hub | Have |
-| Open a hotel's root shell from the hub | Have, new. [Off until the hotel allows it](FLEET.md#a-hotels-command-line-from-the-hub). Tried with a practice hotel only |
+| Open a hotel's root shell from the hub | Have, new. [Off until the hotel allows it](FLEET.md#a-hotels-command-line-from-the-hub). With a code or a passkey. Tried with a practice hotel only |
 | Device status, availability, incidents, sign-in history | Have |
 | Monthly and scheduled reports by email | Have, with charts |
 | Wi-Fi channels, full air, copied Wi-Fi names | Have, new. [Meraki and UniFi](CONSOLE.md#wi-fi-radio). Tried with pretend controllers only |
@@ -91,6 +91,7 @@ What a full hotel casting, TV and firewall platform offers, checked against ours
 | A VPN as a side of a policy | Have, new. Staff VPN and links to other hotels |
 | OSPF and BGP | Have, new. [For IPv4](PROPERTY_NETWORK_AND_CASTING.md#routes-from-other-routers-ospf-and-bgp). Also over IPsec links, and in stub and NSSA areas. Tried with FRR, not with another maker's router |
 | 802.1X | Have, new. [A name and password, or a certificate, for each device](PROPERTY_NETWORK_AND_CASTING.md#devices-that-sign-in-with-a-name-8021x), with one setup file for Apple devices. [Staff add their own phones](PROPERTY_NETWORK_AND_CASTING.md#staff-add-their-own-phones) with a Microsoft or Google work account |
+| Guest Wi-Fi sign-in with a code by text message | Have, new. [Through the hotel's own Twilio account](CONSOLE.md#codes-by-text-message), with limits on cost. Tried with a pretend Twilio only |
 | Passpoint (Hotspot 2.0) | Have, new. [Guests' phones join by themselves for the stay](PROPERTY_NETWORK_AND_CASTING.md#joining-by-itself-passpoint). Not yet tried on a real phone |
 | IPv6 | Have, new. [With the same sign-in, limits and blocks as IPv4](PROPERTY_NETWORK_AND_CASTING.md#ipv6). Tried with a simulated provider |
 | WPA3 with a password for each device | Have, new. [For devices the gateway knows](PROPERTY_NETWORK_AND_CASTING.md#a-wi-fi-password-for-each-room) |

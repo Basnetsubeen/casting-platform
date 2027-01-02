@@ -125,7 +125,7 @@ A **Phone calls** tile shows a QR code on the TV. The guest scans it and calls f
 
 ## Not included
 
-SMS, phone ordering and card payments.
+Texts to guests, apart from [Wi-Fi codes](CONSOLE.md#codes-by-text-message), phone ordering and card payments.
 
 ## The TV in the guest's language
 

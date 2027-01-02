@@ -42,6 +42,8 @@ beforeEach(async () => {
   await new Promise<void>((r) => device.listen(socketPath, r));
   hub = Fastify(); hub.register(sensible); hub.register(jwt, { secret: "hub-secret-hub-secret-hub-secret-1" }); hub.decorate("users", new MemoryUserStore()); registerAudit(hub);
   hub.decorate("provesCode", async (_user: unknown, code: string) => code === "123456");
+  // The real check is in passkeys.test.ts. Here a key's "signature" is the question it answers.
+  hub.decorate("provesKey", async (user: { username: string }, used: { id: string; signature: string }, challenge: string) => used.id === user.username + "-key" && used.signature === challenge);
   const row = { id: HOTEL, name: "Test Hotel", keyHash: createHash("sha256").update(KEY).digest("hex") };
   const db = { fleetHotel: { findFirst: async () => row }, siteLicense: { findUnique: async () => null } };
   registerRemote(hub, db as never, { preHandler: requireSignedIn }, async (req, reply) => { if (req.headers.authorization !== "Bearer " + KEY) return reply.unauthorized(); });
@@ -105,6 +107,46 @@ it("stops guessing, even with the right code afterwards", async () => {
   for (let i = 0; i < 5; i++) expect((await unlock(s, "00000" + i)).statusCode).toBe(400);
   expect((await unlock(s)).statusCode).toBe(429);
   expect((await start(s)).statusCode).toBe(428);
+});
+
+const HUB = "https://hub.example.test";
+const own = async (name: string, only = false) => { const u = (await hub.users.findByUsername(name))!; await hub.users.update(u.id, { passkeyOnly: only, passkeys: [{ id: name + "-key", key: "k", origin: HUB, name: "Phone", counter: 0, addedAt: "", usedAt: null }] }); };
+const ask = (session: string, who = "ada") => hub.inject({ url: `/api/fleet/hotels/${HOTEL}/shell?session=${session}`, headers: as(who) });
+const answer = (session: string, signature: string, who = "ada", id = who + "-key") => hub.inject({ method: "POST", url: `/api/fleet/hotels/${HOTEL}/shell`, headers: as(who), payload: { session, passkey: { id, clientData: "c", authData: "a", signature } } });
+
+it("takes a passkey instead of a code, once for each question", async () => {
+  await own("ada"); await own("bea");
+  const s = await visit(), b = await visit("bea"), { challenge, keys, only } = (await ask(s)).json();
+  expect([keys, only, challenge.length]).toEqual([[{ id: "ada-key", origin: HUB }], false, 43]);
+  // Another person and another visit get nowhere with it.
+  expect((await ask(s, "bea")).statusCode).toBe(410);
+  expect((await answer(b, challenge, "bea")).statusCode).toBe(400);
+  const second = (await ask(s)).json().challenge as string;
+  expect((await answer(s, challenge)).statusCode).toBe(400);
+  expect((await answer(s, second)).statusCode).toBe(400);
+  expect((await start(s)).statusCode).toBe(428);
+  const third = (await ask(s)).json().challenge as string;
+  expect((await answer(s, third)).statusCode).toBe(204);
+  expect((await answer(s, third)).statusCode).toBe(400);
+  expect((await start(s)).json()).toEqual({ id: "s1" });
+});
+
+it("refuses a code from someone who only signs in with a passkey", async () => {
+  await own("ada", true);
+  const s = await visit();
+  expect((await ask(s)).json().only).toBe(true);
+  expect((await unlock(s)).statusCode).toBe(400);
+  expect((await start(s)).statusCode).toBe(428);
+  expect((await answer(s, (await ask(s)).json().challenge)).statusCode).toBe(204);
+});
+
+it("forgets a question after five minutes, and keeps technicians out", async () => {
+  await own("ada"); await own("tim");
+  const s = await visit(), t = await visit("tim"), { challenge } = (await ask(s)).json();
+  expect((await ask(t, "tim")).statusCode).toBe(403);
+  vi.useFakeTimers({ now: Date.now() + 5 * 60_000 + 1, toFake: ["Date"] });
+  await check();
+  expect((await answer(s, challenge)).statusCode).toBe(400);
 });
 
 it("stays shut at a hotel that hasn't switched it on, whatever the hub says", async () => {

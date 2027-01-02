@@ -245,6 +245,21 @@ An area is part of the hotel with its own guest Wi-Fi: rooms, a conference floor
 
 An area can also use [the brand's own sign-in page](PROPERTY_NETWORK_AND_CASTING.md#a-sign-in-page-run-by-the-hotel-brand), and show the plan and time left after sign-in instead of the hotel's website. A code can stop after a number of uses. An area can't be deleted while live codes work only there.
 
+### Codes by text message
+
+For a lobby, restaurant or event, where nobody has a room. Guests type their mobile number, get a six-digit code by text and sign in with it. The hotel's own [Twilio](https://www.twilio.com/) account sends the texts and pays for them.
+
+1. In Twilio, make an **API key** for this hotel alone, so it can be cancelled alone. In Twilio's messaging settings, allow only the countries you need.
+2. Under **Guest gateway → Service areas → Codes by text message**, press **Set up**. Enter the account, the key, the number or name that sends, and the countries guests' phones may be from. Press **Send a test**.
+3. In a service area, tick **Code by text message** and choose the plan those guests get.
+
+- Criminals make money from texts to expensive countries. So only the countries you choose work, each phone and each number gets three texts an hour, with half a minute between two, and the whole hotel has a limit for each day.
+- A code works for ten minutes, on the phone that asked for it. Five wrong tries end it.
+- The hotel keeps no phone numbers, not even in a log. Twilio keeps its own record. Where the law says you must know who used the Wi-Fi, this is **not enough by itself**.
+- When texts fail, the panel says why and guests are sent to the front desk. The links table shows an area whose texts are off.
+
+Limits: the counts and unused codes are kept in memory, so a restart clears them. The text itself is in English. Tried with a pretend Twilio, **not with a real account or phone**. Some countries refuse a name as the sender, or want it registered first `[VERIFY]`.
+
 ### Speed and data for guests
 
 Limits come from the plan, then the access code, then the device. The most specific one wins, and a device keeps its own limit when it reconnects.

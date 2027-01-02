@@ -75,7 +75,7 @@ export default function PortalEditor({ hotel, page, plans: allPlans, areas, onSa
   const frame = useRef<HTMLIFrameElement>(null);
   const [tab, setTab] = useState("Style");
   const [connected, setConnected] = useState(false);
-  const [previewMethod, setPreviewMethod] = useState<PortalSettings["primaryMethod"] | "">("");
+  const [previewMethod, setPreviewMethod] = useState<PortalSettings["primaryMethod"] | "sms" | "">("");
   const [desktop, setDesktop] = useState(false);
   const [width, setWidth] = useState(390);
   const [ready, setReady] = useState(false);
@@ -102,6 +102,7 @@ export default function PortalEditor({ hotel, page, plans: allPlans, areas, onSa
   const config = JSON.stringify({
     ...form, brandColor: isHex(form.brandColor) ? form.brandColor : "#1f6f5c", freePlan, plans: plans.filter((p) => offered.includes(p.id)),
     methodTerms: ways.includes("terms"), methodRoom: ways.includes("room"), methodCode: ways.includes("code"),
+    methodSms: ways.includes("sms") && !!freePlan, textCountries: [{ iso: "US", dial: "1" }, { iso: "GB", dial: "44" }],
   });
   const send = useCallback(() => {
     frame.current?.contentWindow?.postMessage({ type: "portal-preview", config: JSON.parse(config), connected, method: previewMethod || JSON.parse(config).primaryMethod }, origin);
@@ -594,12 +595,13 @@ export default function PortalEditor({ hotel, page, plans: allPlans, areas, onSa
           <select className="input" aria-label="Preview screen" value={connected ? "connected" : previewMethod || "signin"} onChange={e => {
             const choice = e.target.value;
             setConnected(choice === "connected");
-            setPreviewMethod(choice === "code" || choice === "room" || choice === "terms" ? choice : "");
+            setPreviewMethod(choice === "code" || choice === "room" || choice === "terms" || choice === "sms" ? choice : "");
           }}>
             <option value="signin">Sign-in</option>
             {ways.includes("terms") && freePlan && <option value="terms">Free Wi-Fi</option>}
             {ways.includes("code") && <option value="code">Access code</option>}
             {ways.includes("room") && <option value="room">Room</option>}
+            {ways.includes("sms") && freePlan && <option value="sms">Text message</option>}
             <option value="connected">Connected</option>
           </select>
         </div>

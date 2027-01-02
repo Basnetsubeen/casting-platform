@@ -161,7 +161,7 @@ export type GuestNetwork = { id: string; name: string; subnet: string; internet:
 export type NetworkLinks = { id: string; name: string; subnet: string; signIn: boolean; dhcp: boolean; nat: boolean; off: boolean; area: { id: string; name: string } | null; page: string; ways: (keyof typeof METHODS | "brand")[]; plans: string[]; codes: number; problems: string[] };
 
 export const AREA_KINDS = { PROPERTY: "Hotel on a shared gateway", ROOMS: "Guest rooms", MEETING: "Meetings and events", PUBLIC: "Public areas", STAFF: "Staff", OTHER: "Something else" } as const;
-export const METHODS = { terms: "Free, after accepting the terms", room: "Room number and surname", code: "Access code" } as const;
+export const METHODS = { terms: "Free, after accepting the terms", room: "Room number and surname", code: "Access code", sms: "Code by text message" } as const;
 export type Area = {
   id: string; name: string; kind: keyof typeof AREA_KINDS; bindings: { network?: string; subnet: string }[]; portalId: string | null; methods: (keyof typeof METHODS)[]; freePlanId: string | null; roomPlanIds: string[];
   vip: { level: string; planId: string }[]; rememberDays: number; landingUrl: string | null; stayOnPage: boolean; brand: { url: string; fallback: "free" | "code"; hasKey?: boolean; key?: string } | null; password: { every: "day" | "week" | "month"; planId: string } | null; passwordNow: { text: string; until: string } | null;

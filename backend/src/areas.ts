@@ -10,6 +10,9 @@ const cidr = z.string().trim().regex(/^[0-9.]{7,15}\/(?:[89]|[12]\d|3[0-2])$/, "
   return z.ipv4().safeParse(ip).success && ipv4Number(ip) % 2 ** (32 - Number(bits)) === 0;
 }, "Use an aligned IPv4 network with a prefix from /8 to /32");
 const id = z.string().min(1).max(64);
+/** How guests can sign in. A text message only in an area: the hotel's own page offers the first three. */
+export const WAYS = ["terms", "room", "code", "sms"] as const;
+export type Way = (typeof WAYS)[number];
 /** `network` names a gateway network, and `subnet` is kept in step with it. Without `network` it is a plain address range. */
 const binding = z.object({ network: z.string().regex(/^(port[1-6]|vlan[1-9]\d{0,3})$/).optional(), subnet: cidr }).strict();
 export type Binding = z.infer<typeof binding>;
@@ -20,7 +23,7 @@ export const areaBody = z.object({
   bindings: z.array(binding).max(32).refine((rows) => new Set(rows.map((r) => r.subnet)).size === rows.length, "Each network can be listed once"),
   /** Null shows the hotel's own page. */
   portalId: id.nullable(),
-  methods: z.array(z.enum(["terms", "room", "code"])).min(1, "Choose at least one way to sign in").max(3).refine((m) => new Set(m).size === m.length, "Each way to sign in can be listed once"),
+  methods: z.array(z.enum(WAYS)).min(1, "Choose at least one way to sign in").max(WAYS.length).refine((m) => new Set(m).size === m.length, "Each way to sign in can be listed once"),
   freePlanId: id.nullable(),
   /** Offered after room number and surname. One with a price goes on the room bill. */
   roomPlanIds: z.array(id).max(8).refine((m) => new Set(m).size === m.length, "Each plan can be offered once"),

@@ -1,4 +1,4 @@
-import { acceptsCode, areaFor, money, passwordNow, priceAfter, promoWorks, type Area } from "./areas.js";
+import { acceptsCode, areaFor, money, passwordNow, priceAfter, promoWorks, type Area, type Way } from "./areas.js";
 import { BrandPages, BrandTickets, type Reach } from "./brand-page.js";
 import type { PrismaClient } from "@prisma/client";
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -28,6 +28,7 @@ import { androidPasspoint, applePasspoint } from "./passpoint.js";
 
 const signinBody = z.discriminatedUnion("method", [
   z.object({ method: z.literal("terms") }),
+  z.object({ method: z.literal("sms"), code: z.string().trim().max(20) }),
   z.object({ method: z.literal("code"), code: z.string().min(1).max(40) }),
   z.object({ method: z.literal("room"), room: z.string().max(20), surname: z.string().max(80),
     planId: z.string().max(64).optional(), promo: z.string().max(40).optional(), agreedCents: z.number().int().min(0).optional() }),
@@ -92,10 +93,11 @@ export async function signInFor(app: FastifyInstance, ip: string) {
   const on = async (id: string | null) => { const p = id ? await app.wifi.getPlan(id) : null; return p?.active ? [p] : []; };
   const free = area?.freePlanId ? await app.wifi.getPlan(area.freePlanId) : await app.wifi.freePlan();
   const roomPlans = (await Promise.all((area ? area.roomPlanIds : [settings.roomPlanId]).map(on))).flat();
-  const allows = (m: "terms" | "room" | "code") => (area ? area.methods.includes(m) : m === "terms" ? settings.methodTerms : m === "room" ? settings.methodRoom : settings.methodCode);
+  const textCountries = area?.methods.includes("sms") ? (await app.texts?.countries()) ?? [] : [];
+  const allows = (m: Way) => (m === "sms" ? textCountries.length > 0 : area ? area.methods.includes(m) : m === "terms" ? settings.methodTerms : m === "room" ? settings.methodRoom : settings.methodCode);
   return {
     area, free: free?.active ? free : null, roomPlans, currency: settings.currency, allows,
-    page: { ...settings, ...page?.design, methodTerms: allows("terms"), methodCode: allows("code"), methodRoom: allows("room") && roomPlans.length > 0 },
+    page: { ...settings, ...page?.design, methodSms: allows("sms") && !!free?.active, textCountries, methodTerms: allows("terms"), methodCode: allows("code"), methodRoom: allows("room") && roomPlans.length > 0 },
   };
 }
 
@@ -110,8 +112,8 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
     const s = await signInFor(app, ip), brand = s.area?.brand;
     if (!brand) return { ...s, brand: false };
     const up = (await brandPages.up(brand.url)) && !(finishing && brandPages.wasDown(brand.url));
-    const allows = (m: "terms" | "room" | "code") => !up && m === (brand.fallback === "free" ? "terms" : "code");
-    return { ...s, brand: up, allows, page: { ...s.page, methodTerms: allows("terms"), methodCode: allows("code"), methodRoom: false } };
+    const allows = (m: Way) => !up && m === (brand.fallback === "free" ? "terms" : "code");
+    return { ...s, brand: up, allows, page: { ...s.page, methodTerms: allows("terms"), methodCode: allows("code"), methodRoom: false, methodSms: false } };
   };
 
   // shortcut: in-memory, resets on restart; fine for one gateway.
@@ -237,18 +239,30 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
     return reply.header("Content-Transfer-Encoding", "base64").type("application/x-wifi-config").send(androidPasspoint(file));
   });
 
+  app.post("/api/portal/sms", async (req, reply) => {
+    const parsed = z.object({ country: z.string().length(2), number: z.string().max(40) }).strict().safeParse(req.body);
+    if (!parsed.success) return reply.badRequest("Enter your mobile number.");
+    const { page, free, allows } = await waysAt(req.ip);
+    if (!allows("sms") || !free) return reply.forbidden("This sign-in option is turned off.");
+    const mac = await identify(req.ip, reply);
+    if (!mac) return;
+    const refused = await app.texts!.ask(mac, parsed.data.country, parsed.data.number, page.hotelName);
+    return refused ? reply.code(refused.status).send({ statusCode: refused.status, message: refused.message }) : reply.code(204).send();
+  });
+
   app.post("/api/portal/signin", async (req, reply) => {
     const parsed = signinBody.safeParse(req.body);
     if (!parsed.success) return reply.badRequest(zodMessage(parsed.error));
     const { area, free, roomPlans, currency, allows } = await waysAt(req.ip, true);
     const now = new Date(), areaId = area?.id ?? null;
 
-    if (parsed.data.method === "terms") {
-      if (!allows("terms")) return reply.forbidden("This sign-in option is turned off.");
+    if (parsed.data.method === "terms" || parsed.data.method === "sms") {
+      if (!allows(parsed.data.method)) return reply.forbidden("This sign-in option is turned off.");
       const mac = await identify(req.ip, reply);
       if (!mac) return;
       const plan = free;
       if (!plan) return reply.serviceUnavailable("Free Wi-Fi isn't available right now. Ask the front desk.");
+      if (parsed.data.method === "sms" && !app.texts!.check(mac, parsed.data.code)) return reply.badRequest("That code isn't right, or it has run out. Check the text, or ask for another.");
       const expiresAt = termsExpiry(plan, now);
       const session = await app.wifi.startSession({ mac, ip: req.ip, method: "TERMS", planId: plan.id, codeId: null, areaId, ...resolveRate(plan), startedAt: now, expiresAt });
       app.experience?.begin("wifi",session.id);
