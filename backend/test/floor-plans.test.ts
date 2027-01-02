@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { clashes, strongest, signal, WALLS, type Placed } from "../../cms/app/lib/coverage.js";
+import { clashes, strongest, suggest, signal, WALLS, type Placed } from "../../cms/app/lib/coverage.js";
 import { registerFloorPlans } from "../src/floor-plans.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -22,6 +22,20 @@ describe("estimated Wi-Fi coverage", () => {
   it("names access points that share a channel and hear each other", () => {
     const pairs = clashes([at("a", 0), at("b", 9, [36, 40]), at("c", 5, [149]), at("d", 500)], "5", 30);
     expect(pairs.map((p) => [p.a.id, p.b.id, Math.round(p.metres)])).toEqual([["a", "b", 9]]);
+  });
+  it("suggests just enough places for calls in every corner, and none where it is covered already", () => {
+    const area = { x: 10, y: 5, w: 60, h: 20 }, planned = (spots: { x: number; y: number }[]): Placed[] => spots.map((s, i) => ({ id: "plan:" + i, name: "", power: null, covers: [], ...s }));
+    const worst = (points: Placed[], loss: number) => Math.min(...Array.from({ length: 61 * 21 }, (_, i) => strongest(points, "5", loss, 10 + i % 61, 5 + Math.floor(i / 61))!.dbm));
+    for (const { loss } of Object.values(WALLS)) {
+      const spots = suggest(area, [], "5", loss)!;
+      expect(worst(planned(spots), loss)).toBeGreaterThanOrEqual(-67);
+      expect(spots.every((s) => s.x > 10 && s.x < 70 && s.y > 5 && s.y < 25)).toBe(true);
+    }
+    // Two reach 18.8 m each through light walls; one can't reach both ends of 60 m.
+    expect(suggest(area, [], "5", WALLS.light.loss)).toEqual([{ x: 25, y: 15 }, { x: 55, y: 15 }]);
+    expect(suggest(area, planned([{ x: 25, y: 15 }]), "5", WALLS.light.loss)).toEqual([{ x: 55, y: 15 }]);
+    expect(suggest({ x: 0, y: 0, w: 2000, h: 2000 }, [], "6", WALLS.solid.loss)).toBeNull();
+    expect(suggest({ x: 3, y: 3, w: 0, h: 9 }, [], "5", WALLS.light.loss)).toEqual([]);
   });
 });
 

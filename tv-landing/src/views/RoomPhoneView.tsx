@@ -1,0 +1,131 @@
+import { useEffect, useRef, useState } from "react";
+import type { RoomCommand, RoomState } from "../guest/roomTv";
+import { t } from "../i18n";
+import type { LandingPageData } from "../types/landing";
+import type { PublicMenu } from "../types/tvHome";
+import { API_BASE } from "../utils/apiBase";
+import { fetchWithTimeout } from "../utils/fetchWithTimeout";
+import { useLiveData } from "../utils/useLiveData";
+import { Menus } from "./MenusView";
+import "@fontsource/dm-sans/latin-400.css";
+import "@fontsource/dm-sans/latin-500.css";
+import "@fontsource/newsreader/latin-400.css";
+import "../app.css";
+import "../polish.css";
+import "./room-phone.css";
+
+/** Mirrors GET /api/room-phone (backend/src/guest-services/room-phone.ts). */
+type Room = Pick<RoomState, "room" | "occupied" | "orders" | "options" | "requests" | "currency"> & { menus: PublicMenu[] };
+type Act = (command: RoomCommand) => Promise<{ ok: true } | { error: string }>;
+
+const KEY = "roomPhone", POLL_MS = 15_000;
+const AWAY = "The hotel can’t be reached right now. Check that your phone is on the hotel Wi-Fi.";
+const scanned = () => window.location.hash.match(/^#([\w-]{22})$/)?.[1];
+
+async function call(path: string, token: string | null, body?: object) {
+  const res = await fetchWithTimeout(`${API_BASE}${path}`, {
+    cache: "no-store", ...(body && { method: "POST", body: JSON.stringify(body) }),
+    headers: { ...(body && { "Content-Type": "application/json" }), ...(token && { Authorization: "Bearer " + token }) },
+  }, 10_000);
+  const json = await res.json().catch(() => null);
+  return { status: res.status, ok: res.ok, json, message: typeof json?.message === "string" ? json.message as string : AWAY };
+}
+
+/** The room on the guest's own phone (?view=room): order from the menus and ask the front desk. Opened by the code on the room TV. */
+export function RoomPhoneView() {
+  const [token, setToken] = useState(() => (scanned() ? null : localStorage.getItem(KEY)));
+  const [room, setRoom] = useState<Room | null>(null), [problem, setProblem] = useState<string | null>(() => (scanned() || token ? null : "Scan the code on your room TV."));
+  const landing = useLiveData(async () => {
+    const r = await call("/api/landing-page", null);
+    if (!r.ok) throw Error();
+    return r.json as LandingPageData;
+  }, 600_000, []).data;
+  const seq = useRef(0);
+  useEffect(() => { if (landing?.hotelName) document.title = landing.hotelName; }, [landing?.hotelName]);
+
+  useEffect(() => {
+    const code = scanned();
+    if (!code) return;
+    void call("/api/room-phone/join", null, { code }).then((r) => {
+      // The code is for one scan: a reload or a shared link must not carry it.
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      if (!r.ok) return setProblem(r.message);
+      localStorage.setItem(KEY, r.json.token);
+      setToken(r.json.token);
+    }).catch(() => setProblem(AWAY)); // The code stays in the address, so a reload tries it again.
+  }, []);
+
+  async function load() {
+    const mine = ++seq.current;
+    const r = await call("/api/room-phone", token).catch(() => null);
+    if (mine !== seq.current) return;
+    if (r?.ok) { setRoom(r.json); return setProblem(null); }
+    setProblem(r?.message ?? AWAY);
+    // Checked out, or switched off: nothing of the room stays on the phone.
+    if (r?.status === 401) { localStorage.removeItem(KEY); setToken(null); }
+    if (r?.status === 401 || r?.status === 403) setRoom(null);
+  }
+  useEffect(() => {
+    if (!token) return;
+    const now = () => { if (!document.hidden) void load(); };
+    now();
+    const timer = window.setInterval(now, POLL_MS);
+    document.addEventListener("visibilitychange", now);
+    return () => { seq.current++; window.clearInterval(timer); document.removeEventListener("visibilitychange", now); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  const act: Act = async (command) => {
+    const r = await call("/api/room-phone/actions", token, { command }).catch(() => null);
+    if (!r || r.ok || r.status === 401 || r.status === 403) await load();
+    return r?.ok ? { ok: true } : { error: r?.message ?? AWAY };
+  };
+
+  if (!room || !landing) return (
+    <main className="mv-page mv-phone mv-phone-wait">
+      {landing && <p className="mv-hotel">{landing.hotelName}</p>}
+      {problem ? <p role="alert">{t(problem)}</p> : <p role="status">{t("Loading…")}</p>}
+    </main>
+  );
+  return <Menus landing={landing} roomNumber={room.room} menus={room.menus} room={{ state: room, act }}
+    phone={<>{problem && <p className="mv-notice is-error" role="alert">{t(problem)}</p>}<Requests room={room} act={act} /></>} />;
+}
+
+function Requests({ room, act }: { room: Room; act: Act }) {
+  const [asking, ask] = useState<Room["options"][number] | null>(null), [text, setText] = useState("");
+  const [said, say] = useState<{ ok: boolean; text: string } | null>(null), [busy, setBusy] = useState(false);
+  async function send(command: RoomCommand, done: () => void) {
+    if (busy) return;
+    setBusy(true); say(null);
+    const r = await act(command);
+    setBusy(false);
+    if ("error" in r) say({ ok: false, text: r.error }); else done();
+  }
+  return (
+    <section className="mv-section" id="requests" aria-label={t("Requests")}>
+      <h2 className="mv-h2">{t("Requests")}</h2>
+      {said && <p className={"mv-notice" + (said.ok ? "" : " is-error")} role={said.ok ? "status" : "alert"}>{t(said.text)}</p>}
+      {asking ? <>
+        <p>{t("Send “{title}” to the front desk?", { title: t(asking.title) })}</p>
+        <div className="mv-bar">
+          <button type="button" className="mv-action is-main" disabled={busy} onClick={() => void send({ type: "request", optionId: asking.id }, () => undefined).then(() => ask(null))}>{t("Send")}</button>
+          <button type="button" className="mv-action" onClick={() => ask(null)}>{t("Back")}</button>
+        </div>
+      </> : !room.options.length ? <p className="mv-desc">{t("No requests are available right now.")}</p> : <>
+        <div className="mv-asks">{room.options.map((o) => <button key={o.id} type="button" className="mv-action" onClick={() => { say(null); ask(o); }}>{t(o.title)}</button>)}</div>
+        <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) void send({ type: "write", text: text.trim() }, () => { setText(""); say({ ok: true, text: "Reception has your message." }); }); }}>
+          <label className="mv-note">{t("Your message")}<textarea rows={3} maxLength={300} value={text} onChange={(e) => setText(e.target.value)} /></label>
+          <button className="mv-action" disabled={busy || !text.trim()}>{t("Send")}</button>
+        </form>
+      </>}
+      {!!room.requests.length && <>
+        <h3>{t("My requests")}</h3>
+        {room.requests.map((r) => <div className="mv-line" key={r.id}>
+          <span className="mv-dish">{r.note ? `“${r.note}”` : t(r.title)}</span>
+          <span>{r.doneAt ? t("Done") : t("Sent")}</span>
+          {!r.doneAt && <button type="button" className="mv-step" disabled={busy} onClick={() => void send({ type: "cancel", id: r.id }, () => undefined)}>{t("Cancel")}</button>}
+        </div>)}
+      </>}
+    </section>
+  );
+}

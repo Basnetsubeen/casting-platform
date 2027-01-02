@@ -1,0 +1,4 @@
+.phone-code { display: flex; align-items: center; gap: 24px; max-width: 560px; color: inherit; }
+.phone-code svg { flex: none; border-radius: 12px; }
+.phone-code p { margin: 0; font-size: 1.125rem; line-height: 1.45; }
+.phone-code strong { display: block; margin-bottom: 4px; font-size: 1.375rem; font-weight: 500; }

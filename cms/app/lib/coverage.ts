@@ -32,3 +32,25 @@ export function clashes(points: Placed[], band: Band, loss: number) {
     return dbm >= -75 && a.covers.some((c) => b.covers.includes(c)) ? [{ a, b, metres, dbm }] : [];
   })).sort((p, q) => q.dbm - p.dbm);
 }
+
+/** The most access points suggested in one go. More than this usually means the scale is wrong. */
+export const MOST_SUGGESTED = 100;
+/** Evenly spread places that bring every corner of an area up to calls, next to what is there already. Null when that takes too many. */
+export function suggest(area: { x: number; y: number; w: number; h: number }, points: Placed[], band: Band, loss: number): { x: number; y: number }[] | null {
+  if (!(area.w > 0 && area.h > 0)) return [];
+  const calls = LEVELS[0].from, reach = 10 ** ((signal(ASSUMED[band], band, loss, 1) - calls) / loss);
+  // Each one serves a cell, and is no further from that cell's corners than it reaches.
+  let best: { cols: number; rows: number } | null = null;
+  for (let cols = Math.max(1, Math.ceil(area.w / 2 / reach)); cols <= MOST_SUGGESTED; cols++) {
+    const half = area.w / cols / 2;
+    if (half >= reach) continue;
+    const rows = Math.ceil(area.h / 2 / Math.sqrt(reach ** 2 - half ** 2));
+    if (!best || cols * rows < best.cols * best.rows) best = { cols, rows };
+  }
+  if (!best) return null;
+  const w = area.w / best.cols, h = area.h / best.rows, fifths = [0, 0.25, 0.5, 0.75, 1];
+  const spots = Array.from({ length: best.cols * best.rows }, (_, i) => ({ x: area.x + i % best.cols * w, y: area.y + Math.floor(i / best.cols) * h }))
+    .filter((c) => fifths.some((fy) => fifths.some((fx) => (strongest(points, band, loss, c.x + fx * w, c.y + fy * h)?.dbm ?? -Infinity) < calls)))
+    .map((c) => ({ x: c.x + w / 2, y: c.y + h / 2 }));
+  return spots.length <= MOST_SUGGESTED ? spots : null;
+}

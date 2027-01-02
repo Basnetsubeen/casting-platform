@@ -1,4 +1,4 @@
-import { isOpen } from "../guest-services/orders.js";
+import { openMenus } from "../guest-services/orders.js";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { jsonOrNull } from "../prisma-json.js";
@@ -216,7 +216,7 @@ export class PrismaTvStore implements TvStore {
   async content(): Promise<Content> {
     const now = new Date();
     const [menus, services, events, pages, media, announcements, lists] = await Promise.all([
-      this.db.hotelMenu.findMany({ where: { isActive: true }, include: { items: { where: { isAvailable: true }, orderBy: { sortOrder: "asc" } } }, orderBy: { sortOrder: "asc" } }),
+      openMenus(this.db, now),
       this.db.hotelService.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }),
       this.db.schedule.findMany({ where: { isActive: true }, orderBy: { startTime: "asc" } }),
       this.db.customPage.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: { id: true, title: true, slug: true, backgroundColor: true, textColor: true, isActive: true, sortOrder: true } }),
@@ -231,7 +231,7 @@ export class PrismaTvStore implements TvStore {
       l.kind === "VIDEO" || l.kind === "AUDIO"
         ? [{ id: l.id, name: l.name, kind: l.kind, items: l.itemIds.flatMap((id) => { const m = byId.get(id); return m?.uploaded ? [pub(m)] : []; }) }]
         : []);
-    return { menus: menus.map((m) => ({ ...m, open: isOpen(m, now) })), services, events, pages, gallery: media.filter((m) => m.type === "IMAGE").map(pub), announcements, playlists, documents: media.filter((m) => m.uploaded && m.type === "PDF").map(pub) };
+    return { menus, services, events, pages, gallery: media.filter((m) => m.type === "IMAGE").map(pub), announcements, playlists, documents: media.filter((m) => m.uploaded && m.type === "PDF").map(pub) };
   }
 
   async contentIds(): Promise<ContentIds> {
