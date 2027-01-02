@@ -170,7 +170,7 @@ export class CastLive {
   private writing: Promise<unknown> = Promise.resolve();
   private timers: NodeJS.Timeout[] = [];
   private ticked = 0;
-  constructor(private readonly store: DeviceStore, private readonly file: string, private readonly opts: { port?: (d: Device) => number; now?: () => number; quality?: CastQuality; clip?: (server: string) => string; watchMs?: number } = {}) {}
+  constructor(private readonly store: DeviceStore, private readonly file: string, private readonly opts: { port?: (d: Device) => number; now?: () => number; quality?: CastQuality; clip?: (server: string) => string; pages?: (server: string) => string; watchMs?: number } = {}) {}
   /** Chromecasts under test. What our own player does is not a guest casting, and no rule applies to it. */
   private testing = new Set<string>();
   private showing = new Set<string>();
@@ -430,16 +430,16 @@ export class CastLive {
     });
   }
   /** Puts the hotel's page on one idle Chromecast, or renews the one it shows. */
-  async show(id: string, svg: string): Promise<{ shown: boolean; message: string } | "unknown"> {
+  async show(id: string, path: string): Promise<{ shown: boolean; message: string } | "unknown"> {
     const it = this.canShow(id);
     if (!it) return "unknown";
     const busy = { shown: false, message: "Something is being cast, so the page was not shown." };
     if (this.pages().find((p) => p.id === id)?.busy) return busy;
     this.showing.add(id);
     try {
-      const r = await castTest(it.device.ip, () => "", { page: svg, port: this.opts.port?.(it.device) });
+      const r = await castTest(it.device.ip, () => "", { page: (server) => (this.opts.pages?.(server) ?? "") + path, port: this.opts.port?.(it.device) });
       return r.ok ? { shown: true, message: "The page is on the TV." } : r.step === "busy" || r.step === "interrupted" ? busy
-        : { shown: false, message: r.step === "reach" ? "The Chromecast did not answer." : "The Chromecast answered but did not show the page." };
+        : { shown: false, message: r.step === "reach" ? "The Chromecast did not answer." : "The Chromecast answered but did not show the page. It may not reach the hotel’s server." };
     } finally {
       this.showing.delete(id);
       // What happened meanwhile was not heard, so ask again.

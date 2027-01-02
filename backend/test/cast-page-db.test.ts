@@ -1,5 +1,9 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync, writeFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { castMedia } from "../src/cast-media.js";
 import { castPage, registerCastPage } from "../src/cast-page.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -12,21 +16,29 @@ describe("the page for a Chromecast", () => {
     expect(svg).toContain("Sea &amp; Sand");
     expect(svg).toContain("&lt;script&gt;");
     expect(svg).toContain("Join HotelGuest");
-    expect(svg).toContain("Room 1&lt;2");
-    expect(svg).not.toMatch(/<script|<image|href|\u0000|\*\*/);
+    expect(svg).toContain("1&lt;2");
+    expect(svg).not.toMatch(/<script|http:\/\/x|\u0000|\*\*/);
   });
   it("has a QR code only when there is a code and an address guests can open", () => {
     const qr = (host: string | null, code: string | null) => castPage({ ...landing, pairingSiteHost: host }, { room: "101", code }).includes('id="qr"');
     expect([qr("guest.example.com", "4821"), qr(null, "4821"), qr(" ", "4821"), qr("guest.example.com", null)]).toEqual([true, false, false, false]);
   });
-  it("stays small enough for a Chromecast, whatever the hotel wrote", () => {
-    const long = "酒店 wifi ".repeat(400);
-    const svg = castPage({ ...landing, hotelName: long, welcomeTitle: long, remoteHint: long, pairingSiteHost: "guest." + "a".repeat(60) + ".example.com", instructions: Array.from({ length: 12 }, () => ({ title: long, description: "x".repeat(4000) })) }, { room: "1".repeat(20), code: "4821" });
-    expect(Buffer.byteLength(svg)).toBeLessThan(18_000);
+  it("puts two side by side when asked, and lets more take turns", () => {
+    const shots = ["a.jpeg", "b.webp", "c.jpeg"].map((key) => ({ key, seconds: 10 })), draw = (look: object) => castPage(landing, { room: "101", code: "4821" }, { shots, ...look });
+    const keys = (s: string) => [...s.matchAll(/href="media:([\w.]+)" x="0" width="(\d+)"/g)].map((m) => m[1] + " " + m[2]);
+    expect(keys(draw({}))).toEqual(["a.jpeg 1920", "b.webp 1920", "c.jpeg 1920"]);
+    expect(keys(draw({ two: true }))).toEqual(["a.jpeg 957", "c.jpeg 957", "b.webp 957"]);
+    expect(draw({ two: true }).match(/@keyframes/g)).toHaveLength(2); // the one on the right has nobody to take turns with
+  });
+  it("says which button goes back, in place of the step of the TV page", () => {
+    const steps = [...landing.instructions, { title: "Cast", description: "Press Cast" }, { title: "Return to television", description: "Press MENU or BACK" }];
+    const svg = castPage({ ...landing, instructions: steps }, { room: "101", code: "4821" }, { shots: [], exit: "Press SOURCE" });
+    expect(svg).toContain("Press SOURCE");
+    expect(svg).not.toContain("MENU");
   });
   it("writes dark on a light colour", () => {
-    expect(castPage({ ...landing, secondaryColor: "#F4F4F0" }, { room: "1", code: null })).toContain('fill="#111111"');
-    expect(castPage(landing, { room: "1", code: null })).toContain('fill="#ffffff"');
+    expect(castPage({ ...landing, secondaryColor: "#F4F4F0" }, { room: "1", code: null })).toContain('fill="#111111"><circle');
+    expect(castPage({ ...landing, primaryColor: "#F4F4F0" }, { room: "1", code: null })).toContain('fill="#ffffff"><circle');
   });
 });
 
@@ -34,15 +46,19 @@ const url = process.env.FLEET_SCOPE_TEST_URL, MIN = 60_000;
 describe.skipIf(!url)("the page in each room, on PostgreSQL", () => {
   const db = new PrismaClient({ datasourceUrl: url });
   // Other tests replace the hotel's one landing page at the same time.
-  const own = db.$extends({ query: { hotelLandingPage: { findFirst: async () => landing as never } } }) as unknown as PrismaClient;
+  const own = db.$extends({ query: { hotelLandingPage: { findFirst: async () => ({ ...landing, ...over }) as never }, siteConfig: { findUnique: async ({ args, query }) => args.where.id === "casting:program" ? ({ id: "casting:program", payload: { heading: "Cast", format: "banner", slides: program } }) as never : query(args) } } }) as unknown as PrismaClient;
   type Box = { id: string; name: string; room: string | null; ip: string; busy: boolean; page: boolean };
+  let over: object = {};
   let now = Date.now(), app: any, it_: any, desk: any, content: any, pages: ReturnType<typeof registerCastPage>, boxes: Box[] = [], sent: [string, string][] = [], fails = false, codes = 2000, gate: any = async () => null;
+  const dir = mkdtempSync(join(tmpdir(), "cast-media-")), made: string[] = [];
+  let program: { type: string; url: string; seconds: number }[] = [], answer: string | null = null, own_: string[] = [];
   const call = async (method: string, path: string, body?: unknown) => {
+    if (path === "casting/addresses") return { status: 200, body: own_ };
     const box = boxes.find((b) => b.id === path.split("/")[2]);
     if (method === "GET") return { status: 200, body: structuredClone(boxes) };
     if (method === "DELETE") { box!.page = false; sent.push([box!.id, "off"]); return { status: 204, body: null }; }
     if (!box) return { status: 404, body: { message: "gone" } };
-    sent.push([box.id, (body as { svg: string }).svg]);
+    sent.push([box.id, (await app.inject({ url: (body as { path: string }).path })).body]);
     if (!fails) box.page = true;
     return { status: 200, body: { shown: !fails, message: fails ? "no" : "yes" } };
   };
@@ -51,10 +67,10 @@ describe.skipIf(!url)("the page in each room, on PostgreSQL", () => {
   const room = (n: string, over: object = {}) => db.room.create({ data: { roomNumber: "CP" + n, chromecastIp: "192.0.2." + n, pairingCode: "1111", pairingCodeUntil: new Date(now + 5 * MIN), guestDisplayName: "Guest", reservationId: "cp" + n, ...over } as never });
   const box = (n: string, over: object = {}) => boxes.push({ id: "b" + n, name: "Cast " + n, room: "CP" + n, ip: "192.0.2." + n, busy: false, page: false, ...over });
   const clean = async () => { await db.room.deleteMany({ where: { roomNumber: { startsWith: "CP" } } }); await db.siteConfig.deleteMany({ where: { id: "cast-page" } }); };
-  const turn = async () => { sent = []; await pages.run(); return sent.map(([id, what]) => id + " " + (what === "off" ? "off" : (/Code (\d{4})/.exec(what)?.[1] ?? "plain"))).sort(); };
+  const turn = async () => { sent = []; await pages.run(); return sent.map(([id, what]) => id + " " + (what === "off" ? "off" : (/font-size="80" font-weight="700">(\d{4})/.exec(what)?.[1] ?? "plain"))).sort(); };
   beforeAll(async () => {
     expect(["127.0.0.1", "localhost"]).toContain(new URL(url!).hostname);
-    const built = await buildTestApp((a) => { pages = registerCastPage(a, own, { call, gate: (r) => gate(r), now: () => now,
+    const built = await buildTestApp((a) => { pages = registerCastPage(a, own, { call, media: castMedia(own, { dir, now: () => now, make: async (f, kind, width) => { f.on("error", () => undefined); made.push(kind + width); return (answer ?? Buffer.from(kind)) as never; } }), gate: (r) => gate(r), now: () => now,
       rotate: (roomNumber) => db.room.update({ where: { roomNumber }, data: { pairingCode: String(++codes), pairingCodeUntil: new Date(now + 5 * MIN) } }) }); });
     app = built.app;
     [it_, desk, content] = await Promise.all((["IT_TECHNICIAN", "FRONT_DESK", "CONTENT_EDITOR"] as const).map(async (r) => bearer((await built.tokenFor(r)).token)));
@@ -114,7 +130,7 @@ describe.skipIf(!url)("the page in each room, on PostgreSQL", () => {
     sent = [];
     expect((await press({ id: "b2", show: true })).json()).toMatchObject({ shown: true });
     expect((await press({ id: "b8", show: true })).json()).toMatchObject({ shown: true });
-    expect(sent.every(([, s]) => !/Code \d/.test(s))).toBe(true);
+    expect(sent.every(([, s]) => !/>Code</.test(s))).toBe(true);
     now += 9 * MIN; expect(await turn()).toEqual([]);
     now += 2 * MIN; expect(await turn()).toEqual(["b2 off"]); // one without a room is staff's own business
     expect((await press({ id: "b8", show: false })).json()).toMatchObject({ shown: false });
@@ -130,7 +146,41 @@ describe.skipIf(!url)("the page in each room, on PostgreSQL", () => {
     await room("1", { pairingCode: "7777" }); box("1");
     const r = (await app.inject({ url: "/api/cast-page", headers: content })).json();
     expect(r).toMatchObject({ on: false, address: true, devices: [{ id: "b1", name: "Cast 1", room: "CP1", busy: false, page: false, hold: null }] });
-    expect(r.example).toContain("Code 1234");
+    const shown = await app.inject({ url: r.example });
+    expect(shown.headers["content-type"]).toContain("image/svg+xml");
+    expect(shown.body).toContain(">1234<");
+    expect(shown.body).not.toMatch(/7777|href="media:/);
+    expect((await app.inject({ url: r.example.slice(0, -1) + "!" })).statusCode).toBe(404);
     expect(JSON.stringify(r)).not.toContain("7777");
+  });
+  it("shows the hotel’s own pictures once they are ready, and says which ones are not", async () => {
+    const add = (id: string, type: string, mime: string) => { writeFileSync(join(dir, id + "." + { "image/png": "png", "video/mp4": "mp4" }[mime]), "x"); return db.mediaGallery.create({ data: { id, title: "My " + id, type, mime, url: "/media/files/" + id, uploaded: true } }); };
+    await add("cp-pool", "IMAGE", "image/png"); await add("cp-film", "VIDEO", "video/mp4");
+    try {
+      program = [{ type: "IMAGE", url: "/media/files/cp-pool", seconds: 10 }, { type: "VIDEO", url: "/media/files/cp-film", seconds: 20 }, { type: "IMAGE", url: "https://example.com/a.jpg", seconds: 10 }];
+      const read = async () => (await app.inject({ url: "/api/cast-page", headers: content })).json(), page = async () => (await app.inject({ url: (await read()).example })).body;
+      answer = "unreadable"; await read(); await new Promise((r) => setTimeout(r, 100));
+      expect(await read()).toMatchObject({ links: 1, preparing: 0, failed: [{ title: "My cp-pool" }, { title: "My cp-film" }] });
+      expect(await page()).toContain("data:image/jpeg;base64,/9j/"); // our own view meanwhile
+      answer = null; now += 11 * MIN; made.length = 0;
+      await app.inject({ method: "PUT", url: "/api/cast-page", headers: content, payload: { two: true, exit: "Press TV" } });
+      await read(); await new Promise((r) => setTimeout(r, 100));
+      expect(made).toEqual(["IMAGE960", "VIDEO960"]);
+      const svg = await page();
+      for (const part of ["data:image/jpeg;base64," + Buffer.from("IMAGE").toString("base64"), "data:image/webp;base64," + Buffer.from("VIDEO").toString("base64"), "Press TV"]) expect(svg).toContain(part);
+      // A picture the hotel took out leaves nothing behind.
+      program = [program[0]]; await read(); await new Promise((r) => setTimeout(r, 100));
+      expect(readdirSync(join(dir, ".cast"))).toEqual(["cp-pool-1920.jpeg"]);
+    } finally { program = []; await db.mediaGallery.deleteMany({ where: { id: { startsWith: "cp-" } } }); }
+  });
+  it("warns when the QR code leads to an address this system does not have", async () => {
+    const read = async () => (await app.inject({ url: "/api/cast-page", headers: content })).json().wrongAddress;
+    try {
+      own_ = ["192.0.2.10"];
+      expect(await read()).toBeNull(); // a name is not checked
+      over = { pairingSiteHost: "192.0.2.77:5173" }; expect(await read()).toEqual({ ip: "192.0.2.77", own: ["192.0.2.10"] });
+      over = { pairingSiteHost: "http://192.0.2.10:5173/" }; expect(await read()).toBeNull();
+      own_ = []; over = { pairingSiteHost: "192.0.2.77" }; expect(await read()).toBeNull();
+    } finally { over = {}; own_ = []; }
   });
 });

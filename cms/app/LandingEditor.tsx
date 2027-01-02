@@ -221,7 +221,7 @@ export default function LandingEditor({ backendUrl, token }: Props) {
           return { ...row, sortOrder: row.stepNumber };
         }),
       }} />
-      <ChromecastPage />
+      <ChromecastPage onAddress={(host) => update("pairingSiteHost", host)} />
 
       <section className="cx-panel cx-stack">
         <h2 className="panel-title" style={{ marginBottom: 14 }}>Casting screen</h2>

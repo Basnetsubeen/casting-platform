@@ -40,7 +40,8 @@ async function main(): Promise<void> {
   await quality.load();
   // The TV page's own server has the clip. The Chromecast gets it from the address it already reached us on.
   const clip = (server: string) => `http://${process.env.CAST_TEST_HOST || server}:${Number(process.env.TV_PAGE_PORT) || 5173}/cast-test.mp4`;
-  const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"), { quality, clip });
+  const pages = (server: string) => `http://${process.env.CAST_TEST_HOST || server}:${Number(process.env.BACKEND_PORT) || 4000}`;
+  const casting = new CastLive(store, path.join(path.dirname(statePath), "casting.json"), { quality, clip, pages });
   await casting.load();
   const equipment = new Equipment(path.join(path.dirname(statePath), "equipment.json"), { guestNetworks: () => readGuestNetworks(process.env.GUEST_POLICY_PATH), macs: () => store.devices().flatMap((d) => (d.mac ? [d.mac] : [])),
     self: () => Object.values(networkInterfaces()).flatMap((all) => (all ?? []).filter((a) => !a.internal).map((a) => a.mac)), own: (vlan) => networkInterfaces()["vlan" + vlan]?.[0]?.mac ?? null });

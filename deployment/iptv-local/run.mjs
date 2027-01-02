@@ -5,6 +5,7 @@ import { chmodSync, existsSync, rmSync } from "node:fs";
 import { createSocket } from "node:dgram";
 import { Runner } from "./hls/dist/runner.js";
 import { buildApp as hlsApp } from "./hls/dist/app.js";
+import { Pictures } from "./hls/dist/picture.js";
 import { Prober, dgramJoin } from "./probe/dist/probe.js";
 import { buildApp as probeApp } from "./probe/dist/app.js";
 import { headend } from "./headend.mjs";
@@ -73,7 +74,7 @@ const probe=new LocalProbe({join:dgramJoin});
 const runner=new LocalRunner({root:"/tmp/streams",maxChannels:4,ifaceAddress:()=>"127.0.0.1",
   encoder:{encoder:"software",reason:"Local IPTV simulator · synthetic TV and radio on isolated loopback. Saved hotel interfaces are not used."}});
 const tv=await headend(sender);
-const services=[[tv.app,"/run/headend-service/headend.sock"],[probeApp(probe),"/run/iptv-probe/probe.sock"],[hlsApp(runner),"/run/iptv-hls/hls.sock"]];
+const services=[[tv.app,"/run/headend-service/headend.sock"],[probeApp(probe),"/run/iptv-probe/probe.sock"],[hlsApp(runner,undefined,new Pictures("/tmp")),"/run/iptv-hls/hls.sock"]];
 for(const [app,path] of services){
   rmSync(path,{force:true});
   await app.listen({path});

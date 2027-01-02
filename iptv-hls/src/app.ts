@@ -1,8 +1,10 @@
 import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import sensible from "@fastify/sensible";
 import Fastify, { type FastifyReply } from "fastify";
 import { z } from "zod";
 import { parseSource } from "./ffmpeg.js";
+import { KINDS, TYPE, WIDTHS, type Pictures } from "./picture.js";
 import type { Recorder } from "./recorder.js";
 import type { Runner } from "./runner.js";
 import { oneSound } from "./sound.js";
@@ -37,9 +39,19 @@ const body = station.extend({
 const recording = z.object({ hours: z.number().int().min(0).max(168), maxGb: z.number().int().min(1).max(20_000), maxChannels: z.number().int().min(1).max(64),
   channels: z.array(station.extend({ id: z.string().regex(ID) })).max(64) }).strict();
 
-export function buildApp(runner: Runner, recorder?: Recorder) {
+const picture = z.strictObject({ kind: z.enum(KINDS), width: z.coerce.number().refine((n) => (WIDTHS as readonly number[]).includes(n)) });
+
+export function buildApp(runner: Runner, recorder?: Recorder, pictures?: Pictures) {
   const app = Fastify();
   void app.register(sensible);
+  // A file goes to disk as it arrives. It is never held in memory.
+  app.addContentTypeParser("application/octet-stream", (_req, body, done) => done(null, body));
+  app.post("/pictures", async (req, reply) => {
+    const q = picture.safeParse(req.query);
+    if (!q.success || !pictures || !(req.body instanceof Readable)) { req.raw.resume(); return reply.badRequest("invalid picture"); }
+    const made = await pictures.make(req.body, q.data.kind, q.data.width);
+    return typeof made === "string" ? reply.code({ busy: 429, big: 413, unreadable: 422 }[made]).send({ message: made }) : reply.type(TYPE[q.data.kind]).send(made);
+  });
   app.addHook("preHandler", async (req, reply) => {
     const id = (req.params as { id?: string }).id;
     if (id !== undefined && !ID.test(id)) return reply.badRequest("invalid id");

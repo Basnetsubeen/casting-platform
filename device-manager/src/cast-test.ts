@@ -15,10 +15,10 @@ const SAID: Record<TestStep, string> = {
 };
 
 /** Casts a short dark, silent clip the way a phone would, watches it move, and closes it. It never takes over from a guest.
- * With `page`, an SVG, it shows that picture instead and leaves it on screen. The picture travels in the message: a room's code never has a web address. */
-export function castTest(ip: string, clip: (server: string) => string, opts: { page?: string; port?: number; watchMs?: number; openMs?: number; now?: () => number } = {}): Promise<TestResult> {
+ * With `page`, the web address of a picture, it shows that instead and leaves it on screen. */
+export function castTest(ip: string, clip: (server: string) => string, opts: { page?: (server: string) => string; port?: number; watchMs?: number; openMs?: number; now?: () => number } = {}): Promise<TestResult> {
   const now = opts.now ?? Date.now, began = now(), watch = opts.watchMs ?? WATCH_MS, patience = opts.openMs ?? OPEN_MS;
-  const picture = opts.page && "data:image/svg+xml;base64," + Buffer.from(opts.page).toString("base64");
+  let picture: string | undefined;
   return new Promise((resolve) => {
     let pending: Buffer = Buffer.alloc(0), step: TestStep = "reach", id = 0, session = "", transport = "", asked = began, loaded = 0, first: { at: number; time: number } | null = null, last = "", done = false;
     const out = { openMs: null as number | null, playMs: null as number | null, stalls: 0 };
@@ -30,7 +30,7 @@ export function castTest(ip: string, clip: (server: string) => string, opts: { p
       done = true;
       clearTimeout(limit); clearInterval(ask);
       // Only ever our own player. A guest's app has another session.
-      if (session && failed !== "interrupted" && (failed || !picture)) write("receiver-0", NS.receiver, { type: "STOP", sessionId: session, requestId: ++id });
+      if (session && failed !== "interrupted" && (failed || !opts.page)) write("receiver-0", NS.receiver, { type: "STOP", sessionId: session, requestId: ++id });
       setTimeout(() => socket.destroy(), 200);
       resolve({ at: began, ok: !failed, step: failed, ...out, message: failed ? SAID[failed] : `Played after ${((out.openMs! + out.playMs!) / 1000).toFixed(1)} seconds${out.stalls ? `, and paused to load ${out.stalls === 1 ? "once" : out.stalls + " times"}` : ""}.` });
     };
@@ -55,9 +55,11 @@ export function castTest(ip: string, clip: (server: string) => string, opts: { p
         session = app.sessionId; transport = app.transportId; loaded = now(); out.openMs = loaded - asked;
         next("play", PLAY_MS);
         write(transport, NS.connection, { type: "CONNECT" });
+        const server = socket.localAddress?.replace(/^::ffff:/, "") ?? "";
+        picture = opts.page?.(server);
         write(transport, MEDIA, { type: "LOAD", requestId: ++id, sessionId: session, autoplay: true, currentTime: 0, media: picture
           ? { contentId: picture, contentType: "image/svg+xml", streamType: "NONE", metadata: { metadataType: 0, title: PAGE } }
-          : { contentId: clip(socket.localAddress?.replace(/^::ffff:/, "") ?? ""), contentType: "video/mp4", streamType: "BUFFERED" } });
+          : { contentId: clip(server), contentType: "video/mp4", streamType: "BUFFERED" } });
       }
     };
     const media = (m: Media) => {

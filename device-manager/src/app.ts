@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import sensible from "@fastify/sensible";
 import { z } from "zod";
@@ -33,8 +34,8 @@ const listQuery = z.object({
   room: z.string().optional(),
 });
 
-// A real Chromecast showed 18 kB, and ignored a page of 36 kB without an error.
-const castPage = z.strictObject({ svg: z.string().startsWith("<svg").refine((s) => Buffer.byteLength(s) <= 18_000) });
+// Only ever a page of our own server. The last part is random, so nobody can guess the page of another room.
+const castPage = z.strictObject({ path: z.string().regex(/^\/api\/cast-page\/view\/[\w-]{22}$/) });
 const actionBody = z.object({ args: z.record(z.string(), z.string()).optional(), actor: z.string().max(80).optional() }).optional();
 const bulkBody = z.object({
   ids: z.array(z.string()).min(1).max(1000),
@@ -257,10 +258,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       return r === "unknown" ? reply.notFound("That Chromecast is no longer on the list.") : r === "busy" ? reply.conflict("Other tests are running. Try again in a minute.") : r;
     });
     app.get("/casting/pages", async () => casting.pages());
+    app.get("/casting/addresses", async () => process.env.CAST_TEST_HOST ? [process.env.CAST_TEST_HOST] : Object.values(networkInterfaces()).flatMap((all) => (all ?? []).filter((a) => a.family === "IPv4" && !a.internal).map((a) => a.address)));
     app.post("/casting/pages/:id", async (req, reply) => {
       const parsed = castPage.safeParse(req.body);
-      if (!parsed.success) return reply.badRequest("Send the page as an SVG picture of at most 18 kB.");
-      const r = await casting.show((req.params as { id: string }).id, parsed.data.svg);
+      if (!parsed.success) return reply.badRequest("Send the path of the page.");
+      const r = await casting.show((req.params as { id: string }).id, parsed.data.path);
       return r === "unknown" ? reply.notFound("That Chromecast is not connected, or it can’t show the page.") : r;
     });
     app.delete("/casting/pages/:id", async (req, reply) => { casting.hide((req.params as { id: string }).id); return reply.code(204).send(); });

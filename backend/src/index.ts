@@ -57,6 +57,7 @@ import { registerOsShell } from "./os-shell.js";
 import { deviceManager, registerDeviceRoutes } from "./device-routes.js";
 import { registerCastCare } from "./cast-care.js";
 import { registerCastTests } from "./cast-tests.js";
+import { castMedia } from "./cast-media.js";
 import { registerCastPage } from "./cast-page.js";
 import { registerRecordKeeping } from "./record-keeping.js";
 import { registerRoomReady } from "./room-ready.js";
@@ -485,7 +486,6 @@ const castCare = registerCastCare(app, prisma, {
 const castResult = async (id: string, result: { ok: boolean; step: string | null }) => castCare.heard(id, (await casting(id))?.room ?? null, result);
 const deviceTasks = registerDeviceTasks(app, prisma, callDevices);
 registerCastTests(app, prisma, callDevices).start();
-const castPages = registerCastPage(app, prisma, { call: callDevices, rotate: rotateCodeByRoomNumber, gate: meetingRooms.gate });
 app.decorate("castEnded", async (room: string) => {
   const { status } = await callDevices("POST", "casting/ended", { room });
   if (status !== 200) throw new Error("device-manager answered " + status);
@@ -633,6 +633,7 @@ const monitor = registerMonitor(app, prisma, async now => { const [snapshot, wai
   journeys:experience.report(snapshot,roomDevices.coverage(Date.now())),
 }));
 registerGuestCare(app, prisma, experience, monitor.readings, roomDevices.observations);
+const castPages = registerCastPage(app, prisma, { call: callDevices, rotate: rotateCodeByRoomNumber, gate: meetingRooms.gate, media: castMedia(prisma, { dir: MEDIA_DIR, make: (...a) => hlsClient.picture(...a) }) });
 const hlsRoutes = registerIptvHls(app, prisma, iptvHealth, hlsClient);
 hlsRoutes.catchUp.start(app);
 registerIptvRoutes(app, prisma, iptvHealth, { status: () => hlsClient.status(), viewers: hlsRoutes.viewers });

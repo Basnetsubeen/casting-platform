@@ -22,7 +22,7 @@ declare module "fastify" {
 
 const CHUNK_SIZE = 8 * 1024 ** 2;
 // The stored mime picks the extension, so a path never comes from the request or the uploaded name.
-const EXT: Record<string, string> = {
+export const EXT: Record<string, string> = {
   "video/mp4": "mp4", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/aac": "aac",
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf",
 };

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { buildApp } from "./app.js";
 import { detectEncoder } from "./encoder.js";
+import { Pictures } from "./picture.js";
 import { Recorder } from "./recorder.js";
 import { Runner } from "./runner.js";
 
@@ -30,7 +31,7 @@ async function main(): Promise<void> {
   const kept = process.env.STATE_DIRECTORY;
   const recorder = kept ? new Recorder(path.join(kept, "past")) : undefined;
   const runner = new Runner({ root, maxChannels: 16, maxStandbys, ifaceAddress, testInput, encoder, recorder });
-  const app = buildApp(runner, recorder);
+  const app = buildApp(runner, recorder, new Pictures(kept ?? os.tmpdir()));
   await fs.rm(root, { recursive: true, force: true }); // leftovers from a crashed run
   await fs.mkdir(root, { recursive: true });
   await fs.mkdir(path.dirname(socketPath), { recursive: true });

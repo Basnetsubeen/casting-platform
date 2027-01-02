@@ -137,11 +137,11 @@ describe("casting quality", () => {
 });
 
 describe("the hotel’s page on a Chromecast", () => {
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  const svg = "/api/cast-page/view/" + "a".repeat(22);
   async function room(how: How = {}, over: object = {}) {
     const u = await receiver(how), store = new DeviceStore(join(mkdtempSync(join(tmpdir(), "page-")), "d.json"));
     await store.mutate((d) => { d.devices.push({ id: "a", name: "Room 101", kind: "cast-dongle", platform: "chromecast", brand: "Google", roomNumber: "101", ip: "127.0.0.1", createdAt: "", updatedAt: "", state: { status: "online", checks: [] }, ...over } as never); });
-    const open = () => { const live = new CastLive(store, join(dir, "page.json"), { port: () => u.port, clip, watchMs: 600 }); off.push(() => live.stop()); live.sync(); return live; };
+    const open = () => { const live = new CastLive(store, join(dir, "page.json"), { port: () => u.port, clip, pages: (server) => `http://${server}:4000`, watchMs: 600 }); off.push(() => live.stop()); live.sync(); return live; };
     const live = open();
     await vi.waitFor(() => expect(live.view().devices[0].live).toBe(true));
     return { u, live, open };
@@ -150,9 +150,9 @@ describe("the hotel’s page on a Chromecast", () => {
     const { u, live, open } = await room();
     expect(live.pages()).toEqual([{ id: "a", name: "Room 101", room: "101", ip: "127.0.0.1", busy: false, page: false }]);
     expect(await live.show("a", svg)).toMatchObject({ shown: true });
-    expect(u.unit.urls).toEqual(["data:image/svg+xml;base64," + Buffer.from(svg).toString("base64")]);
+    expect(u.unit.urls).toEqual(["http://127.0.0.1:4000" + svg]);
     await vi.waitFor(() => expect(live.pages()[0]).toMatchObject({ busy: false, page: true }));
-    expect(await live.show("a", svg.replace("/>", "></svg>"))).toMatchObject({ shown: true });
+    expect(await live.show("a", svg.replace(/a$/, "b"))).toMatchObject({ shown: true });
     expect(u.unit.stopped).toEqual([]);
     expect(live.view().devices[0].app).toBeNull();
     expect(live.usage(1)[0].apps).toEqual({});

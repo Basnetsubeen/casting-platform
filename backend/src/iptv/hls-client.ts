@@ -89,6 +89,18 @@ export class HlsClient {
     return { status: res.status, headers, body: res.body ? Readable.fromWeb(res.body as never) : null };
   }
 
+  /** A photo or film made small enough for the page on a Chromecast. A film takes a while, so this waits longer than the rest. */
+  async picture(file: Readable, kind: "IMAGE" | "VIDEO" | "LOGO", width: number): Promise<Buffer | "busy" | "big" | "unreadable" | "down"> {
+    try {
+      if (!this.opts.url) this.agent ??= new Agent({ connect: { socketPath: this.opts.socketPath } });
+      const res = await fetch(`${this.base}/pictures?kind=${kind}&width=${width}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file, duplex: "half",
+        dispatcher: this.opts.url ? undefined : this.agent!, signal: AbortSignal.timeout(200_000) });
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      await res.body?.cancel();
+      return res.status === 429 ? "busy" : res.status === 413 ? "big" : res.status === 422 ? "unreadable" : "down";
+    } catch { return "down"; }
+  }
+
   async prefer(id: string, from: string, to: string): Promise<boolean> {
     try {
       const res = await this.req("/channels/" + encodeURIComponent(id) + "/prefer", { method: "POST", body: { from, to } });
