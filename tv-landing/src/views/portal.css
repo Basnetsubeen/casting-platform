@@ -612,6 +612,8 @@ body { margin: 0; }
 .portal-code-row { display: grid; gap: 10px; }
 .portal-code-row .portal-input { text-transform: uppercase; }
 .portal-input { min-width: 0; }
+.portal-text-code { font-size: 24px; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+.portal-text-more { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; }
 .portal-sheet { padding: 0; background: none; border: 0; width: min(480px, 94vw); border-radius: 20px; color: inherit; }
 .portal-sheet::backdrop { background: #10121d88; }
 @media(max-width: 480px) {

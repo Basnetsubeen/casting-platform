@@ -148,15 +148,15 @@ export function registerRemote(app: FastifyInstance, db: PrismaClient, read: { p
     const v = live(session), me = req.account!;
     return v && v.hotel === site(req) && v.actorId === me.id && v.sid === req.staffSessionId && await permitted(v, me) ? v : null;
   };
-  /** Which of this person's passkeys work on the address they are on, and what to sign with one. */
+  /** This person's passkeys, and what to sign with one. The page picks those made on its own address: a browser doesn't send that address here. */
   app.get("/api/fleet/hotels/:id/shell", read, async (req, reply) => {
     const me = req.account!, asked = z.object({ session: z.string().max(64) }).safeParse(req.query);
     if (me.role !== "ADMINISTRATOR") return reply.forbidden(ADMINS_ONLY);
     const v = asked.success && await visitOf(req, asked.data.session);
     if (!v) return ended(reply);
-    const ids = app.provesKey ? me.passkeys.filter((k) => k.origin === req.headers.origin).map((k) => k.id) : [];
-    if (ids.length) v.asked = { challenge: randomBytes(32).toString("base64url"), at: Date.now() };
-    return { ids, only: me.passkeyOnly, ...(ids.length && { challenge: v.asked!.challenge }) };
+    const keys = app.provesKey ? me.passkeys.map(({ id, origin }) => ({ id, origin })) : [];
+    if (keys.length) v.asked = { challenge: randomBytes(32).toString("base64url"), at: Date.now() };
+    return { keys, only: me.passkeyOnly, ...(keys.length && { challenge: v.asked!.challenge }) };
   });
 
   app.post("/api/fleet/hotels/:id/shell", read, async (req, reply) => {

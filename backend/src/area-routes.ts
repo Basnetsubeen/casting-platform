@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireAnyPermission, requirePermission } from "./auth.js";
-import { areaBody, propertyConflict, clash, passwordNow, portalInput, promoBody, type Area, type AreaInput, type ChargeState } from "./areas.js";
+import { areaBody, propertyConflict, clash, passwordNow, portalInput, promoBody, type Area, type AreaInput, type ChargeState, type Way } from "./areas.js";
 import { codesOnly, howItLinks, liveCodes } from "./links.js";
 import { readGuestNetworks, type GuestNetwork } from "./portal-networks.js";
 import { portalSettings } from "./portal-routes.js";
@@ -11,6 +11,7 @@ import { DuplicateCodeError } from "./wifi-store.js";
 import { zodMessage } from "./zod-message.js";
 
 const DAY = 86_400_000;
+const isFree = (m: Way) => m === "terms" || m === "sms";
 const PAID: ChargeState[] = ["WAITING", "SENDING", "POSTED", "MANUAL", "UNSURE"];
 
 /** Service areas, their sign-in pages, promotions and what guests bought. */
@@ -43,7 +44,7 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
       if (!data.bindings.length || !data.portalId) return bad("Assign a guest network and a sign-in page to this hotel.");
       if (data.methods.includes("room") || data.roomPlanIds.length || data.vip.length)
         return bad("Use property codes or free sign-in. Room sign-in needs a separate PMS for each hotel.");
-      if (data.methods.includes("terms") && !data.freePlanId) return bad("Choose this hotel’s free plan.");
+      if (data.methods.some(isFree) && !data.freePlanId) return bad("Choose this hotel’s free plan.");
     }
     const taken = propertyConflict(others,data) ?? clash(others, data.bindings);
     if (taken) return { status: 409, message: `${taken.name} already uses one of these networks` };
@@ -51,7 +52,8 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
     const plans = (await app.wifi.listPlans()).filter((p) => p.active), has = (planId: string) => plans.some((p) => p.id === planId);
     if ([...data.roomPlanIds, ...data.vip.map((v) => v.planId), ...(data.freePlanId ? [data.freePlanId] : []), ...(data.password ? [data.password.planId] : [])].some((p) => !has(p))) return bad("Choose plans that are switched on");
     if (data.methods.includes("room") && !data.roomPlanIds.length) return bad("Choose at least one plan for room sign-in");
-    if (data.methods.includes("terms")) {
+    if (data.methods.includes("sms") && !await app.texts?.countries()) return bad("Set up text messages first, lower on this page");
+    if (data.methods.some(isFree)) {
       const free = data.freePlanId ? plans.find((p) => p.id === data.freePlanId) : plans.find((p) => p.isFreePlan);
       if (!free) return bad("Choose a plan for free sign-in");
       if (free.priceCents) return bad("The plan for free sign-in can't have a price");
@@ -135,8 +137,8 @@ export function registerAreaRoutes(app: FastifyInstance, networkConfigSocketPath
   /** Null networks when the gateway can't be read: unknown, not fine. */
   app.get("/api/wifi/links", either, async () => {
     const [networks, areas, pages, plans, codes, promos, settings] = await Promise.all([readGuestNetworks(networkConfigSocketPath).catch(() => null),
-      app.wifi.areas(), app.wifi.portals(), app.wifi.listPlans(), app.wifi.listCodes({ limit: 10_000 }), app.wifi.promos(), portalSettings(app)]);
-    return networks ? howItLinks({ networks, areas, pages, plans, codes, promos, settings, now: new Date() }) : { networks: null, problems: [] };
+      app.wifi.areas(), app.wifi.portals(), app.wifi.listPlans(), app.wifi.listCodes({ limit: 10_000 }), app.wifi.promos(), portalSettings(app)]), texts = !!await app.texts?.countries();
+    return networks ? howItLinks({ networks, areas, pages, plans, codes, promos, settings, texts, now: new Date() }) : { networks: null, problems: [] };
   });
   app.post("/api/wifi/areas/:id/password", it, async (req, reply) => {
     if (!(await app.wifi.areas()).some((a) => a.id === id(req))) return reply.notFound("Area not found");

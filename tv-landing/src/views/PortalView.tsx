@@ -5,6 +5,7 @@ import { retryDelay } from "../utils/useLiveData";
 import { HotelWebsite } from "./HotelWebsite";
 import { Passpoint } from "./Passpoint";
 import { PortalWelcome } from "./PortalWelcome";
+import { TextSignIn, type TextCountry } from "./TextSignIn";
 import "@fontsource/newsreader/latin-400.css";
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-600.css";
@@ -12,7 +13,7 @@ import "./portal.css";
 
 const API_BASE = import.meta.env.VITE_BACKEND_URL ?? defaultApiBase(4000);
 
-type Method = "terms" | "room" | "code";
+type Method = "terms" | "room" | "code" | "sms";
 type Plan = { id: string; name: string; description?: string; priceCents: number; durationMinutes: number; downKbps?: number };
 type RoomSignIn = { method: "room"; room: string; surname: string; planId?: string; promo?: string; agreedCents?: number };
 type Block = { title: string; text: string; url: string; imageAssetId: string | null };
@@ -68,6 +69,9 @@ export type PortalConfig = {
   methodTerms: boolean;
   methodCode: boolean;
   methodRoom?: boolean;
+  /** A code by text message, to a phone in one of these countries. */
+  methodSms?: boolean;
+  textCountries?: TextCountry[];
   roomHeading?: string;
   roomButton?: string;
   layout: "card" | "cover" | "split";
@@ -286,7 +290,22 @@ export function PortalView({ go = (url) => window.location.replace(url) }: { go?
     return again.ok ? ((await again.json()) as PortalConfig) : c;
   }
 
-  async function signIn(body: { method: "terms" } | { method: "code"; code: string } | RoomSignIn) {
+  async function askText(country: string, number: string) {
+    setBusy("sms");
+    setError(null);
+    try {
+      const res = await post("/api/portal/sms", { country, number });
+      if (!res.ok) setError({ method: "sms", text: await readMessage(res) });
+      return res.ok;
+    } catch {
+      setError({ method: "sms", text: "Can't reach the hotel's Wi-Fi service. Try again." });
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function signIn(body: { method: "terms" } | { method: "sms"; code: string } | { method: "code"; code: string } | RoomSignIn) {
     if (preview || busy) return;
     setBusy(body.method);
     setError(null);
@@ -352,11 +371,22 @@ export function PortalView({ go = (url) => window.location.replace(url) }: { go?
     terms: !!(config.methodTerms && free),
     room: !!config.methodRoom,
     code: config.methodCode,
+    sms: !!config.methodSms && !!config.textCountries?.length,
   };
-  const methods = (["terms", "room", "code"] as const).filter(m => enabled[m]);
+  const methods = (["terms", "room", "code", "sms"] as const).filter(m => enabled[m]);
   const preferred = selected ?? config.primaryMethod ?? "terms";
   const method = enabled[preferred] ? preferred : methods[0];
-  const labels = { terms: config.termsLabel || "Free Wi-Fi", room: config.roomLabel || "Room", code: config.codeLabel || "Access code" };
+  const labels = { terms: config.termsLabel || "Free Wi-Fi", room: config.roomLabel || "Room", code: config.codeLabel || "Access code", sms: "Text me" };
+  const agreement = (
+    <label className="portal-check">
+      <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+      <span className="portal-check-box" aria-hidden="true" />
+      <span>
+        {config.termsIntro || "I agree to the"}{" "}
+        <button type="button" className="portal-link" onClick={(e) => { e.preventDefault(); setSheet("terms"); }}>{config.termsTitle || "terms of use"}</button>
+      </span>
+    </label>
+  );
   const layout = config.layout ?? "card";
   const showSpeed = config.showSpeed !== false;
   const showTerms = sheet === "terms";
@@ -460,14 +490,7 @@ export function PortalView({ go = (url) => window.location.replace(url) }: { go?
                     </div>
                   )}
                   {config.freeNote && <p className="portal-muted portal-option-note">{config.freeNote}</p>}
-                  <label className="portal-check">
-                    <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-                    <span className="portal-check-box" aria-hidden="true" />
-                    <span>
-                      {config.termsIntro || "I agree to the"}{" "}
-                      <button type="button" className="portal-link" onClick={(e) => { e.preventDefault(); setSheet("terms"); }}>{config.termsTitle || "terms of use"}</button>
-                    </span>
-                  </label>
+                  {agreement}
                   <button
                     className="portal-button"
                     type="button"
@@ -588,6 +611,9 @@ export function PortalView({ go = (url) => window.location.replace(url) }: { go?
                 </form>
               )}
 
+              {method === "sms" && <TextSignIn countries={config.textCountries!} agreement={agreement} agreed={agreed} button={config.codeButton} busy={busy !== null} invalid={error?.method === "sms"} preview={preview}
+                ask={askText} enter={(text) => void signIn({ method: "sms", code: text })} />}
+
               {error && <p id="portal-error" role="alert" className="portal-error">{error.text}</p>}
             </>
           )}
@@ -637,7 +663,7 @@ function MethodIcon({ method }: { method: Method }) {
   if (method === "terms") return <WifiIcon />;
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {method === "room" ? <path d="M3 21h18M6 21V3h12v18M14 12h.5"/> :
+      {method === "room" ? <path d="M3 21h18M6 21V3h12v18M14 12h.5"/> : method === "sms" ? <path d="M4 4h16v12H10l-5 4v-4H4zM8 10h.5m3.5 0h.5m3.5 0h.5"/> :
         <path d="M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4zM15 5v2m0 4v2m0 4v2"/>}
     </svg>
   );

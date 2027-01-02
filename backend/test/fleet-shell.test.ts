@@ -111,15 +111,14 @@ it("stops guessing, even with the right code afterwards", async () => {
 
 const HUB = "https://hub.example.test";
 const own = async (name: string, only = false) => { const u = (await hub.users.findByUsername(name))!; await hub.users.update(u.id, { passkeyOnly: only, passkeys: [{ id: name + "-key", key: "k", origin: HUB, name: "Phone", counter: 0, addedAt: "", usedAt: null }] }); };
-const ask = (session: string, who = "ada", origin = HUB) => hub.inject({ url: `/api/fleet/hotels/${HOTEL}/shell?session=${session}`, headers: { ...as(who), origin } });
+const ask = (session: string, who = "ada") => hub.inject({ url: `/api/fleet/hotels/${HOTEL}/shell?session=${session}`, headers: as(who) });
 const answer = (session: string, signature: string, who = "ada", id = who + "-key") => hub.inject({ method: "POST", url: `/api/fleet/hotels/${HOTEL}/shell`, headers: as(who), payload: { session, passkey: { id, clientData: "c", authData: "a", signature } } });
 
 it("takes a passkey instead of a code, once for each question", async () => {
   await own("ada"); await own("bea");
-  const s = await visit(), b = await visit("bea"), { challenge, ids, only } = (await ask(s)).json();
-  expect([ids, only, challenge.length]).toEqual([["ada-key"], false, 43]);
-  // Another address, another person and another visit get nowhere with it.
-  expect((await ask(s, "ada", "https://elsewhere.test")).json()).toEqual({ ids: [], only: false });
+  const s = await visit(), b = await visit("bea"), { challenge, keys, only } = (await ask(s)).json();
+  expect([keys, only, challenge.length]).toEqual([[{ id: "ada-key", origin: HUB }], false, 43]);
+  // Another person and another visit get nowhere with it.
   expect((await ask(s, "bea")).statusCode).toBe(410);
   expect((await answer(b, challenge, "bea")).statusCode).toBe(400);
   const second = (await ask(s)).json().challenge as string;

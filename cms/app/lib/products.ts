@@ -120,7 +120,7 @@ export const PRODUCTS: Product[] = [
     groups: [
       { pages: [
         { id: "", label: "Overview", note: "Guests online now, and each area’s sign-in page.", perm: [GUESTS, NET] },
-        { id: "areas", label: "Hotels and service areas", note: "Separate hotel portals, access codes, networks and plans on a shared gateway.", perm: [GUESTS, NET], words: "zone location ssid vlan portal binding password of the day" },
+        { id: "areas", label: "Hotels and service areas", note: "Separate hotel portals, access codes, networks and plans on a shared gateway.", perm: [GUESTS, NET], words: "sms text message twilio phone number otp zone location ssid vlan portal binding password of the day" },
         { id: "portals", label: "Sign-in pages", note: "Design as many captive portals as you need, with a live preview.", perm: NET, words: "captive portal landing splash wi-fi wifi login design template language translation" },
         { id: "plans", label: "Plans", note: "Speed, data, time, device limits and the price on the room bill.", perm: NET, words: "bandwidth price package tier" },
         { id: "codes", label: "Access codes", note: "Create, print and cancel codes for guests and events.", perm: GUESTS, words: "voucher pass" },
