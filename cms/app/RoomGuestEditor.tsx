@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./lib/api";
 import { Panel, Table } from "./components/gateway/kit";
 import MessageDialog from "./components/guest/MessageDialog";
+import type { Words } from "./components/rooms/OtherLanguages";
 
 type Msg = { id: string; title: string; body: string; sentAt: string; readAt: string | null };
 
@@ -37,12 +38,12 @@ export default function RoomGuestEditor({ backendUrl, token }: Props) {
       setLast((m) => ({ ...m, [room]: list[0] ?? null }));
     } catch (e) { setMessage("Could not load messages: " + (e as Error).message, true); }
   };
-  const sendMessage = async (title: string, body: string) => {
+  const sendMessage = async (title: string, body: string, words: Words) => {
     if (composing === "") {
-      const r = await api<{ sent: number }>(token, "/api/ops/messages/occupied", { method: "POST", body: { title, body } });
+      const r = await api<{ sent: number }>(token, "/api/ops/messages/occupied", { method: "POST", body: { title, body, words } });
       setMessage(`Message sent to ${r.sent} occupied room${r.sent === 1 ? "" : "s"}.`);
     } else if (composing) {
-      await api(token, `/api/ops/rooms/${encodeURIComponent(composing)}/messages`, { method: "POST", body: { title, body } });
+      await api(token, `/api/ops/rooms/${encodeURIComponent(composing)}/messages`, { method: "POST", body: { title, body, words } });
       setMessage(`Message sent to room ${composing}.`);
       await loadLast(composing);
     }

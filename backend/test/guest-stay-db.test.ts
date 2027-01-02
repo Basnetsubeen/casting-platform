@@ -5,7 +5,7 @@ import { registerGuestMessages } from "../src/guest-services/messages.js";
 import { registerOrders } from "../src/guest-services/orders.js";
 import { registerTvRoom } from "../src/guest-services/room-state.js";
 import { registerGuestStaffRoutes } from "../src/guest-services/staff-routes.js";
-import { sendDue } from "../src/guest-services/stay-messages.js";
+import { registerStayMessages, sendDue } from "../src/guest-services/stay-messages.js";
 import { hashToken } from "../src/guest-services/token.js";
 import { MemoryPmsStore } from "../src/pms/store.js";
 import { bearer, buildTestApp, FakePmsClient } from "./helpers.js";
@@ -30,7 +30,7 @@ describe.skipIf(!url)("the guest's stay on the room TV, on PostgreSQL", () => {
     pms = new FakePmsClient();
     t = await buildTestApp((app) => {
       app.decorate("wifi", {} as never); app.decorate("reconciler", {} as never);
-      registerTvRoom(app, db, money); registerOrders(app, db, money); registerBill(app, db, async () => "USD"); registerGuestStaffRoutes(app, db); registerGuestMessages(app, db);
+      registerTvRoom(app, db, money); registerOrders(app, db, money); registerBill(app, db, async () => "USD"); registerGuestStaffRoutes(app, db); registerGuestMessages(app, db); registerStayMessages(app, db);
     }, { pms: { client: pms, store } });
     desk = bearer((await t.tokenFor("FRONT_DESK")).token);
     const menu = await db.hotelMenu.create({ data: { name: tag, minibar: true, items: { create: [{ name: "Water", priceCents: 300 }] } }, include: { items: true } });
@@ -142,5 +142,18 @@ describe.skipIf(!url)("the guest's stay on the room TV, on PostgreSQL", () => {
     const titles = async () => (await db.roomMessage.findMany({ where: { roomId: room.id } })).map((m) => m.title);
     await Promise.all([sendDue(db, at), sendDue(db, at)]); await sendDue(db, at);
     expect(await titles()).toEqual(["Good night"]);
+  });
+  it("keeps other languages with a template and an automatic message, and sends each guest theirs", async () => {
+    const words = { de: { title: "Gute Nacht", body: "Schlafen Sie gut." } }, base = { title: "Good night", body: "Sleep well." };
+    await db.room.update({ where: { id: room.id }, data: { guestLanguage: "GE", guestDeparture: new Date(2100, 0, 1) } });
+    expect((await req("POST", "/api/ops/message-templates", { name: tag, ...base, words }, desk)).json().words).toEqual(words);
+    await db.messageTemplate.deleteMany({ where: { name: tag } });
+    expect((await req("GET", "/api/ops/guest-groups", undefined, desk)).json().languages.de).toBeGreaterThanOrEqual(1);
+    expect((await req("POST", `/api/ops/rooms/${tag}/messages`, { ...base, words }, desk)).json().title).toBe("Gute Nacht");
+    expect((await req("POST", "/api/ops/stay-messages", { name: "Night", moment: "EVENING", atMinute: 20 * 60, isActive: true, ...base, words }, desk)).statusCode).toBe(201);
+    await sendDue(db, new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 30));
+    expect((await db.roomMessage.findMany({ where: { roomId: room.id } })).map((m) => m.title)).toEqual(["Gute Nacht", "Gute Nacht"]);
+    for (const bad of [{ german: words.de }, { de: { title: "", body: "x" } }, { de: { title: "x" } }, { de: { ...words.de, more: 1 } }])
+      expect((await req("POST", `/api/ops/rooms/${tag}/messages`, { ...base, words: bad }, desk)).statusCode, JSON.stringify(bad)).toBe(400);
   });
 });

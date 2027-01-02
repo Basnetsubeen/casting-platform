@@ -254,6 +254,13 @@ Limits: tried with pretend controllers made from the makers' published pages, **
 
 **Draw the walls that stand out**, such as a lift shaft, a stairwell, a kitchen or a concrete wall. Press **Draw walls**, choose what the wall is made of, and click its two ends. The next wall goes on from there. The colours show what is behind it, and suggested places go around it. Drawn walls count on top of the kind of walls you chose. If you draw every wall, choose **Open**, or they count twice.
 
+**Count the floors above and below.** Wi-Fi also comes through the ceiling, mostly on 2.4 GHz.
+
+1. On each floor but the lowest, choose the **Floor right under this one**.
+2. On each of those drawings press **Mark a shared spot** and click the same corner, such as the lift. Every drawing needs its scale and must face the same way.
+
+Dashed rings then show the access points of the floor right above and right below. The colours, the suggested places and **What to look at** count them. Two floors away is left out.
+
 **Plan new access points** before you buy them, also for a hotel that has none yet:
 
 1. Set the scale and the walls, and choose the band at the top. Plan for 5 GHz unless you have a reason not to.
@@ -263,10 +270,11 @@ Limits: tried with pretend controllers made from the makers' published pages, **
 
 Planned ones are taken to send at the usual power below. The plan is for signal only. A ballroom or a busy lobby needs more access points than its size suggests.
 
-**It is an estimate, not a measurement.** It uses distance, each access point's sending power, the band and the kind of walls. It knows only the walls you drew, and looks at one floor at a time. Walk the floor with a phone before you move or buy an access point.
+**It is an estimate, not a measurement.** It uses distance, each access point's sending power, the band and the kind of walls. It knows only the walls you drew and the floors you joined. Walk the floor with a phone before you move or buy an access point.
 
 - The loss over distance follows [ITU-R P.1238](https://www.itu.int/rec/R-REC-P.1238), with its values for commercial space and offices. The value for brick and concrete is our own choice.
 - A drawn wall takes 7 dB (light), 17 dB (brick), 35 dB (concrete) or 30 dB (metal) on 5 and 6 GHz, and less on 2.4 GHz. These lie within [published ranges](https://interline.pl/Information-and-Tips/Building-Materials-and-Wi-Fi-Signal-Loss-2.4-GHz-and-5-GHz), which are wide: real walls differ a lot.
+- A ceiling takes 14 dB on 2.4 GHz, 19 dB on 5 GHz and 22 dB on 6 GHz. These come from [ITU-R P.1238-8](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.1238-8-201507-S!!PDF-E.pdf), table 3, for one floor of an office: 14, 16 (5.2 GHz) and 22 (5.8 GHz). 5 GHz is the middle of two, and 6 GHz is taken as 5.8. A floor counts as 3 metres high.
 - Around drawn walls, the suggestion can be an access point or two more than the best possible plan.
 - "Good" starts at -67 dBm, which [Cisco Meraki asks for calls](https://documentation.meraki.com/MR/Deployment_Guides/Wireless_Voice_Deployment_Guide_(CVD)). The other two limits are our own choice.
 - UniFi doesn't say how strongly an access point sends, so 14 dBm is assumed on 2.4 GHz and 18 dBm on 5 and 6 GHz.

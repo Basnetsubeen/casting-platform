@@ -1,0 +1,3 @@
+ALTER TABLE "MessageTemplate" ADD COLUMN "words" JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE "StayMessage" ADD COLUMN "words" JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE "FloorPlan" ADD COLUMN "below" TEXT, ADD COLUMN "anchor" JSONB;

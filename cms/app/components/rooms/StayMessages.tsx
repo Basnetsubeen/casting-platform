@@ -6,9 +6,10 @@ import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import { Open, Panel, Pick, Table, Text, Tick } from "../gateway/kit";
 import Said from "../Said";
+import OtherLanguages, { complete, type Words } from "./OtherLanguages";
 import { clock } from "../../lib/local-time";
 
-type Message = { id?: string; name: string; moment: "EVENING" | "BEFORE_LEAVING" | "LEAVING_DAY"; atMinute: number; title: string; body: string; isActive: boolean; sentThisWeek?: number };
+type Message = { id?: string; name: string; moment: "EVENING" | "BEFORE_LEAVING" | "LEAVING_DAY"; atMinute: number; title: string; body: string; isActive: boolean; words?: Words; sentThisWeek?: number };
 const MOMENT: Record<Message["moment"], string> = { EVENING: "Every evening of the stay", BEFORE_LEAVING: "The day before they leave", LEAVING_DAY: "The day they leave" };
 const IDEAS: Message[] = [
   { name: "Good night", moment: "EVENING", atMinute: 21 * 60, title: "Good night, {guest}", body: "Breakfast is from 7. You can set a wake-up call under Guest services. Sleep well.", isActive: true },
@@ -34,8 +35,9 @@ export default function StayMessages() {
       <label className="field"><span>Time</span><input className="input" type="time" required value={clock(one.atMinute)} onChange={(e) => { const [h, m] = e.target.value.split(":").map(Number); setOne({ ...one, atMinute: (h || 0) * 60 + (m || 0) }); }} /></label>
       <Text label="Title" wide value={one.title} onChange={(title) => setOne({ ...one, title: title.slice(0, 60) })} />
       <label className="field span-2"><span>Message</span><textarea className="input" rows={4} maxLength={500} value={one.body} onChange={(e) => setOne({ ...one, body: e.target.value })} /><small className="cx-hint">{"{guest} becomes the guest’s name and {room} the room number."}</small></label>
+      <OtherLanguages value={one.words} onChange={(words) => setOne({ ...one, words })} />
       <Tick label="Send this message" checked={one.isActive} onChange={(isActive) => setOne({ ...one, isActive })} /></div>
       <div className="cx-actions">{one.id && <button type="button" className="btn btn-danger" disabled={busy} onClick={async () => { if (confirm(`Delete “${one.name}”?`) && await act("DELETE", "/api/ops/stay-messages/" + one.id, undefined, "Deleted.")) setOne(null); }}>Delete</button>}<span className="cx-grow" />
-        <button type="button" className="btn btn-primary" disabled={busy || !one.name.trim() || !one.title.trim() || !one.body.trim()} onClick={() => void save()}>Save</button></div></Drawer>}
+        <button type="button" className="btn btn-primary" disabled={busy || !one.name.trim() || !one.title.trim() || !one.body.trim() || !complete(one.words)} onClick={() => void save()}>Save</button></div></Drawer>}
   </>;
 }

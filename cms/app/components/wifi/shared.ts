@@ -77,6 +77,7 @@ export type LogoAlign = "left" | "center" | "right";
 
 export const LANGUAGES = ["en", "ar", "de", "es", "fr", "hi", "id", "it", "ja", "ko", "ne", "nl", "pt", "ru", "th", "tr", "vi", "zh"] as const;
 export type Language = (typeof LANGUAGES)[number];
+export const languageName = (code: string) => new Intl.DisplayNames(undefined, { type: "language" }).of(code) ?? code;
 /** Wording guests read, in the order they meet it. Matches TRANSLATED in backend/src/wifi.ts. */
 export const WORDING = {
   headline: "Welcome headline", welcomeText: "Welcome text", termsLabel: "Free tab", roomLabel: "Room tab", codeLabel: "Access code tab", planHeading: "Plan heading", freeNote: "Free option note", termsIntro: "Consent text before link",

@@ -797,6 +797,9 @@ model FloorPlan {
   points    Json     @default("[]")
   /// Walls that stand out, such as a lift shaft, as shares of the drawing.
   barriers  Json     @default("[]")
+  /// The floor right under this one, and a place that is the same on both drawings: { x, y } as shares.
+  below     String?
+  anchor    Json?
   updatedAt DateTime @updatedAt
 }
 
@@ -1506,6 +1509,8 @@ model MessageTemplate {
   title String
   body  String
   choices String[] @default([])
+  /// The same in other languages: { de: { title, body } }.
+  words Json @default("{}")
 }
 
 /// Guests who travel together. Holds stays, not rooms, so the next guest in a room is never in it.
@@ -1637,6 +1642,8 @@ model StayMessage {
   title    String
   body     String
   isActive Boolean           @default(true)
+  /// The same in other languages: { de: { title, body } }.
+  words    Json              @default("{}")
   sent     StayMessageSent[]
 }
 

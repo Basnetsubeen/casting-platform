@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { BARRIERS, clashes, strongest, suggest, signal, WALLS, type Barrier, type Placed } from "../../cms/app/lib/coverage.js";
+import { BARRIERS, CEILING, clashes, strongest, suggest, signal, WALLS, type Barrier, type Placed } from "../../cms/app/lib/coverage.js";
 import { registerFloorPlans } from "../src/floor-plans.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -52,6 +52,21 @@ describe("estimated Wi-Fi coverage", () => {
     expect(strongest(two, "5", 30, 10, 0, [wall(5, -5, 5, 5)])!.point.id).toBe("far");
     expect(clashes([at("a", 0), at("b", 9)], "5", 30, [wall(5, -5, 5, 5)])).toEqual([]);
   });
+  it("hears the floor above or below through the ceiling, and plans with it", () => {
+    const up: Placed = { ...at("up", 0), other: true }, flat = at("flat", 0), dbm = (p: Placed, x: number) => strongest([p], "5", 30, x, 0)!.dbm;
+    // Right above is three metres away and a ceiling.
+    expect(dbm(up, 0)).toBeCloseTo(signal(18, "5", 30, 3) - CEILING["5"]);
+    // Far off, the three metres no longer matter but the ceiling does.
+    expect(dbm(flat, 40) - dbm(up, 40)).toBeCloseTo(CEILING["5"], 0);
+    expect(strongest([up, at("here", 20)], "5", 30, 12, 0)!.point.id).toBe("here");
+    // Close above each other on one channel they take turns. Two on other floors are not this floor's business.
+    expect(clashes([flat, up], "5", 30).map((p) => [p.a.id, p.b.id, p.metres])).toEqual([["flat", "up", 3]]);
+    expect(clashes([up, { ...up, id: "up2" }], "5", 30)).toEqual([]);
+    expect(clashes([flat, { ...up, x: 60 }], "5", 30)).toEqual([]);
+    const area = { x: -4, y: -4, w: 8, h: 8 };
+    expect(suggest(area, [], "2.4", 22)).toHaveLength(1);
+    expect(suggest(area, [up], "2.4", 22)).toEqual([]);
+  });
   it("adds places behind drawn walls until every part is good for calls", () => {
     const area = { x: 0, y: 0, w: 40, h: 30 }, walls = [wall(20, 0, 20, 30), wall(0, 15, 40, 15)], loss = WALLS.light.loss, open = suggest(area, [], "5", loss)!;
     const spots = suggest(area, [], "5", loss, walls)!, placed: Placed[] = spots.map((s, i) => ({ id: "plan:" + i, name: "", power: null, covers: [], ...s }));
@@ -77,7 +92,7 @@ describe.skipIf(!url)("floor plans on PostgreSQL", () => {
 
   it("keeps a drawing and where its access points are", async () => {
     const { id, at } = (await add()).json();
-    const body = { name: "Level 1", metres: 42.5, walls: "solid", points: [{ id: "AP-1", x: 0.25, y: 1 }], barriers: [{ x1: 0, y1: 0.5, x2: 1, y2: 0.5, kind: "brick" }], at };
+    const body = { name: "Level 1", metres: 42.5, walls: "solid", points: [{ id: "AP-1", x: 0.25, y: 1 }], barriers: [{ x1: 0, y1: 0.5, x2: 1, y2: 0.5, kind: "brick" }], below: null, anchor: { x: 0.1, y: 0.9, tall: 0.5 }, at };
     const saved = await call("PUT", "/" + id, body);
     expect(saved.statusCode).toBe(200);
     expect((await call("GET")).json()).toEqual([{ id, ...body, at: saved.json().at }]);
@@ -93,8 +108,8 @@ describe.skipIf(!url)("floor plans on PostgreSQL", () => {
     expect((await call("POST", "", { name: "x", mime: "image/svg+xml", dataBase64: PNG })).statusCode).toBe(400);
     const { id, at } = (await add()).json();
     expect((await add("Level 1")).statusCode).toBe(409);
-    const good = { name: "Level 1", metres: null, walls: "light", points: [], barriers: [], at }, p = { id: "a", x: 0, y: 0 };
-    for (const bad of [{ metres: 0 }, { metres: 5000 }, { walls: "paper" }, { points: [{ ...p, x: 1.01 }] }, { points: [p, p] }, { barriers: [{ x1: 0, y1: 0, x2: 2, y2: 0, kind: "brick" }] }, { barriers: [{ x1: 0, y1: 0, x2: 1, y2: 0, kind: "paper" }] }, { name: " " }])
+    const good = { name: "Level 1", metres: null, walls: "light", points: [], barriers: [], below: null, anchor: null, at }, p = { id: "a", x: 0, y: 0 };
+    for (const bad of [{ metres: 0 }, { metres: 5000 }, { walls: "paper" }, { points: [{ ...p, x: 1.01 }] }, { points: [p, p] }, { below: id }, { anchor: { x: 2, y: 0, tall: 1 } }, { anchor: { x: 0, y: 0, tall: 0 } }, { barriers: [{ x1: 0, y1: 0, x2: 2, y2: 0, kind: "brick" }] }, { barriers: [{ x1: 0, y1: 0, x2: 1, y2: 0, kind: "paper" }] }, { name: " " }])
       expect((await call("PUT", "/" + id, { ...good, ...bad })).statusCode, JSON.stringify(bad)).toBe(400);
   });
   it("is only for people who run the network", async () => {
