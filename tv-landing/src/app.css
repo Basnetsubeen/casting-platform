@@ -961,3 +961,20 @@ body.iptv-live { background: transparent; }
 }
 @keyframes search-room { to { transform: translateX(150%); } }
 .iptv-reconnecting { position: fixed; bottom: 8vh; left: 50%; transform: translateX(-50%); z-index: 4; color: white; background: #0b1724eb; border-radius: .5em; padding: .7em 1em; font-size: clamp(16px, 1.5vw, 32px); pointer-events: none; }
+
+/* ——— Larger text: the guest's choice on the home screen, until check-out ——— */
+html.easy {
+  --text-scale: 1.25;
+  --ec-muted: var(--ec-text);
+  --ec-on-night-muted: var(--ec-on-night);
+  --ec-night-line: rgba(244, 239, 230, 0.5);
+}
+/* Already the largest words on the screen. Growing them would push the tiles off it. */
+.easy .panorama .tv-headline { --text-scale: 1; font-size: min(4.9vw, 9vh); }
+.easy .panorama .tv-stage:not(.tv-stage--split) .tv-welcome-block { max-width: 91vw; }
+.easy .panorama .tv-stage { padding-top: 2vh; }
+.easy .panorama .vista-eyebrow { margin-bottom: 0.5em; }
+.easy .panorama .vista-actions { margin-top: 1.5vh; }
+/* Full at the usual size already, and a remote can't scroll it. */
+.easy .cast-sheet { --text-scale: 1.12; }
+.easy .cast-sheet h1 { font-size: 2.6em; }

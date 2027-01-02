@@ -57,6 +57,7 @@ const PAGES: Record<string, React.ComponentType<object>> = {
   "rooms/orders": page(() => import("../rooms/Orders")),
   "rooms/minibar": page(() => import("../rooms/Minibar")),
   "rooms/check-outs": page(() => import("../rooms/CheckOuts")),
+  "rooms/bookings": page(() => import("../rooms/Bookings")),
   "rooms/automatic-messages": page(() => import("../rooms/StayMessages")),
   "rooms/emergency": page(() => import("../rooms/Emergency")),
   "rooms/messages": page(() => import("../rooms/Messages")),

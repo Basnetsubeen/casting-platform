@@ -1,4 +1,4 @@
-import { canChoose, t, tag } from "../i18n";
+import { canChoose, easy, setEasy, t, tag } from "../i18n";
 import {useBannerReceipts} from "../guest/useBannerReceipts";
 import {getToken} from "../guest/roomTv";
 import {API_BASE} from "../utils/apiBase";
@@ -252,6 +252,9 @@ export function TvHomeView({
                   </a>
                 )}
                 {canChoose() && <LanguageButton />}
+                {canChoose() && <button type="button" className="tv-cta" onClick={() => setEasy(!easy())}>
+                  <span aria-hidden style={{ fontFamily: "var(--ec-headline)" }}>Aa</span> {t(easy() ? "Normal text" : "Larger text")}
+                </button>}
               </div>
             )}
           </div>

@@ -5,6 +5,8 @@ import { z } from "zod";
 import { AttemptLimiter } from "../attempt-limiter.js";
 import { requireAnyPermission, requirePermission } from "../auth.js";
 import { fromGuestWifi } from "../guest-network.js";
+import { idOf } from "../params.js";
+import { guestTimes, roomBookings } from "./bookings.js";
 import { guestCommand, lockStay, roomRequests, runGuestCommand } from "./guest-commands.js";
 import { hotelName, textsFor } from "./guest-texts.js";
 import { occupied } from "./occupied.js";
@@ -76,8 +78,15 @@ export function registerRoomPhone(app: FastifyInstance, db: PrismaClient, money:
     const room = await roomOf(req);
     if (!room) return reply.unauthorized(AGAIN);
     const at = new Date(now());
-    const [menus, orders, [options, requests], cash, texts] = await Promise.all([openMenus(db, at), roomOrders(db, room, at), roomRequests(db, room.id, at), money(), textsFor(app, db, room)]);
-    return { room: room.roomNumber, occupied: true, menus, orders, options, requests, texts, currency: cash.currency };
+    const [menus, orders, [options, requests], cash, texts, booking] = await Promise.all([openMenus(db, at), roomOrders(db, room, at), roomRequests(db, room.id, at), money(), textsFor(app, db, room), roomBookings(db, room, at)]);
+    return { room: room.roomNumber, occupied: true, menus, orders, options, requests, texts, ...booking, currency: cash.currency };
+  });
+  app.get("/api/room-phone/times/:id", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    if (!await on()) return reply.forbidden(OFF);
+    const room = await roomOf(req);
+    if (!room) return reply.unauthorized(AGAIN);
+    return await guestTimes(db, room, idOf(req), new Date(now())) ?? reply.notFound("This can't be booked right now.");
   });
 
   /** The room, when it may have texts. Otherwise the refusal was sent. */

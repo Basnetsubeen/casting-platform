@@ -23,6 +23,9 @@ export type RoomState = {
   /** This stay's orders, newest first. Missing from a backend that hasn't been upgraded. */
   orders?: { id: string; number: number; lines: { name: string; qty: number }[]; totalCents: number; currency: string; state: "NEW" | "PREPARING" | "ON_THE_WAY" | "DELIVERED" | "CANCELLED"; createdAt: string; dueAt: string; minibar?: boolean }[];
   currency?: string | null;
+  /** What the hotel lets guests book a time for, and what this stay has booked. */
+  bookables?: { id: string; name: string; about: string; minutes: number; most: number }[];
+  bookings?: { id: string; name: string; at: string; day: string; time: string; people: number }[];
   /** The room's own Wi-Fi password. Null or missing where the hotel doesn't use them. */
   wifi?: { name: string; key: string } | null;
   bill?: "off" | "view" | "checkout";
@@ -39,6 +42,8 @@ export type RoomCommand =
   | { type: "reset-casting"; expiresAt: string }
   | { type: "order"; lines: { id: string; qty: number }[]; totalCents: number; note?: string }
   | { type: "cancel-order"; id: string }
+  | { type: "book"; bookableId: string; at: string; people: number }
+  | { type: "cancel-booking"; id: string }
   | { type: "request"; optionId: string }
   | { type: "write"; text: string }
   | { type: "cancel"; id: string }

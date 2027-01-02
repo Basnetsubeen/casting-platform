@@ -189,3 +189,6 @@
 .gs-numbers { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
 .gs-numbers li { display: flex; justify-content: space-between; gap: 24px; padding: 12px 0; border-bottom: 1px solid #ffffff2e; font-size: 36px; }
 .gs-numbers b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Six times a row, as the remote moves. */
+.gs-times { display: grid; grid-template-columns: repeat(6, max-content); }

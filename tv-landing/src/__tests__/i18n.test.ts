@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { choose, language, LANGUAGES, ready, setGuest, setHotel, t, tag } from "../i18n";
+import { choose, easy, setEasy, language, LANGUAGES, ready, setGuest, setHotel, t, tag } from "../i18n";
 import words from "../i18n/words";
 
 const lines = words.trim().split("\n").map((l) => l.split(" | ").map((c) => c.trim()));
@@ -64,5 +64,18 @@ describe("the TV's language", () => {
   it("starts the next page in the language it had, so nothing flashes in English", async () => {
     setGuest("s", "it"); await ready();
     expect(localStorage.getItem("tvLanguage")).toContain("it");
+  });
+
+  it("keeps larger text through a restart, for that stay only", async () => {
+    const large = () => document.documentElement.classList.contains("easy");
+    setEasy(true); expect([easy(), large()]).toEqual([false, false]); // nobody is checked in
+    setGuest("stay-1", null); setEasy(true);
+    expect([easy(), large()]).toEqual([true, true]);
+    vi.resetModules();
+    const fresh = await import("../i18n");
+    void fresh.startLanguage(); expect(large()).toBe(true); // before the TV knows its room
+    fresh.setGuest("stay-1", null); expect(large()).toBe(true);
+    fresh.setGuest("stay-2", null); expect([fresh.easy(), large()]).toEqual([false, false]);
+    fresh.setGuest("stay-1", null); expect(fresh.easy()).toBe(false);
   });
 });

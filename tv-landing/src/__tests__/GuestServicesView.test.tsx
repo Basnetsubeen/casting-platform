@@ -76,6 +76,33 @@ describe("GuestServicesView", () => {
     expect(screen.getByLabelText("Code to join the Wi-Fi")).toBeTruthy();
   });
 
+  it("books a time with the remote, asks first, and shows what is free when somebody was quicker", async () => {
+    room.bookables = [{ id: "b1", name: "Massage", about: "In the spa.", minutes: 60, most: 2 }]; room.bookings = [];
+    const days = [{ day: "2027-01-04", times: [{ at: "2027-01-04T09:00:00.000Z", time: "10:00", left: 2 }, { at: "2027-01-04T10:00:00.000Z", time: "11:00", left: 1 }] }];
+    const usual = fetch as any;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (String(url).includes("/room/times/b1") ? new Response(JSON.stringify(days), { status: 200 }) : usual(url, init))));
+    reply = () => new Response(JSON.stringify({ message: "That time is no longer free. Please choose another." }), { status: 409 });
+    render(<GuestServicesView {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Massage" }));
+    await screen.findByRole("button", { name: "11:00" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "10:00" }));
+    fireEvent.click(screen.getByRole("button", { name: "More people" }));
+    expect(screen.queryByRole("button", { name: "11:00" })).toBeNull(); // one place left
+    screen.getByRole("button", { name: "10:00" }).focus();
+    await press("Enter");
+    expect(screen.getByText(/Book Massage on .*4.* at 10:00\?/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Back" }));
+    await press("ArrowLeft"); await press("Enter");
+    expect((await screen.findByRole("alert")).textContent).toBe("That time is no longer free. Please choose another.");
+    expect(await screen.findByRole("button", { name: "10:00" })).toBeTruthy();
+    reply = () => null;
+    fireEvent.click(screen.getByRole("button", { name: "10:00" }));
+    fireEvent.click(screen.getByRole("button", { name: "Book" }));
+    await waitFor(() => expect(posts).toEqual([{ stay: "stay1", command: { type: "book", bookableId: "b1", at: "2027-01-04T09:00:00.000Z", people: 2 } }]));
+    const offer = await screen.findByRole("button", { name: "Massage" });
+    await waitFor(() => expect(document.activeElement).toBe(offer)); // beside the booking, not at the top of the page
+  });
+
   it("shows a 409 message as given", async () => {
     reply = () => new Response(JSON.stringify({ message: "Too many open requests." }), { status: 409 });
     render(<GuestServicesView {...props} />);

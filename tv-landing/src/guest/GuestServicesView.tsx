@@ -6,9 +6,10 @@ import { isBack, mediaUrl } from "../utils/mediaUrl";
 import { usePinPad } from "../views/usePin";
 import { TileFrame, type TileViewProps } from "../components/TileFrame";
 import { Bill } from "./Bill";
+import { Book, BookingList, type Booking } from "./Book";
 import { Dial } from "./Dial";
 import { enterStaff, Housekeeping, leaveStaff, type Inside } from "./Housekeeping";
-import type { RoomCommand, RoomState } from "./roomTv";
+import { roomFetch, type RoomCommand, type RoomState } from "./roomTv";
 import { SetupTvView } from "./SetupTvView";
 import { Write } from "./Write";
 import { useRemoteRows } from "./useRemoteRows";
@@ -83,6 +84,7 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
   const [thanked, setThanked] = useState(false);
   const [writing, setWriting] = useState(false), [text, setText] = useState(""), [wrote, setWrote] = useState(false);
   const [bill, setBill] = useState<"closed" | "open" | "asking">("closed");
+  const [booking, setBooking] = useState<Booking | null>(null), [lastOffer, setLastOffer] = useState<string>();
   const [hour, setHour] = useState(callAt?.getHours() ?? 7);
   const [minute, setMinute] = useState(callAt?.getMinutes() ?? 0);
   const [inside, setInside] = useState<Inside | null>(null);
@@ -110,18 +112,19 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
   const root = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
 
-  const run = async (command: RoomCommand, onOk?: () => void) => {
-    if (busy.current) return;
+  const run = async (command: RoomCommand, onOk?: () => void): Promise<boolean> => {
+    if (busy.current) return false;
     busy.current = true;
     setError(null);
     const r = await act(command);
     busy.current = false;
     if ("error" in r) setError(r.error);
     else onOk?.();
+    return !("error" in r);
   };
 
   useRemoteRows(root, () => {
-    if (inside) endStaff(); else if (writing) setWriting(false); else if (confirm) setConfirm(null); else if (bill !== "closed") setBill(bill === "asking" ? "open" : "closed"); else return false;
+    if (inside) endStaff(); else if (writing) setWriting(false); else if (confirm) setConfirm(null); else if (booking) setBooking(booking.pick ? { what: booking.what } : null); else if (bill !== "closed") setBill(bill === "asking" ? "open" : "closed"); else return false;
     return true;
   }, () => setError(null));
 
@@ -149,6 +152,9 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
   } else if (bill !== "closed") {
     body = <Bill asking={bill === "asking"} setAsking={(v) => setBill(v ? "asking" : "open")} onClose={() => setBill("closed")} refresh={refresh}
       leaving={state.checkOut && !["refused", "unsent"].includes(state.checkOut.state) ? state.checkOut.text : null} />;
+  } else if (booking) {
+    body = <Book look="tv" value={booking} set={setBooking} close={() => setBooking(null)} send={run}
+      load={async (id) => { const r = await roomFetch("/api/tv/room/times/" + encodeURIComponent(id)); return r.ok ? r.json() : null; }} />;
   } else if (confirm) {
     body = (
       <div className="gs-confirm">
@@ -213,6 +219,8 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
           )}
         </section>
 
+        <BookingList look="tv" room={state} last={lastOffer} open={(what) => { setError(null); setWrote(false); setLastOffer(what.id); setBooking({ what }); }} cancel={(id) => void run({ type: "cancel-booking", id })} />
+
         <section className="gs-section" aria-label={t("Wake-up call")}>
           <h2 className="gs-heading">{t("Wake-up call")}</h2>
           {call && (
@@ -250,7 +258,7 @@ function Screen({ state, paired, clockOffsetMs, act, refresh, ...p }: TileViewPr
       <div ref={root} className="gs">
         {error && <p className="room-overlay__error gs-error" role="alert">{t(error)}</p>}
         {body}
-        {state?.staff && !inside && bill === "closed" && !confirm && !writing && (
+        {state?.staff && !inside && bill === "closed" && !confirm && !booking && !writing && (
           <div className="gs-row"><button type="button" className="gs-button gs-button--small" data-row="staff" onClick={() => staffPin.ask({ title: "staff" })}>{t("Hotel staff")}</button></div>
         )}
       </div>
