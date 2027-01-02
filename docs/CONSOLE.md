@@ -239,6 +239,27 @@ To connect one, press **Connect a controller** and enter an API key. A read-only
 
 Limits: tried with pretend controllers made from the makers' published pages, **not with real access points**. Those pages were read on 2 January 2027. `[VERIFY]` with a real Meraki account that an access point on an automatic channel reports no channel of its own. Otherwise **Put back** sets it to a fixed one.
 
+### Wi-Fi coverage
+
+**Network → Equipment and Wi-Fi → Wi-Fi coverage** puts your access points on a drawing of each floor and colours where their Wi-Fi should be strong. It needs the controller connected under [Wi-Fi radio](#wi-fi-radio).
+
+1. Press **Add a floor** and choose a picture, such as a fire escape plan. Save a PDF as a picture first.
+2. Press **Measure on the drawing**, click both ends of something you know the length of, and enter the metres.
+3. Choose the kind of walls. Then choose each access point and click where it is. Drag it, or use the arrow keys, to move it. Press **Save**.
+
+- Click anywhere to read the signal there and which access point it comes from. Red lines mean there is no Wi-Fi to count on.
+- An access point that stops answering is left out, so you see the gap it leaves. The page reads the controller again every 30 seconds.
+- **What to look at** names access points that share a channel and hear each other.
+- Drawings stay on this device and in its backups. Only staff who manage the network can see them.
+
+**It is an estimate, not a measurement.** It uses distance, each access point's sending power, the band and the kind of walls. It doesn't know where each wall, lift or mirror is, and looks at one floor at a time. Walk the floor with a phone before you move or buy an access point.
+
+- The loss over distance follows [ITU-R P.1238](https://www.itu.int/rec/R-REC-P.1238), with its values for commercial space and offices. The value for brick and concrete is our own choice.
+- "Good" starts at -67 dBm, which [Cisco Meraki asks for calls](https://documentation.meraki.com/MR/Deployment_Guides/Wireless_Voice_Deployment_Guide_(CVD)). The other two limits are our own choice.
+- UniFi doesn't say how strongly an access point sends, so 14 dBm is assumed on 2.4 GHz and 18 dBm on 5 and 6 GHz.
+
+Limits: tried with a made-up drawing and a pretend controller, never compared with a real building.
+
 ### Service areas
 
 An area is part of the hotel with its own guest Wi-Fi: rooms, a conference floor or the lobby. Under **Guest gateway → Service areas**, give it networks, a sign-in page, plans and ways to sign in. A code made for one area does not work in another. Design as many sign-in pages as you need under **Sign-in pages**, with a live preview.

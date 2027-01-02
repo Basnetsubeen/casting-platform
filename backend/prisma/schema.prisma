@@ -785,6 +785,18 @@ model PortalAsset {
   createdAt DateTime @default(now())
 }
 
+/// A floor's drawing with its access points, for the Wi-Fi coverage page. Only staff can see it.
+model FloorPlan {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  mime      String
+  data      Bytes
+  metres    Float?
+  walls     String   @default("light")
+  points    Json     @default("[]")
+  updatedAt DateTime @updatedAt
+}
+
 model PmsEvent {
   id            String   @id @default(cuid())
   at            DateTime @default(now())

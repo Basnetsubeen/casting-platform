@@ -20,6 +20,7 @@ const NAMES: [RegExp, string][] = [
   [/^\/fleet\/firmware$/, "Chose the version a TV or Chromecast model should run"],
   [/^\/fleet\/standards\/all$/, "Changed the standards for every hotel"], [/^\/fleet\/standards\//, "Changed the standards for a part of the organisation"],
   [/^\/fleet\/hotels\/portfolio\/units\/[^/]+\/delete$/, "Deleted a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/units\/[^/]+$/, "Renamed or moved a part of the organisation"],
+  [/^\/floor-plans(\/[^/]+)?$/, "+ a floor’s drawing for Wi-Fi coverage"],
   [/^\/fleet\/hub-shell$/, "Unlocked the root shell of this hub’s server"],
   [/^\/fleet\/hotels\/[^/]+\/shell$/, "Opened a hotel’s root shell"],
   [/^\/fleet\/hotels\/portfolio\/units$/, "Added a part of the organisation"], [/^\/fleet\/hotels\/portfolio\/move$/, "Moved hotels in the organisation"],
