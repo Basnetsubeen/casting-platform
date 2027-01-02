@@ -39,3 +39,11 @@
 @media (max-width: 1000px) { .page { grid-template-columns: minmax(0, 1fr); } }
 .plan { display: flex; flex-wrap: wrap; gap: 8px; }
 .plan button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+/* Thicker stops more. Metal is dashed, so the kinds don't differ by width alone. */
+.map line[data-wall] { stroke: #1b1c2b; stroke-width: 2; stroke-dasharray: none; stroke-linecap: round; }
+.map line[data-wall="brick"] { stroke-width: 4; }
+.map line[data-wall="concrete"] { stroke-width: 7; }
+.map line[data-wall="metal"] { stroke-width: 7; stroke-dasharray: 12 9; stroke-linecap: butt; }
+.map line[data-lit] { stroke: #c2410c; stroke-width: 9; }
+.walls { max-height: 260px; margin: 0; padding: 0 18px 14px; overflow-y: auto; list-style: none; }
+.walls li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }

@@ -73,3 +73,27 @@ it("says to scan the TV when opened without a code", async () => {
   await open();
   expect(screen.getByRole("alert").textContent).toContain("Scan the code on your room TV.");
 });
+
+it("takes a number for reception's messages, confirms it with a code, and stops when asked", async () => {
+  let number: string | null = null;
+  const before = answer;
+  answer = (path) => (path === "/api/room-phone" ? { status: 200, body: { ...room, texts: { countries: [{ iso: "AU", dial: "61" }], number } } }
+    : path === "/api/room-phone/texts/code" && number === null ? { status: 400, body: { message: "That code isn't right, or it has run out. Check the text, or ask for another." } } : before(path));
+  await open();
+  type("Mobile number", "0412 345 678"); await press("Text me a code");
+  expect(said("/api/room-phone/texts")).toEqual([{ country: "AU", number: "0412 345 678" }]);
+  type("Code from the text", "123456"); await press("Confirm");
+  expect(screen.getByRole("alert").textContent).toContain("isn't right");
+  number = "•••• 678";
+  await press("Confirm");
+  expect(said("/api/room-phone/texts/code")[1]).toEqual({ code: "123456" });
+  expect(screen.getByText("Reception’s messages also go to •••• 678 until you check out.")).toBeTruthy();
+  number = null;
+  await press("Stop the texts");
+  expect(screen.getByLabelText("Mobile number")).toBeTruthy();
+});
+
+it("doesn't mention texts where the hotel has none", async () => {
+  await open();
+  expect(screen.queryByText("Messages on your phone")).toBeNull();
+});

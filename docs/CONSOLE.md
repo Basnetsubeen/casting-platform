@@ -252,6 +252,8 @@ Limits: tried with pretend controllers made from the makers' published pages, **
 - **What to look at** names access points that share a channel and hear each other.
 - Drawings stay on this device and in its backups. Only staff who manage the network can see them.
 
+**Draw the walls that stand out**, such as a lift shaft, a stairwell, a kitchen or a concrete wall. Press **Draw walls**, choose what the wall is made of, and click its two ends. The next wall goes on from there. The colours show what is behind it, and suggested places go around it. Drawn walls count on top of the kind of walls you chose. If you draw every wall, choose **Open**, or they count twice.
+
 **Plan new access points** before you buy them, also for a hotel that has none yet:
 
 1. Set the scale and the walls, and choose the band at the top. Plan for 5 GHz unless you have a reason not to.
@@ -261,9 +263,11 @@ Limits: tried with pretend controllers made from the makers' published pages, **
 
 Planned ones are taken to send at the usual power below. The plan is for signal only. A ballroom or a busy lobby needs more access points than its size suggests.
 
-**It is an estimate, not a measurement.** It uses distance, each access point's sending power, the band and the kind of walls. It doesn't know where each wall, lift or mirror is, and looks at one floor at a time. Walk the floor with a phone before you move or buy an access point.
+**It is an estimate, not a measurement.** It uses distance, each access point's sending power, the band and the kind of walls. It knows only the walls you drew, and looks at one floor at a time. Walk the floor with a phone before you move or buy an access point.
 
 - The loss over distance follows [ITU-R P.1238](https://www.itu.int/rec/R-REC-P.1238), with its values for commercial space and offices. The value for brick and concrete is our own choice.
+- A drawn wall takes 7 dB (light), 17 dB (brick), 35 dB (concrete) or 30 dB (metal) on 5 and 6 GHz, and less on 2.4 GHz. These lie within [published ranges](https://interline.pl/Information-and-Tips/Building-Materials-and-Wi-Fi-Signal-Loss-2.4-GHz-and-5-GHz), which are wide: real walls differ a lot.
+- Around drawn walls, the suggestion can be an access point or two more than the best possible plan.
 - "Good" starts at -67 dBm, which [Cisco Meraki asks for calls](https://documentation.meraki.com/MR/Deployment_Guides/Wireless_Voice_Deployment_Guide_(CVD)). The other two limits are our own choice.
 - UniFi doesn't say how strongly an access point sends, so 14 dBm is assumed on 2.4 GHz and 18 dBm on 5 and 6 GHz.
 
@@ -285,10 +289,10 @@ For a lobby, restaurant or event, where nobody has a room. Guests type their mob
 
 - Criminals make money from texts to expensive countries. So only the countries you choose work, each phone and each number gets three texts an hour, with half a minute between two, and the whole hotel has a limit for each day.
 - A code works for ten minutes, on the phone that asked for it. Five wrong tries end it.
-- The hotel keeps no phone numbers, not even in a log. Twilio keeps its own record. Where the law says you must know who used the Wi-Fi, this is **not enough by itself**.
+- The hotel keeps no number that was used to sign in, not even in a log. Guests can ask for [messages as texts](GUEST_SERVICES.md#messages-as-texts) separately, and that number is kept until check-out. Twilio keeps its own record. Where the law says you must know who used the Wi-Fi, this is **not enough by itself**.
 - When texts fail, the panel says why and guests are sent to the front desk. The links table shows an area whose texts are off.
 
-Limits: the counts and unused codes are kept in memory, so a restart clears them. The text itself is in English. Tried with a pretend Twilio, **not with a real account or phone**. Some countries refuse a name as the sender, or want it registered first `[VERIFY]`.
+Limits: the counts and unused codes are kept in memory, so a restart clears them. The form is in the [TV's nine languages](GUEST_SERVICES.md#the-tv-in-the-guests-language) when the sign-in page offers them. The text itself is in English. Tried with a pretend Twilio, **not with a real account or phone**. Some countries refuse a name as the sender, or want it registered first `[VERIFY]`.
 
 ### Speed and data for guests
 

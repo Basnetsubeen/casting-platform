@@ -37,6 +37,20 @@ Orders appear with everyone else's, marked **on a phone**, and the TV and iPad s
 
 Limits: tried in a browser at phone size, not with a real phone and TV.
 
+### Messages as texts
+
+For a guest who isn't in front of the TV: the taxi is here, the room is ready, dinner moved to eight. Turn on **Rooms and devices → Messages → Send → Messages as texts**. It is off at first.
+
+It needs the hotel's Twilio account under [Codes by text message](CONSOLE.md#codes-by-text-message), and [ordering from the guest's phone](#ordering-from-the-guests-phone), because the guest gives the number on that page. They type it, get a code by text and enter the code. From then on each message to their room is also a text, whoever sends it: staff, an automatic message or an automation.
+
+- **Only a confirmed number gets texts**, so nobody can sign up someone else. A new code for the same number or room is limited to three an hour.
+- The number is deleted at check-out, when the guest presses **Stop the texts**, when they answer STOP, and when you turn this off. Staff never see it, and the phone page shows its last three digits. Backups made during the stay hold it until they expire. Twilio keeps its own record.
+- A text is cut at 320 characters and points to the TV for the rest, and for a question with answers to pick.
+- Each message is sent once, within about ten seconds. If Twilio doesn't take it, it isn't tried again. The TV always has it. Don't use texts for emergencies.
+- Guests' texts stop at four fifths of the day's limit, so Wi-Fi codes still go out.
+
+Limits: tried with a pretend Twilio, not with a real account or phone.
+
 ### Kitchen printers
 
 Under **Room orders → Kitchen printers**, add a receipt printer by its address on the hotel network. New orders and cancellations print by themselves. Choose which menus print where, and press **Test** to print a sample.
@@ -144,7 +158,7 @@ A **Phone calls** tile shows a QR code on the TV. The guest scans it and calls f
 
 ## Not included
 
-Texts to guests, apart from [Wi-Fi codes](CONSOLE.md#codes-by-text-message), and card payments.
+Card payments.
 
 ## The TV in the guest's language
 

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Plus, Ruler, Wifi, WifiOff } from "lucide-react";
 import { useAct } from "../../hooks/useAct";
 import { usePicture } from "../../hooks/usePicture";
-import { ASSUMED, clashes, LEVELS, levelOf, MOST_SUGGESTED, strongest, suggest, WALLS, type Band, type Placed } from "../../lib/coverage";
+import { ASSUMED, BARRIERS, clashes, LEVELS, levelOf, MOST_SUGGESTED, strongest, suggest, WALLS, type Band, type Barrier, type Placed } from "../../lib/coverage";
 import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
 import Said from "../Said";
@@ -16,17 +16,19 @@ import css from "./coverage.module.css";
 
 /** Mirrors `shown()` in backend/src/floor-plans.ts. Places are a share of the drawing's width and height. */
 type Spot = { x: number; y: number };
-type Floor = { id: string; name: string; metres: number | null; walls: keyof typeof WALLS; points: ({ id: string } & Spot)[]; at: string };
+type Floor = { id: string; name: string; metres: number | null; walls: keyof typeof WALLS; points: ({ id: string } & Spot)[]; barriers: Barrier[]; at: string };
 const BANDS: Band[] = ["2.4", "5", "6"], PAINT = { good: [24, 66, 168, 120], fair: [66, 122, 226, 84], weak: [132, 172, 242, 66] } as const, STEP = 5;
 /** Access points that aren't bought yet are saved beside the real ones, which have the controller's IDs. */
-const PLAN = "plan:", planned = (id: string) => id.startsWith(PLAN);
+const MOST_WALLS = 300, PLAN = "plan:", planned = (id: string) => id.startsWith(PLAN);
 const within = (v: number) => Math.min(1, Math.max(0, v)), ordered = (a: Floor, b: Floor) => a.name.localeCompare(b.name, undefined, { numeric: true });
 
+/** The end of a wall drawn from `a` towards `b`. Nearly level or upright becomes exactly that. */
+const straight = (a: Spot, b: Spot, tall: number): Spot => { const across = Math.abs(b.x - a.x), down = Math.abs(b.y - a.y) * tall; return { x: across < down / 10 ? a.x : b.x, y: down < across / 10 ? a.y : b.y }; };
 /** Colours the drawing by how strong the Wi-Fi should be. Lines instead of a colour where it isn't. */
-function paint(canvas: HTMLCanvasElement, points: Placed[], band: Band, loss: number, metres: number, tall: number) {
+function paint(canvas: HTMLCanvasElement, points: Placed[], band: Band, loss: number, metres: number, tall: number, walls: Barrier[]) {
   const w = canvas.width = 900, h = canvas.height = Math.max(1, Math.round(w * tall)), g = canvas.getContext("2d")!, img = g.createImageData(w, h);
   for (let cy = 0; cy < h; cy += STEP) for (let cx = 0; cx < w; cx += STEP) {
-    const level = levelOf(strongest(points, band, loss, (cx + STEP / 2) / w * metres, (cy + STEP / 2) / w * metres)?.dbm ?? null).id;
+    const level = levelOf(strongest(points, band, loss, (cx + STEP / 2) / w * metres, (cy + STEP / 2) / w * metres, walls)?.dbm ?? null).id;
     for (let y = cy; y < Math.min(h, cy + STEP); y++) for (let x = cx; x < Math.min(w, cx + STEP); x++) {
       const c = level !== "none" ? PAINT[level] : (x + y) % 14 < 2 ? [179, 38, 30, 150] : null;
       if (c) img.data.set(c, (y * w + x) * 4);
@@ -57,7 +59,7 @@ function AddFloor({ onClose, onAdded }: { onClose: () => void; onAdded: (f: Floo
 export default function Coverage() {
   const { act, busy, version, said, clear } = useAct(), air = usePoll<Air>("/api/dm/air", 30_000), saved = usePoll<Floor[]>("/api/floor-plans?n=" + version, 60_000);
   const [open, setOpen] = useState(""), [draft, setDraft] = useState<Floor | null>(null), [adding, setAdding] = useState(false), [wanted, setBand] = useState<Band>("5");
-  const [placing, place] = useState(""), [line, setLine] = useState<Spot[] | null>(null), [aim, setAim] = useState<"scale" | "area">("scale"), [told, tell] = useState(""), [length, setLength] = useState<number>(), [picked, pick] = useState(""), [here, setHere] = useState<Spot | null>(null), [tall, setTall] = useState(0);
+  const [placing, place] = useState(""), [line, setLine] = useState<Spot[] | null>(null), [aim, setAim] = useState<"scale" | "area" | "wall">("scale"), [kind, setKind] = useState<Barrier["kind"]>("concrete"), [lit, light] = useState(-1), [told, tell] = useState(""), [length, setLength] = useState<number>(), [picked, pick] = useState(""), [here, setHere] = useState<Spot | null>(null), [tall, setTall] = useState(0);
   const map = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), dragged = useRef(false);
   const floors = useMemo(() => [...(saved ?? [])].sort(ordered), [saved]), floor = draft ?? floors.find((f) => f.id === open) ?? floors[0] ?? null;
   const picture = usePicture(floor && `/api/floor-plans/${floor.id}/picture`), known = useMemo(() => new Map((air?.points ?? []).map((p) => [p.id, p])), [air]);
@@ -68,10 +70,11 @@ export default function Coverage() {
     const p = known.get(s.id), r = p?.online !== false ? p?.radios.find((x) => x.band === band && x.channel !== null) : undefined;
     return p && r ? [{ id: p.id, name: p.name, x: s.x * metres, y: s.y * tall * metres, power: r.power, covers: r.covers }] : [];
   }), [floor, metres, tall, known, band]);
-  const shared = useMemo(() => clashes(sending, band, loss), [sending, band, loss]), ready = !!metres && !!tall && !!picture && (!!air?.controller || sending.length > 0);
-  useEffect(() => { if (ready) paint(canvas.current!, sending, band, loss, metres!, tall); }, [ready, sending, band, loss, metres, tall]);
+  const walls = useMemo<Barrier[]>(() => !floor || !metres || !tall ? [] : floor.barriers.map((b) => ({ kind: b.kind, x1: b.x1 * metres, x2: b.x2 * metres, y1: b.y1 * tall * metres, y2: b.y2 * tall * metres })), [floor, metres, tall]);
+  const shared = useMemo(() => clashes(sending, band, loss, walls), [sending, band, loss, walls]), ready = !!metres && !!tall && !!picture && (!!air?.controller || sending.length > 0);
+  useEffect(() => { if (ready) paint(canvas.current!, sending, band, loss, metres!, tall, walls); }, [ready, sending, band, loss, metres, tall, walls]);
 
-  const rest = () => { place(""); setLine(null); setLength(undefined); pick(""); setHere(null); tell(""); };
+  const rest = () => { place(""); setLine(null); setLength(undefined); pick(""); setHere(null); tell(""); light(-1); };
   const change = (patch: Partial<Floor>) => { clear(); setDraft({ ...floor!, ...patch }); };
   const leave = () => !draft || confirm("Leave this floor without saving your changes?");
   const go = (id: string) => { if (id !== floor?.id && leave()) { setDraft(null); rest(); setTall(0); clear(); setOpen(id); } };
@@ -82,7 +85,7 @@ export default function Coverage() {
   /** Fills the area between two corners with planned access points, where the Wi-Fi isn't good enough yet. */
   const fill = (a: Spot, b: Spot) => {
     const across = metres!, down = tall * across, { points } = floor!, first = nextPlan(points);
-    const spots = suggest({ x: Math.min(a.x, b.x) * across, y: Math.min(a.y, b.y) * down, w: Math.abs(a.x - b.x) * across, h: Math.abs(a.y - b.y) * down }, sending, band, loss);
+    const spots = suggest({ x: Math.min(a.x, b.x) * across, y: Math.min(a.y, b.y) * down, w: Math.abs(a.x - b.x) * across, h: Math.abs(a.y - b.y) * down }, sending, band, loss, walls);
     rest();
     if (!spots) return tell(`That area needs more than ${MOST_SUGGESTED} access points. Check the scale, or choose a smaller area.`);
     if (!spots.length) return tell("This area is already good for calls.");
@@ -91,12 +94,19 @@ export default function Coverage() {
   };
   const touch = (e: React.MouseEvent) => {
     const s = spotOf(e);
+    if (line && aim === "wall") {
+      if (!line.length) return setLine([s]);
+      const [a] = line, b = straight(a, s, tall);
+      if (Math.hypot(b.x - a.x, (b.y - a.y) * tall) < 0.005 || floor!.barriers.length >= MOST_WALLS) return;
+      change({ barriers: [...floor!.barriers, { x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind }] });
+      return setLine([b]); // The next wall goes on from here.
+    }
     if (line && aim === "area") return line.length ? fill(line[0], s) : setLine([s]);
     if (line) return setLine(line.length === 1 ? [line[0], s] : [s]);
     if (placing) { put(placing, s); pick(placing); return place(""); }
     setHere(s);
   };
-  const save = async () => { const { name, metres, walls, points, at } = floor!; if (await act("PUT", "/api/floor-plans/" + floor!.id, { name, metres, walls, points, at }, "Saved.")) { setOpen(floor!.id); setDraft(null); rest(); } };
+  const save = async () => { const { name, metres, walls, points, barriers, at } = floor!; if (await act("PUT", "/api/floor-plans/" + floor!.id, { name, metres, walls, points, barriers, at }, "Saved.")) { setOpen(floor!.id); setDraft(null); rest(); } };
   const remove = async () => { if (confirm(`Delete ${floor!.name} and its drawing? This can’t be undone.`) && await act("DELETE", "/api/floor-plans/" + floor!.id)) { setDraft(null); rest(); setOpen(""); } };
 
   const form = adding && <AddFloor onClose={() => setAdding(false)} onAdded={(f) => { setAdding(false); setDraft(null); rest(); setTall(0); setOpen(f.id); void act("GET", "/api/floor-plans"); }} />;
@@ -106,7 +116,7 @@ export default function Coverage() {
 
   const elsewhere = new Set(floors.filter((f) => f.id !== floor.id).flatMap((f) => f.points.map((p) => p.id))), loose = (air?.points ?? []).filter((p) => !elsewhere.has(p.id) && !floor.points.some((s) => s.id === p.id));
   const off = floor.points.filter((s) => known.get(s.id)?.online === false), nameOf = (id: string) => planned(id) ? "Planned " + id.slice(PLAN.length) : known.get(id)?.name ?? "Access point " + id, one = floor.points.find((s) => s.id === picked);
-  const best = here && metres && tall ? strongest(sending, band, loss, here.x * metres, here.y * tall * metres) : null, apart = line?.length === 2 ? Math.hypot(line[1].x - line[0].x, (line[1].y - line[0].y) * tall) : 0;
+  const best = here && metres && tall ? strongest(sending, band, loss, here.x * metres, here.y * tall * metres, walls) : null, apart = line?.length === 2 ? Math.hypot(line[1].x - line[0].x, (line[1].y - line[0].y) * tall) : 0;
   const plans = (f: Floor) => f.points.filter((p) => planned(p.id)).length, total = floors.reduce((n, f) => n + plans(f.id === floor.id ? floor : f), 0);
   return <>
     <Said said={said} />
@@ -119,7 +129,7 @@ export default function Coverage() {
       {bands.length > 1 && <div className="segmented" role="group" aria-label="Band">{bands.map((b) => <button key={b} type="button" className="btn btn-sm" aria-pressed={b === band} onClick={() => setBand(b)}>{b} GHz</button>)}</div>}
     </div>
     <div className={css.page}>
-      <Panel title={floor.name} note={line && aim === "area" ? line.length ? "Now click the opposite corner." : "Click one corner of the area that needs Wi-Fi." : line ? line.length === 2 ? "Say how far apart the two marks are." : "Click one end of something you know the length of, then the other end." : placing ? `Click where ${nameOf(placing)} is.` : "Click anywhere to read the signal there. Drag an access point to move it."}
+      <Panel title={floor.name} note={line && aim === "wall" ? line.length ? "Click where this wall ends. The next one goes on from there." : "Click where a wall starts." : line && aim === "area" ? line.length ? "Now click the opposite corner." : "Click one corner of the area that needs Wi-Fi." : line ? line.length === 2 ? "Say how far apart the two marks are." : "Click one end of something you know the length of, then the other end." : placing ? `Click where ${nameOf(placing)} is.` : "Click anywhere to read the signal there. Drag an access point to move it."}
         action={draft ? <div className={css.save}><button type="button" className="btn" disabled={busy} onClick={() => { setDraft(null); rest(); }}>Undo</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>Save</button></div> : undefined}>
         {picture === null ? <div className="empty"><p role="alert">This drawing can’t be read just now.</p></div> : !picture ? <div className="empty">Loading the drawing…</div> : <>
           <div ref={map} className={css.map} data-aim={!!line || !!placing || undefined} onClick={touch}>
@@ -127,6 +137,7 @@ export default function Coverage() {
             <img src={picture} alt={"Drawing of " + floor.name} draggable={false} onLoad={(e) => setTall(e.currentTarget.naturalHeight / e.currentTarget.naturalWidth)} />
             {ready && <canvas ref={canvas} aria-hidden />}
             <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
+              {floor.barriers.map((b, i) => <line key={i} data-wall={b.kind} data-lit={i === lit || undefined} x1={b.x1} y1={b.y1} x2={b.x2} y2={b.y2} />)}
               {shared.map(({ a, b }) => <line key={a.id + b.id} x1={a.x / metres!} y1={a.y / metres! / tall} x2={b.x / metres!} y2={b.y / metres! / tall} />)}
               {line?.length === 2 && <line data-ruler x1={line[0].x} y1={line[0].y} x2={line[1].x} y2={line[1].y} />}
             </svg>
@@ -148,6 +159,11 @@ export default function Coverage() {
       </Panel>
       <div className={css.side}>
         {line && aim === "area" ? <Panel title="Suggest places"><div className="cx-pad"><p>Mark only where guests and staff need Wi-Fi, not the margins of the drawing.</p><button type="button" className="btn" onClick={() => setLine(null)}>Cancel</button></div></Panel>
+        : line && aim === "wall" ? <Panel title="Draw walls"><div className="cx-pad"><Pick label="Made of" value={kind} options={Object.entries(BARRIERS).map(([id, b]) => [id, `${b.name}, takes ${b.loss[band]} dB`])} onChange={(v) => setKind(v as Barrier["kind"])} />
+          <p role="status">{floor.barriers.length >= MOST_WALLS ? `${MOST_WALLS} walls is the most.` : `${floor.barriers.length} drawn. Start with what stops Wi-Fi most: lift shafts, stairwells, kitchens and concrete walls.`}</p>
+          <div className={css.plan}><button type="button" className="btn btn-sm" disabled={!line.length} onClick={() => setLine([])}>Start elsewhere</button>
+            <button type="button" className="btn btn-sm" disabled={!floor.barriers.length} onClick={() => { const last = floor.barriers.at(-1)!; change({ barriers: floor.barriers.slice(0, -1) }); setLine([{ x: last.x1, y: last.y1 }]); }}>Take back the last</button>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => setLine(null)}>Done</button></div></div></Panel>
         : line ? <Panel title="Measure the drawing"><div className="cx-pad"><Num label="Metres between the two marks" value={length} min={1} onChange={setLength} wide />
           <div className="cx-actions"><button type="button" className="btn" onClick={() => { setLine(null); setLength(undefined); }}>Cancel</button>
             <button type="button" className="btn btn-primary" disabled={apart < 0.01 || !length || length <= 0} onClick={() => { change({ metres: Math.round(length! / apart * 10) / 10 }); setLine(null); setLength(undefined); }}>Use this scale</button></div></div></Panel>
@@ -161,6 +177,11 @@ export default function Coverage() {
         {one && <Panel title={nameOf(one.id)}><div className="cx-pad"><p>{planned(one.id) ? `Not installed yet. It counts as sending at ${ASSUMED[band]} dBm, a usual setting for ${band} GHz.` : !known.has(one.id) ? "The controller doesn’t list this access point any more." : known.get(one.id)!.radios.map((r) => `${r.band} GHz on ${r.channel === null ? "an unknown channel" : "channel " + r.channel}`).join(", ") + "."}</p>
           {planned(one.id) && loose.length > 0 && <Pick label="Installed? Choose which one it is" value="" options={[["", "Not installed yet"], ...loose.map((p): [string, string] => [p.id, p.name])]} onChange={(id) => { if (id) { change({ points: floor.points.map((p) => (p.id === one.id ? { ...p, id } : p)) }); pick(id); } }} />}
           <button type="button" className="btn btn-sm" onClick={() => drop(one.id)}>Take off the drawing</button></div></Panel>}
+        {!line && <Panel title="Walls that stand out"><div className="cx-pad">
+          <p>{floor.barriers.length ? "Counted on top of the kind of walls above. If you drew every wall, choose Open there, or they count twice." : metres ? "Draw a lift shaft, a stairwell or a concrete wall, and the colours show what is behind it." : "Set the scale of the drawing first."}</p>
+          <button type="button" className="btn btn-sm" disabled={!metres || !tall || !picture} onClick={() => { rest(); setAim("wall"); setLine([]); }}>Draw walls</button></div>
+          {floor.barriers.length > 0 && <ul className={css.walls}>{floor.barriers.map((b, i) => <li key={i} onMouseEnter={() => light(i)} onMouseLeave={() => light(-1)}><span>{BARRIERS[b.kind].name.split(",")[0]}{walls[i] && `, ${Math.hypot(walls[i].x2 - walls[i].x1, walls[i].y2 - walls[i].y1).toFixed(1)} m`}</span>
+            <button type="button" className="btn btn-sm" aria-label={`Remove wall ${i + 1}, ${BARRIERS[b.kind].name}`} onFocus={() => light(i)} onBlur={() => light(-1)} onClick={() => { light(-1); change({ barriers: floor.barriers.filter((_, j) => j !== i) }); }}>Remove</button></li>)}</ul>}</Panel>}
         {!line && <Panel title="Plan new access points"><div className="cx-pad">
           {told && <p className="notice" role="status">{told}</p>}
           <p>{plans(floor) ? `${plans(floor)} planned on this floor, ${total} in the hotel.` : metres ? "See what you need before you buy. Mark an area, and this page works out how many it takes." : "Set the scale of the drawing first."}</p>
@@ -170,7 +191,7 @@ export default function Coverage() {
         {loose.length > 0 && <Panel title="Not on a drawing yet" note="Choose one, then click where it is."><ul className={css.loose}>{loose.map((p) => <li key={p.id}><button type="button" className="btn btn-sm" aria-pressed={placing === p.id} onClick={() => { const again = placing === p.id; rest(); if (!again) place(p.id); }}>{p.name}</button></li>)}</ul></Panel>}
       </div>
     </div>
-    <Panel title="What to look at" note="An estimate from distance, sending power and the kind of walls. It doesn’t know each wall, lift or mirror, and it plans for signal, not for how many guests are online at once, so walk the floor with a phone before you move or buy an access point.">
+    <Panel title="What to look at" note="An estimate from distance, sending power and the kind of walls. It knows only the walls you drew, and it plans for signal, not for how many guests are online at once, so walk the floor with a phone before you move or buy an access point.">
       {off.length || shared.length ? <ul className={css.list}>
         {off.map((s) => <li key={s.id}><span className="status status-offline">Act now</span>{nameOf(s.id)} doesn’t answer, so it isn’t counted in the coverage.</li>)}
         {shared.slice(0, 12).map(({ a, b, metres: m }) => <li key={a.id + b.id}><span className="status status-degraded">Improve</span><span>{a.name} and {b.name} share a {band} GHz channel about {Math.max(1, Math.round(m))} m apart, so they wait for each other. <Link href="/network/wifi">Change a channel</Link></span></li>)}

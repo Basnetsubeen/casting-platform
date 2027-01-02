@@ -1,12 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { backendUrl } from "../../lib/cms-config";
 import { useAct } from "../../hooks/useAct";
+import { useCmsAuth } from "../../providers/CmsAuthProvider";
 import { usePoll } from "../console/bits";
 import Drawer from "../Drawer";
-import { Open, Panel, Pick, Table, Text, when } from "../gateway/kit";
+import { Open, Panel, Pick, Table, Text, Tick, when } from "../gateway/kit";
 import Said from "../Said";
 import s from "./rooms.module.css";
 
@@ -30,6 +32,7 @@ export default function Messages() {
   const { act, busy, version, said } = useAct();
   const templates = usePoll<Template[]>("/api/ops/message-templates?v=" + version, 60_000), house = usePoll<{ groups: Group[]; rooms: string[] }>("/api/ops/guest-groups?v=" + version, 30_000);
   const [to, setTo] = useState(asked ? "room:" + asked : "all"), [title, setTitle] = useState(""), [body, setBody] = useState(""), [choices, setChoices] = useState(""), [typed, setTyped] = useState("");
+  const { can } = useCmsAuth(), texts = usePoll<{ on: boolean; ready: boolean; rooms: number }>("/api/ops/messages/texts?v=" + version, 60_000);
   const answers = usePoll<Answer[]>("/api/ops/message-answers?v=" + version, 15_000);
   const [template, setTemplate] = useState<Partial<Template> | null>(null), [group, setGroup] = useState<Partial<Group> | null>(null);
   const library = usePoll<Picture[]>(group ? "/api/ops/guest-groups/library" : null, 60_000);
@@ -66,6 +69,13 @@ export default function Messages() {
       </div>
       <div className="cx-actions"><span className="cx-hint">{house && !reach ? "Nobody is checked in there now." : ""}</span><span className="cx-grow" /><button className="btn btn-primary" disabled={busy || !title.trim() || !body.trim() || !reach}>Send to {reach} {reach === 1 ? "room" : "rooms"}</button></div>
     </form></Panel>
+    {texts && <Panel title="Messages as texts" note="For guests who aren’t in front of their TV."><div className="cx-pad">
+      {can("config.manage") ? <Tick label="Let guests get messages as texts on their phone" checked={texts.on} onChange={(on) => { if (on || !texts.rooms || confirm(`Stop the texts and delete the numbers of ${texts.rooms} ${texts.rooms === 1 ? "room" : "rooms"}?`)) void act("PUT", "/api/ops/messages/texts", { on }, on ? "On. Guests find it on the page their phone opens from the code on the room TV." : "Off. The guests’ numbers are deleted."); }}
+        hint="The guest gives a number on the phone page and confirms it with a code. Every message to their room is then also a text, until check-out. Each text costs the hotel money. A fifth of the day’s texts stays free for Wi-Fi codes." />
+        : <p>Guests can’t get messages as texts unless IT turns it on. It is {texts.on ? "on" : "off"}.</p>}
+      {texts.on && (texts.ready ? <p className="cx-hint">{texts.rooms ? `${texts.rooms} ${texts.rooms === 1 ? "room gets" : "rooms get"} them now.` : "No guest has asked for them yet."} The phone page opens only while guests can order from their phone. <Link href="/rooms/orders">Room orders</Link></p>
+        : <p className="notice">No texts go out yet. Set up the hotel’s Twilio account first, under Codes by text message. <Link href="/gateway/areas#texts">Hotels and service areas</Link></p>)}
+    </div></Panel>}
     {!!answers?.length && <Panel title="Answers" note="Questions from the last 7 days, newest first.">
       <Table head={["Room", "Question", "Answer", "Asked"]} empty="">{answers.map((a) => <tr key={a.id} style={{ cursor: "default" }}><td><strong>{a.room}</strong></td><td style={{ whiteSpace: "normal" }}>{a.title}</td><td>{a.reply ? <strong>{a.reply}</strong> : <span className="cx-hint">{a.readAt ? "Closed without an answer" : "Not read yet"}</span>}</td><td>{when(Date.parse(a.sentAt))}</td></tr>)}</Table></Panel>}
     <Panel title="Guest groups" note="Tours, weddings and conferences. A room leaves its group when its guest checks out." action={<button type="button" className="btn btn-sm" onClick={() => setGroup({ name: "", rooms: [] })}>Add group</button>}>

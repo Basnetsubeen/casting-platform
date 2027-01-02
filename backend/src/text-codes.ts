@@ -52,22 +52,27 @@ export const twilio = async (s: TextSettings, to: string, text: string, ask: (ur
 
 /** Not a number, not a mobile, or someone who asked never to get texts. Anything else is the hotel's to fix. */
 const THEIR_NUMBER = [21211, 21614, 21610];
+/** The rest of a day's texts is for codes, which guests can't do without. */
+const FOR_OTHERS = 0.8;
 const ID = "text-codes", HOUR = 3_600_000, WORKS = 10 * 60_000, TRIES = 5, PAUSE = 30_000;
 const LATER = "We can’t send texts right now. Ask the front desk.";
 type Refusal = { status: 400 | 429 | 503; message: string };
 export type TextCodes = {
   /** Null while texts are off. */
   countries(): Promise<{ iso: string; dial: string }[] | null>;
-  /** Null when it was sent. */
-  ask(device: string, country: string, number: string, hotel: string): Promise<Refusal | null>;
-  check(device: string, code: string): boolean;
+  /** Null when it was sent. `words` is the whole text around the code. */
+  ask(device: string, country: string, number: string, words: (code: string) => string): Promise<Refusal | null>;
+  /** The number the code went to, once. Null when the code isn't right. */
+  check(device: string, code: string): string | null;
+  /** Any other text. "refused" means this number doesn't take them. */
+  send(to: string, text: string): Promise<"sent" | "refused" | "later">;
 };
 declare module "fastify" { interface FastifyInstance { texts?: TextCodes } }
 
-/** Guests sign in to the Wi-Fi with a code sent to their phone, through the hotel's own account at Twilio. Their number is used for that one text and never stored. */
+/** Guests sign in to the Wi-Fi with a code sent to their phone, through the hotel's own account at Twilio. Their number is used for that one text and never stored here. */
 export function registerTextCodes(app: FastifyInstance, db: PrismaClient, send: SendText = twilio) {
   // shortcut: codes, limits and today's count live in memory, so a restart forgets them. Keep the count in the database if a hotel must never pass its limit.
-  const codes = new Map<string, { code: string; at: number; tries: number }>(), devices = new AttemptLimiter(3, HOUR), numbers = new AttemptLimiter(3, HOUR), salt = randomBytes(32);
+  const codes = new Map<string, { code: string; to: string; at: number; tries: number }>(), devices = new AttemptLimiter(3, HOUR), numbers = new AttemptLimiter(3, HOUR), salt = randomBytes(32);
   let day = "", today = 0, problem: { at: string; text: string; code: number | null } | null = null;
   const load = async () => ((await db.siteConfig.findUnique({ where: { id: ID } }))?.payload as TextSettings | undefined) ?? null;
   const count = () => { const now = localDay(new Date()); if (day !== now) { day = now; today = 0; } return today; };
@@ -88,7 +93,7 @@ export function registerTextCodes(app: FastifyInstance, db: PrismaClient, send: 
       const s = await load();
       return s?.on ? s.countries.flatMap((iso) => COUNTRIES.find((c) => c.iso === iso) ?? []) : null;
     },
-    async ask(device, country, number, hotel) {
+    async ask(device, country, number, words) {
       const s = await load(), now = Date.now(), to = s && dialled(country, number, s.countries);
       if (!s?.on) return { status: 503, message: LATER };
       if (!to) return { status: 400, message: "Enter a mobile number from one of the countries in the list." };
@@ -100,16 +105,22 @@ export function registerTextCodes(app: FastifyInstance, db: PrismaClient, send: 
       // All of this before the first wait, so asking many times at once gets no further.
       devices.fail(device, now); numbers.fail(who, now);
       const code = String(randomInt(1_000_000)).padStart(6, "0");
-      codes.set(device, { code, at: now, tries: 0 });
-      const refused = await deliver(s, to, `${code} is your Wi-Fi code for ${hotel}. It works for 10 minutes.`);
+      codes.set(device, { code, to, at: now, tries: 0 });
+      const refused = await deliver(s, to, words(code));
       if (refused) codes.delete(device);
       return refused;
     },
     check(device, code) {
       const c = codes.get(device);
-      if (!c || Date.now() - c.at > WORKS || ++c.tries > TRIES || c.code !== code) return false;
+      if (!c || Date.now() - c.at > WORKS || ++c.tries > TRIES || c.code !== code) return null;
       codes.delete(device);
-      return true;
+      return c.to;
+    },
+    async send(to, text) {
+      const s = await load();
+      if (!s?.on || count() >= Math.floor(s.perDay * FOR_OTHERS)) return "later";
+      const refused = await deliver(s, to, text);
+      return !refused ? "sent" : refused.status === 400 ? "refused" : "later";
     },
   } satisfies TextCodes);
 

@@ -14,6 +14,7 @@ import { registerTvPairing } from "./guest-services/pairing.js";
 import { registerHospitality } from "./guest-services/hospitality.js";
 import { registerExpress } from "./guest-services/express.js";
 import { registerTvRoom } from "./guest-services/room-state.js";
+import { registerGuestTexts } from "./guest-services/guest-texts.js";
 import { registerRoomPhone } from "./guest-services/room-phone.js";
 import { registerPhones } from "./guest-services/phones.js";
 import { registerGuestStaffRoutes } from "./guest-services/staff-routes.js";
@@ -531,6 +532,7 @@ kitchen.start();
 registerHousekeeping(app, prisma, money, async (s) => { const c = await app.pmsStore.settings(); return (c.adapter === "fias" || c.adapter === "ohip") && c.roomStatus ? app.pmsClient.roomStatus(s) : null; }).start();
 registerBill(app, prisma, currency);
 registerStayMessages(app, prisma);
+registerGuestTexts(app, prisma);
 
 const MEDIA_DIR = process.env.MEDIA_DIR ?? "/data/media";
 mkdirSync(join(MEDIA_DIR, ".uploads"), { recursive: true });

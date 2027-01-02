@@ -22,3 +22,14 @@
 .mv-note textarea { display: block; width: 100%; margin-top: 6px; padding: 12px; font: inherit; font-weight: 400; color: inherit; background: var(--ec-bg); border: 1px solid var(--ec-muted); border-radius: 10px; }
 .mv-phone :focus-visible { outline: 3px solid var(--ec-accent); outline-offset: 2px; }
 .mv-phone-wait { align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; font-size: 1.125rem; }
+
+/* The Wi-Fi page's form for a number and a code, in this page's look. */
+.mv-phone .mv-texts { margin-top: 20px; }
+.mv-phone .portal-form { display: grid; gap: 14px; margin-top: 12px; }
+.mv-phone .portal-form p { margin: 0; }
+.mv-phone .portal-field { display: grid; gap: 6px; font-weight: 500; }
+.mv-phone .portal-input { width: 100%; min-height: 48px; padding: 10px 12px; font: inherit; font-weight: 400; color: inherit; background: var(--ec-bg); border: 1px solid var(--ec-muted); border-radius: 8px; }
+.mv-phone .portal-text-code { font-size: 1.5rem; letter-spacing: 0.3em; }
+.mv-phone .portal-small, .mv-phone .portal-muted { color: var(--ec-muted); font-size: 0.875rem; }
+.mv-phone .portal-button, .mv-phone .portal-quiet { min-height: 48px; padding: 0 16px; font: inherit; font-weight: 500; color: inherit; background: none; border: 1px solid var(--ec-muted); border-radius: 8px; }
+.mv-phone .portal-text-more { display: flex; flex-wrap: wrap; gap: 10px; }

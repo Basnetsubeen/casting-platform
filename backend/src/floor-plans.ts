@@ -10,15 +10,17 @@ const changed = z.strictObject({
   name, /** How wide the whole drawing is in real life. */ metres: z.number().min(1).max(2000).nullable(), walls: z.enum(["open", "light", "solid"]),
   /** Access points by the controller's own ID, as a share of the drawing's width and height. */
   points: z.array(z.strictObject({ id: z.string().min(1).max(80), x: share, y: share })).max(500).refine((p) => new Set(p.map((x) => x.id)).size === p.length),
+  /** Walls that stand out, from end to end. */
+  barriers: z.array(z.strictObject({ x1: share, y1: share, x2: share, y2: share, kind: z.enum(["light", "brick", "concrete", "metal"]) })).max(300),
   /** The version this change was made to. */ at: z.iso.datetime(),
 });
 const MOST = 100;
-const shown = (p: Omit<FloorPlan, "data" | "mime">) => ({ id: p.id, name: p.name, metres: p.metres, walls: p.walls, points: p.points, at: p.updatedAt });
+const shown = (p: Omit<FloorPlan, "data" | "mime">) => ({ id: p.id, name: p.name, metres: p.metres, walls: p.walls, points: p.points, barriers: p.barriers, at: p.updatedAt });
 const problem = (e: unknown) => (e instanceof Prisma.PrismaClientKnownRequestError ? e.code : "");
 
 /** Drawings of the hotel's floors with its access points on them, for the Wi-Fi coverage page. Staff only: they show where everything is. */
 export function registerFloorPlans(app: FastifyInstance, db: PrismaClient) {
-  const it = { preHandler: requirePermission("network.manage") }, idOf = (req: { params: unknown }) => (req.params as { id: string }).id, select = { id: true, name: true, metres: true, walls: true, points: true, updatedAt: true };
+  const it = { preHandler: requirePermission("network.manage") }, idOf = (req: { params: unknown }) => (req.params as { id: string }).id, select = { id: true, name: true, metres: true, walls: true, points: true, barriers: true, updatedAt: true };
   const taken = "Another floor has that name.", gone = "This floor isn't here any more.";
   app.get("/api/floor-plans", it, async () => (await db.floorPlan.findMany({ select, orderBy: { name: "asc" } })).map(shown));
   app.get("/api/floor-plans/:id/picture", it, async (req, reply) => {
