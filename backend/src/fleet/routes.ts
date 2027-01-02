@@ -35,6 +35,8 @@ import { registerBrief } from "../operations-brief.js";
 import { changeKey, registerEnrollment } from "./enrollment.js";
 import { registerCopies } from "./copies.js";
 import type { StaffSignIns } from "./staff-devices.js";
+import { registerHubShell } from "./hub-shell.js";
+import { identityProof } from "./proof.js";
 import { registerRemote } from "./remote.js";
 import { registerCauses } from "./causes.js";
 import { registerBatches } from "./batches.js";
@@ -274,7 +276,9 @@ export function registerFleet(app: FastifyInstance, db: PrismaClient, trust?: De
   devices?.register(app, sender);
   registerAlertRules(app, db, guard(true));
   registerBatches(app, db, guard(true));
-  registerRemote(app, db, { preHandler: guard(false) }, sender);
+  const proof = identityProof(app);
+  registerRemote(app, db, { preHandler: guard(false) }, sender, proof);
+  registerHubShell(app, { preHandler: guard(true) }, proof);
   app.post("/api/fleet/report/:id", { onRequest: sender, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
     const parsed = report.safeParse(req.body);
     if (!parsed.success) return reply.badRequest("Invalid inventory.");

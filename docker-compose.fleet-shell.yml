@@ -1,0 +1,9 @@
+# Optional overlay: lets hub administrators open a root shell on the server that runs the hub.
+# Whoever gets in there controls every hotel, so leave it out unless you need it. First run deployment/hub-shell/install.sh on the server.
+services:
+  fleet-api:
+    environment:
+      FLEET_HUB_SHELL: "1"
+      OS_SHELL_SOCKET_PATH: /run/os-shell/shell.sock
+    volumes:
+      - /run/os-shell:/run/os-shell
