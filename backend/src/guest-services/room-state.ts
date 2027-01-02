@@ -6,6 +6,7 @@ import { fromGuestWifi } from "../guest-network.js";
 import { languageOf } from "./language.js";
 import { pendingScreen, pendingScreens } from "./turnover.js";
 import { personalizedWelcome } from "../pms/settings.js";
+import { hotelName } from "./guest-texts.js";
 import { occupied } from "./occupied.js";
 import { billState } from "./bill.js";
 import { guestCommands, lockStay, roomRequests, runGuestCommand, type Refusal } from "./guest-commands.js";
@@ -36,19 +37,18 @@ export function registerTvRoom(app: FastifyInstance, db: PrismaClient, money: ()
   app.get("/api/rooms/:roomNumber/guest-experience", async (req, reply) => {
     reply.header("Cache-Control", "no-store");
     const { roomNumber } = req.params as { roomNumber: string };
-    const [room, landing, screen] = await Promise.all([
+    const [room, hotel, screen] = await Promise.all([
       db.room.findUnique({ where: { roomNumber }, select: { id:true, stayId:true, isActive:true } }),
-      db.hotelLandingPage.findFirst({ select: { hotelName: true } }),
+      hotelName(db),
       fromGuestWifi(req.ip) ? null : roomTvFor(db, req),
     ]);
     if (!room?.isActive) return reply.notFound("Room not found");
-    const hotelName = landing?.hotelName ?? "Hotel";
-    const generic = {roomNumber, hotelName, guestDisplayName:null, checkedIn:false, personalizedWelcome:null, cmsFallbackGuestName:null};
+    const generic = {roomNumber, hotelName: hotel, guestDisplayName:null, checkedIn:false, personalizedWelcome:null, cmsFallbackGuestName:null};
     if (!screen || screen.tv.resetId || screen.room.id !== room.id || screen.room.stayId !== room.stayId ||
         !occupied(screen.room)) return generic;
     const guestDisplayName = screen.room.guestDisplayName?.trim();
     if (!guestDisplayName) return generic;
-    const welcome = await personalizedWelcome(app.pmsStore, guestDisplayName, hotelName);
+    const welcome = await personalizedWelcome(app.pmsStore, guestDisplayName, hotel);
     // A checkout or a device reassignment can race the settings read.
     const valid = await db.roomTv.findFirst({
       where: { id:screen.tv.id, tokenHash:screen.tv.tokenHash, resetId:null,

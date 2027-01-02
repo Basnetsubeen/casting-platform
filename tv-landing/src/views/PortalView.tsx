@@ -5,6 +5,7 @@ import { retryDelay } from "../utils/useLiveData";
 import { HotelWebsite } from "./HotelWebsite";
 import { Passpoint } from "./Passpoint";
 import { PortalWelcome } from "./PortalWelcome";
+import { setPreview, t, useLanguage } from "../i18n";
 import { TextSignIn, type TextCountry } from "./TextSignIn";
 import "@fontsource/newsreader/latin-400.css";
 import "@fontsource/dm-sans/latin-400.css";
@@ -206,6 +207,9 @@ export function PortalView({ go = (url) => window.location.replace(url) }: { go?
   const dialog = useRef<HTMLDialogElement>(null);
   const languages = [...new Set([loaded?.language ?? "en", ...Object.keys(loaded?.translations ?? {})])];
   const spoken = language ?? navigator.languages?.map((l) => l.slice(0, 2).toLowerCase()).find((l) => languages.includes(l)) ?? languages[0];
+  // Our own words on this page, in the language the hotel's words are shown in.
+  useLanguage();
+  useEffect(() => setPreview(spoken), [spoken]);
   const config = loaded && speak(loaded, spoken);
 
   useEffect(() => {
@@ -614,7 +618,7 @@ export function PortalView({ go = (url) => window.location.replace(url) }: { go?
               {method === "sms" && <TextSignIn countries={config.textCountries!} agreement={agreement} agreed={agreed} button={config.codeButton} busy={busy !== null} invalid={error?.method === "sms"} preview={preview}
                 ask={askText} enter={(text) => void signIn({ method: "sms", code: text })} />}
 
-              {error && <p id="portal-error" role="alert" className="portal-error">{error.text}</p>}
+              {error && <p id="portal-error" role="alert" className="portal-error">{t(error.text)}</p>}
             </>
           )}
           {config.showHelp !== false && (

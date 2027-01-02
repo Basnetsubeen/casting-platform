@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { clashes, strongest, suggest, signal, WALLS, type Placed } from "../../cms/app/lib/coverage.js";
+import { BARRIERS, clashes, strongest, suggest, signal, WALLS, type Barrier, type Placed } from "../../cms/app/lib/coverage.js";
 import { registerFloorPlans } from "../src/floor-plans.js";
 import { bearer, buildTestApp } from "./helpers.js";
 
@@ -37,6 +37,29 @@ describe("estimated Wi-Fi coverage", () => {
     expect(suggest({ x: 0, y: 0, w: 2000, h: 2000 }, [], "6", WALLS.solid.loss)).toBeNull();
     expect(suggest({ x: 3, y: 3, w: 0, h: 9 }, [], "5", WALLS.light.loss)).toEqual([]);
   });
+  const wall = (x1: number, y1: number, x2: number, y2: number, kind: Barrier["kind"] = "concrete"): Barrier => ({ x1, y1, x2, y2, kind });
+  it("loses what each drawn wall in the way takes, and more on 5 than on 2.4 GHz", () => {
+    const one = [at("a", 0)], free = strongest(one, "5", 30, 10, 0)!.dbm;
+    expect(free - strongest(one, "5", 30, 10, 0, [wall(5, -5, 5, 5)])!.dbm).toBeCloseTo(BARRIERS.concrete.loss["5"]);
+    expect(free - strongest(one, "5", 30, 10, 0, [wall(5, -5, 5, 5), wall(7, -5, 7, 5, "brick")])!.dbm).toBeCloseTo(BARRIERS.concrete.loss["5"] + BARRIERS.brick.loss["5"]);
+    // Beside the path, behind the place, and along the path: not in the way.
+    for (const w of [wall(5, 1, 5, 5), wall(12, -5, 12, 5), wall(2, 0, 8, 0)]) expect(strongest(one, "5", 30, 10, 0, [w])!.dbm).toBe(free);
+    for (const b of Object.values(BARRIERS)) expect(b.loss["5"]).toBeGreaterThan(b.loss["2.4"]);
+  });
+  it("takes the access point on this side of a wall, not the nearer one behind it", () => {
+    const two = [at("near", 0), at("far", 30)];
+    expect(strongest(two, "5", 30, 10, 0)!.point.id).toBe("near");
+    expect(strongest(two, "5", 30, 10, 0, [wall(5, -5, 5, 5)])!.point.id).toBe("far");
+    expect(clashes([at("a", 0), at("b", 9)], "5", 30, [wall(5, -5, 5, 5)])).toEqual([]);
+  });
+  it("adds places behind drawn walls until every part is good for calls", () => {
+    const area = { x: 0, y: 0, w: 40, h: 30 }, walls = [wall(20, 0, 20, 30), wall(0, 15, 40, 15)], loss = WALLS.light.loss, open = suggest(area, [], "5", loss)!;
+    const spots = suggest(area, [], "5", loss, walls)!, placed: Placed[] = spots.map((s, i) => ({ id: "plan:" + i, name: "", power: null, covers: [], ...s }));
+    expect(spots.length).toBeGreaterThan(open.length); expect(spots.length).toBeLessThanOrEqual(6);
+    const bad = Array.from({ length: 79 * 59 }, (_, i) => ({ x: 0.5 + (i % 79) / 2, y: 0.5 + Math.floor(i / 79) / 2 })).filter((p) => strongest(placed, "5", loss, p.x, p.y, walls)!.dbm < -67);
+    expect(bad.length / (79 * 59)).toBeLessThan(0.01);
+    expect(suggest(area, placed, "5", loss, walls)).toEqual([]);
+  });
 });
 
 const url = process.env.FLEET_SCOPE_TEST_URL, PNG = Buffer.from("89504e470d0a1a0a0000000d", "hex").toString("base64");
@@ -54,7 +77,7 @@ describe.skipIf(!url)("floor plans on PostgreSQL", () => {
 
   it("keeps a drawing and where its access points are", async () => {
     const { id, at } = (await add()).json();
-    const body = { name: "Level 1", metres: 42.5, walls: "solid", points: [{ id: "AP-1", x: 0.25, y: 1 }], at };
+    const body = { name: "Level 1", metres: 42.5, walls: "solid", points: [{ id: "AP-1", x: 0.25, y: 1 }], barriers: [{ x1: 0, y1: 0.5, x2: 1, y2: 0.5, kind: "brick" }], at };
     const saved = await call("PUT", "/" + id, body);
     expect(saved.statusCode).toBe(200);
     expect((await call("GET")).json()).toEqual([{ id, ...body, at: saved.json().at }]);
@@ -70,8 +93,8 @@ describe.skipIf(!url)("floor plans on PostgreSQL", () => {
     expect((await call("POST", "", { name: "x", mime: "image/svg+xml", dataBase64: PNG })).statusCode).toBe(400);
     const { id, at } = (await add()).json();
     expect((await add("Level 1")).statusCode).toBe(409);
-    const good = { name: "Level 1", metres: null, walls: "light", points: [], at }, p = { id: "a", x: 0, y: 0 };
-    for (const bad of [{ metres: 0 }, { metres: 5000 }, { walls: "paper" }, { points: [{ ...p, x: 1.01 }] }, { points: [p, p] }, { name: " " }])
+    const good = { name: "Level 1", metres: null, walls: "light", points: [], barriers: [], at }, p = { id: "a", x: 0, y: 0 };
+    for (const bad of [{ metres: 0 }, { metres: 5000 }, { walls: "paper" }, { points: [{ ...p, x: 1.01 }] }, { points: [p, p] }, { barriers: [{ x1: 0, y1: 0, x2: 2, y2: 0, kind: "brick" }] }, { barriers: [{ x1: 0, y1: 0, x2: 1, y2: 0, kind: "paper" }] }, { name: " " }])
       expect((await call("PUT", "/" + id, { ...good, ...bad })).statusCode, JSON.stringify(bad)).toBe(400);
   });
   it("is only for people who run the network", async () => {

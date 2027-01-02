@@ -7,6 +7,7 @@ import { API_BASE } from "../utils/apiBase";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import { useLiveData } from "../utils/useLiveData";
 import { Menus } from "./MenusView";
+import { TextSignIn, type TextCountry } from "./TextSignIn";
 import "@fontsource/dm-sans/latin-400.css";
 import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/newsreader/latin-400.css";
@@ -15,16 +16,16 @@ import "../polish.css";
 import "./room-phone.css";
 
 /** Mirrors GET /api/room-phone (backend/src/guest-services/room-phone.ts). */
-type Room = Pick<RoomState, "room" | "occupied" | "orders" | "options" | "requests" | "currency"> & { menus: PublicMenu[] };
+type Room = Pick<RoomState, "room" | "occupied" | "orders" | "options" | "requests" | "currency"> & { menus: PublicMenu[]; texts?: { countries: TextCountry[]; number: string | null } | null };
 type Act = (command: RoomCommand) => Promise<{ ok: true } | { error: string }>;
 
 const KEY = "roomPhone", POLL_MS = 15_000;
 const AWAY = "The hotel can’t be reached right now. Check that your phone is on the hotel Wi-Fi.";
 const scanned = () => window.location.hash.match(/^#([\w-]{22})$/)?.[1];
 
-async function call(path: string, token: string | null, body?: object) {
+async function call(path: string, token: string | null, body?: object, method = body ? "POST" : "GET") {
   const res = await fetchWithTimeout(`${API_BASE}${path}`, {
-    cache: "no-store", ...(body && { method: "POST", body: JSON.stringify(body) }),
+    cache: "no-store", method, ...(body && { body: JSON.stringify(body) }),
     headers: { ...(body && { "Content-Type": "application/json" }), ...(token && { Authorization: "Bearer " + token }) },
   }, 10_000);
   const json = await res.json().catch(() => null);
@@ -88,7 +89,12 @@ export function RoomPhoneView() {
     </main>
   );
   return <Menus landing={landing} roomNumber={room.room} menus={room.menus} room={{ state: room, act }}
-    phone={<>{problem && <p className="mv-notice is-error" role="alert">{t(problem)}</p>}<Requests room={room} act={act} /></>} />;
+    phone={<>{problem && <p className="mv-notice is-error" role="alert">{t(problem)}</p>}<Requests room={room} act={act} />{room.texts && <Texts {...room.texts} send={async (path, body, method) => {
+      const r = await call("/api/room-phone/texts" + path, token, body, method).catch(() => null);
+      // After the code, and after an answer that ends this page. Before, the form still needs what was typed.
+      if (!r || path || method || r.status === 401 || r.status === 403) await load();
+      return r?.ok ? null : r?.message ?? AWAY;
+    }} />}</>} />;
 }
 
 function Requests({ room, act }: { room: Room; act: Act }) {
@@ -126,6 +132,29 @@ function Requests({ room, act }: { room: Room; act: Act }) {
           {!r.doneAt && <button type="button" className="mv-step" disabled={busy} onClick={() => void send({ type: "cancel", id: r.id }, () => undefined)}>{t("Cancel")}</button>}
         </div>)}
       </>}
+    </section>
+  );
+}
+
+/** Reception's messages as texts, to a number the guest confirmed. */
+function Texts({ countries, number, send }: { countries: TextCountry[]; number: string | null; send: (path: string, body?: object, method?: string) => Promise<string | null> }) {
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  async function go(path: string, body?: object, method?: string) {
+    setBusy(true); setProblem(null);
+    const wrong = await send(path, body, method);
+    setBusy(false); setProblem(wrong);
+    return !wrong;
+  }
+  return (
+    <section className="mv-section mv-texts" aria-label={t("Messages on your phone")}>
+      <h2 className="mv-h2">{t("Messages on your phone")}</h2>
+      {number ? <>
+        <p role="status">{t("Reception’s messages also go to {number} until you check out.", { number })}</p>
+        <button type="button" className="mv-action" disabled={busy} onClick={() => void go("", undefined, "DELETE")}>{t("Stop the texts")}</button>
+      </> : <TextSignIn countries={countries} agreement={null} agreed button={t("Confirm")} busy={busy} invalid={!!problem}
+        title="Get reception’s messages as texts until you check out." note="Your number is deleted when you check out. The company that sends the texts may keep it."
+        ask={(country, typed) => go("", { country, number: typed })} enter={(code) => void go("/code", { code })} />}
+      {problem && <p id="portal-error" className="mv-notice is-error" role="alert">{t(problem)}</p>}
     </section>
   );
 }

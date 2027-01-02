@@ -58,3 +58,14 @@ it("keeps the number when the text couldn't be sent, and lets a guest change it"
   fireEvent.click(await screen.findByRole("button", { name: "Use another number" }));
   await waitFor(() => expect(screen.getByLabelText("Mobile number")).toHaveProperty("value", "0412"));
 });
+
+it("speaks the language the guest picks on the page", async () => {
+  serve({ ...config, translations: { fr: { codeButton: "Se connecter" } } }, [[204, null]]);
+  render(<PortalView />);
+  await screen.findByRole("button", { name: "Text me a code" });
+  fireEvent.change(screen.getByLabelText("Language"), { target: { value: "fr" } });
+  expect(await screen.findByRole("button", { name: "M’envoyer un code" })).toBeTruthy();
+  expect(screen.getByLabelText("Numéro de mobile")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Language"), { target: { value: "en" } });
+  expect(await screen.findByRole("button", { name: "Text me a code" })).toBeTruthy();
+});

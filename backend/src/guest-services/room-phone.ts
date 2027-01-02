@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { PrismaClient, Room } from "@prisma/client";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter } from "../attempt-limiter.js";
 import { requireAnyPermission, requirePermission } from "../auth.js";
 import { fromGuestWifi } from "../guest-network.js";
 import { guestCommand, lockStay, roomRequests, runGuestCommand } from "./guest-commands.js";
+import { hotelName, textsFor } from "./guest-texts.js";
 import { occupied } from "./occupied.js";
 import { openMenus, roomOrders, type Money } from "./orders.js";
 import { roomTvFor } from "./token.js";
@@ -75,8 +76,44 @@ export function registerRoomPhone(app: FastifyInstance, db: PrismaClient, money:
     const room = await roomOf(req);
     if (!room) return reply.unauthorized(AGAIN);
     const at = new Date(now());
-    const [menus, orders, [options, requests], cash] = await Promise.all([openMenus(db, at), roomOrders(db, room, at), roomRequests(db, room.id, at), money()]);
-    return { room: room.roomNumber, occupied: true, menus, orders, options, requests, currency: cash.currency };
+    const [menus, orders, [options, requests], cash, texts] = await Promise.all([openMenus(db, at), roomOrders(db, room, at), roomRequests(db, room.id, at), money(), textsFor(app, db, room)]);
+    return { room: room.roomNumber, occupied: true, menus, orders, options, requests, texts, currency: cash.currency };
+  });
+
+  /** The room, when it may have texts. Otherwise the refusal was sent. */
+  async function texting(req: FastifyRequest, reply: FastifyReply) {
+    if (!await on()) { await reply.forbidden(OFF); return null; }
+    const room = await roomOf(req);
+    if (!room) { await reply.unauthorized(AGAIN); return null; }
+    if (!await textsFor(app, db, room)) { await reply.forbidden("Texts are off. Please use the room TV."); return null; }
+    return room;
+  }
+  const device = (room: Room) => "room:" + room.id + ":" + room.stayId;
+  app.post("/api/room-phone/texts", { bodyLimit: 512 }, async (req, reply) => {
+    const body = z.strictObject({ country: z.string().length(2), number: z.string().max(40) }).safeParse(req.body);
+    if (!body.success) return reply.badRequest("Enter your mobile number.");
+    const room = await texting(req, reply);
+    if (!room) return reply;
+    const hotel = await hotelName(db);
+    const refused = await app.texts!.ask(device(room), body.data.country, body.data.number, (code) => `${code} is your code to get messages from ${hotel} as texts. It works for 10 minutes. If you did not ask for it, ignore this text.`);
+    return refused ? reply.code(refused.status).send({ statusCode: refused.status, message: refused.message }) : reply.code(204).send();
+  });
+  app.post("/api/room-phone/texts/code", { bodyLimit: 512 }, async (req, reply) => {
+    const body = z.strictObject({ code: z.string().regex(/^\d{6}$/) }).safeParse(req.body);
+    if (!body.success) return reply.badRequest("Enter the six digits from the text.");
+    const room = await texting(req, reply);
+    if (!room) return reply;
+    const number = app.texts!.check(device(room), body.data.code);
+    if (!number) return reply.badRequest("That code isn't right, or it has run out. Check the text, or ask for another.");
+    const row = { stayId: room.stayId, number, since: new Date() };
+    await db.guestText.upsert({ where: { roomId: room.id }, create: { roomId: room.id, ...row }, update: row });
+    return reply.code(204).send();
+  });
+  app.delete("/api/room-phone/texts", async (req, reply) => {
+    const room = await roomOf(req);
+    if (!room) return reply.unauthorized(AGAIN);
+    await db.guestText.deleteMany({ where: { roomId: room.id, stayId: room.stayId } });
+    return reply.code(204).send();
   });
 
   app.post("/api/room-phone/actions", { bodyLimit: 8192 }, async (req, reply) => {

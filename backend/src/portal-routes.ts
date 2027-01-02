@@ -246,7 +246,7 @@ export function registerPortalRoutes(app: FastifyInstance, db?: PrismaClient, re
     if (!allows("sms") || !free) return reply.forbidden("This sign-in option is turned off.");
     const mac = await identify(req.ip, reply);
     if (!mac) return;
-    const refused = await app.texts!.ask(mac, parsed.data.country, parsed.data.number, page.hotelName);
+    const refused = await app.texts!.ask(mac, parsed.data.country, parsed.data.number, (code) => `${code} is your Wi-Fi code for ${page.hotelName}. It works for 10 minutes.`);
     return refused ? reply.code(refused.status).send({ statusCode: refused.status, message: refused.message }) : reply.code(204).send();
   });
 
