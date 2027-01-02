@@ -12,6 +12,9 @@ describe("Cast v2 framing", () => {
     expect(hasAppSnapshot({applications:[]})).toBe(true);
     expect(hasAppSnapshot({applications:[app]})).toBe(true);
     expect(hasAppSnapshot({volume:{level:.5}})).toBe(false);
+    // What a real Android TV sends with nothing running, in standby and switched on.
+    expect(hasAppSnapshot({isStandBy:true,volume:{level:.14}})).toBe(true);
+    expect(hasAppSnapshot({isStandBy:false,volume:{level:.14}})).toBe(true);
     expect(hasAppSnapshot({applications:[{appId:"A"}]})).toBe(false);
     expect(hasAppSnapshot({applications:[app,{...app,sessionId:"s2"}]})).toBe(false);
   });

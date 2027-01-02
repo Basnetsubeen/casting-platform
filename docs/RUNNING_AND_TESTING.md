@@ -223,9 +223,22 @@ cd device-manager && npm test    # Cast framing, ADB parsing, mDNS TXT, status r
 cd backend && npm test           # includes the /api/dm pass-through (auth, forwarding, 502)
 ```
 
-Not yet verified against real hardware: the Cast client was tested against a local TLS receiver
-and discovery against a local mDNS responder. Test with the Chromecast gen 3 and the CHiQ
-Android TV before relying on it.
+Tried on 2 January 2027 with a real Chromecast and a real Android TV: status, discovery, the
+casting test, and live channels through the stock Cast player. Not yet tried on them: Android TV
+control (it needs someone to accept the prompt on the TV), and the TV page in the TV's own browser.
+
+### Real devices on Docker Desktop
+
+`docker-compose.real-devices-local.yml` runs the device manager with `adb`, so the console shows
+the TVs and Chromecasts on your own network. While it is on, the pretend devices are hidden. Add it
+last, with your computer's network address:
+
+```bash
+CAST_TEST_HOST=$(ipconfig getifaddr en0) docker compose -f docker-compose.yml -f docker-compose.appliance-local.yml -f docker-compose.real-devices-local.yml up -d --build real-devices-local backend
+```
+
+- Add each device by its address. Docker Desktop doesn't pass on multicast, so **Find devices** finds nothing here.
+- Leave the room empty, or the hotel's automations can act on the device, such as switching off a TV in an empty room.
 
 ---
 

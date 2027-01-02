@@ -34,7 +34,8 @@ function interfaceAddresses(): string[] {
 }
 
 /**
- * Sends a Google Cast mDNS query on every interface and collects answers for `windowMs`.
+ * Sends a Google Cast mDNS query on every interface, again each second because Wi-Fi loses
+ * multicast, and collects answers for `windowMs`.
  * Answers from one device arrive spread over PTR/SRV/TXT/A records, so they are merged by
  * instance name.
  */
@@ -73,9 +74,12 @@ export async function discoverCastDevices(windowMs = 3000): Promise<DiscoveredCa
   for (const s of sockets) {
     s.on("response", onResponse);
     s.on("error", () => undefined);
-    s.query({ questions: [{ name: SERVICE, type: "PTR" }] });
   }
+  const ask = () => sockets.forEach((s) => s.query({ questions: [{ name: SERVICE, type: "PTR" }] }));
+  ask();
+  const again = setInterval(ask, 1000);
   await new Promise((r) => setTimeout(r, windowMs));
+  clearInterval(again);
   for (const s of sockets) s.destroy();
 
   return [...found.values()]

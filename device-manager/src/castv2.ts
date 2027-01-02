@@ -113,6 +113,7 @@ export interface ReceiverApp {
 export interface ReceiverStatus {
   applications?: ReceiverApp[];
   volume?: { level?: number; muted?: boolean };
+  isStandBy?: boolean;
 }
 
 const SENDER = "sender-0";
@@ -185,9 +186,10 @@ export function receiverRequest(
 }
 
 /** A volume update is not evidence of an idle receiver. Only a complete,
- * unambiguous snapshot can confirm a checkout or authorise a test clip. */
-export function hasAppSnapshot(status: ReceiverStatus | undefined): status is ReceiverStatus & { applications: ReceiverApp[] } {
-  const apps = status?.applications;
+ * unambiguous snapshot can confirm a checkout or authorise a test clip.
+ * A TV leaves `applications` out when nothing runs, but always says whether it is in standby. */
+export function hasAppSnapshot(status: ReceiverStatus | undefined): status is ReceiverStatus {
+  const apps = status?.applications ?? (typeof status?.isStandBy === "boolean" ? [] : undefined);
   if (!Array.isArray(apps)) return false;
   let foreground = 0;
   return apps.every(app => app && typeof app.appId === "string" && !!app.appId.trim()
